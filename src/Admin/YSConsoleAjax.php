@@ -183,7 +183,15 @@ final class YSConsoleAjax {
 				self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經不是待核准狀態（可能已過期或處理過了）。' ) );
 			}
 			YSAgentAudit::record( YSAgentAudit::APPROVAL_APPROVED, $agent, $me, YSAgentAudit::VIA_CONSOLE, '核准核准單 #' . $id . '（' . $tool . '）', $id );
-			wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' ] );
+			wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' . \YangSheep\MCP\Approvals\YSPreBackup::approved_message( $id ) ] );
+		}
+		// 1.1.0：重試執行前備份——和核准同樣的權限。
+		if ( 'retry_backup' === $decision ) {
+			$can = YSConsoleAccess::check_approve( $me, $row );
+			if ( is_wp_error( $can ) ) {
+				self::fail( $can, 403 );
+			}
+			YSAdminAjax::send_retry( $id );
 		}
 		if ( 'reject' === $decision ) {
 			$can = YSConsoleAccess::check_reject( $me, $row );

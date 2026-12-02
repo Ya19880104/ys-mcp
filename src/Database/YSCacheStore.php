@@ -3,6 +3,7 @@
  * YS MCP 自己的快取（自訂資料表 {prefix}ys_mcp_cache，0.3.0-beta.1 起取代 transient 與 wp_options）
  *
  * 存的是可以重建的東西：自建模組的靜態掃描、模組後台頁快照、SKILLS 索引、工具元件掃描。不存設定、不存秘密。
+ * 1.1.0 起也存 UpdraftPlus 備份工作的紀錄（updraft_job:<工作 ID>，7 天；YSUpdraftJobs），裡面的 UpdraftPlus nonce 只在伺服器端用。
  * - 值一律存 JSON（不用 PHP 序列化）：讀回時物件會變成關聯陣列，所以只放純量與陣列；null 不存（讀不到也是 null）。
  *   JSON 編碼時不合法的 UTF-8 位元組換成 U+FFFD（不讓整筆存不進去）、非 ASCII 跳脫成 \uXXXX（存的是純 ASCII）。
  *   單筆超過 MAX_BYTES、或寫入語句超過資料庫的 max_allowed_packet（扣 64 KB）不存；寫入失敗也一樣：同鍵的舊值一併刪掉（sec030）。

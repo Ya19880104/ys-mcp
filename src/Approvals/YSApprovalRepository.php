@@ -48,7 +48,18 @@ final class YSApprovalRepository {
 	private const LEGACY_TRUNCATED = '…（太長，已截斷）';
 
 	/** 列表要的欄位（不含 input_preview、human_preview 全文）。 */
-	private const LIST_COLUMNS = 'id, agent_id, user_id, ability, risk, status, note, created_at, expires_at, decided_at, decided_by, consumed_at, preview_summary, preview_alert, LENGTH(input_preview) AS preview_bytes, LEFT(input_preview, 64) AS preview_head, RIGHT(input_preview, 16) AS preview_tail';
+	private const LIST_COLUMNS = 'id, agent_id, user_id, ability, risk, status, note, created_at, expires_at, decided_at, decided_by, consumed_at, preview_summary, preview_alert, backup_state, backup_job, backup_note, backup_at, LENGTH(input_preview) AS preview_bytes, LEFT(input_preview, 64) AS preview_head, RIGHT(input_preview, 16) AS preview_tail';
+
+	/** 1.1.0：執行前備份的狀態（backup_state；空字串＝不用備份）。 */
+	public const BACKUP_REQUIRED = 'required';
+	public const BACKUP_RUNNING  = 'running';
+	public const BACKUP_DONE     = 'done';
+	public const BACKUP_REUSED   = 'reused';
+	public const BACKUP_FAILED   = 'failed';
+	public const BACKUP_SKIPPED  = 'skipped';
+
+	/** 1.1.0：核准成功後觸發的 action（參數：核准單 ID）。執行前備份（YSPreBackup）掛在這裡。 */
+	public const APPROVED_ACTION = 'ys_mcp_approval_approved';
 
 	private static function table(): string {
 		return YSTableMaker::table( 'approvals' );
@@ -145,6 +156,11 @@ final class YSApprovalRepository {
 			$row['human_preview'] = $human;
 			$formats[]            = '%s';
 		}
+		// 1.1.0：核准後要先備份資料庫的單（YSPreBackup::required()）。
+		if ( self::BACKUP_REQUIRED === ( $data['backup_state'] ?? '' ) ) {
+			$row['backup_state'] = self::BACKUP_REQUIRED;
+			$formats[]           = '%s';
+		}
 		$ok = $wpdb->insert( self::table(), $row, $formats ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return false === $ok ? 0 : (int) $wpdb->insert_id;
 	}
@@ -172,6 +188,38 @@ final class YSApprovalRepository {
 				$now
 			)
 		);
+		if ( 1 !== (int) $rows ) {
+			return false;
+		}
+		/**
+		 * 核准單剛核准（1.1.0）。所有核准路徑（系統設定、我的核准單、主控台、WP-CLI）都會觸發。
+		 *
+		 * @param int $id 核准單 ID。
+		 * @param int $by 核准者 user ID。
+		 */
+		do_action( self::APPROVED_ACTION, $id, $by );
+		return true;
+	}
+
+	/**
+	 * 1.1.0：寫執行前備份的狀態。$only_from 有給時，目前狀態在清單裡才寫（條件式 UPDATE，避免兩個請求互蓋）。
+	 *
+	 * @param int      $id        核准單 ID。
+	 * @param string   $state     新狀態（BACKUP_*）。
+	 * @param string   $job       UpdraftPlus 工作 ID（ud- 開頭；沒有給空字串）。
+	 * @param string   $note      說明（引用哪一次、失敗原因；限 255 字）。
+	 * @param string[] $only_from 只從這些狀態改（空陣列＝不限）。
+	 * @return bool 有沒有改到。
+	 */
+	public static function set_backup( int $id, string $state, string $job, string $note, array $only_from = [] ): bool {
+		global $wpdb;
+		$sql  = 'UPDATE ' . self::table() . ' SET backup_state = %s, backup_job = %s, backup_note = %s, backup_at = %s WHERE id = %d';
+		$args = [ $state, mb_substr( $job, 0, 32 ), mb_substr( $note, 0, 255 ), self::now(), $id ];
+		if ( [] !== $only_from ) {
+			$sql .= ' AND backup_state IN (' . implode( ', ', array_fill( 0, count( $only_from ), '%s' ) ) . ')';
+			$args = array_merge( $args, array_values( array_map( 'strval', $only_from ) ) );
+		}
+		$rows = $wpdb->query( $wpdb->prepare( $sql, ...$args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名固定、值都是 placeholder
 		return 1 === (int) $rows;
 	}
 

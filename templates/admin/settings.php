@@ -30,6 +30,48 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 		</div>
 	</section>
 
+	<?php $ys_mcp_updraft = \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::state(); ?>
+	<section class="ysca-card">
+		<div class="ysca-card__head"><div><h3 class="ysca-card__title">破壞性操作前先備份（UpdraftPlus）</h3><p class="ysca-card__sub">AI 要做刪除、清空這類破壞性操作時，人按核准之後、真正執行之前，先用 UpdraftPlus 備份一次資料庫（只有資料庫），備份完成才執行；備份失敗或逾時就不執行，核准單會寫原因，可以按「重試備份」。遠端上傳照 UpdraftPlus 的設定。</p></div></div>
+		<div class="ysca-card__body ys-admin-fields">
+			<?php if ( 'active' === $ys_mcp_updraft ) : ?>
+				<?php
+				$ys_mcp_remote   = \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::configured_storage();
+				$ys_mcp_writable = \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::dir_writable();
+				?>
+				<div class="ys-admin-note <?php echo esc_attr( $ys_mcp_writable ? 'ys-admin-note--info' : 'ys-admin-note--warning' ); ?>">
+					<p>UpdraftPlus <?php echo esc_html( \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::version() ); ?> 已啟用。備份目錄<?php echo esc_html( $ys_mcp_writable ? '可以寫入' : '不能寫入：現在備份會失敗，請檢查 UpdraftPlus 設定的備份目錄權限' ); ?>；遠端儲存：<?php echo esc_html( [] !== $ys_mcp_remote ? implode( '、', $ys_mcp_remote ) : '沒有設定（只存本機）' ); ?>。</p>
+				</div>
+			<?php elseif ( 'inactive' === $ys_mcp_updraft ) : ?>
+				<div class="ys-admin-note ys-admin-note--warning">
+					<p>UpdraftPlus 已安裝但沒有啟用，這個選項現在不會作用；破壞性操作的核准單會提醒「這是破壞性操作，建議先備份資料庫。」。到「外掛」頁啟用 UpdraftPlus 後就會照下面的設定備份。</p>
+				</div>
+			<?php else : ?>
+				<div class="ys-admin-note ys-admin-note--warning">
+					<p><strong>UpdraftPlus 未安裝。</strong>這個選項現在不會作用；破壞性操作的核准單會提醒「這是破壞性操作，建議先備份資料庫。」。可以到「外掛 → 安裝外掛」搜尋 UpdraftPlus 安裝並啟用（免費版就可以），裝好後就會照下面的設定備份，AI 也能用 updraftplus 工具包看備份、觸發資料庫備份。</p>
+				</div>
+			<?php endif; ?>
+			<input type="hidden" name="updraft_pre_backup" value="0">
+			<label class="ys-admin-switch">
+				<span class="ysca-toggle">
+					<input type="checkbox" name="updraft_pre_backup" value="1" <?php checked( (int) $ys_mcp_s['updraft_pre_backup'], 1 ); ?>>
+					<span class="slider"></span>
+				</span>
+				<span class="ys-admin-switch__text"><strong>執行破壞性操作前，先用 UpdraftPlus 備份資料庫</strong>只對要核准的破壞性工具（含「永遠要核准」的工具）作用；授權設成自動、不用核准的不會先備份。核准單預覽會寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」，稽核紀錄會記下備份的工作 ID。</span>
+			</label>
+			<div class="ysca-field">
+				<label class="ysca-field__label" for="ys-mcp-updraft-reuse">幾分鐘內不重複備份</label>
+				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-updraft-reuse" name="updraft_reuse_minutes" min="0" max="1440" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_reuse_minutes'] ); ?>">
+				<p class="ysca-field__hint">0～1440 分鐘。這段時間內已經有成功的資料庫備份（不管是誰觸發的）就引用那一次，核准單會寫明引用哪一次；這段時間裡的變動不在那份備份裡。0＝每次都重新備份。</p>
+			</div>
+			<div class="ysca-field">
+				<label class="ysca-field__label" for="ys-mcp-updraft-timeout">備份逾時（分鐘）</label>
+				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-updraft-timeout" name="updraft_backup_timeout_minutes" min="5" max="240" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_backup_timeout_minutes'] ); ?>">
+				<p class="ysca-field__hint">5～240 分鐘。備份超過這個時間還沒完成就算失敗、不執行。每次備份都會算進 UpdraftPlus 的保留份數，太舊的備份會被輪替掉。</p>
+			</div>
+		</div>
+	</section>
+
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">允許的來源（Origin）</h3><p class="ysca-card__sub">桌面版與命令列的 AI 客戶端不會帶 Origin，不受影響。瀏覽器裡的客戶端會帶 Origin：預設只接受本站，其他網站的頁面不能用訪客的瀏覽器打這個端點（防 DNS rebinding）。</p></div></div>
 		<div class="ysca-card__body">

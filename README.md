@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.0.0（變更見 `CHANGELOG.md`）
+- 版本：1.1.0（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 或 MariaDB（InnoDB、utf8mb4）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -113,6 +113,19 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 
 ability 的 meta 帶 `ys_always_approval: true` 也算。
 
+### 破壞性操作前先備份（UpdraftPlus，1.1.0）
+
+「OAuth 與進階設定」的「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開（UpdraftPlus 啟用時預設打開；設定存在 `ys_mcp_settings`）時，要核准的破壞性工具（含永遠要核准的工具）：
+
+- 建單時核准單預覽第一列寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」。沒有 UpdraftPlus 時破壞性工具的核准單改寫「這是破壞性操作，建議先備份資料庫。」，設定頁顯示「未安裝」並說明可以安裝。
+- 人按核准時（系統設定、我的核准單、MCP 主控台、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。
+- 備份在 WP-Cron 的行程裡跑，不佔請求：UpdraftPlus 的備份在呼叫它的行程裡跑完、中途不能中止、出錯時會結束行程，大的資料庫要好幾分鐘，放在 MCP 請求裡會讓 AI 客戶端逾時。
+- AI 帶核准單號重送時，消耗核准單之前先看備份：好了就執行，稽核紀錄寫備份的工作 ID；還在跑就在請求裡最多等 20 秒（filter `ys_mcp_pre_backup_wait_seconds`，0～50），還沒好回 `approval_backup_running`、核准單不消耗；失敗或逾時（預設 30 分鐘，5～240）回 `approval_backup_failed`、不執行，核准單列表標「備份失敗」寫原因，按「重試備份」（或 `wp ys-mcp approval retry-backup <id>`）重新開始。
+- 備份好了但核准後隔太久才重送（超過引用時間，至少 60 分鐘），重送時重新備份一次。設定在等待中被關掉時不再等，稽核記「設定已關閉」。
+- 授權設成自動、不用核准的破壞性工具不會先備份。
+
+工具包 `updraftplus`（UpdraftPlus 啟用時才註冊，三個工具都要 `manage_options`）：`updraftplus-status`（唯讀）、`updraftplus-backup-db`（寫入，預設要核准，可以改成自動）、`updraftplus-job-status`（唯讀）。不提供還原、刪除備份、改 UpdraftPlus 設定。回傳不含備份檔名、目錄路徑與遠端儲存的帳號金鑰；每個備份用 `ud-` 開頭的工作 ID（UpdraftPlus nonce 的 HMAC，推不回檔名）。
+
 ### 寫入內容的安全規則
 
 AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），誘導它把腳本寫進網站。所以 MCP 寫進前台會輸出的內容時，不安全的 HTML 一律拒收、不偷偷清掉，**不看綁定帳號有沒有 `unfiltered_html`**（管理員帳號也一樣）。錯誤碼 `ys_mcp_unsafe_html`，訊息寫欄位、區塊路徑與名稱、標籤或屬性。
@@ -201,6 +214,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | rankmath | Rank Math | 5～7 | 文章 SEO 讀寫、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
+| updraftplus | UpdraftPlus（免費版即可） | 3 | 最近的備份與遠端儲存類型（唯讀）、觸發只備份資料庫（預設要核准，回傳工作 ID，在背景跑）、查備份進度（唯讀）；不提供還原、刪除備份、改設定。破壞性操作核准後先備份見「破壞性操作前先備份」 |
 | blocksy | Blocksy 主題（或子主題）啟用中 | 2 | 唯讀：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`）；輸出遮蔽秘密、上限約 60 KB |
 
 工具數是定義數（core 含 SKILLS 的兩個；「最多」與範圍＝依 add-on 或模組開關而定）。站上實際註冊的工具用 `wp ys-mcp tools` 列出。
@@ -209,6 +223,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 - `rankmath-term-seo-get`、`rankmath-term-seo-update`：「SEO」組合（rankmath 工具包都在裡面）；`term-seo-get` 另在「唯讀」。
 - `blocksy-settings-get`、`blocksy-post-options-get`：「唯讀」組合（所有唯讀工具都在裡面）。
+- `updraftplus-status`、`updraftplus-job-status`：「唯讀」組合；`updraftplus-backup-db` 只在「全部」（網站管理類）。授權頁在「YS MCP：UpdraftPlus 備份」分組。
 
 依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
 
@@ -306,6 +321,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - 網站在 CDN 或反向代理後面時，IP 白名單與動態註冊限流看到的是代理的 IP，要用 filter `ys_mcp_client_ip` 換成可信的來源 IP（由站台自己驗證）。
 - OAuth 只收 https 與本機 http 的回呼網址；自訂 scheme（例如 `cursor://`）的客戶端請用代理金鑰。
 - ysmenu 工具包只有唯讀工具。
+- 破壞性操作前先備份（UpdraftPlus）：只有要核准的單會先備份，授權設成自動的破壞性工具不會；引用時間內的變動不在被引用的那份備份裡；備份靠 WP-Cron 開始，網站關掉 WP-Cron 又沒有系統排程時 5 分鐘內沒開始就算失敗；每次備份都算進 UpdraftPlus 的保留份數，太舊的會被輪替掉；逾時只是不執行，UpdraftPlus 那邊的備份可能還在繼續跑。
 - 唯讀守門只擋經過 `$wpdb` 的寫入；寫檔、外部 API、外部物件快取不在範圍內。
 - 有外部物件快取時，1.0.0 以前的測試版留下的 transient（`ys_mcp_mod_*`、`ys_mcp_skills_*`、`ys_mcp_comp_*`）只在物件快取裡，升級與解除安裝都列舉不到，要等它自己過期（最長 12 小時，新版不會再讀）。
 - 資料表版本改存設定表後，每個請求多一個設定表的主鍵查詢（原本是自動載入的 option，不用查）。
@@ -332,7 +348,7 @@ wp ys-mcp agent create --name="Claude Code" --bind-user=editor01 [--expires=2026
 wp ys-mcp agent list | update <id> | enable <id> | disable <id> | rotate <id> | revoke <id> | delete <id>
 wp ys-mcp grant set <agent> <ability>... [--mode=auto|approval] | grant set <agent> --pack=core   # --pack 也收類別：core-blocks 或 ys-mcp-core-blocks
 wp ys-mcp grant remove <agent> <ability>... | grant list <agent>
-wp ys-mcp approval list [--status=pending] | approve <id> | reject <id> [--note=…]
+wp ys-mcp approval list [--status=pending] | approve <id> | reject <id> [--note=…] | retry-backup <id>
 wp ys-mcp audit list [--agent=<id>] [--result=denied] [--limit=20]
 wp ys-mcp tools
 wp ys-mcp routes [--namespace=/wp/v2] [--search=posts] [--agent=<id>]
@@ -390,7 +406,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | `src/Tools/Skills/` + `docs/skills-spec.md` | SKILLS：YAML 前言最小解析、資料夾掃描與路徑防護、三層覆蓋與快取、`skills-list`／`skill-get`、related_skills、`.json` 區塊範例；規格跟著打包 |
 | `src/Tools/Content/` + `docs/content-model.md` | 結構化內容模型的契約、工具、寫前備份；規範跟著打包 |
 
-資料表（`{prefix}ys_mcp_*`）：settings、agents、grants、approvals、audit、clients、codes、tokens、backups、cache（資料表版本 4：grants 加 `resource_type`，工具授權與 REST 路由授權共用一張表；版本 7：backups 存結構化內容的寫前備份；版本 8：cache 快取表、版本號改存設定表）。
+資料表（`{prefix}ys_mcp_*`）：settings、agents、grants、approvals、audit、clients、codes、tokens、backups、cache（資料表版本 4：grants 加 `resource_type`，工具授權與 REST 路由授權共用一張表；版本 7：backups 存結構化內容的寫前備份；版本 8：cache 快取表、版本號改存設定表；版本 9：approvals 加執行前備份的 `backup_state`、`backup_job`、`backup_note`、`backup_at`）。
 
 ### 資料存放
 
@@ -401,7 +417,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | 設定、存取政策、核准規則、MCP 主控台存取（`console_access`） | `ys_mcp_settings`（值是 JSON） |
 | 資料表版本 | `ys_mcp_settings` 的 `_db_version` 列（不在設定預設值裡，設定頁與 `YSSettings::set()` 碰不到）。表還沒建時讀不到這一列＝要建表；表被刪或還原成舊備份時下一次載入會自己重建。同表的 `_tables_checked_at` 列記上次檢查表在不在的時間：超過一天就查一次，只刪了某張表（例如快取表）也會補建 |
 | 代理、授權、核准單、稽核、OAuth、結構化內容的寫前備份 | 各自的表（agents、grants、approvals、audit、clients、codes、tokens、backups） |
-| 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |
+| 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時）、UpdraftPlus 備份工作紀錄（`updraft_job:<工作 ID>`，7 天，1.1.0） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |
 | AI 翻譯一頁的執行鎖 | 不存：資料庫 `GET_LOCK`（鎖名含站台雜湊，請求結束或中斷時資料庫自己放掉） |
 | 預覽連結權杖 | 文章的 post meta `_ys_mcp_preview_tokens`（跟著文章） |
 

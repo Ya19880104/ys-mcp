@@ -100,11 +100,13 @@ $ys_w3_try(
 	}
 );
 $ys_w3_try(
-	'[1] 整個 YS MCP 沒有任何資料表寫入工具（名稱含 table／sql／db 的都只能是讀取）',
+	'[1] 整個 YS MCP 沒有任何資料表寫入工具（名稱含 table／sql／db 的都只能是讀取；updraftplus-backup-db 除外）',
 	static function (): bool {
+		// 1.1.0：updraftplus-backup-db 是觸發 UpdraftPlus 只備份資料庫（讀資料表、寫備份檔），不改網站的資料表，名稱含 db 但不算資料表寫入工具。
+		$not_table_write = [ 'ys-mcp/updraftplus-backup-db' ];
 		foreach ( wp_get_abilities() as $ability ) {
 			$name = $ability->get_name();
-			if ( YSAbilityPolicy::is_own( $name ) && preg_match( '/table|sql|(^|[\/-])db([-]|$)|query/', $name ) && YSAbilityPolicy::RISK_READ !== YSAbilityPolicy::risk( $ability ) ) {
+			if ( YSAbilityPolicy::is_own( $name ) && ! in_array( $name, $not_table_write, true ) && preg_match( '/table|sql|(^|[\/-])db([-]|$)|query/', $name ) && YSAbilityPolicy::RISK_READ !== YSAbilityPolicy::risk( $ability ) ) {
 				return false;
 			}
 		}

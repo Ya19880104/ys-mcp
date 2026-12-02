@@ -522,7 +522,7 @@ try {
 
 	/* ───────────── V 版本 ───────────── */
 	$v100_try(
-		'[V] 版本 1.0.0（外掛標頭、常數、README）；CHANGELOG 只有 1.0.0 一段（寫明測試版不公開），寫到 Codex、config.toml、OAuth、bearer_token_env_var；README 與外掛說明列出 Codex',
+		'[V] 版本不早於 1.0.0（外掛標頭等於常數、README 寫目前版本；不寫死等於，下一版不用改這項）；CHANGELOG 有 1.0.0 段（寫明測試版不公開），寫到 Codex、config.toml、OAuth、bearer_token_env_var；README 與外掛說明列出 Codex',
 		static function () use ( $v100_read ) {
 			$main   = $v100_read( 'ys-mcp.php' );
 			$readme = $v100_read( 'README.md' );
@@ -530,8 +530,9 @@ try {
 			$from   = strpos( $log, '## 1.0.0（2026-12-02）' );
 			$sec    = false !== $from ? substr( $log, $from ) : '';
 			$first  = preg_match( '/^## (\S+)/m', $log, $m ) ? $m[1] : '';
-			$ok     = defined( 'YS_MCP_VERSION' ) && '1.0.0' === YS_MCP_VERSION && 1 === preg_match( '/\*\s*Version:\s*1\.0\.0\s*$/m', $main ) && false !== strpos( $readme, '版本：1.0.0' )
-				&& '1.0.0（2026-12-02）' === $first && 1 === preg_match_all( '/^## /m', $log ) && false !== strpos( $sec, '1.0.0 以前的測試版不公開' ) && false === strpos( $log, '-beta.' );
+			// 1.1.0：原本寫死等於 1.0.0、CHANGELOG 只有一段，改成不早於（同 selftest-030b9 [11]）。
+			$ok     = defined( 'YS_MCP_VERSION' ) && version_compare( YS_MCP_VERSION, '1.0.0', '>=' ) && 1 === preg_match( '/\*\s*Version:\s*' . preg_quote( YS_MCP_VERSION, '/' ) . '\s*$/m', $main ) && false !== strpos( $readme, '版本：' . YS_MCP_VERSION )
+				&& false !== strpos( $sec, '1.0.0 以前的測試版不公開' ) && false === strpos( $log, '-beta.' );
 			foreach ( [ 'Codex', 'config.toml', 'OAuth', 'bearer_token_env_var' ] as $word ) {
 				$ok = $ok && false !== strpos( $sec, $word );
 			}

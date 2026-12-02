@@ -305,13 +305,18 @@ final class YSAbilityPolicy {
 	}
 
 	/**
-	 * 這個 ability 剛授權時的預設模式：永遠要核准的、模組註冊時宣告 approval（0.3.0-beta.1）的是 approval，其他照風險。
+	 * 這個 ability 剛授權時的預設模式：永遠要核准的、模組註冊時宣告 approval（0.3.0-beta.1）的、
+	 * 本外掛工具定義寫 default_approval（1.1.0）的是 approval，其他照風險。
 	 * 模組宣告只能加嚴：破壞性的宣告 auto 在註冊時就拒收。
 	 *
 	 * @param \WP_Ability $ability ability。
 	 */
 	public static function default_mode_for( \WP_Ability $ability ): string {
 		if ( self::is_always_approval( $ability ) ) {
+			return self::MODE_APPROVAL;
+		}
+		// 1.1.0：本外掛工具宣告「預設要核准」（例：updraftplus-backup-db）；管理員之後可以改成自動。
+		if ( self::is_own( $ability->get_name() ) && true === $ability->get_meta_item( 'ys_default_approval', false ) ) {
 			return self::MODE_APPROVAL;
 		}
 		if ( ! self::is_own( $ability->get_name() ) ) {

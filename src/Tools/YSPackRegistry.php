@@ -37,6 +37,7 @@ final class YSPackRegistry {
 		\YangSheep\MCP\Tools\Modules\YSModulesPack::class,
 		\YangSheep\MCP\Tools\Blocksy\YSBlocksyPack::class, // 0.2.0-beta.3：Blocksy 主題（唯讀）。
 		\YangSheep\MCP\Tools\Content\YSContentPack::class, // 0.3.0-beta.1：結構化內容（有宣告內容模型時才註冊）。
+		\YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftPack::class, // 1.1.0：UpdraftPlus 備份（啟用時才註冊）。
 	];
 
 	/** 授權頁裡自建模組的第三方 ability 群組前綴（ys-module:<模組代稱>）。 */
@@ -170,6 +171,8 @@ final class YSPackRegistry {
 						'ys_pack'            => $slug,
 						'ys_always_approval' => ! empty( $def['always_approval'] ),
 						'ys_customer_facing' => ! empty( $def['customer_facing'] ),
+						// 1.1.0：剛授權時預設要核准（不是永遠；管理員可以改成自動）。
+						'ys_default_approval' => ! empty( $def['default_approval'] ),
 					],
 				];
 				if ( ! empty( $def['input_schema'] ) ) {

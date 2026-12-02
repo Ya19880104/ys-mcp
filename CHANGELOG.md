@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0（未發布）
+
+### UpdraftPlus 備份
+
+- 新工具包 `updraftplus`（UpdraftPlus 啟用時才註冊）：`updraftplus-status`（唯讀：最近的備份、遠端儲存類型、排程、正在跑的備份）、`updraftplus-backup-db`（寫入，預設要核准：觸發一次只備份資料庫，遠端上傳照網站設定，可選 `nocloud`，回傳工作 ID）、`updraftplus-job-status`（唯讀：查工作進度與結果）。不提供還原、刪除備份、改 UpdraftPlus 設定。回傳不含備份檔名、目錄路徑與遠端儲存的帳號金鑰。
+- 「OAuth 與進階設定」新增「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」（UpdraftPlus 啟用時預設打開）、不重複備份的分鐘數（預設 10）、備份逾時（預設 30 分鐘）；沒有 UpdraftPlus 時顯示「未安裝」與安裝說明。設定存在 `ys_mcp_settings`。
+- 要核准的破壞性工具（含永遠要核准的工具）：核准單預覽寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」；人核准時開始備份（時間內有成功的資料庫備份就引用），備份在 WP-Cron 的行程裡跑；AI 重送時備份完成才消耗核准單並執行，稽核紀錄寫備份的工作 ID；還在跑回 `approval_backup_running`（核准單不消耗）；失敗或逾時回 `approval_backup_failed`、不執行，核准單標失敗並寫原因，可以按「重試備份」或用 `wp ys-mcp approval retry-backup <id>`。沒有 UpdraftPlus 時破壞性工具的核准單寫「這是破壞性操作，建議先備份資料庫。」。
+- initialize 指引：UpdraftPlus 啟用時提醒做大量或破壞性修改前可以先叫 `updraftplus-backup-db`。
+- 工具定義新增 `default_approval`（剛授權時預設要核准，管理員可以改成自動）。
+- 資料表版本 9：approvals 加 `backup_state`、`backup_job`、`backup_note`、`backup_at`。UpdraftPlus 工作紀錄存在快取表（7 天）。
+- 新指引 `guides/updraftplus.md`。
+
 ## 1.0.0（2026-12-02）
 
 第一個正式版。1.0.0 以前的測試版不公開。

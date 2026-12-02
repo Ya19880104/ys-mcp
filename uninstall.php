@@ -24,6 +24,7 @@ function ys_mcp_uninstall_site(): bool {
 	global $wpdb;
 
 	wp_clear_scheduled_hook( 'ys_mcp_daily_cleanup' );
+	wp_unschedule_hook( 'ys_mcp_updraft_run' ); // 1.1.0：還在排隊的 UpdraftPlus 備份工作。
 
 	$settings = $wpdb->prefix . 'ys_mcp_settings';
 	$wpdb->suppress_errors( true );

@@ -110,9 +110,25 @@ final class YSMcpServer {
 				. YSGuideRepository::starter_instructions( YSRequestContext::grants() )
 				. '只能使用 tools/list 列出的工具；需要核准的工具第一次呼叫會回傳核准單號，等管理員核准後用相同參數加上 _ys_approval_id 重送。'
 				. '破壞性操作執行前先向使用者確認。'
+				. self::backup_instructions()
 				. self::modules_instructions()
 				. self::skills_instructions(),
 		];
+	}
+
+	/**
+	 * initialize 附的備份提示（1.1.0）：UpdraftPlus 啟用時提醒 AI 大量或破壞性修改前可以先備份資料庫；出錯不影響連線。
+	 */
+	private static function backup_instructions(): string {
+		try {
+			if ( ! \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::active() ) {
+				return '';
+			}
+			return '做大量或破壞性修改前，可以先叫 ' . \YangSheep\MCP\Tools\YSAbilityPolicy::tool_name( 'ys-mcp/updraftplus-backup-db' ) . ' 用 UpdraftPlus 備份資料庫（要有授權，預設要核准），用 '
+				. \YangSheep\MCP\Tools\YSAbilityPolicy::tool_name( 'ys-mcp/updraftplus-job-status' ) . ' 查到完成再開始改。';
+		} catch ( \Throwable $e ) {
+			return '';
+		}
 	}
 
 	/**

@@ -444,8 +444,15 @@ final class YSConnectAjax {
 				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', '這個工具在「永遠要核准」清單裡，一律由網站管理員到「MCP 系統設定 → 核准佇列」核准，不能自己核准。' ), 403 );
 			}
 			$ok = YSApprovalRepository::approve( $id, $me, (int) YSSettings::get( 'approval_ttl_hours' ) );
-			$ok ? wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' ] )
+			$ok ? wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' . \YangSheep\MCP\Approvals\YSPreBackup::approved_message( $id ) ] )
 				: self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經不是待核准狀態（可能已過期或處理過了）。' ) );
+		}
+		// 1.1.0：重試執行前備份——和核准同樣的規則（核准規則允許、不是「永遠要核准」的工具）。
+		if ( 'retry_backup' === $decision ) {
+			if ( ! YSApprovalRules::can_self_approve( $me ) || YSApprovalRules::admin_only_ability( (string) $row['ability'] ) ) {
+				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', '這張單要由網站管理員到「MCP 系統設定 → 核准佇列」重試備份。' ), 403 );
+			}
+			YSAdminAjax::send_retry( $id );
 		}
 		if ( 'reject' === $decision ) {
 			$ok = YSApprovalRepository::reject( $id, $me, mb_substr( self::post_text( 'note' ), 0, 500 ) );
