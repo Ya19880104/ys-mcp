@@ -1,0 +1,273 @@
+<?php
+/**
+ * elementor 工具包：讀頁面、寫入前的鎖、經 Elementor Document 存檔、讀回驗證、失敗還原、修訂版
+ *
+ * 寫入流程（規格 §0.4、§2.2、§2.5）：
+ * 1. 鎖：expected_hash（_elementor_data 的 md5）＋expected_modified（post_modified_gmt）都要對；
+ *    別人在編輯器開著（wp_check_post_lock）、Elementor 自己的「編輯器有未存變更」守門（elementor/mcp/pre_execute_guard，
+ *    Elementor 4.4 的公開 filter，我們只呼叫不註冊）、本外掛的 ys_mcp_elementor_pre_write 任一擋下就不寫。
+ * 2. 寫前強制存一份修訂版（Elementor 會把 _elementor_data 一起複製到修訂版，後台「修訂版本」可還原）。
+ * 3. \Elementor\Plugin::$instance->documents->get( $id, false )->save( [ 'elements' => $tree ] )：只傳 elements，
+ *    不傳 settings（會整包覆蓋頁面設定）。
+ * 4. 讀回：元素數與 ID 都要對（Elementor 4.2 有回成功卻存成空的情形；未註冊的元件會被 Elementor 默默丟掉）。
+ *    不對就把寫前的原始 meta 寫回去（唯一一處直接寫 meta：還原用，與 miniOrange 相同）。
+ * 5. 重產這頁的 CSS、通知 Elementor 編輯器「這頁被 AI 改過」（開著的編輯器存檔時會提示衝突）、寫後再存一份修訂版。
+ *
+ * @package YangSheep\MCP\Tools\Elementor
+ */
+
+namespace YangSheep\MCP\Tools\Elementor;
+
+use YangSheep\MCP\Tools\YSPermission;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSElementorDocument {
+
+	public const DATA_KEY = '_elementor_data';
+
+	/**
+	 * 讀一頁。
+	 *
+	 * @param mixed $input 輸入（取 post_id）。
+	 * @return array{post: \WP_Post, raw: string, tree: array<int, mixed>, hash: string, modified: string, is_elementor: bool}|\WP_Error
+	 */
+	public static function load( $input ) {
+		$id   = YSPermission::int_arg( $input, 'post_id' );
+		$post = $id > 0 ? get_post( $id ) : null;
+		if ( ! $post instanceof \WP_Post || in_array( $post->post_status, [ 'auto-draft', 'trash', 'inherit' ], true ) || \YangSheep\MCP\Tools\Core\YSPostTools::is_restricted_type( $post->post_type ) ) {
+			return new \WP_Error( 'ys_mcp_post_not_found', '找不到文章或頁面 #' . $id . '（或已在垃圾桶，或是訂單、優惠券這類交易資料）。' );
+		}
+		wp_cache_delete( $post->ID, 'post_meta' );
+		$raw  = get_post_meta( $post->ID, self::DATA_KEY, true );
+		$raw  = is_string( $raw ) ? $raw : ( is_array( $raw ) ? (string) wp_json_encode( $raw ) : '' );
+		$tree = '' !== $raw ? json_decode( $raw, true ) : [];
+		if ( ! is_array( $tree ) ) {
+			return new \WP_Error( 'ys_mcp_elementor_data_invalid', '這頁的 Elementor 資料不是合法的 JSON，無法安全讀寫；請使用者在 Elementor 編輯器開啟並重新存檔。' );
+		}
+		return [
+			'post'         => $post,
+			'raw'          => $raw,
+			'tree'         => array_values( $tree ),
+			'hash'         => md5( $raw ),
+			'modified'     => (string) $post->post_modified_gmt,
+			'is_elementor' => 'builder' === get_post_meta( $post->ID, '_elementor_edit_mode', true ),
+		];
+	}
+
+	/**
+	 * 其他使用者正在編輯器開著這頁時回他的 ID，否則 0。
+	 *
+	 * @param int $post_id 文章 ID。
+	 */
+	public static function locked_by( int $post_id ): int {
+		if ( ! function_exists( 'wp_check_post_lock' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/post.php';
+		}
+		return (int) wp_check_post_lock( $post_id );
+	}
+
+	/**
+	 * 寫入前：讀頁面＋所有的鎖。核准後重送也會再跑一次（規格 §0.4 第 4 步）。
+	 * $check_locks=false 時（核准前驗證、核准單預覽）不看「有人正在編輯器開著」這類暫時的鎖（核准後執行時會再檢查）；
+	 * 樂觀鎖與 ys_mcp_elementor_pre_write 守門照樣檢查。
+	 *
+	 * @param mixed $input       輸入。
+	 * @param bool  $check_locks 是否檢查編輯器鎖（wp_check_post_lock 與 Elementor 的 pre_execute_guard）。
+	 * @return array{post: \WP_Post, raw: string, tree: array<int, mixed>, hash: string, modified: string, is_elementor: bool}|\WP_Error
+	 */
+	public static function prepare_write( $input, bool $check_locks = true ) {
+		$doc = self::load( $input );
+		if ( is_wp_error( $doc ) ) {
+			return $doc;
+		}
+		if ( ! $doc['is_elementor'] ) {
+			return new \WP_Error( 'not_elementor', '這頁不是用 Elementor 編輯的（_elementor_edit_mode 不是 builder）。不要擅自轉換；請使用者決定是否在 Elementor 開啟它。' );
+		}
+		$expected_hash     = is_array( $input ) && is_string( $input['expected_hash'] ?? null ) ? trim( $input['expected_hash'] ) : '';
+		$expected_modified = is_array( $input ) && is_string( $input['expected_modified'] ?? null ) ? trim( $input['expected_modified'] ) : '';
+		if ( '' === $expected_hash || '' === $expected_modified ) {
+			return new \WP_Error( 'ys_mcp_missing_lock', '缺少 expected_hash 或 expected_modified：請先 page-read，原樣帶回 hash 與 modified_gmt。' );
+		}
+		$expected_ts = strtotime( $expected_modified . ' UTC' );
+		$actual_ts   = strtotime( $doc['modified'] . ' UTC' );
+		if ( ! hash_equals( $doc['hash'], $expected_hash ) || false === $expected_ts || abs( (int) $actual_ts - (int) $expected_ts ) > 1 ) {
+			return new \WP_Error( 'content_changed', '這頁在你讀取之後被改過了（目前 hash ' . $doc['hash'] . '、modified_gmt ' . $doc['modified'] . '）。請重新 page-read，在最新版本上改。' );
+		}
+		if ( $check_locks ) {
+			$holder = self::locked_by( $doc['post']->ID );
+			if ( $holder > 0 ) {
+				$user = get_userdata( $holder );
+				return new \WP_Error( 'post_locked', ( $user ? $user->display_name : '另一位使用者' ) . ' 正在編輯器開著這頁。沒有存檔，避免蓋掉他還沒存的內容；請等他存檔或離開後再試。' );
+			}
+			$guard = apply_filters( 'elementor/mcp/pre_execute_guard', null, [ 'post_id' => $doc['post']->ID ] ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Elementor 自己的公開 filter，只呼叫
+			if ( is_wp_error( $guard ) ) {
+				return new \WP_Error( 'post_locked', 'Elementor 編輯器裡這頁有還沒存的變更（' . $guard->get_error_code() . '）。沒有存檔；請使用者先在編輯器存檔或放棄變更，再重新 page-read。' );
+			}
+		}
+		/**
+		 * Elementor 寫入前的額外守門。回 WP_Error 就不寫。
+		 *
+		 * @param null|\WP_Error $error   預設 null。
+		 * @param int            $post_id 文章 ID。
+		 * @param mixed          $input   工具輸入。
+		 */
+		$own = apply_filters( 'ys_mcp_elementor_pre_write', null, $doc['post']->ID, $input );
+		if ( is_wp_error( $own ) ) {
+			return $own;
+		}
+		return $doc;
+	}
+
+	/**
+	 * 確保有一份修訂版保存「目前的 Elementor 資料」：最新一份修訂版已經是這個內容就沿用，
+	 * 否則強制存一份（就算文章內容沒變）。Elementor 會在建立修訂版時把它的 meta 一起複製過去。
+	 *
+	 * @param int    $post_id 文章 ID。
+	 * @param string $raw     目前的 _elementor_data 原始值。
+	 */
+	public static function snapshot_revision( int $post_id, string $raw ): int {
+		$latest = wp_get_post_revisions(
+			$post_id,
+			[
+				'numberposts' => 1,
+				'orderby'     => 'ID',
+				'order'       => 'DESC',
+			]
+		);
+		$latest = is_array( $latest ) ? reset( $latest ) : false;
+		if ( $latest instanceof \WP_Post && (string) get_post_meta( $latest->ID, self::DATA_KEY, true ) === $raw ) {
+			return (int) $latest->ID;
+		}
+		add_filter( 'wp_save_post_revision_check_for_changes', '__return_false', 99 );
+		$revision = wp_save_post_revision( $post_id );
+		remove_filter( 'wp_save_post_revision_check_for_changes', '__return_false', 99 );
+		return is_int( $revision ) ? $revision : 0;
+	}
+
+	/**
+	 * 經 Elementor Document 存檔並驗證。
+	 *
+	 * @param \WP_Post          $post       文章。
+	 * @param array<int, mixed> $tree       新的元素樹。
+	 * @param string            $snapshot   寫前的原始 _elementor_data（失敗還原用）。
+	 * @param string[]          $expect_ids 存完一定要找得到的元素 ID。
+	 * @return array{hash: string, modified_gmt: string, revision_before: int, revision_after: int, tree: array<int, mixed>, warnings: string[]}|\WP_Error
+	 */
+	public static function save( \WP_Post $post, array $tree, string $snapshot, array $expect_ids = [] ) {
+		$post_id  = (int) $post->ID;
+		$warnings = [];
+		$tree     = array_values( $tree );
+
+		$before = self::snapshot_revision( $post_id, $snapshot );
+		if ( $before <= 0 ) {
+			$warnings[] = '這頁沒有開修訂版本（或 WordPress 拒絕建立），改之前的版本無法從後台「修訂版本」還原。';
+		}
+
+		$document = \Elementor\Plugin::$instance->documents->get( $post_id, false );
+		if ( ! $document ) {
+			return new \WP_Error( 'document_unavailable', 'Elementor 無法把這篇當成可編輯的文件開啟，沒有存檔。' );
+		}
+		try {
+			$ok = $document->save( [ 'elements' => $tree ] ); // 只傳 elements：傳 settings 會整包覆蓋頁面設定。
+		} catch ( \Throwable $e ) {
+			self::restore( $post_id, $snapshot );
+			// Elementor 的例外原文只寫 error_log，回給 AI 的是固定文字。
+			return \YangSheep\MCP\Security\YSErrorSanitizer::from_exception( 'elementor_save_failed', 'Elementor 存檔時出錯，已還原成改之前的版本（Elementor 的訊息只記在伺服器的錯誤紀錄，不回給 AI）。', 'Elementor 存檔 #' . (int) $post_id, $e );
+		}
+		if ( true !== $ok ) {
+			self::restore( $post_id, $snapshot );
+			return new \WP_Error( 'elementor_save_refused', 'Elementor 拒絕存檔（綁定帳號不能用 Elementor 編輯這頁，或 Elementor 的角色管理排除了這個角色），已還原。' );
+		}
+
+		// 讀回驗證。
+		wp_cache_delete( $post_id, 'post_meta' );
+		$stored = get_post_meta( $post_id, self::DATA_KEY, true );
+		$stored = is_string( $stored ) ? $stored : '';
+		$fresh  = '' !== $stored ? json_decode( $stored, true ) : null;
+		$fresh  = is_array( $fresh ) ? array_values( $fresh ) : null;
+		if ( null === $fresh || ( [] === $fresh && [] !== $tree ) ) {
+			self::restore( $post_id, $snapshot );
+			return new \WP_Error( 'elementor_save_empty', 'Elementor 回報存檔成功，但讀回是空的（已知的 Elementor 4.2 問題）。已還原成改之前的版本。' );
+		}
+		$want = YSElementorTree::count_nodes( $tree );
+		$got  = YSElementorTree::count_nodes( $fresh );
+		$ids  = YSElementorTree::collect_ids( $fresh );
+		$miss = array_values( array_filter( $expect_ids, static fn( $id ): bool => ! isset( $ids[ (string) $id ] ) ) );
+		if ( $want !== $got || [] !== $miss ) {
+			self::restore( $post_id, $snapshot );
+			return new \WP_Error( 'verify_failed', '存檔後讀回的元素數（' . $got . '）跟送出的（' . $want . '）不一樣' . ( [] !== $miss ? '，少了 ' . implode( '、', array_slice( $miss, 0, 10 ) ) : '' ) . '（Elementor 會丟掉不認得的元素）。已還原成改之前的版本。' );
+		}
+
+		// 重產 CSS。
+		if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
+			try {
+				\Elementor\Core\Files\CSS\Post::create( $post_id )->update();
+			} catch ( \Throwable $e ) {
+				$warnings[] = '已存檔，但 Elementor 沒能重產這頁的 CSS；下次有人瀏覽時會自動重產。';
+			}
+		}
+		// 讓開著這頁的 Elementor 編輯器知道「被 AI 改過」，它存檔時會提示衝突，不會默默蓋回去。
+		if ( class_exists( '\Elementor\Modules\Mcp\Utils\Editor_Sync_State' ) && method_exists( '\Elementor\Modules\Mcp\Utils\Editor_Sync_State', 'set_mcp_mutation' ) ) {
+			\Elementor\Modules\Mcp\Utils\Editor_Sync_State::set_mcp_mutation( $post_id );
+		}
+
+		$after = self::snapshot_revision( $post_id, $stored );
+		clean_post_cache( $post_id );
+		$post_now = get_post( $post_id );
+		return [
+			'hash'            => md5( $stored ),
+			'modified_gmt'    => $post_now instanceof \WP_Post ? (string) $post_now->post_modified_gmt : '',
+			'revision_before' => $before,
+			'revision_after'  => $after,
+			'tree'            => $fresh,
+			'warnings'        => $warnings,
+		];
+	}
+
+	/**
+	 * 還原成寫前的原始 meta，並清掉這頁的 CSS 與元素快取。
+	 *
+	 * @param int    $post_id  文章 ID。
+	 * @param string $snapshot 寫前的原始值。
+	 */
+	public static function restore( int $post_id, string $snapshot ): void {
+		if ( '' === $snapshot ) {
+			delete_post_meta( $post_id, self::DATA_KEY );
+		} else {
+			update_metadata( 'post', $post_id, self::DATA_KEY, wp_slash( $snapshot ) );
+		}
+		delete_post_meta( $post_id, '_elementor_element_cache' );
+		if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
+			try {
+				\Elementor\Core\Files\CSS\Post::create( $post_id )->delete();
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
+		}
+		wp_cache_delete( $post_id, 'post_meta' );
+	}
+
+	/**
+	 * 寫入成功後的共同回傳。
+	 *
+	 * @param \WP_Post             $post  文章。
+	 * @param array<string, mixed> $saved save() 的結果。
+	 * @param array<string, mixed> $extra 各工具多回的欄位。
+	 * @return array<string, mixed>
+	 */
+	public static function result( \WP_Post $post, array $saved, array $extra = [] ): array {
+		return array_merge(
+			[
+				'post_id'         => (int) $post->ID,
+				'hash'            => $saved['hash'],
+				'modified_gmt'    => $saved['modified_gmt'],
+				'revision_before' => $saved['revision_before'],
+				'revision_after'  => $saved['revision_after'],
+				'view_url'        => (string) get_permalink( $post->ID ),
+			],
+			$extra,
+			[ 'warnings' => array_values( array_merge( $saved['warnings'], (array) ( $extra['warnings'] ?? [] ) ) ) ]
+		);
+	}
+}

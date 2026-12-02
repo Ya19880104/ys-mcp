@@ -1,0 +1,14 @@
+[
+  {
+    "title": "三張照片",
+    "description": "作品集輪播。",
+    "block": "ys-acme/photo-carousel",
+    "markup": "<!-- wp:ys-acme/photo-carousel {\"eyebrow\":\"WORKS\",\"title\":\"作品集\"} -->\n<!-- wp:ys-acme/photo {\"imageId\":201,\"imageAlt\":\"作品一\",\"title\":\"作品一\"} /-->\n<!-- wp:ys-acme/photo {\"imageId\":202,\"imageAlt\":\"作品二\",\"title\":\"作品二\",\"description\":\"說明文字\"} /-->\n<!-- wp:ys-acme/photo {\"imageId\":203,\"imageAlt\":\"作品三\"} /-->\n<!-- /wp:ys-acme/photo-carousel -->"
+  },
+  {
+    "title": "每排張數與連結",
+    "description": "桌機四張、平板兩張、手機一張；照片連到文章。",
+    "block": "ys-acme/photo-carousel",
+    "markup": "<!-- wp:ys-acme/photo-carousel {\"title\":\"活動紀錄\",\"vis\":{\"d\":4,\"t\":2,\"m\":1},\"lightbox\":false,\"ratio\":\"1:1\"} -->\n<!-- wp:ys-acme/photo {\"imageId\":204,\"imageAlt\":\"活動一\",\"linkUrl\":\"/news/event-1/\",\"linkNewTab\":false} /-->\n<!-- wp:ys-acme/photo {\"imageId\":205,\"imageAlt\":\"活動二\",\"linkUrl\":\"/news/event-2/\"} /-->\n<!-- /wp:ys-acme/photo-carousel -->"
+  }
+]

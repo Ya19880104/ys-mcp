@@ -1,0 +1,114 @@
+<?php
+/**
+ * 連線 AI 助理：我的連線（列表＋「建立連線」按鈕；一律綁自己）
+ *
+ * 建立與編輯都在彈窗（partials/connect-modal.php）：建立＝選 AI → 基本資料 → 選擇權限 → 建立 → 連線資訊；
+ * 列表每列「編輯」開同一個彈窗改名稱、說明、到期、IP、權限。重新產生金鑰（或不用金鑰的連線「產生金鑰」）用金鑰視窗顯示。
+ * 撤銷、刪除照舊；停用／啟用、OAuth 連線在單一連線頁（點名稱）。
+ *
+ * @package YangSheep\MCP
+ *
+ * @var array<string, mixed> $ys_mcp 見 YSConnectPage::data_for( 'connections' )。
+ */
+
+use YangSheep\MCP\Admin\YSAdminMenu;
+use YangSheep\MCP\Admin\YSConnectPage;
+use YangSheep\MCP\Agents\YSAgentRepository;
+
+defined( 'ABSPATH' ) || exit;
+
+$ys_mcp_live = count( array_filter( $ys_mcp['agents'], static fn( array $row ): bool => YSAgentRepository::STATUS_REVOKED !== (string) $row['status'] ) );
+$ys_mcp_full = $ys_mcp_live >= (int) $ys_mcp['limit'];
+?>
+<?php if ( ! empty( $ys_mcp['missing'] ) ) : ?>
+	<div class="ys-admin-note ys-admin-note--warning"><p>找不到這個連線，或它不是你的。</p></div>
+<?php endif; ?>
+
+<div class="ys-admin-note ys-admin-note--info">
+	<p>你的權限上限：<strong><?php echo esc_html( (string) $ys_mcp['summary'] ); ?></strong>（可以勾的工具 <?php echo esc_html( (string) (int) $ys_mcp['selectable'] ); ?> 個）。核准：<?php echo esc_html( $ys_mcp['self_approve'] ? '你可以核准自己的 AI 送來的單。' : '破壞性工具的核准單要由網站管理員核准。' ); ?></p>
+</div>
+
+<section class="ysca-card">
+	<div class="ysca-card__head">
+		<div><h3 class="ysca-card__title">我的連線</h3><p class="ysca-card__sub">每個 AI（例如 ChatGPT、辦公室電腦的 Claude Code）建一個連線，各有自己的工具權限。AI 以你的帳號操作，新文章的作者會是你。</p></div>
+		<?php if ( ! $ys_mcp_full ) : ?>
+			<button type="button" class="ysca-btn ysca-btn--primary" data-ys-mcp-open="connect">＋ 建立連線</button>
+		<?php endif; ?>
+	</div>
+	<div class="ysca-card__body">
+		<?php if ( $ys_mcp_full ) : ?>
+			<div class="ys-admin-note ys-admin-note--warning"><p>你已經有 <?php echo esc_html( (string) $ys_mcp_live ); ?> 個連線（上限 <?php echo esc_html( (string) (int) $ys_mcp['limit'] ); ?> 個）。請先撤銷或刪除用不到的連線，才能再建立。</p></div>
+		<?php endif; ?>
+		<?php if ( [] === $ys_mcp['agents'] ) : ?>
+			<p class="ysca-field__hint">還沒有連線。按「建立連線」，選你要用的 AI、勾好可以用的工具就完成。</p>
+		<?php else : ?>
+			<div class="ys-admin-table-frame">
+				<table class="ysca-table ys-admin-table--compact">
+					<thead>
+						<tr>
+							<th scope="col">名稱</th>
+							<th scope="col">狀態</th>
+							<th scope="col">金鑰</th>
+							<th scope="col">可用工具</th>
+							<th scope="col">OAuth 連線</th>
+							<th scope="col">到期</th>
+							<th scope="col">最後使用</th>
+							<th scope="col" class="ysca-table__actions">動作</th>
+						</tr>
+					</thead>
+					<tbody>
+					<?php foreach ( $ys_mcp['agents'] as $ys_mcp_row ) : ?>
+						<?php
+						$ys_mcp_id      = (int) $ys_mcp_row['id'];
+						$ys_mcp_name    = (string) $ys_mcp_row['name'];
+						$ys_mcp_revoked = YSAgentRepository::STATUS_REVOKED === (string) $ys_mcp_row['status'];
+						[ $ys_mcp_kind, $ys_mcp_ktext ] = YSAdminMenu::key_state( $ys_mcp_row );
+						?>
+						<tr data-ys-mcp-agent-row="<?php echo esc_attr( (string) $ys_mcp_id ); ?>">
+							<td><a href="<?php echo esc_url( YSConnectPage::url( 'connections', [ 'agent' => $ys_mcp_id ] ) ); ?>"><strong><?php echo esc_html( $ys_mcp_name ); ?></strong></a></td>
+							<td><?php echo YSAdminMenu::agent_status_badge( $ys_mcp_row ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?></td>
+							<td>
+								<?php if ( 'prefix' === $ys_mcp_kind ) : ?>
+									<code><?php echo esc_html( $ys_mcp_ktext ); ?></code>
+								<?php elseif ( 'keyless' === $ys_mcp_kind ) : ?>
+									<span class="ysca-badge ysca-badge--info"><?php echo esc_html( $ys_mcp_ktext ); ?></span>
+								<?php elseif ( 'void' === $ys_mcp_kind ) : ?>
+									<span class="ysca-badge ysca-badge--warning"><?php echo esc_html( $ys_mcp_ktext ); ?></span>
+								<?php else : ?>
+									<?php echo esc_html( $ys_mcp_ktext ); ?>
+								<?php endif; ?>
+							</td>
+							<td><?php echo esc_html( (string) (int) ( $ys_mcp['effective'][ $ys_mcp_id ] ?? 0 ) ); ?></td>
+							<td><?php echo esc_html( (string) (int) ( $ys_mcp['oauth'][ $ys_mcp_id ] ?? 0 ) ); ?></td>
+							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></td>
+							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['last_used_at'] ) ); ?></td>
+							<td class="ysca-table__actions">
+								<div class="ys-admin-actions ys-mcp-rowactions">
+									<?php if ( ! $ys_mcp_revoked ) : ?>
+										<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-edit="<?php echo esc_attr( (string) wp_json_encode( $ys_mcp['edit'][ $ys_mcp_id ] ?? [] ) ); ?>" aria-label="<?php echo esc_attr( '編輯「' . $ys_mcp_name . '」' ); ?>">編輯</button>
+										<?php if ( 'keyless' === $ys_mcp_kind ) : ?>
+											<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-action="ys_mcp_connect_agent_rotate" data-agent_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-confirm="替這個連線產生金鑰（給 Claude Code、Codex、Cursor 等用）？OAuth 連線不受影響。" data-ys-mcp-keyaction aria-label="<?php echo esc_attr( '替「' . $ys_mcp_name . '」產生金鑰' ); ?>">產生金鑰</button>
+										<?php else : ?>
+											<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-action="ys_mcp_connect_agent_rotate" data-agent_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-confirm="舊金鑰會立刻失效，使用中的 AI 要換成新金鑰。確定重新產生？" data-ys-mcp-keyaction aria-label="<?php echo esc_attr( '重新產生「' . $ys_mcp_name . '」的金鑰' ); ?>">重新產生金鑰</button>
+										<?php endif; ?>
+										<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--danger" data-ys-mcp-action="ys_mcp_connect_agent_revoke" data-agent_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-confirm="撤銷後金鑰與 OAuth 連線永久失效、不能再啟用。確定撤銷？" aria-label="<?php echo esc_attr( '撤銷「' . $ys_mcp_name . '」' ); ?>">撤銷</button>
+									<?php endif; ?>
+									<?php if ( YSAgentRepository::STATUS_ACTIVE !== (string) $ys_mcp_row['status'] ) : ?>
+										<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--danger" data-ys-mcp-action="ys_mcp_connect_agent_delete" data-agent_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-confirm="刪除這個連線與它的授權（使用紀錄保留）。確定刪除？" aria-label="<?php echo esc_attr( '刪除「' . $ys_mcp_name . '」' ); ?>">刪除</button>
+									<?php endif; ?>
+									<span class="ys-mcp-status" data-ys-mcp-status role="status" aria-live="polite"></span>
+								</div>
+							</td>
+						</tr>
+					<?php endforeach; ?>
+					</tbody>
+				</table>
+			</div>
+		<?php endif; ?>
+	</div>
+</section>
+
+<?php
+// 連線數到上限時不出「建立連線」按鈕，但「編輯」照樣用同一個彈窗，所以一律輸出。
+YSAdminMenu::include_template( 'partials/connect-modal.php', $ys_mcp );
+YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['guide'] ] );

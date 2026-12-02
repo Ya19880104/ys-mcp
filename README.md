@@ -1,0 +1,423 @@
+# YS MCP
+
+站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
+
+- 版本：1.0.0（變更見 `CHANGELOG.md`）
+- 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 或 MariaDB（InnoDB、utf8mb4）
+- 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
+
+## 安裝
+
+1. 後台「外掛 → 安裝外掛 → 上傳外掛」，選 `ys-mcp.zip`（根目錄是 `ys-mcp/`），安裝後啟用。
+2. 後台出現「YS 工具箱 → MCP 系統設定」（站長用：總覽、存取政策、核准規則、全站連線、快速建立、核准佇列、稽核紀錄、OAuth 與進階設定、主控台存取）、頂層選單「連線 AI 助理」（被存取政策允許的人自己用：我的連線、連線說明、我的核准單、我的使用紀錄）與「YS 工具箱 → MCP 主控台」（全站總表：總覽、全部連線、帳號、使用紀錄、核准單；預設只有網站管理員，其他人在「主控台存取」指定；網站管理員在「YS 工具箱」底下看到它；被指定的非管理員開不了 YS 工具箱首頁，沒有 YS 工具箱的站也一樣，選單放在頂層，名稱一樣是 MCP 主控台）。
+3. 在「存取政策」決定哪些角色、哪些人可以用 MCP 與各自的權限上限（預設只有管理員、上限全部）。
+4. 站長要快速開一個給自己用：「快速建立 → 最高權限 MCP」；其他人在「連線 AI 助理 → 我的連線」自己建立、勾工具，再照下一節連線。
+
+打包：在外掛 repo 執行 `python bin/build-zip.py`，從 git 取已提交的檔案、依 `.distignore` 排除 tests、bin、composer 等開發檔，輸出 `build/ys-mcp.zip`；打包後再檢查一次開發檔不在、主檔與 `docs/module-contract.md` 在。
+
+## 連線
+
+MCP 端點：`https://你的網站/wp-json/ys-mcp/v1/mcp`（Streamable HTTP，只收 POST，JSON-RPC 2.0，協定 2025-11-25／2025-06-18）。
+
+### claude.ai、ChatGPT（OAuth，不用貼金鑰）
+
+1. 先在「連線 AI 助理 → 我的連線」建立一個連線（綁你自己的帳號），勾好工具。
+2. claude.ai：「設定 → 連接器 → 新增自訂連接器」，網址貼 MCP 端點，按「連線」。
+   ChatGPT：「設定 → 應用程式與連接器 → 進階設定」打開開發者模式，建立連接器，網址貼 MCP 端點，驗證選 OAuth。
+3. 畫面會跳到本站：登入、選連線、按「允許連線」。不在存取政策裡的帳號不能授權。
+
+授權伺服器中繼資料的 `scopes_supported` 是 `mcp`、`offline_access`（受保護資源中繼資料只有 `mcp`）。客戶端要求 `offline_access` 時權杖的 scope 是 `mcp offline_access`，否則是 `mcp`；兩種都發 refresh token，scope 不改變能用的工具。
+
+連上的客戶端列在代理頁的「OAuth 連線」，可逐條或全部撤銷。設定頁可關閉「允許 AI 客戶端自動登記」（動態註冊）與限制回呼主機。防火牆或安全外掛擋匿名請求時，除了 MCP 端點，也要放行 `/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server` 與 `/wp-json/ys-mcp/v1/oauth/`。
+
+### Codex（桌面版 App、Codex CLI；OAuth）
+
+Codex 桌面版 App 與 Codex CLI 共用同一個設定檔：Windows 是 `%USERPROFILE%\.codex\config.toml`，macOS／Linux 是 `~/.codex/config.toml`。
+
+1. 在「連線 AI 助理 → 我的連線」建立連線，選「Codex（桌面版 App、Codex CLI）」（不產生金鑰）。
+2. 加上這個網站：終端機執行 `codex mcp add <伺服器名稱> --url "https://你的網站/wp-json/ys-mcp/v1/mcp"`，或在 `config.toml` 加：
+
+   ```toml
+   [mcp_servers.<伺服器名稱>]
+   url = "https://你的網站/wp-json/ys-mcp/v1/mcp"
+   ```
+
+3. 執行 `codex mcp login <伺服器名稱>`：Codex 自動登記客戶端（動態註冊，名稱「Codex」）、開瀏覽器到本站授權頁；選連線、按「允許連線」後，授權結果交回 Codex 在本機開的 `http://127.0.0.1:<埠>/callback`。設定頁有填「允許的回呼主機」時要包含 `127.0.0.1`。桌面版 App 改完設定要重開。
+
+也可以用金鑰：在連線按「產生金鑰」，把金鑰放進環境變數（Windows `setx`、macOS／Linux `export`），`config.toml` 的這一段加 `bearer_token_env_var = "<環境變數名稱>"`（或 `codex mcp add … --bearer-token-env-var <環境變數名稱>`），金鑰本身不寫進設定檔；設好後 App 要重開。「連線說明」分頁的 Codex 頁有這個網站的完整指令（伺服器名稱與環境變數名稱已帶好）。
+
+### Claude Code（代理金鑰）
+
+建立代理時會顯示一次金鑰（`ysmcp_` 開頭，只顯示這一次），然後：
+
+```bash
+claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/mcp" --header "Authorization: Bearer <金鑰>"
+```
+
+網址一律加雙引號：沒有固定網址的站，端點是 `https://你的網站/?rest_route=/ys-mcp/v1/mcp`，zsh 會把沒加引號的 `?` 當萬用字元而報錯。後台「連線說明」給的指令已經加好引號。
+
+金鑰也可以放在 `X-YS-MCP-Key` 標頭。不接受登入 cookie 與 Application Password。金鑰可設到期日與 IP 白名單，可停用、重新產生、撤銷。
+
+## 建議設定
+
+- **允許的回呼主機**（設定頁）：只連 claude.ai、ChatGPT 的話，填這兩行（也用 Codex 的話，再加一行 `127.0.0.1`：Codex 登入時在你電腦的 `127.0.0.1` 接回呼）：
+
+  ```
+  claude.ai
+  chatgpt.com
+  ```
+
+  填了之後，清單以外的主機不能註冊、也不能授權。空白＝不限制（同意頁對不認得的主機仍會紅色警告）。這一欄與「允許 AI 客戶端自動登記」只有完整權限的管理員（多站是超級管理員）能改。
+- **媒體上傳**（設定頁）：檔案大小上限（MB，預設 10，另受伺服器上傳上限限制）；「允許 AI 上傳 SVG」預設關閉，打開後每個 SVG 先淨化。
+- **寫入內容的 HTML**（設定頁）：「允許有 unfiltered_html 的帳號經 MCP 寫入原始 HTML」預設關閉，建議維持關閉。規則見下面「寫入內容的安全規則」。只有完整權限的管理員（多站是超級管理員）能改。
+- **自建模組**（設定頁「自建模組」卡片）：偵測規則見下面「自建模組」一節。偵測不到時把外掛資料夾名（或 `theme-<佈景資料夾>`）填進「一定要算」；誤判時填進「一定不算」；自家網域、作者名不是 YANGSHEEP 時填「自家網域」「作者名」。
+- **交易資料走專用工具包**：core 的文章工具不碰訂單、退款、優惠券、商品、變體、訂閱與 YS CART 的資料類型；要讓 AI 處理這些，授權 woocommerce 或 yscart 工具包（有樂觀鎖、核准與寄信提示）。自家外掛的資料類型也想排除時，用 filter `ys_mcp_core_excluded_post_types` 加上去。
+- **不公開的自訂類型預設關閉**：外掛註冊的文章類型 `public` 與 `publicly_queryable` 都是 false 時（表單、名單、追蹤事件這類常含個資的資料），所有讀文章的路徑都看不到：文章清單、讀取、搜尋、修訂版本、meta、REST 通道的 `/wp/v2/<類型>`（GET 也擋）、留言、選單與 Navigation 連結、頁面建構器、SEO、翻譯、Blocksy、模組與元件的使用統計、媒體的「用在哪裡」（只留類型不給標題）。`post-types-list` 會列出被關掉的類型（`closed_private_types`）。例外：WordPress 核心類型照原本的規則、工具包本來就在用的內部類型（Elementor 4 的 `elementor_component`）。要開放：模組用註冊點 `ys_mcp_register` 宣告 `post_types`（只收模組自己註冊的類型）、filter `ys_mcp_open_post_types`（回類型名稱陣列），或模組在 `ys_mcp_module_profile` 宣告 `open_post_types`；交易類型開放不了。
+
+## 授權概念
+
+- **代理**：一個 AI 客戶端的身分（個人頁叫「連線」）。綁定一個 WordPress 帳號，AI 能做的事＝代理勾選的工具 ∩ 綁定帳號的權限上限 ∩ 綁定帳號本身的權限。
+- **存取政策**：哪些角色、哪些使用者可以用 MCP，各自的權限上限（預設組合：唯讀、內容編輯、SEO、商店管理、全部，或逐一勾工具；一個人符合多筆時取聯集）。不在政策裡的人看不到「連線 AI 助理」選單、直接開網址回 403、不能 OAuth 授權，綁給他的代理一個工具都不能用（tools/list 看不到、tools/call 回拒絕，稽核記 `policy_user_denied`）；工具超出上限時稽核記 `policy_tool_denied`。拿掉政策立即生效，代理與授權保留。`ys_mcp_connect` 能力由 `user_has_cap` 動態給，不寫進角色資料。
+- **核准規則**：每個角色「本人可以核准自己的 AI 送來的單」或「只有管理員能核准」；預設管理員自己核准、其他角色只有管理員能核准。只有管理員能核准的人，個人頁的破壞性工具鎖在要核准。
+- **專用帳號**：「快速建立 → 專用帳號精靈」替 AI 建帳號：角色 `ys_mcp_assistant`（只有 read），依權限範圍把最小能力加在帳號本身；`manage_options`、`edit_users`、`promote_users`、`unfiltered_html`、`install_plugins`、`edit_plugins`、`edit_files` 等一律不給。帳號不能登入、不能重設密碼、沒有應用程式密碼，信箱是不能收信的 `@ys-mcp-assistant.invalid`。快速建立與精靈可以在「OAuth 與進階設定」關掉。
+- **綁定規則**：操作者要能 `edit_user` 對方、對方是超級管理員時操作者也要是、對方有的能力操作者都要有，才能把代理綁給他；管理既有代理（改設定、改授權、停用、撤銷、刪除、撤銷 OAuth、核准或拒絕它的核准單）也是同一套規則。WP-CLI 帶 `--user` 時照那個帳號檢查，沒帶視為主機管理者。
+- **授權**：預設為空，逐一勾選。每個工具有風險等級（讀取、寫入、破壞性），模式是「自動」或「要核准」；破壞性預設要核准。
+- **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號。管理員在核准佇列看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
+- **REST 路由授權**：給 `rest-request` 工具用（呼叫沒有專屬工具的外掛 REST API）。授權單位是「方法類別＋路由前綴」：GET＝讀、POST＝寫（含 PUT、PATCH）、DELETE＝刪除；授權 `/wp/v2/posts` 也涵蓋 `/wp/v2/posts/{id}`，最長的前綴優先。預設全部不授權；DELETE 預設要核准。在代理頁的「REST 路由授權」卡片依 namespace 分組、可搜尋，或用 `wp ys-mcp route-grant`。YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、oEmbed、`/wp/v2/settings`、JWT、應用程式密碼、自動儲存永遠不能授權；YS CART 的 API 金鑰、站台鎖、後台再驗證身分、匯出與下載（匯出入、背景匯出、會員／訂單／訂閱匯出、報表 CSV 匯出、多溫層支援匯出）、主機資訊、Webhook 外送紀錄、選單權限、顧客與訂閱的卡片路由也永遠不能授權（連 GET）；`/wp/v2/users`、`plugins`、`themes`、`font-collections` 只能 GET；路徑含 install、activate、refund、payment、checkout、password、token、secret 等字的路由不能用寫入方法。filter `ys_mcp_rest_route_blocked` 只能再加封鎖。
+- **稽核**：每次工具呼叫寫一筆（秘密先遮蔽），OAuth 授權與權杖事件也寫；代理的建立、改設定、授權、重新產生金鑰、停用／啟用、撤銷、刪除（後台、連線 AI 助理、WP-CLI、MCP 主控台）各寫一筆，記操作者、不記金鑰（`agent_*`）；在 MCP 主控台核准、拒絕核准單也各寫一筆（`agent_approval_approved`、`agent_approval_rejected`，帶核准單號）；保留天數可設。
+- **MCP 主控台**（「YS 工具箱 → MCP 主控台」）：全站連線、綁定帳號、使用紀錄（可匯出 CSV，只有畫面上的欄位、不含參數）、核准單的總表。存取分兩級，在「MCP 系統設定 → 主控台存取」勾角色或搜尋加人（存在 `ys_mcp_settings` 的 `console_access`，多站每站各自一份；只有 `manage_options` 能改）：
+  - 檢視：只能看。
+  - 管理：另外可以停用、啟用、撤銷連線，核准、拒絕核准單。
+  - 網站管理員一律是管理，規則和系統設定相同。其他管理級只能動「涵蓋」得到的帳號（對方的能力自己都有）；網站管理員、WP-CLI 或系統停用的連線不能重新啟用；「永遠要核准」的工具不能核准；自己的單照自己角色的核准規則。
+  - 刪除連線、重新產生金鑰、改授權只在系統設定、只有 `manage_options`。
+  - 畫面不顯示金鑰、金鑰前綴、雜湊、OAuth 權杖。非管理員看不到權限比自己高的帳號的參數與核准單內容。
+  - 能力 `ys_mcp_console_view`、`ys_mcp_console_manage` 由 `user_has_cap` 動態給。帳號被刪除，或多站被移出這個子站時，從這個站的主控台存取設定拿掉。
+  - 「全部連線」的可用工具和連線詳情同一個算法：權限上限內的授權數／還在的工具裡的授權數；授權了但工具已經不在的另寫「已不存在」。
+- **改綁、改密碼、停用、刪帳號**：代理改綁其他帳號時金鑰作廢、核准單關閉、OAuth 權杖撤銷；帳號改密碼時他的 OAuth 權杖撤銷、名下代理的金鑰作廢（登入時 WordPress 重算密碼雜湊不算改密碼）；停用或撤銷代理時核准單關閉；綁定帳號被刪除或移出本站時，名下代理停用、金鑰作廢、核准單關閉。
+
+### 永遠要核准
+
+這些工具不能改成自動（filter `ys_mcp_always_approval_abilities` 只能再加）：
+
+- `ys-mcp/option-update`、`ys-mcp/module-option-patch`
+- `ys-mcp/greenshift-class-upsert`
+- `ys-mcp/multilingual-ai-translate-post`
+- `ys-mcp/woocommerce-order-status-update`
+- `ys-mcp/woocommerce-order-refund-create`
+- WooCommerce 官方：`woocommerce/order-update-status`（比照 `ys-mcp/woocommerce-order-status-update`）
+- 帳號：`ys-mcp/user-create`、`ys-mcp/user-role-update`、`ys-mcp/user-password-reset-send`
+- 外掛與主題：`ys-mcp/plugin-activate`、`ys-mcp/plugin-deactivate`、`ys-mcp/plugin-update`、`ys-mcp/theme-activate`、`ys-mcp/theme-update`
+- 排程事件：`ys-mcp/cron-event-run`
+- YS CART：`ys-mcp/yscart-order-status-update`、`ys-mcp/yscart-product-delete`、`ys-mcp/yscart-settings-update`、`ys-mcp/yscart-addon-write`、`ys-mcp/yscart-promotion-set-active`、`ys-mcp/yscart-global-tabs-update`、`ys-mcp/yscart-custom-shipping-update`（另外 12 個 yscart 工具在定義裡標 `always_approval`，合計 19 個：商品垃圾桶與規格、分類與品牌刪除、活動修改與刪除、會員生日與等級、建物流單、訂單垃圾桶與刪除、補開發票）
+- 預留給之後的工具：`users-delete`、`user-delete`、`users-set-role`、`site-url-update`、`posts-bulk-delete`、`posts-bulk-trash`、`terms-bulk-delete`、`media-bulk-delete`、`comments-bulk-delete`（都在 `ys-mcp/` 底下）
+
+ability 的 meta 帶 `ys_always_approval: true` 也算。
+
+### 寫入內容的安全規則
+
+AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），誘導它把腳本寫進網站。所以 MCP 寫進前台會輸出的內容時，不安全的 HTML 一律拒收、不偷偷清掉，**不看綁定帳號有沒有 `unfiltered_html`**（管理員帳號也一樣）。錯誤碼 `ys_mcp_unsafe_html`，訊息寫欄位、區塊路徑與名稱、標籤或屬性。
+
+- **拒收**：任何 `on` 開頭的屬性（`onclick`、`onerror`…）；`<script>`、`<iframe>`（嵌入影片請用 `core/embed` 區塊）、`<frame>`、`<frameset>`、`<object>`、`<embed>`、`<applet>`、`<base>`、`<noscript>`、`<portal>`、`<fencedframe>`；`<meta http-equiv>`；`<form action>`、`formaction` 送到外站（本站、相對網址、mailto 照收）；任何屬性值是 `javascript:`、`vbscript:`、`data:text/html`、`data:application/xhtml+xml`（大小寫、空白、換行、實體編碼 `&#x6A;` 都先還原再比，`srcset` 這類清單逐段看）；`srcdoc`；SVG 的 `<set>`／`<animate>` 改 `href`；沒關好的標籤；`<style>`、`<textarea>`、`<title>` 這類元素裡藏的標籤。
+- **區塊屬性與 JSON**：區塊註解裡的 JSON 屬性逐個字串看：值是上面那些網址、含 HTML 的照 HTML 規則掃、字串本身是 JSON 的解開再看、原樣放進屬性會逃出引號的；`{ "name": "onclick", "value": … }` 這種成對寫法與鍵名是事件名的也擋。HTML 屬性值是 JSON 的（例如 Interactivity API 的 `data-wp-context`）一樣解開看。`core/html` 區塊一樣檢查。太深（超過 24 層）或超過 300 處沒辦法逐一檢查時，內容有變就整份拒收。
+- **照收**：一般排版標籤、`style` 屬性、`<style>`（GreenShift 的 CSS 另有規則）、`<link>`（網址照樣核 scheme）、`data:image/…`、`<template>`（內容照樣掃）。
+- **沒改的舊內容只警告**：改既有內容時，跟資料庫裡的原值比；原本就有的不安全 HTML（例如管理員自己放的追蹤碼）回警告「既有內容含不安全 HTML」、照樣寫入；這次新寫或改動的部分一律拒收。舊的不能拿來偽裝：同一個元素改了別的屬性、`<object>`／`<noscript>` 或送到外站的表單裡換了內容、屬性 JSON 的舊值搬到別的屬性、沒關好的標籤前面多塞東西，都算新的。只改元素裡的文字、不動屬性照收。
+- **套用的工具**：`post-create`／`post-update`（內容、標題、摘要）、`post-duplicate` 的新標題（原文就有的只警告）、區塊工具（`block-insert`、`block-update`、`block-delete`、`block-move`、`block-duplicate`）、Navigation（含標題）與選單項目、GreenShift 頁面（含標題）與區塊寫入、媒體的標題／說明／描述／alt、WooCommerce 商品的名稱與描述、訂單筆記、YS CART 的商品（描述、短描述、其他欄位、規格）、紀錄、設定頁與 add-on 寫入、Elementor 的設定、多語系譯文（含 AI 翻譯；原文就有的照收）、留言回覆、分類項目的名稱與描述、`content-update`、`option-update`、`module-option-patch`、網站設定、文章 meta、Rank Math schema、`rest-request`（文章類路由的內容與標題跟原值比；其他路由的參數一律檢查，小工具的 `form_data`、`instance.encoded` 解開再查）。
+- **原始 HTML 開關**：設定頁「允許有 unfiltered_html 的帳號經 MCP 寫入原始 HTML」（設定鍵 `allow_raw_html`，存在外掛自己的設定表，預設 0）打開、而且綁定帳號有 `unfiltered_html` 時，`post-create`、`post-update`、`block-insert`、`block-update` 才收不安全的 HTML，**而且一定要核准**（授權設自動也一樣）；核准單最上面用紅色列出這次要寫入的不安全 HTML，執行時只放行核准單列到的（核准後資料庫變了、多出來的照樣拒收）。其他工具不受這個開關影響。
+- **解析與比對的細節**：
+  - `svg`／`math` 裡的 `<![CDATA[`（瀏覽器當文字到 `]]>`，HTML 規則當假註解到第一個 `>`）兩種結尾不同時拒收；`<style>`、`<title>`、`<textarea>`、`<xmp>` 裡有沒關好的 `<!--`、`<![CDATA[` 或標籤時拒收（在 `svg`／`math` 裡它們會被當 HTML 解析；`select` 裡也一律擋）。CSS 的 `width < 600px`、舊網站關好的 `<style><!-- … --></style>` 照收。
+  - 區塊註解解析失敗（例如超長的屬性 JSON 讓正則碰到回溯上限）或區塊註解有 `\x0B`（各版本 WordPress 判斷不同）時，整份拒收（跟舊內容一模一樣才只警告），不會當成「沒有發現」。
+  - `javascript:` 這類網址只看網址屬性（`href`、`src`、`action`、`srcset`…，加上名稱含 href／src／url／link 的自訂屬性）與 JSON 的網址鍵；`alt`、`title`、`label`、`caption`、`description`、`text` 這類顯示文字的鍵與屬性不看（`alt="JavaScript: 入門"` 照收）。JSON 的鍵用最後一個字判斷，不在文字清單裡的鍵（含自訂鍵）一律當網址看；`{ "name": "href", "value": … }` 成對寫法用 `name` 判斷（GreenShift 的 `dynamicAttributes`）。
+  - 引號逃脫模擬只算「`on` 接已知事件名、而且有 `=值`」：`Don't miss our online store`、`Women's Only` 這類一般英文照收。
+  - 兩層字串化的 JSON（字串解開還是 JSON 字串）再解一層；設定值裡同時有 `<!--` 與 `wp:` 的字串當整篇區塊內容檢查（小工具的 `instance.raw.content`）；小工具的 `instance.encoded` 跟 WordPress 一樣用寬鬆的 base64 解。
+  - 舊內容的比對：屬性只換順序算同一個元素；同一個發現在新內容出現的次數比舊內容多就算新的；`<template>`、`<noscript>` 這類容器裡的舊內容搬到外面算新的。
+  - 存檔會拿掉反斜線的地方（`o\nerror` 拿掉反斜線就是 `onerror`）：分類項目的名稱與描述、媒體 alt、Navigation 標題先 `wp_slash()`，存進去的就是檢查過的樣子；WooCommerce 商品名稱與描述、訂單筆記用 `YSHtmlGuard::check_stored()`（原樣與拿掉反斜線後都查）。
+  - `rest-request`：`params` 裡的參數跟路徑裡的同名參數（例如 `id`）不同時拒收 `ys_mcp_rest_param_conflict`（WordPress 會用 `params` 的值，實際改到的對象跟路徑不同）。
+  - 清洗之後再查一次：GreenShift 頁面寫入與 local CSS（正規化後的整頁）、多語系譯文（`trp_sanitize_string()` 或 `wp_kses_post()` 之後）、`content-update`（模型的 `sanitize` 之後）。
+  - 補查的寫入路徑：`revision-restore`（修訂版的標題、內文、摘要跟目前的比，只擋修訂版裡有、目前沒有的）、`terms-assign` 用名稱新建的項目、YS CART 的訂單追蹤號與物流商、收件資料、備註、規格修改（`update[]`）；第三方外掛的非唯讀 ability，整份輸入嚴格檢查（沒有舊值可比，送回原本就有的也擋）。
+- **命名空間、屬性名稱與錯誤格式**：
+  - 不生效的容器看命名空間：舊內容在 `<template>`、`<noscript>` 裡（不生效、只警告）的東西，搬到 `svg`／`math` 裡的 `<template>`、`<noscript>`（那是普通的外來元素，裡面的 `<img>` 會生效），或帶 `shadowrootmode`／`shadowroot` 的 `<template>`（宣告式 shadow DOM），都算新的。命名空間照 WordPress 的 `WP_HTML_Processor`（照 HTML 規格建樹：`svg` 裡的 `<p>` 會跳出 `svg`、`foreignObject`、`mi`、`annotation-xml` 是整合點）。同一類寫法：舊內容 `<style>` 裡的東西搬到 `svg` 的 `<style>`（在那裡會被當成標記）也算新的。
+  - `data-*` 與自訂屬性（名稱有 `-` 或 `:`）改成排除法：最後一個字是顯示文字（`title`、`label`、`text`、`name`、`caption`、`alt`、`desc`、`description`、`placeholder`、`content`、`tooltip`…）才不看，其他的值是 `javascript:` 這類網址就擋（`data-redirect`、`data-go`…）。`aria-*`、`alt`、`title` 照舊不看。GreenShift 的 `data-aos`、`data-gspbactions`（JSON 裡的 `link` 照看），以及模組常用、值不是網址的 `data-*` 照收。
+  - 事件名補 `interest`、`loseinterest`（與 MDN 列的 `composition*`、`gamepad*` 等）；`{ "name": …, "value": … }` 成對寫法的 `name`（或 `attribute`、`attr`）只要是 `on` 接英文字母就擋（`key`、`prop` 與清單照舊只認已知事件名）。
+  - 最上層有沒配對的區塊結尾註解（例 `<!-- /wp:x -->` 前面沒有開頭）：WordPress 的區塊解析器從那裡起原樣輸出，後面的區塊註解變成一般 HTML 註解，檢查器看不到前台的樣子，整份拒收（跟超大區塊註解、`\x0B` 一樣，舊內容一模一樣才只警告）。結尾註解同時寫成 `/-->`（`<!-- /wp:x {…} /-->`）照 WordPress 當成自己關起來的區塊，屬性照樣檢查。
+  - 區塊註解解析不了（太大、`\x0B`、沒配對的結尾註解）的錯誤，`post-create`／`post-update`、區塊工具、GreenShift 寫入都回 `ys_mcp_unsafe_html`，`details` 的 `kind` 是 `blockparse`（`reason` 是 `block_parse_failed`、`block_parse_ambiguous`、`block_parse_stray_closer`），訊息是「區塊註解太大或格式異常，無法安全解析（原因）」，不帶 PHP 內部的錯誤字串。開關不平衡（有開頭沒結尾）照舊是 `ys_mcp_markup_invalid`（GreenShift 是 `ys_mcp_gs_validation` 的 `block_unbalanced`）。
+  - 文章 meta（`post-meta-update` 每個欄位的值）、`option-update` 的值、網站設定（每個 option 的值）最外層不管鍵名都看危險網址（區塊綁定會把 meta 值直接放進 `core/button` 的連結）；更裡層的鍵照舊用顯示文字排除。
+  - `rest-request` 改範本：`/wp/v2/templates/{theme}//{slug}`、`/wp/v2/template-parts/…` 的舊值用 `get_block_template()` 讀到的範本內容；文章類路由只認路由的 `id` 參數；找不到或其他路由一律嚴格比對（舊值當空的）。
+  - `content-restore` 跟目前的內容比：備份裡有、目前沒有的不安全 HTML 拒收（核准前驗證、預覽、執行都一樣），目前就有的只警告。
+  - GreenShift 的區塊驗證拿掉註解不用正則；HTML 檢查的正則跑不完時回 `markup_too_complex`。
+  - `greenshift-local-css-set`、`class-upsert`：`<` 只擋後面接英文字母、`/`、`!`、`?` 的（`</style>`、`<!--`、`<script`、`<?php`），媒體查詢的 `width < 600px`、`<=`、`<600px` 照收；錯誤訊息寫出找到的那段（角括號換成 ‹›）。
+  - 錯誤的 `code` 只會是 `^[a-z0-9_]{1,64}$`，不符的（含空字串）一律換成 `ys_mcp_error`。
+  - 整篇內容的發現依位置對回所在的區塊：`details` 都帶 `block_path`、`block`（`core/html` 裡的 CDATA、沒關好的標籤也有）；拿掉區塊註解後才看得到的，標開頭所在的區塊並註明「可能跟後面的區塊接起來」。
+- **跟原值比、只看文字的欄位**：
+  - `block-update` 的區塊屬性（`attrs_mode=merge` 與 `replace`）跟區塊原本的屬性比，只擋這次新加或改值的部分：
+    - 某個屬性整個值跟原本一樣：不合規（沒宣告、型別不對、子鍵或項目欄位不認得）只警告。
+    - 物件值（例 `x`）：子鍵與值都跟原本一樣的（含區塊沒宣告的殘留子鍵）只警告；新加的子鍵、值有改的子鍵照擋。例：原本是 `{"category":"news","core":"a"}`、區塊只宣告 `x.category`，原樣送回照收，警告列出殘留的 `x.core`。
+    - 陣列項目：先整項比（跟原本某一項完全一樣就只警告，跟位置無關，所以只換順序也照收）；其他項目有 `uid`（或 `id`）時找同一個 `uid` 的舊項目，沒有時找同一個位置的，逐欄位比，值一樣的欄位只警告。
+    - 警告寫出殘留的鍵（例 `x.core`、`items.0.price`）與清法：`attrs_mode=merge` 用點路徑設成 `null`（例 `{"x.core": null}`），或 `attrs_mode=replace` 送不含它的完整屬性。
+    - `post-update` 整篇內容的逐塊比對（比整個區塊）、`block-update` 的 `markup` 模式不變。
+  - 最外層不管鍵名都看危險網址（同上面的文章 meta、option）補到其他寫入路徑；更裡層照舊用顯示文字排除。下面這些欄位確定是前台跳脫輸出的文字、不會放進網址，不看網址（HTML、事件屬性、逃出引號照查）：
+    - `content-update`、`content-restore`：每個項目的欄位值（項目 → `data` → 欄位）；模型宣告成 `text`／`richtext`（或這兩種的 `list`）、而且欄位名是顯示文字的不看（ys-product-builder 的 `heading` 用 `esc_html()`、`hero_title` 用 `wp_kses()` 只留 `br`、`strong`、`em` 這類）。宣告成 `url` 的欄位不管名稱都看。
+    - `rest-request`：每個參數與 `params.meta` 的每個值。媒體的 `alt_text`、留言的 `author_name`、`content`，選單項目的 `attr_title`、`description` 不看。分類項目的 `name`、`description` 照看（WordPress 7.1 的 `core/term-data` 綁定會把名稱放進 `core/button` 的連結）。
+    - Elementor 設定：每個設定值；控制項型別是 `text`、`textarea`、`wysiwyg`、而且設定名是顯示文字的不看。
+    - Rank Math schema、第三方外掛的非唯讀 ability 的輸入：每個值都看，沒有例外。
+    - YS CART：紀錄（建立與修改）、add-on 寫入的 `name`、`title`、`description`、`short_description`、`campaign_name`、`rule_name`、`label`、`seo_*`、`og_*` 不看；商品的 `title`、`short_description`、`seo_*`、`og_*` 不看；規格的屬性名稱、屬性值、規格的屬性對照值不看。設定頁、訂單收件資料、追蹤號、規格修改的欄位每個都看。
+  - 網站標題、標語、規格值、規格的屬性對照值是顯示文字：「JavaScript: 入門書」照收（屬性值的鍵 `values`、以屬性名當鍵的值都算顯示文字）。
+- **YS CART 商品頁籤與自訂物流**：
+  - 商品頁籤（`yscart-global-tabs-update`、`yscart-product-tabs-update`）的內容跟原值比（全站頁籤比同一個頁籤；單件商品自己的頁籤先找標題與內容完全相同的、再照位置；覆寫比這件商品原本的覆寫），只擋新寫或改動的。之後再照 YS CART 的頁籤規則比一次（新的 `<style>`、`<link>`、`<form>` 這類回 `ys_mcp_yscart_html_rejected`，原本就有的只警告），再過 `wp_kses_post()`。
+  - 頁籤標題、自訂物流（`yscart-custom-shipping-update`）的名稱與說明是前台跳脫輸出的文字，不看網址（HTML、事件屬性、逃出引號照查），也跟原值比。
+- **擋不到的**：短代碼與動態區塊在前台算出來的 HTML、前端框架的指令屬性（Alpine `x-init`、htmx `hx-on`…）、CSS 蓋版或外部樣式表、外部連結與追蹤像素、`data:image/svg+xml` 圖片、`core/embed` 的嵌入（WordPress 會放進沙盒 iframe）。這些靠核准與審稿。另外還有這些限制：
+  - 斷詞用 `WP_HTML_Tag_Processor`（HTML 規則）；命名空間與不生效容器另用 `WP_HTML_Processor` 判斷（內容有 `svg`、`math`、`template`、`noscript`、`object`、`applet` 而且有發現時才跑，600 KB 約多 1 秒）。`WP_HTML_Processor` 不支援的結構（表格裡的 foster parenting、跨段落的格式標籤重建，例 `<p><b><i>x</p>`）之後的發現沒辦法確定在哪裡，改用整份內容比對：內容有改，原本只警告的舊發現也會變成拒收（寧可多擋）。WordPress 太舊、沒有 `WP_HTML_Processor::get_namespace()` 時一樣。其他解析差異（例如新版瀏覽器的可自訂 `select`）擋不到。
+  - 宣告式 shadow DOM 掛不掛得上，只記宿主元素的標籤、同一個宿主裡第幾個、mode 對不對；自訂元素的定義（例如 `attachShadow` 被停用）不知道。
+  - `<style>` 裡寫標籤樣子的文字會被當成藏標籤擋，少量誤擋：`content:"<b"`、`/* <br> */`、`content:"<?"`（在 `svg`／`math` 裡它們會被當成標記，HTML 裡其實不會）。請改用 `\3c`（CSS 跳脫）或拿掉。
+  - 區塊屬性 JSON、HTML 屬性與各工具裡層的 JSON 鍵，網址判斷靠「顯示文字的鍵名清單」：模組把文字鍵（例如 `title`、`data-title`）原樣輸出成連結網址時，那個鍵的 `javascript:` 不會擋。沒有改成「值是 `javascript:` 開頭就擋」：「JavaScript: 入門書」這種書名、課名會被擋；只擋看起來像程式碼的又能繞過（`javascript:name` 照樣是會執行的網址）。
+  - 最外層一律看網址的地方，顯示文字也會被擋：第三方 ability 的輸入、分類項目的名稱與描述（`rest-request`、`term-create`／`term-update`、`terms-assign` 用名稱新建）、YS CART 設定頁與訂單收件資料，值是「JavaScript: …」開頭的文字會被當成網址拒收。
+  - `block-update` 的陣列項目沒有 `uid`／`id` 時照位置對應：同一次又改內容又換位置（或在前面插入項目），殘留欄位會跟別的舊項目比，可能被當成新的擋下。請帶 `uid`，或分兩次改。
+  - `post-duplicate` 複製內文時不跟目前的內容比（原文本來就在站上）。
+  - 第三方 ability 只檢查輸入，不知道它把參數寫到哪裡、會不會轉換。
+
+### 錯誤回應
+
+`tools/call` 的錯誤（輸入驗證、權限、不安全 HTML、待核准、執行失敗）都經同一個出口（`YSProtocol::tool_error()`），格式固定：
+
+- `isError: true`；`content[0]` 是給 AI 看的訊息（跟以前一樣）；`content[1]` 是精簡 JSON `{"code": …, "details": […], "approval_id": …}`（不重複訊息，給只讀文字的客戶端）。
+- `structuredContent`：`{"code": "ys_mcp_unsafe_html", "message": "…", "details": [ … ], "approval_id": 12}`。`code` 只會是小寫英數與底線、最多 64 字（其他外掛或 REST 回來的錯誤碼不符時換成 `ys_mcp_error`）。`details`、`approval_id` 沒有就不帶。待核准是 `approval_required`（新開的單）或 `approval_open`（同樣的請求已經有核准單，在等核准或已經核准）。
+- `details` 每項是物件，最多 20 項；鍵只會是小寫英數與底線、值只會是字串、數字或布林（字串拿掉 HTML 與主機路徑、截到 200 字、遮蔽秘密）。常見的：
+  - 不安全 HTML：`{"kind": "on|url|tag|blockparse|…", "field": "content", "message": "…", "attribute": "onerror", "block_path": "0.1", "block": "core/paragraph"}`（區塊註解解析不了時另帶 `reason`）。這次擋下的全部是危險網址（`kind` 都是 `url`）時，訊息寫「不安全的網址」（例「url 有不安全的網址，沒有寫入：…」），其他情況照舊寫「不安全的 HTML」；錯誤碼一律是 `ys_mcp_unsafe_html`。
+  - 區塊檢查：`{"kind": "block_json|block_attrs|greenshift|markup", "field": "content", "block_path": "2", "block": "…", "message": "…", "rule": "…"}`
+  - `rest-request` 參數衝突：`{"kind": "param_conflict", "field": "params.id", "message": "…"}`
+- 本外掛的 `tools/list` 沒有宣告 `outputSchema`，錯誤帶 `structuredContent` 符合 MCP 2025-11-25；成功的回應照舊。
+
+## 工具包與依賴外掛
+
+| 工具包 | 依賴 | 工具數 | 內容 |
+|--------|------|-------:|------|
+| core | 無（永遠註冊） | 92 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（快取、transient、排程、除錯記錄）；受控 REST 通道 |
+| module | 無（永遠註冊） | 9 | 自建模組自動學習：偵測、側寫、區塊真實範例、文件（唯讀）；模組設定的讀取與葉節點修改（永遠要核准）；模組資料表的結構與唯讀查詢（個資預設遮蔽）。沒有資料表寫入工具 |
+| ys-components | 無（永遠註冊，全部唯讀） | 8 | （舊版，已由 module 取代，保留給 0.1 的授權相容）站上 ys-* 外掛的區塊、短代碼、文章類型、樣板與檔案 |
+| yscart | YS CART 3.0 以上 | 最多 63 | 後台能做的都能做、動錢的不做：商品（含多規格、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
+| ysmenu | YS MENU（API v1） | 3 | 狀態、設定、權限檢查（全部唯讀） |
+| woocommerce | WooCommerce | 16 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准 |
+| elementor | Elementor | 12 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准 |
+| greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別要核准（`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
+| rankmath | Rank Math | 5～7 | 文章 SEO 讀寫、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
+| multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
+| content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
+| blocksy | Blocksy 主題（或子主題）啟用中 | 2 | 唯讀：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`）；輸出遮蔽秘密、上限約 60 KB |
+
+工具數是定義數（core 含 SKILLS 的兩個；「最多」與範圍＝依 add-on 或模組開關而定）。站上實際註冊的工具用 `wp ys-mcp tools` 列出。
+
+### 預設組合補充
+
+- `rankmath-term-seo-get`、`rankmath-term-seo-update`：「SEO」組合（rankmath 工具包都在裡面）；`term-seo-get` 另在「唯讀」。
+- `blocksy-settings-get`、`blocksy-post-options-get`：「唯讀」組合（所有唯讀工具都在裡面）。
+
+依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
+
+### WordPress 與 WooCommerce 官方 abilities
+
+YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；WordPress 核心（`core/*`）與 WooCommerce 10.9 起內建的商品、訂單 abilities（`woocommerce/*`）照第三方 ability 的方式列出，一樣要逐一授權、受存取政策與綁定帳號權限限制、寫入過不安全 HTML 與網址檢查、照模式核准、寫稽核。MCP 工具名是 ability 名稱把 `/` 換成 `__`（例 `woocommerce__products-query`）。
+
+- **分組**：授權頁與個人頁把 `core/` 開頭的放在「WordPress 官方能力」（`ys-official:wordpress`）、`woocommerce/` 開頭的放在「WooCommerce 官方能力」（`ys-official:woocommerce`），排在本外掛與自建模組後面、其他第三方前面。
+- **預設組合**：唯讀的（`readonly` annotation）照舊在每個組合；`woocommerce/` 命名空間或類別是 `woocommerce` 的寫入與破壞性 ability 算商店類，在「商店管理」組合。
+- **預設模式**：照 annotations（`readonly`＝讀取、`destructive: false`＝寫入、`destructive: true` 或沒寫＝破壞性，破壞性預設要核准）。另外：
+  - `woocommerce/order-update-status` 永遠要核准（見上面「永遠要核准」）。
+  - 條件核准（ability 沒有自己宣告 `ys_approval_when` 時套用，只會更嚴）：`woocommerce/order-add-note` 的 `customer_note` 為真（照 WooCommerce 的 `(bool)` 轉型，字串 `"false"` 也算）、`woocommerce/product-create` 沒帶 `status`（WooCommerce 預設直接上架）或 `status` 不是 `draft`／`pending`／`private`、`woocommerce/product-update` 有 `regular_price`／`sale_price` 或 `status` 改成 `draft`／`pending`／`private` 以外、`woocommerce/product-delete` 的 `force` 為真。工具說明會寫出條件。
+- **封鎖 `mcp-adapter/`**：官方 MCP Adapter 的 `mcp-adapter/execute-ability` 能執行任何已註冊的 ability，等於繞過逐工具的授權與核准，所以整個 `mcp-adapter/` 命名空間不列、不能授權、不在任何預設組合（含「全部」），已存的授權也叫不到（呼叫回 `not_granted`，訊息說明是封鎖）。filter `ys_mcp_blocked_abilities`（完整名稱或以 `/` 結尾的命名空間）只能再加封鎖，本外掛自己的工具不受影響。
+- **inputSchema 攤平**：最上層用 `oneOf`／`anyOf`／`allOf` 的 schema（例 WooCommerce 的 `product-create`、`product-update` 依 `product_type_alias` 分組），列給客戶端時攤平成一個物件：參數取聯集、`enum` 合併、必填取所有分組共同的（`allOf` 取聯集），每個分組都禁止額外參數時才禁止；工具說明補一句「參數依類型有不同組合」。執行時照 ability 原本的 schema 驗證。
+- 實測（WooCommerce 10.9.1）：`products-query`、`orders-query` 唯讀；`order-add-note`、`product-create` 寫入；`order-update-status`、`product-delete`、`product-update` 破壞性。WooCommerce 10.9 以前沒有這些 ability。
+
+### 受控 REST 通道
+
+沒有專屬工具的外掛 REST API，用 core 的 `rest-routes-list`（列出可授權的路由）與 `rest-request`（以綁定帳號身分在站內呼叫）處理：
+
+- 要另外做「REST 路由授權」（見上面授權概念）；沒授權的路由一律拒絕。工具授權本身一律存「自動」，風險與要不要核准看路由授權（DELETE 預設要核准）。
+- 回應照樣遮蔽秘密、截短過長內容；YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、`/wp/v2/settings` 等永遠不能授權。
+- 沒有讀回比對與人看的核准預覽；有專屬工具的事（文章、區塊、WooCommerce、YS CART…）請用專屬工具。指引：`rest`。
+
+### 自建模組
+
+- **註冊點 `ys_mcp_register`（自建模組請用這個）**：外掛、mu-plugin 或子主題在 action `ys_mcp_register` 裡呼叫 `$registrar->module( '<自己的代稱>', [ 'contract' => 1, ... ] )`，自己宣告 `name`、`description`、`prefixes`、`post_types`（開放自己的不公開類型）、`content_models`（同 `ys_mcp_content_models` 的格式）、`options`（可讀的設定與可改的鍵 schema）、`tables`（可讀的表、欄位白名單、個資欄位）、`abilities`（認領自己的工具，可宣告預設要核准或永遠要核准）、`style_classes`（自己前台 CSS 裡的設計類別，GreenShift 工具列成可用類別、驗證時不報 `unknown_class`、全域類別不准同名）、`class_prefixes`（前台類別不是身分前綴開頭時宣告自己的類別前綴，例 `acme-`，最多 5 個；不能是保留開頭或 Bootstrap、Tailwind、Font Awesome 這類工具類前綴，別的模組沒用、自己的 `.css` 有、站上其他啟用中的外掛與佈景的 `.css` 沒有才採用，之後 `style_classes` 可以用這個開頭；掃描結果存快取表）與說明（`summary`、`docs`、`block_docs`、`examples`…）。宣告了 `class_prefixes` 或 `style_classes` 的模組，它可以用的類別開頭（採用的類別前綴，與身分前綴、宣告的前綴換成連字號，例 `acme-`、`ys-acme-`）就是保留前綴：GreenShift 的本頁 local 類別與 `class-upsert` 拒收這些開頭，`markup-validate` 對沒宣告的這種類別提醒由模組自己輸出、不要手寫，`site-info`、`classes-list` 列 `reserved_prefixes`；被排除的模組照樣保留。
+  - 身分看呼叫的檔案、不信自報；每一項都核對是不是自己的（前綴、自己註冊的類型、自己資料夾裡的 callback），不通過只拒收那一項、記原因。宣告不等於授權，代理照樣要逐項授權；宣告只會讓規則更嚴。YS CART、YS MENU、YS CACHE、YS MCP、Hub 是內建產品不收；封鎖清單（核心與金流設定、交易類型、YS MCP 自己的設定與表）解不開。
+  - 身分比完整 id（外掛資料夾、單檔外掛、mu-plugin、佈景）：站上有同代稱的別的外掛、mu-plugin 或佈景時整筆不收（`slug_collision`；只差大小寫的資料夾也算）；符號連結裝的外掛用核心的 `$wp_plugin_paths` 對回外掛資料夾，mu-plugin 與佈景的符號連結也對得回。同一外掛的停用副本（主檔識別字與 Text Domain 完全相同）不算別人的，後台記一筆提醒 `inactive_copy`。補的前綴要是模組自己原始碼定義的常數、類別、函式名稱開頭，不能蓋到 WordPress 核心 option 或落在別的外掛（含已安裝外掛主檔定義的常數與類別前綴、常見第三方前綴）底下；宣告的 option 不能是核心 option。`approval: always`／`approval` 只看收下的註冊，模組被排除在模組清單外、或認領核對沒過時照樣有效（只會更嚴）。
+  - 有註冊的模組不再靠偵測猜（不會因為是產品清單或內嵌 Hub Client 被排除，但產品型外掛的設定照樣唯讀、表不開放）；option、資料表、工具只看宣告；跟舊 filter 同鍵時以註冊為準。沒註冊的模組照下面的偵測規則。
+  - 後台「MCP 系統設定 → 模組註冊」列出已註冊的模組、每一項採用或拒收的原因、收件錯誤，以及操作說明（範例程式、鍵、安全規則）。完整規格：`docs/module-contract.md` 第 0 節。
+- **偵測**：啟用中的外掛、mu-plugins、目前的佈景符合任一條就算模組：代稱是 `ys-` 開頭、作者是 YANGSHEEP（或設定頁的「作者名」）、不是 WordPress.org 外掛而且外掛／作者／更新網址的主機是本站或自家網域（yangsheep.com.tw、yangsheep.art，可在設定加）、目前佈景是子佈景、設定頁「一定要算」。排除：YS MCP 自己（一定要算也不行）、設定頁「一定不算」、YS 產品型外掛（YS CART 系列、YS MENU、金流物流與翻譯外掛等內建清單，以及內嵌 YS Plugin Hub Client 的外掛；「一定要算」可以蓋過）。filter `ys_mcp_modules` 可再調。
+- **側寫**：區塊（block.json、站上用了幾次、放在哪個父區塊）、pattern、短代碼、文章類型與 meta、分類、REST 路由、Abilities、option（名稱前綴與 register_setting；名稱寫成常數 `self::OPTION`、`Foo::OPTION` 時從模組原始碼的 `const OPTION = '…'` 換成字串）、資料表（名稱前綴）、後台頁（管理員進過一次後台後用快照，否則掃原始碼）。靜態部分快取 12 小時（快取表 `ys_mcp_cache`），外掛版本或啟用清單改變就失效；`module-*` 工具呼叫時另外比對模組資料夾的檔案指紋（PHP 與 block.json 的路徑、修改時間、大小；略過 vendor、node_modules，最多 2000 檔、6 層），同版本改了檔案也會重掃。option 與資料表每次即時查。
+- **給 AI 的指引**：`modules`（教學順序）與 `site-modules`（這個站的模組手冊，即時產生；option、資料表、後台頁只給有 manage_options 的帳號看）。
+- **initialize 的模組清單**：代理有 `module-*` 工具的授權時，initialize 的 `instructions` 列出站上的模組名稱與區塊命名空間（例 `ys-acme/*`，取自 block.json、已註冊的區塊），最多 10 個，並提示寫內容時優先用這些元件、先用 `module-profile`／`module-block-example` 看範例。
+- **GreenShift 全域類別撞模組 CSS**：`greenshift-class-upsert` 的類別名稱是模組前台 `.css` 裡的類別選擇器時拒收（`class_in_module_css`，寫出模組與檔案；偵測到的模組與已註冊但被排除的模組都看），`markup-validate` 也回這個代碼。
+- **區塊**：`module-block-example` 回站上真實用法（首頁、頁面優先，含外層容器），可用 `kind`（與 `kind_attribute`）只看某個版型；站上沒有這個區塊（或版型）的實例時，先給模組在 `ys_mcp_module_profile` 的 `extra.examples` 提供的範例（`profile_examples`，`source: profile`），再依序給模組自己的範本檔（template 陣列，空物件 `{}` 保留成物件）、block.json 的 example、屬性骨架。core 的區塊工具對模組區塊加嚴：沒宣告、站上也沒用過的屬性直接拒收；陣列屬性的子欄位有定義時（block.json 的 `items.properties`／`default`／`example`、模組範本、範例、`block_docs` 的 `items[欄位/…]`），沒宣告的子欄位也拒收、子欄位型別照定義核（見 `docs/module-contract.md`）；物件屬性（例 `x`）的子鍵同樣核，`block_docs` 寫成 `x.count`。`post-create`／`post-update` 的 `content`、GreenShift 的頁面寫入、媒體與商品描述、`rest-request` 寫文章內容時，有區塊註解就跑同一套檢查。改既有內容時只擋這次新增或改動的部分：整篇內容跟資料庫逐塊比，沒變的區塊（名稱、屬性、自己的 HTML 都相同）不合規只警告；`block-update` 的 `attrs_mode=merge` 只擋這次送來的鍵，沿用的舊鍵不合規只警告並列出鍵名，要清掉用 `attrs_mode=replace` 或把鍵設成 `null`（物件子鍵用點路徑 `"x.category": null`）。
+- **設定**：`module-option-patch` 只改既有的葉節點、型別不能變、不能新增或刪除鍵（register_setting 的 schema 允許才可以）、遮蔽值不能寫回、帶 `expected_hash` 樂觀鎖，永遠要核准，執行後讀回。
+  - 模組自己的 `ys_` 開頭設定（例如模組 ys-acme 的 `ys_acme_company`）可以改：名稱要對得到這個模組的識別字，而且不會被已安裝的產品型外掛（YS CART 與 add-on、YS MENU、YS MCP、內嵌 Hub Client 的外掛等，含停用中的）認走；兩邊都對得到時當產品設定拒收。
+  - 產品型外掛的設定一律不能改；`ys_mcp_`、`ys_hub_`、`ys_ec_`、`ys_cart_`、`ys_admin_menu_`、`ys_provider_`、`ys_capability_`、`ys_methods_` 與核心、金流、暫存類照 option 封鎖清單擋。
+  - core 的 `option-update` 照舊不能改任何 `ys_*`。
+- **資料**：`module-table-describe`、`module-table-query` 只讀、欄位白名單、全程 prepare、LIMIT 上限 100；欄名像個資的（姓名、email、電話、地址、身分證…）預設遮蔽，`show_pii=true` 要 manage_options；秘密欄位永遠遮蔽、不能當條件。個資表、鍵值表與秘密遮蔽的判斷看整張表、整列（白名單外或沒選的文字欄位也拿來判斷，不輸出）；鍵值表的鍵欄位由欄名與表結構決定（`setting_key`、`option_name`…），鍵是秘密名稱的那一列值欄位一律遮蔽，不看值長得像什麼。**改資料要靠模組自己提供的 Abilities 或 REST**，規範與完整範例見 `docs/module-contract.md`；模組的 ability 在代理頁歸在「自建模組：模組名稱（代稱）」群組下。
+- filter `ys_mcp_module_profile`（相容做法）：模組補說明、範例、操作清單、`readonly_options`（只能更嚴）、`open_post_types`（開放模組自己的不公開類型給文章工具）。有註冊的模組：說明同鍵以註冊為準，`open_post_types` 改看註冊的 `post_types`。
+
+### SKILLS：用檔案寫給 AI 的說明
+
+站方、外掛或主題作者把 Markdown（YAML 前言寫 `name`、`description`，選填 `applies_to`、`order`）與 `.json` 區塊範例放進資料夾，
+AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` 讀全文。三層來源，同名時 站台 ＞ 模組 ＞ 共用（被蓋掉的標 `shadowed`）：
+站台層 `wp-content/ys-mcp-skills/`（多站子站另讀 `sites/<站台 ID>/`）、模組層（每個啟用中的外掛與主題根目錄的 `ys-mcp-skills/`，產品型外掛也讀）、
+共用層（YS MCP 內附的指引）。只讀檔、不執行，一層子資料夾、每個資料夾 50 檔／單檔 200 KB／合計 1 MB，符號連結不跟隨，去私用區字元、遮蔽像金鑰的字串。
+後台「MCP 系統設定 → SKILLS」唯讀列出三層、被蓋掉的版本與檔案錯誤。完整規格：`docs/skills-spec.md`；模組作者看 `docs/module-contract.md` 第 8 節。
+
+| 工具 | 風險 | 用途 |
+|------|------|------|
+| `skills-list` | 唯讀（`read`） | 列出 skills（`name`、`description`、`layer`、`source`、`applies_to`、`shadowed`），可用 `block`、`post_type`、`pack`、`layer` 篩選；另附 `.json` 範例清單與檔案錯誤 |
+| `skill-get` | 唯讀（`read`） | 依 `name` 讀全文；給 `layer` 可讀被別層蓋掉的版本。回 `content`、`source`、`layer`、`size` |
+
+- 兩個工具在 core 包，包含在「唯讀」與所有預設組合，照樣走授權、存取政策、稽核。
+- 代理有 `skill-get` 授權時：initialize 的 `instructions` 附整站通用 skills 的 `name：description`（最多 20 條、3000 字內）；
+  `module-block-example`、`blocks-get`、`block-update`、`block-insert`、GreenShift 與 Blocksy 的唯讀工具的回應附 `related_skills`（`applies_to.blocks` 或 `packs` 對得上的名稱）。
+- `module-block-example`：站上沒有實例時先給 `.json` 範例（`skill_examples`，`source: skill`），再給 profile 範例；不是自建模組的區塊有 skill 範例也回。
+- **內附的入門 skill**：共用層多四份有 YAML 前言的 skill，站台層、模組層的同名檔可以覆蓋：
+  - `wordpress-basics`（WordPress 入門，一律提供）、`wp-block-markup`（區塊標記參考）、`wp-block-style`（用主題的 preset、常見錯誤、無障礙）；後兩份 `applies_to.blocks` 是 `core/*`，用到核心區塊時會出現在 `related_skills`。
+  - `woocommerce-basics`（WooCommerce 入門，WooCommerce 工具包啟用時才提供），附 YS MCP 工具與 WooCommerce 官方 abilities 的對照。
+  - initialize 的 `instructions` 一律提示先讀 `wordpress-basics`；有 WooCommerce 工具包、沒有 YS CART 工具包時另提示 `woocommerce-basics`；有 YS CART 工具包時改提示先讀 `yscart` 指引、不要套用 WooCommerce 的觀念。代理有 `skill-get` 授權時建議用 `skill-get` 讀（拿到站方改寫過的版本），沒有時用 prompts、resources 或 `guide-get`。
+  - prompts、resources、`guide-get` 給的是拿掉前言的本文。來源與授權見「第三方授權」。
+- 索引快取 12 小時（快取表 `ys_mcp_cache`），`skills-list`、`skill-get`、initialize、後台分頁時比對檔案指紋，改了檔就重建。
+
+### 結構化內容
+
+給「把頁面內容存成 post meta 裡一串區塊」的建構器用。外掛用註冊點 `ys_mcp_register` 的 `content_models`（建議）或 filter `ys_mcp_content_models` 以 PHP 宣告模型（文章類型、meta、格式 json 或 php-serialized、區塊鍵名、欄位 schema、預設值，選填自己的清理、存檔、渲染檢查），content 工具包才註冊。完整契約見 `docs/content-model.md`，給 AI 的指引是 `content`。
+
+| 工具 | 風險 | 權限 | 預設組合 |
+|------|------|------|----------|
+| `content-models-list` | 讀 | `edit_posts` | 唯讀、內容編輯、全部 |
+| `content-get` | 讀 | 這篇的 `edit_post`（跟 `post-get` 一樣） | 唯讀、內容編輯、全部 |
+| `content-update` | 寫 | 這篇的 `edit_post` | 內容編輯、全部 |
+| `content-restore` | 寫 | 這篇的 `edit_post` | 內容編輯、全部 |
+
+- **改法**：`content-get` 回每個區塊的 `uid` 與整份的 `content_hash`；`content-update` 帶 `expected_hash` 與 `ops`（update 逐欄合併、insert 帶預設值與位置、move、delete）。只收 schema 宣告過的欄位，型別、長度、範圍、選項、媒體 ID 都驗證；一個不對整批不寫。
+- **核准**：已發佈、排程、私密的文章任何改動，或 ops 有 delete，一律要核准（授權設自動也一樣）；`content-restore` 一律要核准、一定要指定 `backup_id`；core 的 `post-update` 把已發佈、排程、私密的文章改狀態（例如改回草稿）也要核准。核准單逐個操作列出改前 → 改後（長欄位截短）、刪除的區塊內容與清理警示。
+- **安全網**：寫前把 meta 原始字串存進 `{prefix}ys_mcp_backups`（每篇每個模型留 20 份、最多 90 天，寫入成功後才清舊的，不放 wp_options）；同一篇同時只有一個寫入（資料庫 `GET_LOCK`，等 5 秒拿不到回 `ys_mcp_content_busy`）；寫入後讀回比對、跑模型的渲染檢查，不符或出錯時，內容還是這次寫的才寫回原字串，已被別人改過就不蓋掉、回錯並附備份編號。值含遮蔽字串一律拒收。格式照原樣（JSON 的跳脫與縮排、空物件 `{}`；PHP 序列化不會變 JSON）。
+- **不開放**：交易類型、不公開的自訂類型、結構性核心類型（附件、修訂版本、範本…）不能當模型。
+- **ys-product-builder**：YS MCP 不內附轉接器；ys-product-builder 1.32.0 起自己用註冊點宣告 `ys_product` 的 `_ys_pb_blocks`（清理、存檔、渲染用外掛自己的方法）。1.31.0 以前的版本沒有這個模型，要升級。
+
+### 給工具作者：驗證與預覽
+
+- ability 的 meta 可宣告 `ys_validate`（callable，參數是輸入，回 true 或 WP_Error）：開核准單前呼叫，不合法就不開單。執行時請自己再檢查一次。
+- filter `ys_mcp_approval_preview`（`$preview, $ability_name, $input, $ability`）回 `['summary' => '…', 'rows' => [['label' => '…', 'value' => '…', 'tone' => 'normal|warning|danger']], 'warnings' => ['…']]`，顯示在核准頁；自家工具用 meta `ys_preview`。
+- 驗證與預覽都在唯讀守門裡執行：經過 `$wpdb` 的寫入查詢會被擋下並註記；失敗或丟例外不影響開單。
+
+## 已知限制
+
+- WordPress 裝在子目錄時，根目錄的 `/.well-known/…` 不經過 WordPress，要在主機另外轉送；客戶端也可以讀 401 標頭裡的 `resource_metadata`（指向子目錄下的網址）。
+- 網站在 CDN 或反向代理後面時，IP 白名單與動態註冊限流看到的是代理的 IP，要用 filter `ys_mcp_client_ip` 換成可信的來源 IP（由站台自己驗證）。
+- OAuth 只收 https 與本機 http 的回呼網址；自訂 scheme（例如 `cursor://`）的客戶端請用代理金鑰。
+- ysmenu 工具包只有唯讀工具。
+- 唯讀守門只擋經過 `$wpdb` 的寫入；寫檔、外部 API、外部物件快取不在範圍內。
+- 有外部物件快取時，1.0.0 以前的測試版留下的 transient（`ys_mcp_mod_*`、`ys_mcp_skills_*`、`ys_mcp_comp_*`）只在物件快取裡，升級與解除安裝都列舉不到，要等它自己過期（最長 12 小時，新版不會再讀）。
+- 資料表版本改存設定表後，每個請求多一個設定表的主鍵查詢（原本是自動載入的 option，不用查）。
+- 快取表單筆值上限 8 MB（JSON），超過就不快取、每次重算；資料庫的 `max_allowed_packet` 比這個小時，寫入語句超過 1 MB 才讀一次 `@@max_allowed_packet`，超過（扣 64 KB 餘裕）就不寫、同鍵的舊值刪掉；寫入失敗也刪舊值，不會留著過時的值。
+- 資料庫 `GET_LOCK`（結構化內容寫入鎖、AI 翻譯鎖）要在主庫上拿：裝了 HyperDB／LudicrousDB 這類讀寫分離的 drop-in 時，拿鎖與放鎖前呼叫 `send_reads_to_primaries()`（新版 LudicrousDB）或 `send_reads_to_masters()`（HyperDB、舊版 LudicrousDB），那個請求之後的讀取也都走主庫。兩個方法都沒有的讀寫分離 drop-in 不支援（鎖可能拿在讀庫上、擋不住同時寫入）。
+- `media-upload` 收 base64，受 MCP 請求大小限制（約 1 MB），大檔請用 `media-sideload`（公開網址）。
+- `media-sideload` 與 yscart 的圖片網址要 WordPress 用 cURL 傳輸、而且沒設 HTTP 代理（要鎖定與核對實際連線的 IP 防 DNS rebinding）；不符合時一律拒收，請改用 base64 或媒體庫 ID。
+- YS CART add-on 供應商（例如街口、PayNow、Giveme）沒在 YS CART 啟用時，YS CART 不產生它的設定頁，`yscart-settings-get` 會說明要先到「金物流管理 → 供應商管理」（電子發票是「電子發票 → 發票供應商」）啟用；MCP 不代為啟用。
+- YS CART 3.0.1～3.0.3 的後台訂單備註沒存進資料庫；`yscart-order-note-add` 讀回失敗時照實回報，要等 YS CART 修正。
+- REST 通道只有路由授權、封鎖清單、遮蔽與截短，沒有專屬工具的讀回比對與核准預覽；有專屬工具的事請用專屬工具。
+- `plugin-update`、`theme-update` 需要網站能直接寫檔（filesystem method 是 direct）；要 FTP 帳密的主機不支援。
+- 自建模組：設定名稱同時對得到模組與產品型外掛的識別字時（例如模組設定的開頭剛好跟站上某個產品型外掛的識別字相同），`module-option-patch` 當產品設定拒收，只能到模組後台改。
+- 自建模組：後台頁清單要管理員進過一次後台才有完整快照；沒有快照時掃原始碼，動態組出的頁面代稱列不出來。
+- 自建模組：個資欄位用欄名判斷，欄名取得很怪的個資擋不到（有個資欄位的表，JSON／序列化的格子整格遮蔽）。
+- 自建模組：資料表有名稱不是英數與底線的文字欄位（中文、空白、連字號…，白名單外的也算）時，整張表不能查（`ys_mcp_table_odd_column`）；要開放請改欄名或提供模組自己的 ability。
+- 自建模組：前綴核對的「自己原始碼定義的識別字」只略過 `vendor`、`node_modules` 這類資料夾；複製在別的資料夾（例 `lib/`）的第三方函式庫，常數與類別名稱也算模組自己的。函式庫請放 `vendor/`。
+- 自建模組：錯誤紀錄的路徑遮蔽是字串比對，協定相對網址（`//cdn.example.com/a/b`）也會被換成 `…/b`；鍵值表的鍵只抓前 65 字、開頭有空白又超過 64 字時，同列值欄位一律遮蔽（看不到全文，保守處理）。
+- 結構化內容：寫入只改 post meta，不更新文章的修改時間；沒有持久 ID 的模型（ys-product-builder）uid 依內容推導，改過就變。ys-product-builder 的清理會丟掉它不認得的樣式鍵（例如渲染器有讀的 `overlay_color`），任何一次寫入都會連帶拿掉，核准單與回傳列成警示。
+
+## WP-CLI
+
+```bash
+wp ys-mcp agent create --name="Claude Code" --bind-user=editor01 [--expires=2026-12-31] [--ip=203.0.113.0/24] [--porcelain]
+wp ys-mcp agent list | update <id> | enable <id> | disable <id> | rotate <id> | revoke <id> | delete <id>
+wp ys-mcp grant set <agent> <ability>... [--mode=auto|approval] | grant set <agent> --pack=core   # --pack 也收類別：core-blocks 或 ys-mcp-core-blocks
+wp ys-mcp grant remove <agent> <ability>... | grant list <agent>
+wp ys-mcp approval list [--status=pending] | approve <id> | reject <id> [--note=…]
+wp ys-mcp audit list [--agent=<id>] [--result=denied] [--limit=20]
+wp ys-mcp tools
+wp ys-mcp routes [--namespace=/wp/v2] [--search=posts] [--agent=<id>]
+wp ys-mcp route-grant set <agent> <GET|POST|DELETE> <路由前綴> [--mode=auto|approval] | route-grant remove <agent> <GET|POST|DELETE> <路由前綴> | route-grant list <agent>
+```
+
+## 解除安裝
+
+一律清掉每日排程。設定頁打開「刪除外掛時一併刪除所有資料」時，另外刪除全部資料表（含快取表 `ys_mcp_cache` 與存資料表版本的設定表）、舊版留下還沒被升級刪掉的 `ys_mcp_` 開頭 option、transient 與 site transient、有外部物件快取時快取表那一層（群組 `ys_mcp` 整批失效）、預覽連結的文章 meta `_ys_mcp_preview_tokens`（多站逐站清）。skills 檔案是站方的、上傳的媒體是網站內容，都不刪。資料表清單在 `YSUninstallCleaner::TABLES`（和 `YSTableMaker::TABLES` 同一組，自我測試會比對）。
+
+## 第三方授權
+
+`guides/` 裡有三份 skill 收錄或改寫自 WordPress 與 WooCommerce 官方的 agent skills，兩者都是 GPL-2.0-or-later（與本外掛相同）。只挑跟「操作網站」有關的內容，外掛開發、區塊開發、靜態分析這類開發用內容沒有收：
+
+| 檔案 | 來源 | 收法 |
+|------|------|------|
+| `guides/wp-block-markup.md` | WordPress/agent-skills `skills/wp-patterns/references/block-markup-reference.md` | 原文照收（英文，未修改），前面加 YS MCP 的中文說明 |
+| `guides/wp-block-style.md` | WordPress/agent-skills `skills/wp-patterns/references/design-with-tokens.md`、`skills/wp-patterns/references/anti-patterns.md`、`skills/wp-block-themes/references/theme-json.md`（slug 正規化一段） | 節錄翻譯；拿掉主題開發用的程式碼、翻譯字串與跳脫，按鈕文字範例改純文字，佔位圖改媒體庫 |
+| `guides/wordpress-basics.md` 的「範本與範本元件」「樣式層級與 theme.json」兩節 | WordPress/agent-skills `skills/wp-block-themes`（`SKILL.md`、`references/templates-and-parts.md`、`references/debugging.md`、`references/theme-json.md`） | 改寫成操作網站的說明 |
+| `guides/woocommerce-basics.md` 的「WooCommerce 官方 abilities」一節 | woocommerce/agent-skills `skills/abilities-api-implement/references/paginated-output-envelope.md`、`wc-1009-dependency.md`、`woo-extension-primitives.md` | 參考清單回傳慣例、10.9 的載入條件與類別慣例，用自己的話寫 |
+
+- **Agent Skills for WordPress**：https://github.com/WordPress/agent-skills ，commit `32ea909f7d01be2e08fee6aff6ae449a42b9b34f`（2026-11-25）。Copyright (C) 2026 WordPress Contributors。GPL-2.0-or-later。
+- **Agent Skills for WooCommerce**：https://github.com/woocommerce/agent-skills ，commit `89cc969d2273ac9eb668c48b7284f77e0862bb21`（2026-08-25）。Copyright (C) 2026 WooCommerce Contributors。GPL-2.0-or-later。
+
+skill 檔裡只寫 12 字的短 commit（`skill-get` 會把 32 字以上的十六進位當秘密遮掉），完整 commit 以這裡為準。`wordpress-basics`、`woocommerce-basics` 其餘內容與 `woocommerce` 等指引是 YS MCP 自寫。
+
+`guides/greenshift.md` 的「區塊語法（greenshift-blocks/element）」「寫 CSS 的規則」兩節，參考 GreenShift 作者公開的 greenlight-vibe skill（`skills/greenlight-vibe/SKILL.md` 的 HTML 規則、`instructions/core-structure.md`、`attributes.md`、`variables.md`），用自己的話寫成中文重點，沒有照抄原文；其餘內容是 YS MCP 自寫。
+
+- **greenlight-vibe**：https://github.com/wpsoul/greenlight-vibe ，commit `9ee807bad47c13fd4a85d8e82abd7fe833a22303`（2026-07-16）。作者 WPsoul。MIT（上游 README 的 License 段與 `.claude-plugin/plugin.json` 的 `license`；上游沒有另附 LICENSE 檔）。MIT 與 GPL-2.0-or-later 相容。
+
+## 授權
+
+GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
+
+## 架構
+
+| 目錄 | 內容 |
+|------|------|
+| `src/Server/` | 端點、JSON-RPC 分派、工具清單、工具呼叫（權限 → 開單前驗證 → 核准 → 執行）、輸出防護 |
+| `src/Auth/` | 金鑰格式與雜湊、驗證（金鑰與 OAuth 權杖共用入口）、IP 白名單 |
+| `src/OAuth/` + `templates/oauth/` | OAuth 2.1：探索文件、動態註冊、同意頁、token、資料存取、稽核、清理 |
+| `src/Agents/` | 代理與授權的資料存取、綁定與管理規則 |
+| `src/Approvals/` | 核准單（條件式 UPDATE 一次性消耗）、人看的預覽 |
+| `src/Audit/` | 稽核紀錄與每日清理 |
+| `src/Security/` | 秘密遮蔽、option 寫入封鎖清單、錯誤訊息清理、canonical JSON 雜湊、唯讀守門、寫入內容的不安全 HTML 檢查（`YSHtmlGuard`） |
+| `src/Tools/` | 工具包基底與註冊、風險與模式規則、清快取；各工具包一個子目錄（`Core/`、`Modules/`、`YSCart/`…） |
+| `src/Guides/` + `guides/` | 給 AI 的指引（prompts、resources、guide-get） |
+| `src/Admin/` + `templates/admin/` | 後台「YS 工具箱 → MCP 系統設定」，寫入一律 admin-ajax（nonce＋manage_options） |
+| `src/Admin/YSConnect*` + `templates/connect/` | 頂層選單「連線 AI 助理」，寫入一律 admin-ajax（nonce＋ys_mcp_connect＋只能動自己的） |
+| `src/Admin/YSConsole*` + `templates/console/` + `templates/admin/console-access.php` | 「YS 工具箱 → MCP 主控台」（`YSConsolePage`：選單、分頁資料、CSV）與它的 admin-ajax（`YSConsoleAjax`：nonce＋主控台等級＋涵蓋規則）；系統設定的「主控台存取」分頁。使用紀錄與核准單沿用 `templates/admin/audit.php`、`approvals.php`（`ctx` 是 `console`） |
+| `src/Policy/` | 存取政策、權限範圍與預設組合、核准規則、舊版設定的政策遷移、MCP 主控台的存取等級與動作規則（`YSConsoleAccess`） |
+| `src/Cli/` | `wp ys-mcp …` |
+| `src/Database/` | 資料表建立與升級、設定、快取表（`YSCacheStore`）、舊版 wp_options 列的升級清理、解除安裝清理 |
+| `docs/module-contract.md` | 自建模組的註冊點 `ys_mcp_register` 與提供 Abilities／REST 給 AI 的規範（跟著打包） |
+| `src/Tools/Skills/` + `docs/skills-spec.md` | SKILLS：YAML 前言最小解析、資料夾掃描與路徑防護、三層覆蓋與快取、`skills-list`／`skill-get`、related_skills、`.json` 區塊範例；規格跟著打包 |
+| `src/Tools/Content/` + `docs/content-model.md` | 結構化內容模型的契約、工具、寫前備份；規範跟著打包 |
+
+資料表（`{prefix}ys_mcp_*`）：settings、agents、grants、approvals、audit、clients、codes、tokens、backups、cache（資料表版本 4：grants 加 `resource_type`，工具授權與 REST 路由授權共用一張表；版本 7：backups 存結構化內容的寫前備份；版本 8：cache 快取表、版本號改存設定表）。
+
+### 資料存放
+
+本外掛自己的資料一律放自訂表 `{prefix}ys_mcp_*`（多站時每個子站用自己的 `$wpdb->prefix`），**wp_options 裡沒有本外掛的列**（沒有例外）。
+
+| 資料 | 放哪裡 |
+|------|--------|
+| 設定、存取政策、核准規則、MCP 主控台存取（`console_access`） | `ys_mcp_settings`（值是 JSON） |
+| 資料表版本 | `ys_mcp_settings` 的 `_db_version` 列（不在設定預設值裡，設定頁與 `YSSettings::set()` 碰不到）。表還沒建時讀不到這一列＝要建表；表被刪或還原成舊備份時下一次載入會自己重建。同表的 `_tables_checked_at` 列記上次檢查表在不在的時間：超過一天就查一次，只刪了某張表（例如快取表）也會補建 |
+| 代理、授權、核准單、稽核、OAuth、結構化內容的寫前備份 | 各自的表（agents、grants、approvals、audit、clients、codes、tokens、backups） |
+| 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |
+| AI 翻譯一頁的執行鎖 | 不存：資料庫 `GET_LOCK`（鎖名含站台雜湊，請求結束或中斷時資料庫自己放掉） |
+| 預覽連結權杖 | 文章的 post meta `_ys_mcp_preview_tokens`（跟著文章） |
+
+- 外部物件快取（Redis、Memcached）：`ys_mcp_cache` 前面多一層 `wp_cache`（群組 `ys_mcp`），讀過一次就走物件快取；資料表是準，寫入先寫表、刪除兩邊都刪、整批刪除時換群組的 last_changed。沒有外部物件快取時不加這層。
+- 升級到資料表版本 8 時刪掉舊版留在 wp_options 的 `ys_mcp_mod_*`、`ys_mcp_skills_*`、`ys_mcp_comp_*` transient（含 `_transient_timeout_` 列）、`ys_mcp_ml_ai_lock_*`、`ys_mcp_module_admin_pages`、`ys_mcp_db_version`（`YSLegacyStorageMigration`）。快取與快照不搬，用到時重建（快照在管理員下一次載入後台時重拍）；刪不掉就不寫新版本，下次載入再試。
+
+### 重要做法
+
+- **公開網址下載**（`Core/YSMediaUploader`，core 與 yscart 共用）：網址只收 http／https、80／443 埠；主機解析後每個位址都要是公開位址；每一跳用 `http_api_curl` 把主機釘在檢查過的 IP（`CURLOPT_RESOLVE`，IPv4 優先），`requests-curl.after_request` 取 cURL 的 `primary_ip` 再核對；轉址自己跟（最多 3 跳）、每跳重驗；代理或非 cURL 傳輸一律拒收。下載後依內容判斷類型、拒程式與網頁檔，SVG 先淨化。
+- **區塊編輯**（`Core/YSBlockTools`）：讀樹時給每個區塊路徑與 `expected_hash`，寫入前比對、屬性依區塊 schema 驗證，存檔後讀回比對；重新序列化時空物件 `{}` 保持物件。
+- **YS CART 寫入**（`YSCart/`）：YS CART 後台的寫入多在後台頁私有 handler 裡，MCP 不重寫守門，改成「像店家在瀏覽器裡按儲存」：替綁定帳號建 300 秒的登入工作階段 → loopback 開後台頁 → 照瀏覽器規則解析表單（`YSCartForm`）→ 只改指定欄位、其他照頁面現值送回 → 跟轉址讀提示 → 銷毀工作階段（`YSCartAdminSession`、`YSCartAdmin`）。有後台 REST 的功能走站內 `rest_do_request`（`YSCartRest`）。核准前的驗證與預覽不能開工作階段，只用站內讀取與 AI 帶來的 `expected` 值；執行時用表單現值再比對一次，不符就拒絕。庫存用 YS CART 與結帳同一組原子 SQL 加減。網站要能 loopback 連自己。
+- **自建模組**（`Modules/`）：`YSModuleRegistrations` 收 `ys_mcp_register` 的註冊並逐項核對歸屬（`YSModuleRegistrar` 是交給模組的物件、`YSModuleOwnership` 由檔案位置判斷歸屬並記下文章類型是誰註冊的）；`YSModuleDetector` 判斷哪些是模組（有註冊的直接採用）；`YSModuleSource` 掃原始碼取識別字、前綴與檔案；`YSModuleRegistry` 組側寫（靜態部分快取 12 小時，簽章含版本、主檔修改時間、偵測結果與設定）；`YSModuleOptionGuard` 決定模組設定能不能改；`YSModuleOptionPatch` 做葉節點修改與 HMAC 雜湊；`YSModuleTableQuery` 組 prepare 過的唯讀查詢。
+- **核准與預覽**：破壞性或永遠要核准的工具都有 `ys_validate` 與 `ys_preview`，在唯讀守門（`YSReadOnlyGuard`）裡執行；核准單存完整輸入的雜湊，AI 用同一組參數加 `_ys_approval_id` 重送才執行。
+
+## 測試（開發用，不在打包裡）
+
+- `tests/selftest*.php`：在 WordPress 裡跑（`wp eval-file`），純邏輯加自建自清的資料庫測項。`selftest-p3b` 要 WooCommerce 與 Elementor；`selftest-int2` 的模組設定實測要站上有含 `ys_` 陣列設定的自建模組；`selftest-content` 第 10 段要裝 ys-product-builder 1.32.0；`selftest-register` 在 `wp-content/plugins/` 建兩個暫時的測試外掛資料夾（`ysmcp03-regfx-*`），跑完刪掉；`selftest-store` 測資料存放（快取表、版本列、升級刪舊 wp_options 列、AI 翻譯鎖、解除安裝的表清單），會暫時拿掉設定表的版本列再跑升級；`selftest-console` 測 MCP 主控台（存取等級、設定儲存、管理動作規則、稽核、畫面與 CSV 不洩漏金鑰與參數），建 `ysmcp03-con-` 開頭的帳號與代理，結束時刪掉並還原設定。
+- `tests/w2-fixture.php`：yscart 實測的測試資料建立（setup、buyer）、前後快照（snapshot）、照標記清理（teardown）。
+- `tests/dev-smoke*.sh`：對測試站的端到端實測（curl＋ssh wp-cli），自建自清。站台網址、SSH 主機、管理員 ID 等用環境變數給（沒給就印出說明後結束，見各腳本開頭）。

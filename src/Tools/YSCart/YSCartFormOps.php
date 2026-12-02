@@ -1,0 +1,466 @@
+<?php
+/**
+ * 後台表單的共用操作：列欄位給 AI、算 hash、比對 expected、套用變更、送出並判讀結果、讀回驗證
+ *
+ * 「改之前」的值怎麼來（v0.2 W2 設計稿 §4）：核准前的驗證與預覽在唯讀防護下跑，不能開後台工作階段；所以 AI 先用
+ * admin-form-get／settings-get 讀，把要改的欄位現值放在 expected。預覽照 expected → 新值列；執行時重開表單比對，
+ * 任何一個不符就拒絕，核准的人看到的「改之前」一定是當下的真值。
+ *
+ * @package YangSheep\MCP\Tools\YSCart
+ */
+
+namespace YangSheep\MCP\Tools\YSCart;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSCartFormOps {
+
+	/** 每次頁面重開都會變、不能當內容比對的欄位。 */
+	private const VOLATILE = '/(^_wpnonce$|nonce|^_wp_http_referer$|form_complete|form_end|tabs_baseline|^_ys_ec_redirect$|^ys_ec_brand_save$)/';
+
+	/** 秘密欄位（讀不回值、永遠不能寫）。 */
+	private const SECRET = '/(secret|password|passwd|hash_key|hash_iv|api_?key|sign_key|client_key|check_code|token|credential|private_key)/i';
+
+	/** 金流物流憑證、商店代號、清除憑證、銀行帳號（遮蔽、不能寫）。 */
+	private const CREDENTIAL = '/(merchant_id|store_id|(^|_)company|customer_code|uncode|(^|_)idno|client_id|_source$|_clear$|clear_secret|account_no|bank_code|account_name|apple_verify)/i';
+
+	/** 一次最多改幾個欄位。 */
+	public const MAX_CHANGES = 80;
+
+	/** 0.3.0-beta.12：紀錄與 add-on 寫入的純文字欄位（不看危險網址；依據見 text_paths()）。 */
+	public const TEXT_FIELDS = [ 'name', 'title', 'description', 'short_description', 'campaign_name', 'rule_name', 'label', 'seo_title', 'seo_description', 'og_title', 'og_description' ];
+
+	/**
+	 * 是不是秘密欄位。
+	 *
+	 * @param string $name 欄位名。
+	 * @param string $type 類型。
+	 */
+	public static function is_secret( string $name, string $type = '' ): bool {
+		return 'password' === $type || 1 === preg_match( self::SECRET, $name );
+	}
+
+	/**
+	 * 是不是憑證類欄位。
+	 *
+	 * @param string $name 欄位名。
+	 */
+	public static function is_credential( string $name ): bool {
+		return 1 === preg_match( self::CREDENTIAL, $name );
+	}
+
+	/**
+	 * 系統欄位（不給 AI 改）。
+	 *
+	 * @param array<string, mixed> $field YSCartForm::field() 的結果。
+	 */
+	public static function is_system( array $field ): bool {
+		return in_array( $field['type'], [ 'hidden', 'submit', 'button', 'image', 'reset', 'file' ], true ) || 1 === preg_match( self::VOLATILE, $field['name'] );
+	}
+
+	/**
+	 * 遮蔽到剩後 4 碼。
+	 *
+	 * @param mixed $value 值。
+	 */
+	public static function mask_tail( $value ): string {
+		$v = is_array( $value ) ? implode( ',', array_map( [ YSCartForm::class, 'scalar' ], $value ) ) : YSCartForm::scalar( $value );
+		if ( '' === $v ) {
+			return '';
+		}
+		return mb_strlen( $v ) <= 4 ? str_repeat( '•', mb_strlen( $v ) ) : str_repeat( '•', 4 ) . mb_substr( $v, -4 );
+	}
+
+	/**
+	 * 表單欄位清單（給 AI；秘密、憑證遮蔽）。
+	 *
+	 * @param YSCartForm    $form     表單。
+	 * @param callable|null $writable function( array $field ): bool；null＝非系統、非秘密、非憑證、非 disabled 都算可寫。
+	 * @param int           $max_choices 每個欄位最多列幾個選項。
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function fields( YSCartForm $form, ?callable $writable = null, int $max_choices = 60 ): array {
+		$out = [];
+		foreach ( $form->names() as $name ) {
+			$f = $form->field( $name );
+			if ( null === $f || in_array( $f['type'], [ 'submit', 'button', 'image', 'reset', 'file' ], true ) || 1 === preg_match( self::VOLATILE, $name ) ) {
+				continue;
+			}
+			$secret     = self::is_secret( $name, $f['type'] );
+			$credential = self::is_credential( $name );
+			$row        = [
+				'name'  => $name,
+				'kind'  => $f['kind'],
+				'label' => $f['label'],
+			];
+			if ( $secret ) {
+				$row['value']  = null;
+				$row['secret'] = true;
+				$row['note']   = '秘密欄位：不回傳、不能經 MCP 修改。';
+			} elseif ( $credential ) {
+				$row['value']  = self::mask_tail( $f['value'] );
+				$row['masked'] = true;
+			} else {
+				$row['value'] = $f['value'];
+			}
+			if ( [] !== $f['choices'] ) {
+				$row['choices'] = array_slice( $f['choices'], 0, $max_choices );
+				if ( count( $f['choices'] ) > $max_choices ) {
+					$row['choices_truncated'] = count( $f['choices'] );
+				}
+			}
+			$can             = ! $secret && ! $credential && ! $f['disabled'] && ! self::is_system( $f );
+			$row['writable'] = $can && ( null === $writable || (bool) $writable( $f ) );
+			if ( $f['disabled'] ) {
+				$row['disabled'] = true;
+			}
+			$out[] = $row;
+		}
+		return $out;
+	}
+
+	/**
+	 * 表單內容的 hash（不含 nonce 等每次都變的欄位、按鈕、秘密欄位）。
+	 *
+	 * @param YSCartForm $form 表單。
+	 */
+	public static function hash( YSCartForm $form ): string {
+		$data = [];
+		foreach ( $form->names() as $name ) {
+			$f = $form->field( $name );
+			if ( null === $f || in_array( $f['type'], [ 'submit', 'button', 'image', 'reset', 'file', 'password' ], true ) || 1 === preg_match( self::VOLATILE, $name ) ) {
+				continue;
+			}
+			$v             = $f['value'];
+			$data[ $name ] = is_array( $v ) ? array_values( array_map( [ YSCartForm::class, 'scalar' ], $v ) ) : ( is_bool( $v ) ? ( $v ? '1' : '0' ) : YSCartForm::scalar( $v ) );
+			if ( is_array( $data[ $name ] ) && in_array( $f['kind'], [ 'checkbox_group', 'select_multiple' ], true ) ) {
+				sort( $data[ $name ] );
+			}
+		}
+		ksort( $data );
+		return md5( (string) wp_json_encode( $data ) );
+	}
+
+	/**
+	 * 比對 expected（每個要改的欄位現值）；表單上的現值不同就拒絕。
+	 *
+	 * @param YSCartForm           $form     表單。
+	 * @param array<string, mixed> $expected 欄位名 → 讀到的值。
+	 * @param string[]             $new_rows 新列欄位（表單上本來沒有，不用比）。
+	 * @return true|\WP_Error
+	 */
+	public static function check_expected( YSCartForm $form, array $expected, array $new_rows = [] ) {
+		$diff = [];
+		foreach ( $expected as $name => $want ) {
+			$name = (string) $name;
+			if ( in_array( $name, $new_rows, true ) ) {
+				continue;
+			}
+			$f   = $form->field( $name );
+			$now = null === $f ? null : $f['value'];
+			if ( null === $f && null === $want ) {
+				continue;
+			}
+			if ( null === $f || ! YSCartForm::same_value( $now, $want ) ) {
+				$diff[] = $name . '：現在是 ' . self::show( $now ) . '（expected ' . self::show( $want ) . '）';
+			}
+		}
+		if ( [] !== $diff ) {
+			return new \WP_Error( 'ys_mcp_yscart_content_changed', '後台的現值和 expected 不同，沒有送出：' . implode( '；', array_slice( $diff, 0, 8 ) ) . '。請重讀後再決定。' );
+		}
+		return true;
+	}
+
+	/**
+	 * 套用變更（每個欄位都要可寫）。
+	 *
+	 * @param YSCartForm           $form     表單。
+	 * @param array<string, mixed> $changes  欄位名 → 新值。
+	 * @param callable|null        $writable  額外的可寫判斷。
+	 * @param string[]             $hidden_ok 可以填值的 hidden 欄位（regex；例如商品圖片網址）。
+	 * @return true|\WP_Error
+	 */
+	public static function apply( YSCartForm $form, array $changes, ?callable $writable = null, array $hidden_ok = [] ) {
+		foreach ( $changes as $name => $value ) {
+			$name = (string) $name;
+			$err  = self::writable_error( $form, $name, $writable, $hidden_ok );
+			if ( null !== $err ) {
+				return $err;
+			}
+			$set = $form->set( $name, $value );
+			if ( is_wp_error( $set ) ) {
+				return $set;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * 這個欄位為什麼不能寫（可以寫回 null）。
+	 *
+	 * @param YSCartForm    $form     表單。
+	 * @param string        $name     欄位名。
+	 * @param callable|null $writable  額外判斷。
+	 * @param string[]      $hidden_ok 可以填值的 hidden 欄位（regex）。
+	 */
+	public static function writable_error( YSCartForm $form, string $name, ?callable $writable = null, array $hidden_ok = [] ): ?\WP_Error {
+		$f = $form->field( $name );
+		if ( null === $f ) {
+			$proto = $form->template_for( $name );
+			if ( null === $proto ) {
+				return new \WP_Error( 'ys_mcp_yscart_field_missing', "後台表單上沒有「{$name}」這個欄位。先用讀取工具看有哪些欄位。" );
+			}
+			$f = [
+				'name'     => $name,
+				'kind'     => $proto['type'],
+				'type'     => 'hidden' === $proto['type'] ? 'text' : $proto['type'], // 樣板列的 hidden（例如規格的 attributes）是資料欄，可以填。
+				'label'    => $proto['label'],
+				'value'    => null,
+				'choices'  => [],
+				'disabled' => false,
+			];
+		}
+		if ( self::is_secret( $name, $f['type'] ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_secret_field', "「{$name}」是秘密欄位（金鑰、密碼、權杖），不能經 MCP 讀取或修改；請網站管理員到後台自己改。" );
+		}
+		if ( self::is_credential( $name ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_credential_field', "「{$name}」是金流物流的憑證或商店代號，不能經 MCP 修改；請網站管理員到後台自己改。" );
+		}
+		if ( $f['disabled'] ) {
+			return new \WP_Error( 'ys_mcp_yscart_field_disabled', "「{$name}」在後台是停用狀態（disabled），YS CART 不會收這個欄位。" );
+		}
+		$hidden_allowed = 'hidden' === $f['type'] && 1 !== preg_match( self::VOLATILE, $name ) && [] !== array_filter( $hidden_ok, static fn( $re ) => 1 === preg_match( $re, $name ) );
+		if ( self::is_system( $f ) && null !== $form->field( $name ) && ! $hidden_allowed ) {
+			return new \WP_Error( 'ys_mcp_yscart_field_readonly', "「{$name}」是系統欄位，不能直接改。" );
+		}
+		if ( null !== $writable && ! $writable( $f ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_field_not_allowed', "「{$name}」不能用這個工具改（請看工具說明用哪個工具）。" );
+		}
+		return null;
+	}
+
+	/**
+	 * 開表單、改、送出、讀提示。
+	 *
+	 * @param YSCartAdminSession            $session   工作階段。
+	 * @param string                        $path      表單頁。
+	 * @param array<string, mixed>          $match     表單條件。
+	 * @param callable                      $mutate    function( YSCartForm $form ): true|\WP_Error。
+	 * @param array{0:string,1:string}|null $submitter 按鈕。
+	 * @return array{code:int, final_url:string, query:array<string,string>, notices:array<int, array{tone:string,text:string}>, before:array<int, array{tone:string,text:string}>, html:string}|\WP_Error
+	 */
+	public static function submit_form( YSCartAdminSession $session, string $path, array $match, callable $mutate, ?array $submitter = null ) {
+		$page = YSCartAdmin::load_form( $session, $path, $match );
+		if ( is_wp_error( $page ) ) {
+			return $page;
+		}
+		$before = YSCartAdmin::notices( $page['html'] );
+		$ok     = $mutate( $page['form'] );
+		if ( is_wp_error( $ok ) ) {
+			return $ok;
+		}
+		$res = YSCartAdmin::submit( $session, $page['form'], $submitter );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+		return [
+			'code'      => $res['code'],
+			'final_url' => $res['final_url'],
+			'query'     => YSCartAdmin::query_args( $res['final_url'] ),
+			'notices'   => self::new_notices( $before, $res['notices'] ),
+			'before'    => $before,
+			'html'      => $res['html'],
+		];
+	}
+
+	/**
+	 * 送出後才出現的提示（扣掉頁面上本來就有的常駐提示）。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $before 送出前。
+	 * @param array<int, array{tone:string,text:string}> $after  送出後。
+	 * @return array<int, array{tone:string,text:string}>
+	 */
+	public static function new_notices( array $before, array $after ): array {
+		$seen = array_map( static fn( $n ) => $n['text'], $before );
+		return array_values( array_filter( $after, static fn( $n ) => ! in_array( $n['text'], $seen, true ) ) );
+	}
+
+	/**
+	 * 依提示判斷失敗（有 danger 就失敗；只有 warning 不算）。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $notices 提示。
+	 * @param string                                     $what    做什麼。
+	 */
+	public static function failure( array $notices, string $what ): ?\WP_Error {
+		$text = YSCartAdmin::first_text( $notices, [ 'danger' ] );
+		return '' === $text ? null : new \WP_Error( 'ys_mcp_yscart_write_refused', "YS CART 拒絕了這次{$what}：{$text}" );
+	}
+
+	/**
+	 * 讀回驗證：重開表單，比對每個改過的欄位（YS CART 可能會正規化，例如取整數）。
+	 *
+	 * @param YSCartAdminSession   $session 工作階段。
+	 * @param string               $path    表單頁。
+	 * @param array<string, mixed> $match   表單條件。
+	 * @param array<string, mixed> $changes 改了什麼。
+	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[]}
+	 */
+	public static function readback( YSCartAdminSession $session, string $path, array $match, array $changes ): array {
+		$page = YSCartAdmin::load_form( $session, $path, $match );
+		if ( is_wp_error( $page ) ) {
+			return [
+				'verified' => false,
+				'stored'   => [],
+				'differs'  => [ '讀回失敗：' . $page->get_error_message() ],
+			];
+		}
+		$stored  = [];
+		$differs = [];
+		foreach ( $changes as $name => $want ) {
+			$f = $page['form']->field( (string) $name );
+			if ( null === $f ) {
+				continue; // 新列的欄位存檔後會換索引，交給呼叫端另外核。
+			}
+			$stored[ $name ] = self::is_secret( (string) $name, $f['type'] ) ? null : $f['value'];
+			if ( ! YSCartForm::same_value( $f['value'], $want ) ) {
+				$differs[] = (string) $name;
+			}
+		}
+		return [
+			'verified' => [] === $differs,
+			'stored'   => $stored,
+			'differs'  => $differs,
+		];
+	}
+
+	/**
+	 * 預覽用：前後值列。
+	 *
+	 * @param array<string, mixed> $changes  新值。
+	 * @param array<string, mixed> $expected 舊值。
+	 * @param array<string, string> $labels  欄位說明。
+	 * @return array{rows: array<int, array<string, string>>, parts: string[]}
+	 */
+	public static function diff_rows( array $changes, array $expected, array $labels = [] ): array {
+		$rows  = [];
+		$parts = [];
+		foreach ( $changes as $name => $value ) {
+			$old    = array_key_exists( $name, $expected ) ? $expected[ $name ] : null;
+			$label  = ( $labels[ $name ] ?? '' ) !== '' ? $labels[ $name ] . "（{$name}）" : (string) $name;
+			$same   = array_key_exists( $name, $expected ) && YSCartForm::same_value( $old, $value );
+			$rows[] = [
+				'label' => $label,
+				'value' => ( array_key_exists( $name, $expected ) ? self::show( $old ) : '（新增）' ) . ' → ' . self::show( $value ),
+				'tone'  => $same ? 'normal' : 'warning',
+			];
+			if ( ! $same ) {
+				$parts[] = $label;
+			}
+		}
+		return [
+			'rows'  => $rows,
+			'parts' => $parts,
+		];
+	}
+
+	/**
+	 * 值的顯示文字。
+	 *
+	 * @param mixed $v 值。
+	 */
+	public static function show( $v ): string {
+		if ( null === $v || '' === $v ) {
+			return '（空）';
+		}
+		if ( is_bool( $v ) ) {
+			return $v ? '勾選' : '不勾';
+		}
+		if ( is_array( $v ) ) {
+			return [] === $v ? '（無）' : '[' . implode( ', ', array_map( [ YSCartForm::class, 'scalar' ], array_slice( $v, 0, 30 ) ) ) . ( count( $v ) > 30 ? ', …共 ' . count( $v ) . ' 個' : '' ) . ']';
+		}
+		$s = YSCartForm::scalar( $v );
+		return mb_strlen( $s ) > 200 ? mb_substr( $s, 0, 200 ) . '…（共 ' . mb_strlen( $s ) . ' 字）' : $s;
+	}
+
+	/**
+	 * 寫一筆 YS CART 系統日誌（channel mcp；寫不進去不影響結果）。
+	 *
+	 * @param string               $message 訊息。
+	 * @param array<string, mixed> $context 內容（不要放個資、秘密）。
+	 */
+	public static function log( string $message, array $context = [] ): void {
+		$logger = '\YangSheep\Ecommerce\Utils\YSLogger';
+		if ( ! class_exists( $logger ) || ! method_exists( $logger, 'info' ) ) {
+			return;
+		}
+		try {
+			$context['agent_id'] = \YangSheep\MCP\Auth\YSRequestContext::agent_id();
+			$context['agent']    = \YangSheep\MCP\Auth\YSRequestContext::agent_name();
+			$logger::info( 'mcp', $message . '（代理 #' . (int) $context['agent_id'] . '）', $context );
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+	}
+
+	/**
+	 * 輸入的 changes／expected 基本檢查（純函式；0.3.0-beta.9 起含不安全 HTML 檢查）。
+	 *
+	 * @param mixed $changes  changes。
+	 * @param mixed $expected expected。
+	 * @param bool  $text     0.3.0-beta.12：TEXT_FIELDS 列的欄位不看危險網址（紀錄寫入給 true；設定頁不給，一律看）。
+	 * @return true|\WP_Error
+	 */
+	public static function check_input( $changes, $expected, bool $text = false ) {
+		if ( ! is_array( $changes ) || [] === $changes ) {
+			return new \WP_Error( 'ys_mcp_invalid_input', 'changes 要是「欄位名 → 新值」的物件，至少一個欄位。' );
+		}
+		if ( count( $changes ) > self::MAX_CHANGES ) {
+			return new \WP_Error( 'ys_mcp_invalid_input', '一次最多改 ' . self::MAX_CHANGES . ' 個欄位。' );
+		}
+		foreach ( array_keys( $changes ) as $name ) {
+			if ( ! is_string( $name ) || '' === $name || strlen( $name ) > 200 ) {
+				return new \WP_Error( 'ys_mcp_invalid_input', 'changes 的欄位名不正確。' );
+			}
+		}
+		if ( null !== $expected && ! is_array( $expected ) ) {
+			return new \WP_Error( 'ys_mcp_invalid_input', 'expected 要是「欄位名 → 讀到的現值」的物件。' );
+		}
+		// 0.3.0-beta.9：要寫的值跑不安全 HTML 檢查（YSHtmlGuard，一律嚴格：expected 是 AI 給的，不拿來當舊值）。
+		// 紀錄（優惠、分類、品牌…）的名稱、說明，與設定頁的文字會輸出到前台或寄給顧客的信。
+		// 0.3.0-beta.12：每個欄位（第 1 層）不管鍵名都看危險網址（url_depth 1）；$text 時 TEXT_FIELDS 不看。
+		$unsafe = \YangSheep\MCP\Security\YSHtmlGuard::check_value( $changes, null, 'changes', false, 1, $text ? self::text_paths() : [] );
+		return is_wp_error( $unsafe ) ? $unsafe : true;
+	}
+
+	/**
+	 * 0.3.0-beta.12：YS CART 紀錄與 add-on 寫入的純文字欄位（第 1 層的鍵完全相同才算；YSHtmlGuard::check_value 的純文字路徑）。
+	 * 依據（測試站，YS CART 3.0.2.1）：商品、分類、品牌、活動的名稱、標題、說明在前台模板用 esc_html()／esc_attr()／
+	 * wp_kses_post() 輸出（templates/products/_product-card.php、product-detail.php、YSAddToCartShortcode、YSProductDetailShortcode），
+	 * SEO、OG 欄位進 meta content（YSShopSeo::output_og_tags 的 esc_attr）與 ld+json（wp_json_encode）；前台腳本用 escHtml／escAttr；
+	 * 全外掛與四個 add-on 沒有把這些欄位放進 href、src、location 的地方。
+	 * YS CART 的分類、品牌存在自己的資料表，沒有區塊綁定來源。
+	 *
+	 * @return array<int, string[]>
+	 */
+	public static function text_paths(): array {
+		return array_map( static fn( string $k ): array => [ $k ], self::TEXT_FIELDS );
+	}
+
+	/**
+	 * 每個要改的既有欄位都要有 expected（新列欄位除外）。
+	 *
+	 * @param array<string, mixed> $changes  changes。
+	 * @param array<string, mixed> $expected expected。
+	 * @param callable             $is_new   function( string $name ): bool，新列欄位。
+	 * @return true|\WP_Error
+	 */
+	public static function require_expected( array $changes, array $expected, callable $is_new ) {
+		$missing = [];
+		foreach ( array_keys( $changes ) as $name ) {
+			if ( ! array_key_exists( $name, $expected ) && ! $is_new( (string) $name ) ) {
+				$missing[] = (string) $name;
+			}
+		}
+		return [] === $missing ? true : new \WP_Error( 'ys_mcp_invalid_input', 'expected 少了這些欄位的現值（從讀取工具回傳的 value 抄過來）：' . implode( '、', array_slice( $missing, 0, 10 ) ) . '。' );
+	}
+}

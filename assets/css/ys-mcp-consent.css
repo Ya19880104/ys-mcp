@@ -1,0 +1,112 @@
+/**
+ * YS MCP：OAuth 同意頁的版面（置中卡片、資訊列、代理選項）
+ *
+ * 卡片、按鈕、徽章、說明框一律用中央樣式（ys-admin-ui）；這裡只放同意頁獨有的排列。
+ */
+
+body.ys-mcp-consent-screen {
+	margin: 0;
+	min-height: 100vh;
+	background: var(--ysca-bg, #f8f9fb);
+	color: var(--ysca-text, #1d2327);
+	font-family: var(--ysca-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif);
+	font-size: 14px;
+	line-height: 1.6;
+}
+
+.ys-mcp-consent {
+	box-sizing: border-box;
+	max-width: 560px;
+	margin: 0 auto;
+	padding: 48px 16px;
+}
+
+.ys-mcp-consent .ysca-card__title {
+	margin: 4px 0;
+	font-size: 20px;
+}
+
+.ys-mcp-consent__facts {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 8px 16px;
+	margin: 0;
+}
+
+.ys-mcp-consent__facts dt {
+	color: var(--ysca-muted, #646970);
+}
+
+.ys-mcp-consent__facts dd {
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.ys-mcp-consent__uri {
+	font-size: 12px;
+}
+
+.ys-mcp-consent__agents {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.ys-mcp-consent__agent {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--ysca-border, #e2e4e9);
+	border-radius: var(--ysca-radius-sm, 6px);
+	background: var(--ysca-card, #fff);
+	cursor: pointer;
+}
+
+.ys-mcp-consent__agent:has(input:checked) {
+	border-color: var(--ysca-primary, #2271b1);
+	box-shadow: 0 0 0 1px var(--ysca-primary, #2271b1);
+}
+
+.ys-mcp-consent__agent input {
+	margin-top: 4px;
+}
+
+.ys-mcp-consent__agent small {
+	display: block;
+	color: var(--ysca-text-body, #4c505b);
+}
+
+.ys-mcp-consent__trust {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--ysca-danger, #d63638);
+	border-radius: var(--ysca-radius-sm, 6px);
+	background: var(--ysca-card, #fff);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.ys-mcp-consent__trust input {
+	margin-top: 4px;
+}
+
+@media (max-width: 480px) {
+	.ys-mcp-consent {
+		padding: 16px;
+	}
+
+	.ys-mcp-consent__facts {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2px;
+	}
+
+	.ys-mcp-consent__facts dd {
+		margin-bottom: 8px;
+	}
+}

@@ -1,0 +1,339 @@
+<?php
+/**
+ * YS CART 後台頁面的操作：開表單頁、送出、讀提示（建在 YSCartAdminSession、YSCartForm 上）
+ *
+ * 回報解讀：
+ * - YS CART 的提示是 `<div class="ysca-notice ysca-notice--{tone} …">`（src/Admin/Partials/YSAdminNoticePartial.php:218、:570），
+ *   tone＝info／success／warning／danger／neutral；WordPress 的 `.notice-*`／`.settings-error`、wp_die 頁（body#error-page）也認得。
+ * - 轉到 wp-login.php、回 403、或 wp_die 的「沒有權限」頁：當成權限不足（綁定帳號在後台打不開這一頁）。
+ *
+ * @package YangSheep\MCP\Tools\YSCart
+ */
+
+namespace YangSheep\MCP\Tools\YSCart;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSCartAdmin {
+
+	/** 提示最多回幾則。 */
+	private const MAX_NOTICES = 12;
+
+	/**
+	 * 開後台頁並找表單。
+	 *
+	 * @param YSCartAdminSession   $session 工作階段。
+	 * @param string               $path    admin.php?page=…
+	 * @param array<string, mixed> $match   YSCartForm::from_html 的條件。
+	 * @return array{form: YSCartForm, html: string, url: string}|\WP_Error
+	 */
+	public static function load_form( YSCartAdminSession $session, string $path, array $match ) {
+		$url = YSCartAdminSession::admin_url( $path );
+		$res = $session->get_follow( $url );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+		$bad = self::access_problem( $res );
+		if ( null !== $bad ) {
+			return $bad;
+		}
+		$form = YSCartForm::from_html( $res['body'], $res['final_url'], $match );
+		if ( null === $form ) {
+			$notices = self::notices( $res['body'] );
+			$hint    = [] !== $notices ? '（頁面提示：' . $notices[0]['text'] . '）' : '';
+			return new \WP_Error( 'ys_mcp_yscart_form_missing', 'YS CART 後台頁面上找不到要送出的表單' . $hint . '。可能是這筆資料不存在、這個版本的 YS CART 介面不同，或這個功能沒有開。' );
+		}
+		return [
+			'form' => $form,
+			'html' => $res['body'],
+			'url'  => $res['final_url'],
+		];
+	}
+
+	/**
+	 * 送出表單；有轉址就跟過去讀提示。
+	 *
+	 * @param YSCartAdminSession            $session   工作階段。
+	 * @param YSCartForm                    $form      表單。
+	 * @param array{0:string,1:string}|null $submitter 按下的按鈕。
+	 * @return array{code:int, location:string, notices:array<int, array{tone:string, text:string}>, final_url:string, html:string}|\WP_Error
+	 */
+	public static function submit( YSCartAdminSession $session, YSCartForm $form, ?array $submitter ) {
+		if ( 'post' !== $form->method ) {
+			return new \WP_Error( 'ys_mcp_yscart_form_method', '這張後台表單不是 POST 表單，不支援。' );
+		}
+		$res = $session->post( $form->action, $form->pairs( $submitter ), $form->page_url );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+		$bad = self::access_problem( $res );
+		if ( null !== $bad ) {
+			return $bad;
+		}
+		$location = $res['location'];
+		$html     = $res['body'];
+		$final    = $form->action;
+		if ( '' === $location && 200 === $res['code'] ) {
+			// 頁首已輸出時 YS CART 改用腳本轉址（YSAdminApp::safe_redirect()、商品頁的 data-ysca-product-redirect）。
+			$location = self::script_redirect( $html, $form->action );
+			if ( '' !== $location ) {
+				$res['code'] = 303;
+			}
+		}
+		if ( $res['code'] >= 300 && $res['code'] < 400 && '' !== $location ) {
+			$next = $session->get_follow( $location );
+			if ( is_wp_error( $next ) ) {
+				return $next;
+			}
+			$html  = $next['body'];
+			$final = $next['final_url'];
+		}
+		return [
+			'code'      => $res['code'],
+			'location'  => $location,
+			'notices'   => self::notices( $html ),
+			'final_url' => $final,
+			'html'      => $html,
+		];
+	}
+
+	/**
+	 * 頁面裡的腳本轉址（只認本站後台網址）。
+	 *
+	 * @param string $html HTML。
+	 * @param string $base 相對網址的基準。
+	 */
+	public static function script_redirect( string $html, string $base ): string {
+		$candidates = [];
+		if ( preg_match( '/window\.location\.replace\(\s*("(?:[^"\\\\]|\\\\.)*")\s*\)/', $html, $m ) ) {
+			$decoded = json_decode( $m[1] );
+			if ( is_string( $decoded ) ) {
+				$candidates[] = $decoded;
+			}
+		}
+		if ( preg_match( '/data-ysca-product-redirect="([^"]+)"/', $html, $m ) ) {
+			$candidates[] = html_entity_decode( $m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		}
+		foreach ( $candidates as $url ) {
+			$abs = YSCartForm::absolute( $url, $base );
+			if ( YSCartAdminSession::is_own_admin_url( $abs ) ) {
+				return $abs;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 回應是不是「打不開」（沒登入、沒權限、wp_die）。
+	 *
+	 * @param array{code:int, body:string, location:string} $res 回應。
+	 */
+	public static function access_problem( array $res ): ?\WP_Error {
+		$loc = $res['location'];
+		if ( $res['code'] >= 300 && $res['code'] < 400 && ( false !== strpos( $loc, 'wp-login.php' ) || false !== strpos( $loc, 'reauth=1' )
+			|| ( '' !== $loc && ! YSCartAdminSession::is_own_admin_url( $loc ) && false !== strpos( $loc, 'redirect_to=' ) ) ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_admin_login', 'YS CART 後台沒有接受這次的登入身分（被轉回登入頁），沒有執行。可能有安全外掛擋了 loopback 或限制登入。' );
+		}
+		if ( 403 === $res['code'] || 401 === $res['code'] ) {
+			$text = self::die_message( $res['body'] );
+			return new \WP_Error( 'ys_mcp_forbidden', '綁定的帳號在 YS CART 後台打不開這一頁（' . ( '' !== $text ? $text : 'HTTP ' . $res['code'] ) . '），沒有執行。' );
+		}
+		if ( $res['code'] >= 500 ) {
+			$text = self::die_message( $res['body'] );
+			return new \WP_Error( 'ys_mcp_yscart_admin_error', 'YS CART 後台回了錯誤（HTTP ' . $res['code'] . ( '' !== $text ? '：' . $text : '' ) . '），結果不確定；請先重讀確認，不要重送。' );
+		}
+		if ( false !== strpos( $res['body'], 'id="error-page"' ) ) {
+			$text = self::die_message( $res['body'] );
+			return new \WP_Error( 'ys_mcp_yscart_admin_die', 'YS CART 後台停止了這次操作' . ( '' !== $text ? '：' . $text : '' ) . '。' );
+		}
+		return null;
+	}
+
+	/**
+	 * wp_die 頁的訊息文字。
+	 *
+	 * @param string $html HTML。
+	 */
+	private static function die_message( string $html ): string {
+		if ( false === strpos( $html, 'error-page' ) ) {
+			return '';
+		}
+		$dom = YSCartForm::dom( $html );
+		if ( null === $dom ) {
+			return '';
+		}
+		$xpath = new \DOMXPath( $dom );
+		foreach ( [ '//*[contains(concat(" ", normalize-space(@class), " "), " wp-die-message ")]', '//body' ] as $q ) {
+			foreach ( $xpath->query( $q ) ?: [] as $node ) {
+				$text = trim( preg_replace( '/\s+/u', ' ', (string) $node->textContent ) ?? '' );
+				if ( '' !== $text ) {
+					return mb_substr( $text, 0, 300 );
+				}
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 頁面上的提示（YS CART 的 ysca-notice 與 WordPress 的 notice／settings-error）。
+	 *
+	 * @param string $html HTML。
+	 * @return array<int, array{tone:string, text:string}>
+	 */
+	public static function notices( string $html ): array {
+		if ( false === strpos( $html, 'notice' ) && false === strpos( $html, 'settings-error' ) ) {
+			return [];
+		}
+		$dom = YSCartForm::dom( $html );
+		if ( null === $dom ) {
+			return [];
+		}
+		$xpath = new \DOMXPath( $dom );
+		$out   = [];
+		$seen  = [];
+		$query = '//div[contains(concat(" ", normalize-space(@class), " "), " ysca-notice ")]'
+			. '|//div[contains(concat(" ", normalize-space(@class), " "), " notice ")]'
+			. '|//div[contains(concat(" ", normalize-space(@class), " "), " settings-error ")]'
+			. '|//div[contains(concat(" ", normalize-space(@class), " "), " updated ")]'
+			. '|//div[contains(concat(" ", normalize-space(@class), " "), " error ")]';
+		foreach ( $xpath->query( $query ) ?: [] as $node ) {
+			if ( ! $node instanceof \DOMElement ) {
+				continue;
+			}
+			// 巢狀的提示只取最外層一次。
+			$skip = false;
+			foreach ( $seen as $outer ) {
+				if ( self::is_inside( $node, $outer ) ) {
+					$skip = true;
+					break;
+				}
+			}
+			if ( $skip ) {
+				continue;
+			}
+			$class = ' ' . (string) $node->getAttribute( 'class' ) . ' ';
+			if ( false !== strpos( $class, ' hidden ' ) || $node->hasAttribute( 'hidden' ) ) {
+				continue;
+			}
+			$text = trim( preg_replace( '/\s+/u', ' ', (string) $node->textContent ) ?? '' );
+			if ( '' === $text ) {
+				continue;
+			}
+			$seen[] = $node;
+			$out[]  = [
+				'tone' => self::tone( $class ),
+				'text' => mb_substr( $text, 0, 400 ),
+			];
+			if ( count( $out ) >= self::MAX_NOTICES ) {
+				break;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * class → tone。
+	 *
+	 * @param string $class class（前後有空白）。
+	 */
+	private static function tone( string $class ): string {
+		$map = [
+			'success' => [ 'ysca-notice--success', 'notice-success', ' updated ', 'alert-success' ],
+			'danger'  => [ 'ysca-notice--danger', 'notice-error', ' error ', 'alert-danger' ],
+			'warning' => [ 'ysca-notice--warning', 'notice-warning', 'alert-warning' ],
+			'neutral' => [ 'ysca-notice--neutral', 'alert-secondary', 'alert-light' ],
+		];
+		foreach ( $map as $tone => $needles ) {
+			foreach ( $needles as $needle ) {
+				if ( false !== strpos( $class, $needle ) ) {
+					return $tone;
+				}
+			}
+		}
+		return 'info';
+	}
+
+	/**
+	 * $node 是否在 $outer 裡。
+	 *
+	 * @param \DOMNode $node  節點。
+	 * @param \DOMNode $outer 外層。
+	 */
+	private static function is_inside( \DOMNode $node, \DOMNode $outer ): bool {
+		for ( $p = $node->parentNode; null !== $p; $p = $p->parentNode ) {
+			if ( $p === $outer ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 提示裡有沒有某個 tone（danger／warning…）。
+	 *
+	 * @param array<int, array{tone:string, text:string}> $notices 提示。
+	 * @param string                                      $tone    tone。
+	 */
+	public static function has_tone( array $notices, string $tone ): bool {
+		foreach ( $notices as $n ) {
+			if ( $n['tone'] === $tone ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 第一則符合條件的提示文字。
+	 *
+	 * @param array<int, array{tone:string, text:string}> $notices 提示。
+	 * @param string[]                                    $tones   tone。
+	 */
+	public static function first_text( array $notices, array $tones ): string {
+		foreach ( $notices as $n ) {
+			if ( in_array( $n['tone'], $tones, true ) ) {
+				return $n['text'];
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 頁面上帶 nonce 的動作連結（例如商品列表的複製、刪除）：查詢參數要全部符合，而且是本站後台網址。
+	 * nonce 綁工作階段，所以一定要從同一個工作階段開的頁面取。
+	 *
+	 * @param string                $html HTML。
+	 * @param string                $base 基準網址。
+	 * @param array<string, string> $args 必須符合的查詢參數。
+	 */
+	public static function find_link( string $html, string $base, array $args ): string {
+		if ( ! preg_match_all( '/href=(["\'])([^"\']*_wpnonce[^"\']*)\1/', $html, $m ) ) {
+			return '';
+		}
+		foreach ( $m[2] as $raw ) {
+			$url   = YSCartForm::absolute( html_entity_decode( $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), $base );
+			$query = self::query_args( $url );
+			$hit   = YSCartAdminSession::is_own_admin_url( $url );
+			foreach ( $args as $k => $v ) {
+				$hit = $hit && isset( $query[ $k ] ) && (string) $v === $query[ $k ];
+			}
+			if ( $hit ) {
+				return $url;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 網址的查詢參數。
+	 *
+	 * @param string $url 網址。
+	 * @return array<string, string>
+	 */
+	public static function query_args( string $url ): array {
+		$query = (string) wp_parse_url( $url, PHP_URL_QUERY );
+		$args  = [];
+		parse_str( $query, $args );
+		return array_map( static fn( $v ) => is_scalar( $v ) ? (string) $v : '', $args );
+	}
+}

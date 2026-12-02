@@ -1,0 +1,65 @@
+[
+  {
+    "title": "文字主視覺：兩張",
+    "description": "純文字投影片，按鈕一到兩個。",
+    "block": "ys-acme/hero-slider",
+    "kind": "text",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"text\"} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"text\",\"title\":\"把日常變簡單\",\"sub\":\"範例品牌\",\"text\":\"一句話介紹這個網站。\",\"buttons\":[{\"label\":\"了解更多\",\"url\":\"/about/\",\"newTab\":false,\"variant\":\"solid\"}]} /-->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"text\",\"tone\":\"dark\",\"bgColor\":\"#1f2933\",\"title\":\"新品上市\",\"buttons\":[{\"label\":\"逛逛商品\",\"url\":\"/shop/\",\"newTab\":false,\"variant\":\"line\"},{\"label\":\"了解更多\",\"url\":\"/about/\",\"newTab\":false,\"variant\":\"solid\"}]} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  },
+  {
+    "title": "圖片主視覺：兩張",
+    "description": "整張圖片，可點擊。",
+    "block": "ys-acme/hero-slider",
+    "kind": "image",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"image\"} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"image\",\"imageId\":101,\"imageAlt\":\"春季活動\",\"url\":\"/events/spring/\"} /-->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"image\",\"imageId\":102,\"mobileImageId\":103,\"imageAlt\":\"會員募集\",\"url\":\"/member/\",\"newTab\":false} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  },
+  {
+    "title": "左文右圖",
+    "description": "文字在左、商品圖在右。",
+    "block": "ys-acme/hero-slider",
+    "kind": "text",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"text\",\"ratio\":\"16:9\"} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"split\",\"imageId\":104,\"imageAlt\":\"商品照\",\"title\":\"精選組合\",\"sub\":\"限時\",\"textAlign\":\"left\",\"buttons\":[{\"label\":\"逛逛商品\",\"url\":\"/shop/\",\"newTab\":false,\"variant\":\"line\"}]} /-->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"text\",\"title\":\"第二張\",\"text\":\"補充說明。\",\"textAlign\":\"center\",\"buttons\":[{\"label\":\"了解更多\",\"url\":\"/about/\",\"newTab\":false,\"variant\":\"solid\"},{\"label\":\"官方說明\",\"url\":\"https://example.com/guide/\",\"newTab\":true,\"variant\":\"text\"}]} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  },
+  {
+    "title": "單張投影片",
+    "description": "只有一張投影片的寫法（外層照常要有輪播）。",
+    "block": "ys-acme/hero-slide",
+    "kind": "text",
+    "markup": "<!-- wp:ys-acme/hero-slide {\"layout\":\"text\",\"title\":\"單張標題\",\"sub\":\"副標\",\"buttons\":[{\"label\":\"了解更多\",\"url\":\"/about/\",\"newTab\":false,\"variant\":\"solid\"}]} /-->"
+  },
+  {
+    "title": "自訂高度",
+    "description": "桌機與手機各自的高度。",
+    "block": "ys-acme/hero-slider",
+    "kind": "text",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"text\",\"heightDesktop\":\"560px\",\"heightMobile\":\"420px\"} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"text\",\"tone\":\"dark\",\"textAlign\":\"center\",\"title\":\"置中標題\",\"buttons\":[{\"label\":\"了解更多\",\"url\":\"/about/\",\"newTab\":false,\"variant\":\"solid\"}]} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  },
+  {
+    "title": "有遮罩的照片底",
+    "description": "照片底加暗色遮罩讓字看得清楚。",
+    "block": "ys-acme/hero-slider",
+    "kind": "text",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"text\"} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"text\",\"imageId\":105,\"mobileImageId\":106,\"photoShade\":true,\"tone\":\"dark\",\"title\":\"照片底標題\",\"buttons\":[{\"label\":\"逛逛商品\",\"url\":\"/shop/\",\"newTab\":false,\"variant\":\"line\"}]} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  },
+  {
+    "title": "手機版另一組",
+    "description": "手機版用另外的比例。",
+    "block": "ys-acme/hero-slider",
+    "kind": "image",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"image\",\"ratio\":\"auto\",\"mobileVersion\":true,\"autoplay\":false} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"image\",\"imageId\":107,\"imageAlt\":\"橫幅\",\"url\":\"/sale/\"} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  },
+  {
+    "title": "影片投影片",
+    "description": "投影片放影片。",
+    "block": "ys-acme/hero-slider",
+    "kind": "image",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"image\",\"arrows\":false,\"dots\":false} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"image\",\"mediaType\":\"video\",\"videoUrl\":\"https://example.com/media/intro.mp4\",\"imageAlt\":\"品牌影片\"} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  },
+  {
+    "title": "外部連結按鈕",
+    "description": "按鈕開新分頁。",
+    "block": "ys-acme/hero-slider",
+    "kind": "text",
+    "markup": "<!-- wp:ys-acme/hero-slider {\"kind\":\"text\",\"interval\":7000} -->\n<!-- wp:ys-acme/hero-slide {\"layout\":\"text\",\"title\":\"使用指南\",\"text\":\"看完整說明。\",\"buttons\":[{\"label\":\"官方說明\",\"url\":\"https://example.com/guide/\",\"newTab\":true,\"variant\":\"text\"}]} /-->\n<!-- /wp:ys-acme/hero-slider -->"
+  }
+]

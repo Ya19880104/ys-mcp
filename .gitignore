@@ -1,0 +1,9 @@
+# 本機與打包產物
+/node_modules/
+/.idea/
+/.vscode/
+*.zip
+*.log
+.DS_Store
+Thumbs.db
+/build/

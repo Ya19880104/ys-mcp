@@ -1,0 +1,23 @@
+{
+    "name": "yangsheep/ys-mcp",
+    "description": "YS MCP：站內 MCP 伺服器（代理金鑰、逐一授權、核准佇列、稽核紀錄）",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "authors": [
+        {
+            "name": "YANGSHEEP DESIGN",
+            "homepage": "https://yangsheep.com.tw"
+        }
+    ],
+    "require": {
+        "php": ">=8.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "YangSheep\MCP\\": "src/"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true
+    }
+}

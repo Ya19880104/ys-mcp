@@ -1,0 +1,1293 @@
+{
+  "source": "自造的假模組 ys-acme（selftest-040b3、selftest-040b4 用；不是任何網站的資料）",
+  "blocks": {
+    "ys-acme/hero-slider": {
+      "title": "Acme hero-slider",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "align": {
+          "type": "string",
+          "default": "full"
+        },
+        "autoplay": {
+          "type": "boolean",
+          "default": true
+        },
+        "interval": {
+          "type": "number",
+          "default": 5000
+        },
+        "arrows": {
+          "type": "boolean",
+          "default": true
+        },
+        "dots": {
+          "type": "boolean",
+          "default": true
+        },
+        "ratio": {
+          "type": "string",
+          "enum": [
+            "21:9",
+            "16:9",
+            "3:1",
+            "auto"
+          ],
+          "default": "21:9"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "text",
+            "image"
+          ],
+          "default": "text"
+        },
+        "heightDesktop": {
+          "type": "string",
+          "default": ""
+        },
+        "heightMobile": {
+          "type": "string",
+          "default": ""
+        },
+        "mobileVersion": {
+          "type": "boolean"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "kind": "text"
+        },
+        "innerBlocks": [
+          {
+            "name": "ys-acme/hero-slide",
+            "attributes": {
+              "layout": "text",
+              "title": "範例主標",
+              "sub": "範例副標"
+            }
+          },
+          {
+            "name": "ys-acme/hero-slide",
+            "attributes": {
+              "layout": "image",
+              "imageAlt": "範例圖片"
+            }
+          }
+        ]
+      }
+    },
+    "ys-acme/hero-slide": {
+      "title": "Acme hero-slide",
+      "parent": [
+        "ys-acme/hero-slider"
+      ],
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "layout": {
+          "type": "string",
+          "enum": [
+            "text",
+            "image",
+            "split"
+          ],
+          "default": "text"
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": [
+            "image",
+            "video"
+          ],
+          "default": "image"
+        },
+        "imageId": {
+          "type": "number",
+          "default": 0
+        },
+        "imageUrl": {
+          "type": "string",
+          "default": ""
+        },
+        "imageAlt": {
+          "type": "string",
+          "default": ""
+        },
+        "mobileImageId": {
+          "type": "number",
+          "default": 0
+        },
+        "videoUrl": {
+          "type": "string",
+          "default": ""
+        },
+        "url": {
+          "type": "string",
+          "default": ""
+        },
+        "newTab": {
+          "type": "boolean",
+          "default": false
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "sub": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "buttons": {
+          "type": "array",
+          "default": []
+        },
+        "textAlign": {
+          "type": "string",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "default": "left"
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "default": "light"
+        },
+        "bgColor": {
+          "type": "string",
+          "default": ""
+        },
+        "photoShade": {
+          "type": "boolean",
+          "default": false
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "layout": "text",
+          "title": "範例主標"
+        }
+      }
+    },
+    "ys-acme/photo-carousel": {
+      "title": "Acme photo-carousel",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "bgColor": {
+          "type": "string",
+          "default": ""
+        },
+        "bgImageId": {
+          "type": "number",
+          "default": 0
+        },
+        "padTop": {
+          "type": "string",
+          "default": ""
+        },
+        "padBottom": {
+          "type": "string",
+          "default": ""
+        },
+        "tone": {
+          "type": "string",
+          "default": ""
+        },
+        "hideOn": {
+          "type": "array",
+          "default": []
+        },
+        "eyebrow": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "align": {
+          "type": "string",
+          "default": ""
+        },
+        "autoplay": {
+          "type": "boolean",
+          "default": false
+        },
+        "interval": {
+          "type": "number",
+          "default": 4000
+        },
+        "ratio": {
+          "type": "string",
+          "enum": [
+            "4:3",
+            "1:1",
+            "16:9"
+          ],
+          "default": "4:3"
+        },
+        "lightbox": {
+          "type": "boolean",
+          "default": true
+        },
+        "vis": {
+          "type": "object",
+          "default": {}
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "title": "作品集"
+        },
+        "innerBlocks": [
+          {
+            "name": "ys-acme/photo",
+            "attributes": {
+              "imageAlt": "範例照片",
+              "title": "範例"
+            }
+          }
+        ]
+      }
+    },
+    "ys-acme/photo": {
+      "title": "Acme photo",
+      "parent": [
+        "ys-acme/photo-carousel"
+      ],
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "imageId": {
+          "type": "number",
+          "default": 0
+        },
+        "imageUrl": {
+          "type": "string",
+          "default": ""
+        },
+        "imageAlt": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "description": {
+          "type": "string",
+          "default": ""
+        },
+        "linkUrl": {
+          "type": "string",
+          "default": ""
+        },
+        "linkNewTab": {
+          "type": "boolean",
+          "default": false
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "imageAlt": "範例照片"
+        }
+      }
+    },
+    "ys-acme/buttons": {
+      "title": "Acme buttons",
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "align": {
+          "type": "string",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "default": "left"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "align": "center"
+        },
+        "innerBlocks": [
+          {
+            "name": "ys-acme/button",
+            "attributes": {
+              "label": "了解更多",
+              "url": "/about/"
+            }
+          },
+          {
+            "name": "ys-acme/button",
+            "attributes": {
+              "label": "聯絡我們",
+              "url": "/contact/",
+              "variant": "line"
+            }
+          }
+        ]
+      }
+    },
+    "ys-acme/button": {
+      "title": "Acme button",
+      "parent": [
+        "ys-acme/buttons"
+      ],
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "label": {
+          "type": "string",
+          "default": ""
+        },
+        "url": {
+          "type": "string",
+          "default": ""
+        },
+        "newTab": {
+          "type": "boolean",
+          "default": false
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "solid",
+            "line",
+            "text"
+          ],
+          "default": "solid"
+        },
+        "size": {
+          "type": "string",
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ],
+          "default": "md"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "label": "了解更多",
+          "url": "/about/"
+        }
+      }
+    },
+    "ys-acme/cards": {
+      "title": "Acme cards",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "bgColor": {
+          "type": "string",
+          "default": ""
+        },
+        "bgImageId": {
+          "type": "number",
+          "default": 0
+        },
+        "padTop": {
+          "type": "string",
+          "default": ""
+        },
+        "padBottom": {
+          "type": "string",
+          "default": ""
+        },
+        "tone": {
+          "type": "string",
+          "default": ""
+        },
+        "hideOn": {
+          "type": "array",
+          "default": []
+        },
+        "eyebrow": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "align": {
+          "type": "string",
+          "default": ""
+        },
+        "cols": {
+          "type": "object",
+          "default": {}
+        },
+        "gap": {
+          "type": "number",
+          "default": 24
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "shadow"
+          ],
+          "default": "plain"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "title": "服務項目"
+        },
+        "innerBlocks": [
+          {
+            "name": "ys-acme/card",
+            "attributes": {
+              "title": "項目一",
+              "text": "說明"
+            }
+          },
+          {
+            "name": "ys-acme/card",
+            "attributes": {
+              "title": "項目二",
+              "text": "說明"
+            }
+          }
+        ]
+      }
+    },
+    "ys-acme/card": {
+      "title": "Acme card",
+      "parent": [
+        "ys-acme/cards"
+      ],
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "badge": {
+          "type": "string",
+          "default": ""
+        },
+        "imageId": {
+          "type": "number",
+          "default": 0
+        },
+        "imageUrl": {
+          "type": "string",
+          "default": ""
+        },
+        "imageAlt": {
+          "type": "string",
+          "default": ""
+        },
+        "url": {
+          "type": "string",
+          "default": ""
+        },
+        "linkLabel": {
+          "type": "string",
+          "default": ""
+        },
+        "newTab": {
+          "type": "boolean",
+          "default": false
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "title": "項目一"
+        }
+      }
+    },
+    "ys-acme/columns": {
+      "title": "Acme columns",
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "gap": {
+          "type": "number",
+          "default": 24
+        },
+        "stackAt": {
+          "type": "string",
+          "enum": [
+            "tablet",
+            "mobile"
+          ],
+          "default": "mobile"
+        },
+        "valign": {
+          "type": "string",
+          "enum": [
+            "top",
+            "center",
+            "bottom"
+          ],
+          "default": "top"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "gap": 32
+        },
+        "innerBlocks": [
+          {
+            "name": "ys-acme/column",
+            "attributes": {
+              "fr": 2
+            },
+            "innerBlocks": [
+              {
+                "name": "ys-acme/heading",
+                "attributes": {
+                  "title": "左欄標題"
+                }
+              }
+            ]
+          },
+          {
+            "name": "ys-acme/column",
+            "attributes": {
+              "fr": 1
+            },
+            "innerBlocks": [
+              {
+                "name": "ys-acme/notice",
+                "attributes": {
+                  "title": "提醒",
+                  "text": "右欄說明"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "ys-acme/column": {
+      "title": "Acme column",
+      "parent": [
+        "ys-acme/columns"
+      ],
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "fr": {
+          "type": "number",
+          "default": 1
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "fr": 1
+        }
+      }
+    },
+    "ys-acme/heading": {
+      "title": "Acme heading",
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "eyebrow": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "titleLevel": {
+          "type": "number",
+          "default": 2
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "left",
+            "center"
+          ],
+          "default": "left"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "eyebrow": "ABOUT",
+          "title": "關於我們"
+        }
+      }
+    },
+    "ys-acme/faq": {
+      "title": "Acme faq",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "bgColor": {
+          "type": "string",
+          "default": ""
+        },
+        "bgImageId": {
+          "type": "number",
+          "default": 0
+        },
+        "padTop": {
+          "type": "string",
+          "default": ""
+        },
+        "padBottom": {
+          "type": "string",
+          "default": ""
+        },
+        "tone": {
+          "type": "string",
+          "default": ""
+        },
+        "hideOn": {
+          "type": "array",
+          "default": []
+        },
+        "eyebrow": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "align": {
+          "type": "string",
+          "default": ""
+        },
+        "schema": {
+          "type": "boolean",
+          "default": true
+        },
+        "openFirst": {
+          "type": "boolean",
+          "default": false
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "title": "常見問題"
+        },
+        "innerBlocks": [
+          {
+            "name": "ys-acme/faq-item",
+            "attributes": {
+              "question": "怎麼訂購？",
+              "answer": "在商品頁加入購物車。"
+            }
+          }
+        ]
+      }
+    },
+    "ys-acme/faq-item": {
+      "title": "Acme faq-item",
+      "parent": [
+        "ys-acme/faq"
+      ],
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "question": {
+          "type": "string",
+          "default": ""
+        },
+        "answer": {
+          "type": "string",
+          "default": ""
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "question": "怎麼訂購？"
+        }
+      }
+    },
+    "ys-acme/product-grid": {
+      "title": "Acme product-grid",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "latest",
+            "category",
+            "manual"
+          ],
+          "default": "latest"
+        },
+        "catId": {
+          "type": "number",
+          "default": 0
+        },
+        "ids": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "number"
+          }
+        },
+        "limit": {
+          "type": "number",
+          "default": 8
+        },
+        "cols": {
+          "type": "object",
+          "default": {}
+        },
+        "showActions": {
+          "type": "boolean",
+          "default": true
+        },
+        "emptyText": {
+          "type": "string",
+          "default": ""
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "source": "latest",
+          "limit": 4
+        }
+      }
+    },
+    "ys-acme/product-carousel": {
+      "title": "Acme product-carousel",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "latest",
+            "category",
+            "manual"
+          ],
+          "default": "latest"
+        },
+        "catId": {
+          "type": "number",
+          "default": 0
+        },
+        "ids": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "number"
+          }
+        },
+        "limit": {
+          "type": "number",
+          "default": 10
+        },
+        "vis": {
+          "type": "object",
+          "default": {}
+        },
+        "autoplay": {
+          "type": "boolean",
+          "default": false
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "source": "latest"
+        }
+      }
+    },
+    "ys-acme/product-hero": {
+      "title": "Acme product-hero",
+      "supports": {
+        "html": false,
+        "anchor": true
+      },
+      "attributes": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "current",
+            "manual"
+          ],
+          "default": "current"
+        },
+        "productId": {
+          "type": "number",
+          "default": 0
+        },
+        "showBreadcrumb": {
+          "type": "boolean",
+          "default": true
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "source": "current"
+        }
+      }
+    },
+    "ys-acme/product-tabs": {
+      "title": "Acme product-tabs",
+      "supports": {
+        "html": false,
+        "anchor": true
+      },
+      "attributes": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "current",
+            "manual"
+          ],
+          "default": "current"
+        },
+        "productId": {
+          "type": "number",
+          "default": 0
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "source": "current"
+        }
+      }
+    },
+    "ys-acme/product-sticky-bar": {
+      "title": "Acme product-sticky-bar",
+      "supports": {
+        "html": false,
+        "anchor": true
+      },
+      "attributes": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "current",
+            "manual"
+          ],
+          "default": "current"
+        },
+        "productId": {
+          "type": "number",
+          "default": 0
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "source": "current"
+        }
+      }
+    },
+    "ys-acme/cart-button": {
+      "title": "Acme cart-button",
+      "supports": {
+        "html": false,
+        "anchor": true
+      },
+      "attributes": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "add",
+            "buy"
+          ],
+          "default": "add"
+        },
+        "productId": {
+          "type": "number",
+          "default": 0
+        },
+        "label": {
+          "type": "string",
+          "default": ""
+        },
+        "variant": {
+          "type": "string",
+          "default": "solid"
+        },
+        "size": {
+          "type": "string",
+          "default": "md"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "action": "add",
+          "label": "加入購物車"
+        }
+      }
+    },
+    "ys-acme/image-text": {
+      "title": "Acme image-text",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "bgColor": {
+          "type": "string",
+          "default": ""
+        },
+        "bgImageId": {
+          "type": "number",
+          "default": 0
+        },
+        "padTop": {
+          "type": "string",
+          "default": ""
+        },
+        "padBottom": {
+          "type": "string",
+          "default": ""
+        },
+        "tone": {
+          "type": "string",
+          "default": ""
+        },
+        "hideOn": {
+          "type": "array",
+          "default": []
+        },
+        "eyebrow": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "align": {
+          "type": "string",
+          "default": ""
+        },
+        "imageSide": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "default": "left"
+        },
+        "imageId": {
+          "type": "number",
+          "default": 0
+        },
+        "imageUrl": {
+          "type": "string",
+          "default": ""
+        },
+        "imageAlt": {
+          "type": "string",
+          "default": ""
+        },
+        "imageFocal": {
+          "type": "object",
+          "default": {}
+        },
+        "buttons": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "newTab": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "title": "圖文介紹",
+          "imageSide": "right"
+        }
+      }
+    },
+    "ys-acme/section": {
+      "title": "Acme section",
+      "supports": {
+        "html": false,
+        "anchor": true,
+        "align": [
+          "wide",
+          "full"
+        ]
+      },
+      "attributes": {
+        "bgColor": {
+          "type": "string",
+          "default": ""
+        },
+        "bgImageId": {
+          "type": "number",
+          "default": 0
+        },
+        "padTop": {
+          "type": "string",
+          "default": ""
+        },
+        "padBottom": {
+          "type": "string",
+          "default": ""
+        },
+        "tone": {
+          "type": "string",
+          "default": ""
+        },
+        "hideOn": {
+          "type": "array",
+          "default": []
+        },
+        "eyebrow": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "align": {
+          "type": "string",
+          "default": ""
+        },
+        "titleLevel": {
+          "type": "number",
+          "default": 2
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "title": "區段標題"
+        }
+      }
+    },
+    "ys-acme/notice": {
+      "title": "Acme notice",
+      "supports": {
+        "html": false
+      },
+      "attributes": {
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "info",
+            "warning"
+          ],
+          "default": "info"
+        },
+        "acmeDesign": {
+          "type": "object",
+          "default": {}
+        }
+      },
+      "example": {
+        "attributes": {
+          "title": "提醒",
+          "text": "說明文字"
+        }
+      }
+    }
+  }
+}

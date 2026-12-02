@@ -1,0 +1,203 @@
+<?php
+/**
+ * 核准佇列（系統設定：全站；連線 AI 助理的「我的核准單」：只有綁自己的單）
+ *
+ * ctx＝connect 時：網址用個人頁、動作走 ys_mcp_connect_*；核准要核准規則允許（自己核准），拒絕自己的單一律可以。
+ * 列表只放摘要（工具包給的一行說明、要注意標記、參數大小）；完整參數與預覽表格在展開時用 AJAX（ys_mcp_approval_detail）讀。
+ * 摘要逐字顯示；超過三行先收合、按「展開」看全部（YSApprovalPreview::clampable()，中央樣式 ysca-line-clamp-3）。
+ * 綁定帳號的權限比操作者高的單（YSAgentRepository::can_manage() 不過）不顯示摘要、不能展開、不能核准或拒絕。
+ * ctx＝console（MCP 主控台，0.4.0-beta.1）：動作走 ys_mcp_console_*；內容照 YSConsoleAccess::can_see_content，
+ * 核准、拒絕按鈕照 YSConsoleAccess::check_approve／check_reject（檢視級沒有按鈕；「永遠要核准」只有管理員能核准）。
+ *
+ * @package YangSheep\MCP
+ *
+ * @var array<string, mixed> $ys_mcp
+ */
+
+use YangSheep\MCP\Admin\YSAdminMenu;
+use YangSheep\MCP\Admin\YSConnectPage;
+use YangSheep\MCP\Admin\YSConsolePage;
+use YangSheep\MCP\Agents\YSAgentRepository;
+use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Policy\YSApprovalRules;
+use YangSheep\MCP\Policy\YSConsoleAccess;
+use YangSheep\MCP\Tools\YSAbilityPolicy;
+
+defined( 'ABSPATH' ) || exit;
+
+$ys_mcp_own     = 'connect' === ( $ys_mcp['ctx'] ?? '' );
+$ys_mcp_console = 'console' === ( $ys_mcp['ctx'] ?? '' );
+$ys_mcp_slug    = $ys_mcp_own ? YSConnectPage::PAGE_SLUG : ( $ys_mcp_console ? YSConsolePage::PAGE_SLUG : YSAdminMenu::PAGE_SLUG );
+$ys_mcp_pre     = $ys_mcp_own ? 'ys_mcp_connect_' : ( $ys_mcp_console ? 'ys_mcp_console_' : 'ys_mcp_' );
+$ys_mcp_self    = ! $ys_mcp_own || ! empty( $ys_mcp['self_approve'] );
+$ys_mcp_filters = [
+	YSApprovalRepository::STATUS_PENDING  => '待核准',
+	YSApprovalRepository::STATUS_APPROVED => '已核准、待使用',
+	YSApprovalRepository::STATUS_CONSUMED => '已使用',
+	YSApprovalRepository::STATUS_REJECTED => '已拒絕',
+	YSApprovalRepository::STATUS_EXPIRED  => '已過期',
+	'all'                                 => '全部',
+];
+$ys_mcp_current = '' === $ys_mcp['status'] ? 'all' : $ys_mcp['status'];
+$ys_mcp_rows    = $ys_mcp['result']['rows'];
+// 操作者能不能管理每張單綁定的帳號（同一個帳號只算一次）。
+$ys_mcp_can   = [];
+$ys_mcp_actor = get_current_user_id();
+foreach ( $ys_mcp_rows as $ys_mcp_row ) {
+	$ys_mcp_uid = (int) $ys_mcp_row['user_id'];
+	if ( ! isset( $ys_mcp_can[ $ys_mcp_uid ] ) ) {
+		// 個人頁只列綁自己的單（伺服器端 own_approval 再驗）；主控台照主控台的內容規則（伺服器端 approval_detail 再驗）。
+		if ( $ys_mcp_console ) {
+			$ys_mcp_can[ $ys_mcp_uid ] = YSConsoleAccess::can_see_content( $ys_mcp_actor, $ys_mcp_uid, 'approval' );
+		} else {
+			$ys_mcp_can[ $ys_mcp_uid ] = $ys_mcp_own ? $ys_mcp_uid === $ys_mcp_actor : true === YSAgentRepository::can_manage( $ys_mcp_actor, $ys_mcp_uid );
+		}
+	}
+}
+// 內容預覽不完整（舊版截斷，或太深、太多而整段遮蔽）的單：頁首醒目提示，該列標示。只看頭尾片段，不讀全文。
+$ys_mcp_incomplete = [];
+// 內容有遮蔽（秘密、解不開的序列化字串）的單：一樣頁首紅色提示、該列標示。
+$ys_mcp_masked = [];
+foreach ( $ys_mcp_rows as $ys_mcp_row ) {
+	if ( ! $ys_mcp_can[ (int) $ys_mcp_row['user_id'] ] ) {
+		continue;
+	}
+	if ( ! YSApprovalRepository::preview_complete_parts( (string) $ys_mcp_row['preview_head'], (string) $ys_mcp_row['preview_tail'] ) ) {
+		$ys_mcp_incomplete[] = '#' . (int) $ys_mcp_row['id'];
+	}
+	if ( YSApprovalRepository::preview_masked( (string) $ys_mcp_row['preview_head'] ) ) {
+		$ys_mcp_masked[] = '#' . (int) $ys_mcp_row['id'];
+	}
+}
+?>
+<?php if ( [] !== $ys_mcp_incomplete ) : ?>
+	<div class="ys-admin-note ys-admin-note--error" role="alert">
+		<p><strong>注意：<?php echo esc_html( implode( '、', $ys_mcp_incomplete ) ); ?> 的內容預覽不完整。</strong>參數太長、太深或太多，有部分內容沒辦法顯示（被截斷或整段遮蔽）。看不到完整內容就不要核准；可以拒絕，請 AI 拆成幾次較小的呼叫。</p>
+	</div>
+<?php endif; ?>
+<?php if ( [] !== $ys_mcp_masked ) : ?>
+	<div class="ys-admin-note ys-admin-note--error" role="alert">
+		<p><strong>注意：<?php echo esc_html( implode( '、', $ys_mcp_masked ) ); ?> 的內容有遮蔽。</strong>參數裡有像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串，核准頁只顯示遮蔽字串、看不到原文。不確定裡面是什麼就不要核准。</p>
+	</div>
+<?php endif; ?>
+<section class="ysca-card">
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php echo esc_html( $ys_mcp_own ? '我的核准單' : ( $ys_mcp_console ? '核准單' : '核准佇列' ) ); ?></h3><p class="ysca-card__sub"><?php echo esc_html( $ys_mcp_own ? '你的 AI 呼叫「要核准」的工具時會在這裡建單。' : 'AI 呼叫「要核准」的工具時會在這裡建單。' ); ?>核准後 AI 要用完全相同的參數加上核准單號重送才會執行，每張單只能用一次；超過有效時間就失效。</p></div></div>
+	<div class="ysca-card__body">
+		<?php if ( ! $ys_mcp_self ) : ?>
+			<div class="ys-admin-note ys-admin-note--warning"><p>你的角色設定為「只有管理員能核准」：你可以看內容、拒絕自己的單；核准要請網站管理員在「MCP 系統設定 → 核准佇列」處理。</p></div>
+		<?php endif; ?>
+		<?php if ( $ys_mcp_console ) : ?>
+			<div class="ys-admin-note ys-admin-note--info"><p><?php echo esc_html( YSConsoleAccess::MANAGE === ( $ys_mcp['level'] ?? '' ) ? '「永遠要核准」的工具只有網站管理員能核准；你自己的單照你的角色的核准規則；綁定帳號權限比你高的單要由網站管理員處理。' : '你的主控台權限是「檢視」：可以看核准單，不能核准或拒絕。' ); ?></p></div>
+		<?php endif; ?>
+		<nav class="ys-mcp-filters" aria-label="核准單狀態">
+			<?php foreach ( $ys_mcp_filters as $ys_mcp_key => $ys_mcp_label ) : ?>
+				<a class="ysca-btn ysca-btn--sm<?php echo $ys_mcp_current === $ys_mcp_key ? ' ysca-btn--primary' : ' ysca-btn--ghost'; ?>" href="<?php echo esc_url( YSAdminMenu::url( 'approvals', [ 'status' => $ys_mcp_key ], $ys_mcp_slug ) ); ?>"<?php echo $ys_mcp_current === $ys_mcp_key ? ' aria-current="page"' : ''; ?>><?php echo esc_html( $ys_mcp_label ); ?></a>
+			<?php endforeach; ?>
+		</nav>
+
+		<?php if ( [] === $ys_mcp_rows ) : ?>
+			<p class="ysca-field__hint">沒有符合的核准單。</p>
+		<?php else : ?>
+			<div class="ys-admin-table-frame">
+				<table class="ysca-table ys-admin-table--compact ys-mcp-approvals">
+					<thead>
+						<tr>
+							<th scope="col" class="ys-mcp-nowrap">單號</th>
+							<th scope="col">建立</th>
+							<th scope="col">代理</th>
+							<th scope="col" class="ys-mcp-col-tool">工具</th>
+							<th scope="col" class="ys-mcp-col-content">內容</th>
+							<th scope="col">狀態</th>
+							<th scope="col" class="ys-mcp-nowrap">動作</th>
+						</tr>
+					</thead>
+					<tbody>
+					<?php foreach ( $ys_mcp_rows as $ys_mcp_row ) : ?>
+						<?php
+						$ys_mcp_id      = (int) $ys_mcp_row['id'];
+						$ys_mcp_pending = YSApprovalRepository::STATUS_PENDING === $ys_mcp_row['status'];
+						$ys_mcp_user    = get_userdata( (int) $ys_mcp_row['user_id'] );
+						$ys_mcp_manage  = $ys_mcp_can[ (int) $ys_mcp_row['user_id'] ];
+						$ys_mcp_alert   = ! empty( $ys_mcp_row['preview_alert'] );
+						$ys_mcp_bytes   = (int) $ys_mcp_row['preview_bytes'];
+						?>
+						<tr>
+							<td>#<?php echo esc_html( (string) $ys_mcp_id ); ?></td>
+							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['created_at'] ) ); ?><br><small>有效到 <?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></small></td>
+							<td>
+								<?php echo esc_html( $ys_mcp['agents'][ (int) $ys_mcp_row['agent_id'] ] ?? '（已刪除的代理 #' . (int) $ys_mcp_row['agent_id'] . '）' ); ?>
+								<br><small><?php echo esc_html( $ys_mcp_user ? $ys_mcp_user->user_login : '' ); ?></small>
+							</td>
+							<td><code class="ys-mcp-toolname"><?php echo esc_html( YSAbilityPolicy::tool_name( (string) $ys_mcp_row['ability'] ) ); ?></code><br><?php echo YSAdminMenu::risk_badge( (string) $ys_mcp_row['risk'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?></td>
+							<?php
+							$ys_mcp_complete  = YSApprovalRepository::preview_complete_parts( (string) $ys_mcp_row['preview_head'], (string) $ys_mcp_row['preview_tail'] );
+							$ys_mcp_is_masked = YSApprovalRepository::preview_masked( (string) $ys_mcp_row['preview_head'] );
+							?>
+							<td class="ys-mcp-approval-content">
+								<?php if ( ! $ys_mcp_manage ) : ?>
+									<span class="ysca-badge ysca-badge--neutral">權限不足</span>
+									<br><small>綁定的帳號有你沒有的權限，內容與核准請由權限更高的管理員處理。</small>
+								<?php else : ?>
+									<?php if ( $ys_mcp_alert ) : ?>
+										<span class="ysca-badge ysca-badge--danger">要注意</span>
+									<?php endif; ?>
+									<?php if ( ! $ys_mcp_complete ) : ?>
+										<span class="ysca-badge ysca-badge--danger">內容不完整</span>
+									<?php endif; ?>
+									<?php if ( $ys_mcp_is_masked ) : ?>
+										<span class="ysca-badge ysca-badge--danger">內容有遮蔽</span>
+									<?php endif; ?>
+									<?php if ( '' !== (string) $ys_mcp_row['preview_summary'] ) : ?>
+										<?php echo YSApprovalPreview::clampable( (string) $ys_mcp_row['preview_summary'], 'ys-mcp-approval-summary' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape（逐字顯示） ?>
+									<?php endif; ?>
+									<details class="ys-mcp-preview" data-ys-mcp-detail="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-ys-mcp-detail-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_detail' ); ?>">
+										<summary>查看內容（<?php echo esc_html( size_format( $ys_mcp_bytes, $ys_mcp_bytes >= KB_IN_BYTES ? 1 : 0 ) ); ?>）</summary>
+										<div class="ys-mcp-detail" data-ys-mcp-detail-body aria-live="polite"></div>
+									</details>
+								<?php endif; ?>
+							</td>
+							<td>
+								<?php echo YSAdminMenu::approval_badge( (string) $ys_mcp_row['status'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?>
+								<?php if ( ! empty( $ys_mcp_row['decided_at'] ) ) : ?>
+									<?php $ys_mcp_by = get_userdata( (int) $ys_mcp_row['decided_by'] ); ?>
+									<br><small><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['decided_at'] ) . ( $ys_mcp_by ? ' · ' . $ys_mcp_by->user_login : '' ) ); ?></small>
+								<?php endif; ?>
+								<?php if ( '' !== (string) $ys_mcp_row['note'] ) : ?>
+									<br><small><?php echo esc_html( (string) $ys_mcp_row['note'] ); ?></small>
+								<?php endif; ?>
+							</td>
+							<?php
+							// 核准、拒絕按鈕：主控台照 YSConsoleAccess；系統設定與個人頁照原規則（個人頁「永遠要核准」的工具只能拒絕）。
+							if ( $ys_mcp_console ) {
+								$ys_mcp_ok_reject  = $ys_mcp_pending && true === YSConsoleAccess::check_reject( $ys_mcp_actor, $ys_mcp_row );
+								$ys_mcp_ok_approve = $ys_mcp_pending && true === YSConsoleAccess::check_approve( $ys_mcp_actor, $ys_mcp_row );
+								$ys_mcp_note       = $ys_mcp_ok_reject && ! $ys_mcp_ok_approve && YSApprovalRules::admin_only_ability( (string) $ys_mcp_row['ability'] ) ? '這個工具一律由網站管理員核准。' : '';
+							} else {
+								$ys_mcp_ok_reject  = $ys_mcp_pending && $ys_mcp_manage;
+								$ys_mcp_admin_only = $ys_mcp_own && YSApprovalRules::admin_only_ability( (string) $ys_mcp_row['ability'] );
+								$ys_mcp_ok_approve = $ys_mcp_ok_reject && $ys_mcp_self && ! $ys_mcp_admin_only;
+								$ys_mcp_note       = $ys_mcp_ok_reject && $ys_mcp_self && $ys_mcp_admin_only ? '這個工具一律由網站管理員核准。' : '';
+							}
+							?>
+							<td>
+								<?php if ( $ys_mcp_ok_reject || $ys_mcp_ok_approve ) : ?>
+									<div class="ys-mcp-decide">
+										<?php if ( '' !== $ys_mcp_note ) : ?><small><?php echo esc_html( $ys_mcp_note ); ?></small><?php endif; ?>
+										<?php if ( $ys_mcp_ok_approve ) : ?><button type="button" class="ysca-btn ysca-btn--sm ysca-btn--primary" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="approve" data-confirm="<?php echo esc_attr( ( $ys_mcp_complete ? '' : '這張單的內容預覽不完整，你沒看到全部參數。' ) . ( $ys_mcp_is_masked ? '這張單的內容有遮蔽，有部分參數你看不到原文。' : '' ) . ( $ys_mcp_alert ? '這張單有要注意的項目（展開「查看內容」看紅色提示）。' : '' ) . '核准 #' . $ys_mcp_id . '？核准後 AI 重送就會執行。' ); ?>">核准</button><?php endif; ?>
+										<?php if ( $ys_mcp_ok_reject ) : ?><button type="button" class="ysca-btn ysca-btn--sm ysca-btn--danger" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="reject" data-ys-mcp-prompt="拒絕的原因（選填，AI 重送時會看到）">拒絕</button><?php endif; ?>
+										<span class="ys-mcp-status" data-ys-mcp-status role="status" aria-live="polite"></span>
+									</div>
+								<?php else : ?>
+									—
+								<?php endif; ?>
+							</td>
+						</tr>
+					<?php endforeach; ?>
+					</tbody>
+				</table>
+			</div>
+			<?php echo YSAdminMenu::pagination( (int) $ys_mcp['result']['total'], (int) $ys_mcp['page'], (int) $ys_mcp['per_page'], 'approvals', [ 'status' => $ys_mcp_current ], $ys_mcp_slug ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?>
+		<?php endif; ?>
+	</div>
+</section>

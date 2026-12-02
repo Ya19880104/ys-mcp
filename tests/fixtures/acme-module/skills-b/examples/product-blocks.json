@@ -1,0 +1,38 @@
+[
+  {
+    "title": "商品頁組合",
+    "description": "商品頁由上到下的區塊。",
+    "block": "ys-acme/product-hero",
+    "markup": "<!-- wp:ys-acme/product-hero {\"source\":\"current\"} /-->\n\n<!-- wp:ys-acme/product-tabs {\"source\":\"current\"} /-->\n\n<!-- wp:ys-acme/product-grid {\"title\":\"相關商品\",\"source\":\"category\",\"catId\":12,\"limit\":4} /-->\n\n<!-- wp:ys-acme/product-sticky-bar {\"source\":\"current\"} /-->"
+  },
+  {
+    "title": "指定商品",
+    "description": "手動挑商品，每排四個。",
+    "block": "ys-acme/product-grid",
+    "markup": "<!-- wp:ys-acme/product-grid {\"title\":\"店長推薦\",\"source\":\"manual\",\"ids\":[31,32,33,34],\"cols\":{\"d\":4,\"t\":2,\"m\":2}} /-->"
+  },
+  {
+    "title": "最新商品",
+    "description": "不顯示按鈕。",
+    "block": "ys-acme/product-grid",
+    "markup": "<!-- wp:ys-acme/product-grid {\"source\":\"latest\",\"limit\":8,\"showActions\":false,\"emptyText\":\"目前沒有商品\"} /-->"
+  },
+  {
+    "title": "商品輪播",
+    "description": "分類商品輪播。",
+    "block": "ys-acme/product-carousel",
+    "markup": "<!-- wp:ys-acme/product-carousel {\"title\":\"熱銷\",\"source\":\"category\",\"catId\":7,\"vis\":{\"d\":4,\"t\":2,\"m\":1},\"autoplay\":true} /-->"
+  },
+  {
+    "title": "服務卡片",
+    "description": "三張卡片。",
+    "block": "ys-acme/cards",
+    "markup": "<!-- wp:ys-acme/cards {\"title\":\"服務項目\",\"cols\":{\"d\":3,\"m\":1},\"variant\":\"shadow\"} -->\n<!-- wp:ys-acme/card {\"title\":\"諮詢\",\"text\":\"線上諮詢。\",\"url\":\"/contact/\",\"linkLabel\":\"預約\"} /-->\n<!-- wp:ys-acme/card {\"title\":\"維修\",\"text\":\"到府服務。\",\"badge\":\"熱門\"} /-->\n<!-- wp:ys-acme/card {\"title\":\"教學\",\"text\":\"課程介紹。\",\"imageId\":301,\"imageAlt\":\"課程\"} /-->\n<!-- /wp:ys-acme/cards -->"
+  },
+  {
+    "title": "加入購物車按鈕",
+    "description": "單獨的購物車按鈕。",
+    "block": "ys-acme/cart-button",
+    "markup": "<!-- wp:ys-acme/cart-button {\"action\":\"add\",\"productId\":31,\"label\":\"加入購物車\",\"variant\":\"solid\",\"size\":\"lg\"} /-->"
+  }
+]

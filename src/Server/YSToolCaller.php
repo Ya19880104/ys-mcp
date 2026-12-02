@@ -1,0 +1,658 @@
+<?php
+/**
+ * tools/call 的完整流程（設計稿 §3.3）
+ *
+ * 金鑰有效、代理啟用（YSAuthenticator 已檢查）
+ * → 工具在授權清單、已註冊、工具包依賴還在
+ * → 輸入驗證（ability 的 input_schema）；巢狀超過 YSCanonicalJson::MAX_DEPTH 層一律拒絕（不開核准單）
+ * → WP 能力檢查兩道都要過：一般性的（meta.ys_capability，和 tools/list 用同一個判斷 user_can_list；
+ *   第三方 ability 只看授權與 meta 宣告的 ys_capability，不用空輸入呼叫它的 permission_callback）
+ *   與 ability 自己的 permission_callback（逐物件、用真實輸入：例如 edit_post 對那篇文章）
+ * → 核准前驗證（meta.ys_validate，選填）：不合規就回工具錯誤、不開核准單；核准後重送時照樣再驗一次
+ *   （在唯讀防護下執行，YSReadOnlyGuard）
+ * → 第三方的非唯讀 ability（0.3.0-beta.10）：整份輸入嚴格檢查不安全 HTML，不開單（foreign_html_check）
+ * → 會寄給顧客的工具（meta.ys_customer_facing）：輸入有遮蔽值就拒絕，不開單（customer_content_check）
+ * → 動態政策（meta.ys_dynamic_policy，只認本外掛）：逐次決定風險與模式（rest-request 依路由授權），失敗＝拒絕
+ * → 核准鎖（approval_locked）：綁定帳號依核准規則不能自己核准、工具是破壞性、這筆自動授權不是管理員設的 → 一律要核准
+ * → 原始 HTML（0.3.0-beta.9，YSHtmlGuard）：整個呼叫先進「核准前」階段；核准前驗證記下了待核准的不安全 HTML
+ *   （設定 allow_raw_html 打開、帳號有 unfiltered_html）→ 一律要核准，預覽最上面加紅色列；消耗核准單之後才在執行階段放行
+ * → 要核准的：沒帶 _ys_approval_id 就開單（或沿用同一張還有效的單）並回 isError 說明；
+ *            開新單時附上工具包給的人看得懂的預覽（filter ys_mcp_approval_preview，失敗也照樣開單）；
+ *            有帶就用條件式 UPDATE 一次性消耗，失敗就拒絕
+ * → 執行（WP_Ability::execute 會再驗一次輸入與權限）→ 寫稽核 → 清快取。
+ *
+ * 拒絕、待核准、失敗都回「工具錯誤」（isError=true）而不是協定錯誤，讓 AI 讀到原因轉告使用者；
+ * 0.3.0-beta.10 起一律經 YSProtocol::tool_error()：structuredContent 帶 code、message、details（有才帶）、approval_id（有才帶）；
+ * 只有工具名稱根本不存在時回 JSON-RPC -32602。每一種結果都寫一筆稽核。
+ *
+ * @package YangSheep\MCP\Server
+ */
+
+namespace YangSheep\MCP\Server;
+
+use YangSheep\MCP\Agents\YSGrantRepository;
+use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Audit\YSAuditRepository;
+use YangSheep\MCP\Auth\YSRequestContext;
+use YangSheep\MCP\Database\YSSettings;
+use YangSheep\MCP\Policy\YSAccessPolicy;
+use YangSheep\MCP\Policy\YSApprovalRules;
+use YangSheep\MCP\Security\YSCanonicalJson;
+use YangSheep\MCP\Security\YSErrorSanitizer;
+use YangSheep\MCP\Security\YSHtmlGuard;
+use YangSheep\MCP\Security\YSReadOnlyGuard;
+use YangSheep\MCP\Security\YSSecretMasker;
+use YangSheep\MCP\Tools\Skills\YSSkillHints;
+use YangSheep\MCP\Tools\YSAbilityPolicy;
+use YangSheep\MCP\Tools\YSCachePurger;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSToolCaller {
+
+	/**
+	 * 處理 tools/call。
+	 *
+	 * @param mixed                $id     JSON-RPC id。
+	 * @param array<string, mixed> $params params。
+	 * @return array<string, mixed> JSON-RPC 回應。
+	 */
+	public static function call( $id, array $params ): array {
+		// 0.3.0-beta.9：不安全 HTML 檢查（YSHtmlGuard）分核准前與執行兩個階段，每次呼叫重來。
+		YSHtmlGuard::begin_validate();
+		try {
+			return self::run( $id, $params );
+		} finally {
+			YSHtmlGuard::end();
+		}
+	}
+
+	/**
+	 * tools/call 的本體（call() 包著 YSHtmlGuard 的階段）。
+	 *
+	 * @param mixed                $id     JSON-RPC id。
+	 * @param array<string, mixed> $params params。
+	 * @return array<string, mixed> JSON-RPC 回應。
+	 */
+	private static function run( $id, array $params ): array {
+		$tool_name = isset( $params['name'] ) && is_string( $params['name'] ) ? $params['name'] : '';
+		$arguments = $params['arguments'] ?? [];
+		if ( '' === $tool_name ) {
+			return YSProtocol::error( $id, YSProtocol::INVALID_PARAMS, 'tools/call 缺少工具名稱（name）。' );
+		}
+		if ( ! is_array( $arguments ) ) {
+			return YSProtocol::error( $id, YSProtocol::INVALID_PARAMS, 'tools/call 的 arguments 必須是物件。' );
+		}
+
+		$entry = YSToolCatalog::find_granted( $tool_name );
+		if ( null === $entry ) {
+			return self::not_granted( $id, $tool_name, $arguments );
+		}
+
+		/** @var \WP_Ability $ability */
+		$ability = $entry['ability'];
+		$name    = $ability->get_name();
+		$risk    = $entry['risk'];
+		$mode    = $entry['mode'];
+
+		// 輸入：轉成 ability 的格式、套 schema 預設值、驗證。
+		$input = YSToolCatalog::build_input( $ability, $arguments );
+		$input = $ability->normalize_input( $input );
+		if ( is_wp_error( $input ) ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, $input->get_error_code(), '輸入無法處理：' . $input->get_error_message() );
+		}
+		$valid = $ability->validate_input( $input );
+		if ( is_wp_error( $valid ) ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'invalid_input', $valid->get_error_message() );
+		}
+		// 太深的輸入算不出可靠的雜湊（核准單比對會撞），一律拒絕，也不開核准單。
+		if ( ! YSCanonicalJson::depth_ok( $input ) ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'input_too_deep', self::too_deep_message() );
+		}
+
+		// WP 能力（一般性）：和 tools/list 同一個判斷，沒列出來的工具也不能靠直接呼叫名稱執行。
+		$general = self::general_permission( $ability );
+		if ( true !== $general ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'forbidden', $general->get_error_message() );
+		}
+
+		// WP 能力（逐物件）。
+		try {
+			$allowed = $ability->check_permissions( $input );
+		} catch ( \Throwable $e ) {
+			$allowed = new \WP_Error( 'permission_check_failed', '權限檢查失敗。' );
+		}
+		if ( true !== $allowed ) {
+			$message = is_wp_error( $allowed ) && '' !== $allowed->get_error_message()
+				? $allowed->get_error_message()
+				: '綁定的 WordPress 帳號沒有執行這個動作的權限。';
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'forbidden', $message );
+		}
+
+		// 核准前驗證：輸入不合規就不開單（核准後重送時一樣會跑到這裡再驗一次）。
+		$checked = self::pre_validate( $ability, $input );
+		if ( true !== $checked ) {
+			$code = (string) $checked->get_error_code();
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, '' !== $code ? $code : 'invalid_input', $checked->get_error_message(), 0, $checked );
+		}
+
+		// 0.3.0-beta.10：第三方的非唯讀 ability（我們不知道它把哪個參數寫到哪裡）：整份輸入嚴格檢查不安全 HTML（沒有舊值、
+		// 不吃允許原始 HTML），不開單、不執行。一般文字（Women's Tower 社區、Don't miss…）不受影響。
+		$foreign = self::foreign_html_check( $name, $risk, $input );
+		if ( true !== $foreign ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, (string) $foreign->get_error_code(), $foreign->get_error_message(), 0, $foreign );
+		}
+
+		// 會寄給顧客的內容：有遮蔽值就拒絕（不開單、不執行；自動模式也一樣）。
+		$customer = self::customer_content_check( $ability, $input );
+		if ( true !== $customer ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, (string) $customer->get_error_code(), $customer->get_error_message() );
+		}
+
+		// 動態政策（只認本外掛的 ability，例：rest-request 依路由授權決定這一次的風險與模式）。
+		$dynamic = self::dynamic_policy( $ability, $input );
+		if ( is_wp_error( $dynamic ) ) {
+			$code = (string) $dynamic->get_error_code();
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, '' !== $code ? $code : 'forbidden', $dynamic->get_error_message(), 0, $dynamic );
+		}
+		if ( null !== $dynamic ) {
+			$risk = $dynamic['risk'];
+			$mode = $dynamic['mode'];
+		}
+
+		// 條件核准：工具說這一次一定要核准（例：商品上架、已付款訂單改收件資料），授權設自動也一樣開單。
+		if ( YSAbilityPolicy::MODE_APPROVAL !== $mode && self::conditional_approval( $ability, $input ) ) {
+			$mode = YSAbilityPolicy::MODE_APPROVAL;
+		}
+
+		// 核准鎖（執行時）：個人頁儲存時已經把破壞性工具鎖在要核准，這裡再擋一次——核准規則改過之後留下的舊自動授權、
+		// 不經個人頁寫進去的授權都算。動態政策決定的模式（rest-request 的路由授權只有管理員設得到）不在這裡改。
+		if ( YSAbilityPolicy::MODE_APPROVAL !== $mode && null === $dynamic && self::approval_locked( $name, $risk ) ) {
+			$mode = YSAbilityPolicy::MODE_APPROVAL;
+		}
+
+		// 0.3.0-beta.9：核准前驗證記下了要寫入的不安全 HTML（允許原始 HTML 已開、帳號有 unfiltered_html）→ 一定要核准，
+		// 動態政策、自動授權都一樣；核准預覽會加紅色列（YSApprovalPreview）。
+		if ( YSAbilityPolicy::MODE_APPROVAL !== $mode && [] !== YSHtmlGuard::pending() ) {
+			$mode = YSAbilityPolicy::MODE_APPROVAL;
+		}
+
+		// 核准。
+		$approval_id = 0;
+		if ( YSAbilityPolicy::MODE_APPROVAL === $mode ) {
+			$gate = self::approval_gate( $id, $ability, $risk, $input, $arguments );
+			if ( is_array( $gate ) ) {
+				return $gate; // 開單或拒絕，已寫稽核
+			}
+			$approval_id = (int) $gate;
+		}
+
+		// 執行。消耗了核准單，核准前記下的原始 HTML 才放行（YSHtmlGuard），而且只放行核准單裡記的那些。
+		$raw_keys = [];
+		if ( $approval_id > 0 && [] !== YSHtmlGuard::pending() ) {
+			$approved_row = YSApprovalRepository::find( $approval_id );
+			$raw_keys     = YSApprovalPreview::raw_html_keys( is_array( $approved_row ) ? (string) ( $approved_row['human_preview'] ?? '' ) : '' );
+		}
+		YSHtmlGuard::begin_execute( $approval_id > 0, $raw_keys );
+		$writes = YSAbilityPolicy::RISK_READ !== $risk;
+		if ( $writes ) {
+			YSCachePurger::begin();
+		}
+		$start = microtime( true );
+		try {
+			$result = $ability->execute( $input );
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：工具 ' . $name . ' 拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			$result = new \WP_Error( 'tool_exception', '工具執行時發生未預期的錯誤。' );
+		}
+		$duration = (int) round( ( microtime( true ) - $start ) * 1000 );
+		$purged   = $writes ? YSCachePurger::end( ! is_wp_error( $result ) ) : [];
+
+		if ( is_wp_error( $result ) ) {
+			$message = YSErrorSanitizer::clean( $result->get_error_message() );
+			YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
+				'result'      => YSAuditRepository::RESULT_ERROR,
+				'error_code'  => (string) $result->get_error_code(),
+				'message'     => $message,
+				'duration_ms' => $duration,
+				'approval_id' => $approval_id,
+			] );
+			return YSProtocol::result( $id, YSProtocol::tool_error( $message, (string) $result->get_error_code(), self::error_details( $result ), [ 'approval_id' => $approval_id ] ) );
+		}
+
+		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
+			'result'      => YSAuditRepository::RESULT_SUCCESS,
+			'message'     => [] !== $purged ? '已清快取：' . implode( '、', $purged ) : '',
+			'duration_ms' => $duration,
+			'approval_id' => $approval_id,
+		] );
+
+		// SKILLS（0.3.0-beta.1）：區塊與 GreenShift、Blocksy 相關工具附 related_skills（只有名稱；有 skill-get 授權才附）。
+		$result = YSSkillHints::attach( $name, $input, $result );
+
+		// 回傳前再遮蔽一次秘密（第三方工具的結果也算）。
+		$safe = YSSecretMasker::mask_value( $result );
+		$text = is_string( $safe ) ? $safe : (string) wp_json_encode( $safe, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		return YSProtocol::result( $id, YSProtocol::tool_result( $text, false, $safe ) );
+	}
+
+	/**
+	 * 核准鎖：三個條件都成立就強制要核准——
+	 * 1. 工具是破壞性；2. 綁定帳號依目前的核准規則不能自己核准（YSApprovalRules）；
+	 * 3. 這筆授權不是管理員設的（grants.set_by 不是 admin；舊資料一律當 self）。
+	 * 沒有代理情境（不該發生）時一律鎖住。
+	 *
+	 * @param string $name ability 名稱。
+	 * @param string $risk 這一次的風險。
+	 */
+	public static function approval_locked( string $name, string $risk ): bool {
+		if ( YSAbilityPolicy::RISK_DESTRUCTIVE !== $risk ) {
+			return false;
+		}
+		$agent = YSRequestContext::agent();
+		if ( ! is_array( $agent ) || (int) ( $agent['id'] ?? 0 ) <= 0 ) {
+			return true;
+		}
+		if ( YSApprovalRules::can_self_approve( (int) $agent['user_id'] ) ) {
+			return false;
+		}
+		return YSGrantRepository::SET_BY_ADMIN !== YSGrantRepository::set_by( (int) $agent['id'], $name );
+	}
+
+	/**
+	 * 跑 ability 的動態政策（沒有就回 null）。回呼拋例外或回傳不對＝拒絕。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已驗證的輸入。
+	 * @return array{risk:string,mode:string}|\WP_Error|null
+	 */
+	public static function dynamic_policy( \WP_Ability $ability, $input ) {
+		$callback = YSAbilityPolicy::dynamic_policy( $ability );
+		if ( null === $callback ) {
+			return null;
+		}
+		try {
+			$run = YSReadOnlyGuard::run( $callback, $input );
+			$raw = $run['result'];
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的授權判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return new \WP_Error( 'policy_failed', '這個工具的授權判斷失敗，已拒絕。' );
+		}
+		return YSAbilityPolicy::normalize_policy( $raw );
+	}
+
+	/**
+	 * 條件核准（meta.ys_approval_when）：這一次是不是一定要核准。唯讀防護下跑；
+	 * 回呼拋例外或回傳不是 false＝要核准（只會更嚴）。沒宣告回 false。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已驗證的輸入。
+	 */
+	public static function conditional_approval( \WP_Ability $ability, $input ): bool {
+		$callback = YSAbilityPolicy::approval_when( $ability );
+		if ( null === $callback ) {
+			return false;
+		}
+		try {
+			$run = YSReadOnlyGuard::run( $callback, $input );
+			return false !== $run['result'];
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的核准條件判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return true;
+		}
+	}
+
+	/**
+	 * 核准關卡。回傳 int＝可以執行（消耗掉的核准單號）；回傳陣列＝已經回應（開單或拒絕）。
+	 *
+	 * @param mixed                $id        JSON-RPC id。
+	 * @param \WP_Ability          $ability   ability。
+	 * @param string               $risk      風險。
+	 * @param mixed                $input     已正規化的輸入。
+	 * @param array<string, mixed> $arguments 原始 arguments（稽核用）。
+	 * @return int|array<string, mixed>
+	 */
+	private static function approval_gate( $id, \WP_Ability $ability, string $risk, $input, array $arguments ) {
+		$name     = $ability->get_name();
+		$agent_id = YSRequestContext::agent_id();
+		$user_id  = YSRequestContext::user_id();
+		try {
+			$hash = YSCanonicalJson::hash( $input );
+		} catch ( \LengthException $e ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'input_too_deep', self::too_deep_message() );
+		}
+		$raw_id = $arguments[ YSToolCatalog::APPROVAL_ARG ] ?? null;
+
+		if ( null !== $raw_id && '' !== $raw_id ) {
+			$approval_id = ( is_int( $raw_id ) || ( is_string( $raw_id ) && ctype_digit( $raw_id ) ) ) ? (int) $raw_id : 0;
+			if ( $approval_id > 0 && YSApprovalRepository::consume( $approval_id, $agent_id, $user_id, $name, $hash ) ) {
+				return $approval_id;
+			}
+			$why = $approval_id > 0
+				? YSApprovalRepository::explain_failure( $approval_id, $agent_id, $user_id, $name, $hash )
+				: YSToolCatalog::APPROVAL_ARG . ' 必須是核准單號（正整數）。';
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_invalid', $why, $approval_id );
+		}
+
+		// 同一個請求還有效的單就沿用，不重複開。
+		$open = YSApprovalRepository::find_open( $agent_id, $user_id, $name, $hash );
+		if ( $open ) {
+			$open_id = (int) $open['id'];
+			$text    = YSApprovalRepository::STATUS_APPROVED === $open['status']
+				? "核准單 #{$open_id} 已經核准了。請用完全相同的參數再呼叫一次，並加上 " . YSToolCatalog::APPROVAL_ARG . ": {$open_id}。"
+				: "同樣的請求已經有核准單 #{$open_id} 在等管理員核准（" . self::local_time( (string) $open['expires_at'] ) . ' 前有效）。核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$open_id}。";
+			YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
+				'result'      => YSAuditRepository::RESULT_PENDING,
+				'error_code'  => 'approval_open',
+				'message'     => $text,
+				'approval_id' => $open_id,
+			] );
+			return YSProtocol::result( $id, YSProtocol::tool_error( $text, 'approval_open', [], [ 'approval_id' => $open_id ] ) );
+		}
+
+		if ( YSApprovalRepository::count_pending_for_agent( $agent_id ) >= YSApprovalRepository::MAX_PENDING_PER_AGENT ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_queue_full', '這個代理待核准的單太多了（上限 ' . YSApprovalRepository::MAX_PENDING_PER_AGENT . ' 張），請管理員先處理核准佇列。' );
+		}
+
+		// 核准頁要看得到完整內容（遮蔽過秘密、不截斷；請求本身已限制 1 MB）。
+		$preview = self::approval_preview( $input );
+		if ( '' === $preview['text'] ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_preview_failed', '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有建立核准單。' );
+		}
+		// 人看得懂的預覽（工具包提供；只准讀，失敗也照樣開單）。
+		$human  = YSApprovalPreview::build( $ability, $input );
+		$ttl    = (int) YSSettings::get( 'approval_ttl_hours' );
+		$new_id = YSApprovalRepository::create(
+			[
+				'agent_id'        => $agent_id,
+				'user_id'         => $user_id,
+				'ability'         => $name,
+				'risk'            => $risk,
+				'input_hash'      => $hash,
+				'input_preview'   => $preview['text'],
+				'preview_summary' => $human['summary'],
+				'preview_alert'   => $human['alert'],
+				'human_preview'   => $human['json'],
+			],
+			$ttl
+		);
+		if ( $new_id <= 0 ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', '核准單建立失敗，請稍後再試。' );
+		}
+		$row  = YSApprovalRepository::find( $new_id );
+		$text = "這個操作需要網站管理員核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
+			. '請告訴使用者：到 WordPress 後台「連線 AI 助理 → 我的核准單」核准（只有管理員能核准的帳號，請管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准）。'
+			. '核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$new_id}。";
+		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
+			'result'      => YSAuditRepository::RESULT_PENDING,
+			'error_code'  => 'approval_required',
+			'message'     => "已建立核准單 #{$new_id}",
+			'approval_id' => $new_id,
+		] );
+		return YSProtocol::result( $id, YSProtocol::tool_error( $text, 'approval_required', [], [ 'approval_id' => $new_id ] ) );
+	}
+
+	/**
+	 * 核准單的內容預覽：完整輸入、秘密遮蔽、不截斷。
+	 * 遮蔽器走不完（太深、節點太多）的部分會整段遮蔽，這時 complete=false，文字開頭加 PREVIEW_INCOMPLETE 標記，
+	 * 後台核准頁看到標記會醒目提示「內容不完整」。
+	 * 預覽裡只要有任何遮蔽值（秘密、看起來是序列化但解不開的字串、AI 自己送來的遮蔽字串），masked=true，
+	 * 再加 PREVIEW_MASKED 標記，核准頁同樣紅色提示「內容有遮蔽」。轉 JSON 失敗回空字串（呼叫端不開單）。
+	 *
+	 * @param mixed $input 已正規化的輸入。
+	 * @return array{text:string,complete:bool,masked:bool}
+	 */
+	public static function approval_preview( $input ): array {
+		$masked_value = YSSecretMasker::mask_value( $input );
+		$complete     = ! YSSecretMasker::last_walk_incomplete();
+		$masked       = YSSecretMasker::holds_mask( $masked_value );
+		$json         = wp_json_encode( $masked_value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE );
+		if ( ! is_string( $json ) || '' === $json ) {
+			return [ 'text' => '', 'complete' => false, 'masked' => $masked ];
+		}
+		$head = ( $complete ? '' : YSApprovalRepository::PREVIEW_INCOMPLETE . "\n" ) . ( $masked ? YSApprovalRepository::PREVIEW_MASKED . "\n" : '' );
+		return [
+			'text'     => $head . $json,
+			'complete' => $complete,
+			'masked'   => $masked,
+		];
+	}
+
+	/**
+	 * 內容會送到顧客手上（寄信或顧客看得到）的工具：輸入裡有任何遮蔽值就拒絕，不開單也不執行。
+	 * 遮蔽的那段管理員在核准頁看不到，不能讓看不到的內容寄給顧客。
+	 * 工具在 meta 宣告 ys_customer_facing=true（本外掛工具包用定義的 customer_facing）。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已正規化的輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function customer_content_check( \WP_Ability $ability, $input ) {
+		if ( ! YSAbilityPolicy::is_customer_facing( $ability ) ) {
+			return true;
+		}
+		$preview = self::approval_preview( $input );
+		if ( ! $preview['masked'] ) {
+			return true;
+		}
+		return new \WP_Error(
+			'masked_customer_content',
+			'這個工具的內容會寄給顧客或讓顧客看到，但輸入裡有會被遮蔽的部分（像密碼、金鑰、權杖的欄位，看起來是序列化資料卻解不開的字串，或遮蔽字串本身），管理員核准時看不到，所以不收、沒有建立核准單。請改成純文字、不要放秘密再送。'
+		);
+	}
+
+	/**
+	 * 一般性的能力檢查（不帶物件）：和 tools/list 同一個判斷（YSAbilityPolicy::user_can_list）。
+	 * 本外掛的工具看 meta.ys_capability；第三方的只看 meta 有宣告的 ys_capability（沒宣告就放行），
+	 * 不用空輸入呼叫它的 permission_callback（逐物件的檢查在後面用真實輸入做）。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @return true|\WP_Error
+	 */
+	public static function general_permission( \WP_Ability $ability ) {
+		if ( YSAbilityPolicy::user_can_list( $ability ) ) {
+			return true;
+		}
+		$cap = YSAbilityPolicy::general_capability( $ability );
+		return new \WP_Error(
+			'forbidden',
+			'' !== $cap
+				? "綁定的 WordPress 帳號沒有使用這個工具需要的權限（{$cap}）。"
+				: '綁定的 WordPress 帳號沒有使用這個工具的權限。'
+		);
+	}
+
+	/**
+	 * 核准前驗證：呼叫 ability 宣告的驗證回呼（meta.ys_validate）。沒宣告回 true。
+	 * 在唯讀防護下執行（寫入的 SQL 一律被擋）；回呼丟例外時一律當成不通過（不開單、不執行）。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已正規化、驗證過 schema 的輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function pre_validate( \WP_Ability $ability, $input ) {
+		$callback = YSAbilityPolicy::validator( $ability );
+		if ( null === $callback ) {
+			return true;
+		}
+		try {
+			$run    = YSReadOnlyGuard::run( $callback, $input );
+			$result = $run['result'];
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的核准前驗證拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return new \WP_Error( 'validation_exception', '檢查輸入時發生未預期的錯誤，沒有執行。' );
+		}
+		if ( true === $result ) {
+			return true;
+		}
+		if ( is_wp_error( $result ) ) {
+			return '' !== $result->get_error_message() ? $result : new \WP_Error( $result->get_error_code(), '輸入沒有通過檢查。' );
+		}
+		return new \WP_Error( 'invalid_input', '輸入沒有通過檢查。' );
+	}
+
+	/**
+	 * 0.3.0-beta.10：第三方非唯讀 ability 的輸入嚴格檢查（YSHtmlGuard::check_value，沒有舊值、不吃允許原始 HTML）。
+	 * 本外掛的工具各自在驗證回呼裡跟舊值比；唯讀的工具不寫入，不查。
+	 * 0.3.0-beta.12：最外層的參數（第 1 層）不管鍵名都看危險網址（url_depth 1）：不知道第三方 ability 怎麼用 title、label 這類參數
+	 * （可能存成 meta 被區塊綁定放進網址），沒有純文字路徑；更裡層照舊用純文字鍵排除。
+	 *
+	 * @param string $name  ability 名稱。
+	 * @param string $risk  風險。
+	 * @param mixed  $input 已正規化的輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function foreign_html_check( string $name, string $risk, $input ) {
+		if ( YSAbilityPolicy::is_own( $name ) || YSAbilityPolicy::RISK_READ === $risk || null === $input ) {
+			return true;
+		}
+		$check = YSHtmlGuard::check_value( $input, null, 'arguments', false, 1 );
+		return is_wp_error( $check ) ? $check : true;
+	}
+
+	/** 輸入太深時給 AI 的訊息。 */
+	private static function too_deep_message(): string {
+		return '輸入的巢狀層數超過 ' . YSCanonicalJson::MAX_DEPTH . ' 層，無法安全比對核准內容，已拒絕（沒有建立核准單）。請把參數攤平或拆成幾次呼叫。';
+	}
+
+	/**
+	 * 工具不在授權清單（或沒註冊）。存在但沒授權→工具錯誤；完全不存在→-32602。都寫稽核。
+	 *
+	 * @param mixed                $id        JSON-RPC id。
+	 * @param string               $tool_name MCP 工具名。
+	 * @param array<string, mixed> $arguments arguments。
+	 * @return array<string, mixed>
+	 */
+	private static function not_granted( $id, string $tool_name, array $arguments ): array {
+		$guess   = (string) preg_replace( '/__/', '/', $tool_name, 1 );
+		$ability = function_exists( 'wp_get_ability' ) && preg_match( '/^[a-z0-9-]+\/[a-z0-9-]+$/', $guess ) ? wp_get_ability( $guess ) : null;
+		if ( $ability instanceof \WP_Ability ) {
+			// 0.4.0-beta.1：封鎖的（mcp-adapter/…）講清楚是封鎖，不叫人去改存取政策或勾授權（改了也用不了）；授權表裡的舊授權照樣叫不到。
+			if ( YSAbilityPolicy::is_blocked( $guess ) ) {
+				$message = YSAbilityPolicy::is_mcp_private( $guess )
+					// 0.4.0-beta.1：提供者宣告不給 MCP 用（meta.mcp.public=false），照宣告不列、不能授權；已存的授權也叫不到。
+					? "工具 {$tool_name} 的提供者宣告不開放給 MCP 使用（meta.mcp.public=false），YS MCP 照宣告不列出、也不能授權。請改用 tools/list 列出的工具。"
+					: "工具 {$tool_name} 已被 YS MCP 封鎖，不能使用、也不能授權（例如 mcp-adapter/ 開頭的工具能代為執行任何 ability，會繞過 YS MCP 逐工具的授權與核准）。請改用 tools/list 列出的工具。";
+				return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, 'not_granted', $message );
+			}
+			// 有授權、但被存取政策拿掉（0.2.0-beta.2）：帳號不在政策，或工具超出權限上限。代理與授權都還在，政策放寬就恢復。
+			if ( isset( YSRequestContext::raw_grants()[ $guess ] ) ) {
+				$code = YSAccessPolicy::deny_code( YSRequestContext::user_id(), $guess );
+				if ( YSAccessPolicy::DENY_USER === $code ) {
+					$message = "這個連線（代理「" . YSRequestContext::agent_name() . "」）綁定的 WordPress 帳號目前不在 MCP 存取政策裡，暫時不能用任何工具。請告訴使用者：網站管理員可以在 WordPress 後台「YS 工具箱 → MCP 系統設定 → 存取政策」允許這個帳號或他的角色。";
+					return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, $code, $message );
+				}
+				if ( YSAccessPolicy::DENY_TOOL === $code ) {
+					$message = "工具 {$tool_name} 超出這個連線綁定帳號的權限上限，已拒絕。請告訴使用者：網站管理員可以在 WordPress 後台「YS 工具箱 → MCP 系統設定 → 存取政策」調整這個帳號或角色的權限上限。";
+					return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, $code, $message );
+				}
+			}
+			$message = "這個連線（代理「" . YSRequestContext::agent_name() . "」）沒有被授權使用工具 {$tool_name}。請告訴使用者：可以在 WordPress 後台「連線 AI 助理 → 我的連線」（或管理員在「YS 工具箱 → MCP 系統設定 → 全站連線」）替這個代理勾選授權。";
+			return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, 'not_granted', $message );
+		}
+		YSAuditRepository::record( self::audit_base( mb_substr( $tool_name, 0, 191 ), $arguments ) + [
+			'result'     => YSAuditRepository::RESULT_DENIED,
+			'error_code' => 'unknown_tool',
+			'message'    => '工具不存在',
+		] );
+		return YSProtocol::error( $id, YSProtocol::INVALID_PARAMS, "未知的工具：{$tool_name}。請先用 tools/list 取得這個連線可以用的工具。" );
+	}
+
+	/**
+	 * 回工具錯誤並寫稽核。
+	 *
+	 * @param mixed                $id          JSON-RPC id。
+	 * @param string               $ability     ability 名稱。
+	 * @param array<string, mixed> $arguments   arguments。
+	 * @param string               $result      稽核結果。
+	 * @param string               $code        錯誤代碼。
+	 * @param string               $message     給 AI 的訊息。
+	 * @param int                  $approval_id 相關核准單。
+	 * @return array<string, mixed>
+	 */
+	private static function fail( $id, string $ability, array $arguments, string $result, string $code, string $message, int $approval_id = 0, $details = null ): array {
+		$message = YSErrorSanitizer::clean( $message );
+		YSAuditRepository::record( self::audit_base( $ability, $arguments ) + [
+			'result'      => $result,
+			'error_code'  => $code,
+			'message'     => $message,
+			'approval_id' => $approval_id,
+		] );
+		return YSProtocol::result( $id, YSProtocol::tool_error( $message, $code, self::error_details( $details ), [ 'approval_id' => $approval_id ] ) );
+	}
+
+	/**
+	 * 0.3.0-beta.10：從 WP_Error 的 data 取出 details（錯誤回應的 structuredContent.details）並清理。
+	 *
+	 * 只認 data['details'] 是清單、每項是物件；每項只留鍵名是小寫英數底線（最多 32 字）的純量值，最多 8 個鍵，
+	 * 字串過 YSErrorSanitizer（拿掉 HTML、資料庫錯誤、主機路徑）並截到 200 字，再整個遮蔽秘密；最多 20 項。
+	 * 第三方工具的 WP_Error data 也一樣處理（其他鍵不回傳）。
+	 *
+	 * @param mixed $source WP_Error、data 陣列或 null。
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function error_details( $source ): array {
+		$data = $source instanceof \WP_Error ? $source->get_error_data() : $source;
+		if ( ! is_array( $data ) || ! isset( $data['details'] ) || ! is_array( $data['details'] ) ) {
+			return [];
+		}
+		$out = [];
+		foreach ( array_values( $data['details'] ) as $item ) {
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+			$clean = [];
+			foreach ( $item as $k => $v ) {
+				if ( ! is_string( $k ) || ! preg_match( '/^[a-z][a-z0-9_]{0,31}$/', $k ) ) {
+					continue;
+				}
+				if ( is_string( $v ) ) {
+					$clean[ $k ] = mb_substr( YSErrorSanitizer::clean( $v ), 0, 200 );
+				} elseif ( is_int( $v ) || is_float( $v ) || is_bool( $v ) ) {
+					$clean[ $k ] = $v;
+				}
+				if ( count( $clean ) >= 8 ) {
+					break;
+				}
+			}
+			if ( [] !== $clean ) {
+				$out[] = $clean;
+			}
+			if ( count( $out ) >= 20 ) {
+				break;
+			}
+		}
+		$masked = YSSecretMasker::mask_value( $out );
+		return is_array( $masked ) ? array_values( $masked ) : [];
+	}
+
+	/**
+	 * 稽核共同欄位。
+	 *
+	 * @param string               $ability   ability 名稱。
+	 * @param array<string, mixed> $arguments arguments（會被遮蔽後存摘要）。
+	 * @return array<string, mixed>
+	 */
+	private static function audit_base( string $ability, array $arguments ): array {
+		return [
+			'agent_id' => YSRequestContext::agent_id(),
+			'user_id'  => YSRequestContext::user_id(),
+			'ability'  => $ability,
+			'ip'       => YSRequestContext::ip(),
+			'input'    => $arguments,
+		];
+	}
+
+	/**
+	 * UTC 時間轉成網站時區的顯示字串。
+	 *
+	 * @param string $utc UTC 時間。
+	 */
+	private static function local_time( string $utc ): string {
+		if ( '' === $utc ) {
+			return '';
+		}
+		return get_date_from_gmt( $utc, 'Y-m-d H:i' );
+	}
+}

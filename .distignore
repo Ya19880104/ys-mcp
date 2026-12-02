@@ -1,0 +1,23 @@
+# 打包時排除（bin/build-zip.py 讀這個檔；/ 開頭＝從外掛根目錄算）
+/tests
+/bin
+/build
+/dist
+/.git
+/.github
+/.gitignore
+/.gitattributes
+/.distignore
+/.editorconfig
+/composer.json
+/composer.lock
+/package.json
+/package-lock.json
+/node_modules
+/phpcs.xml
+/phpcs.xml.dist
+/phpstan.neon
+/phpstan.neon.dist
+/phpunit.xml
+/phpunit.xml.dist
+/*.zip

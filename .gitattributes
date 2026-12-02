@@ -1,0 +1,5 @@
+# 一律以 LF 存放與取出（shell 腳本遇到 CRLF 會壞）
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.woff2 binary

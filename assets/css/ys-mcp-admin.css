@@ -1,0 +1,565 @@
+/**
+ * YS MCP 後台：只放本外掛獨有的元件
+ *
+ * 頁面骨架、卡片、欄位、按鈕、表格、徽章、說明框一律用中央樣式（assets/ys-admin-ui/）。
+ */
+
+/* 程式碼與指令（端點網址、金鑰、連線指令） */
+.ys-mcp-copyrow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.ys-mcp-code,
+.ys-mcp-pre {
+	flex: 1 1 320px;
+	min-width: 0;
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--ysca-border, #e2e4e9);
+	border-radius: var(--ysca-radius-sm, 6px);
+	background: var(--ysca-bg-subtle, #f6f7f9);
+	color: var(--ysca-text, #1d2327);
+	font-family: Menlo, Consolas, Monaco, monospace;
+	font-size: 13px;
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.ys-mcp-pre {
+	max-height: 320px;
+	overflow: auto;
+}
+
+.ys-mcp-code--key {
+	font-size: 14px;
+	letter-spacing: 0.02em;
+}
+
+/*
+ * 彈窗（0.4.0-beta.1 後台：建立／編輯連線、金鑰視窗）：用中央 .ysca-modal-backdrop＋.ysca-modal。
+ * 中央的 --ysca-z-modal 是 8000，比 WordPress 後台左側選單（9990）與上方工具列（99999）低，彈窗會被它們蓋住；
+ * 本外掛的彈窗是整頁的對話框（焦點鎖在裡面），要蓋過後台框架，所以拉到工具列之上。
+ */
+.ys-mcp-modal {
+	z-index: 100000;
+}
+
+/* 彈窗本身就是卡片：裡面的精靈不再加外框與陰影（中央 .ysca-wizard 預設是一張卡片） */
+.ys-mcp-modal .ysca-wizard {
+	padding: 0;
+	border: 0;
+	box-shadow: none;
+}
+
+/* 窄螢幕：精靈的步驟欄改到上方（中央 .ysca-wizard 在 1080px 以下才換，彈窗比頁面窄，要提早） */
+@media (max-width: 900px) {
+	.ys-mcp-modal .ysca-wizard {
+		grid-template-columns: 1fr;
+	}
+
+	.ys-mcp-modal .ysca-wizard__steps {
+		grid-auto-flow: column;
+		padding-right: 0;
+		padding-bottom: var(--ysca-space-3, 12px);
+		border-right: 0;
+		border-bottom: 1px solid var(--ysca-line);
+	}
+}
+
+.ys-mcp-conninfo > * + * {
+	margin-top: var(--ysca-space-3, 12px);
+}
+
+/*
+ * 權限元件：分類的「全選」勾選框放在折疊框外面（分類收起來也能勾），用絕對定位疊到折疊框標題列的左邊；
+ * 標題列左邊留位置給它。
+ */
+.ys-mcp-grantgroup {
+	position: relative;
+}
+
+.ys-mcp-grantgroup__all {
+	position: absolute;
+	top: 11px;
+	left: 12px;
+	z-index: 1;
+	margin: 0;
+}
+
+.ys-mcp-grantgroup > .ys-mcp-fold > summary {
+	padding-left: 40px;
+}
+
+/*
+ * 「全選」的部分勾選（三態）：WordPress 後台的勾選框是 appearance:none 自己畫的，只畫了「已勾」的勾號，
+ * 沒有畫 indeterminate，部分勾選看起來跟沒勾一樣；補一條橫線。0.4.0-beta.5：顏色改用中央主色 token（原本用 WordPress 配色方案的顏色）。
+ */
+.ys-mcp-grantgroup__all:indeterminate {
+	background: var(--ysca-primary);
+	border-color: var(--ysca-primary);
+}
+
+.ys-mcp-grantgroup__all:indeterminate::before {
+	content: "";
+	display: block;
+	width: 8px;
+	height: 2px;
+	margin: 6px auto 0;
+	background: var(--ysca-on-primary, #fff);
+}
+
+/* 換步驟時焦點移到該步標題（tabindex=-1，讓螢幕報讀器讀到新的一步）；標題不能操作，不畫焦點框 */
+.ys-mcp-modal .ysca-wizard__panel-title:focus,
+.ys-mcp-modal .ysca-modal__title:focus {
+	outline: none;
+}
+
+.ys-mcp-grantpicker__bar {
+	margin-top: 0;
+}
+
+.ys-mcp-grantpicker__summary {
+	margin: var(--ysca-space-2, 8px) 0;
+}
+
+/* 列表的動作欄：按鈕不換行擠成一團時可以換行 */
+.ys-mcp-rowactions {
+	margin-top: 0;
+	flex-wrap: wrap;
+}
+
+/* 連線說明：分頁（中央 .ysca-segmented）與教學圖 */
+.ys-mcp-guide__tabs {
+	flex-wrap: wrap;
+	margin-bottom: var(--ysca-space-4, 16px);
+}
+
+.ys-mcp-guide__steps > li + li {
+	margin-top: var(--ysca-space-3, 12px);
+}
+
+.ys-mcp-guide__more {
+	padding: 0 12px 12px;
+}
+
+.ys-mcp-shot {
+	margin: var(--ysca-space-2, 8px) 0 0;
+}
+
+.ys-mcp-shot img {
+	display: block;
+	max-width: min(100%, 640px);
+	height: auto;
+	border: 1px solid var(--ysca-line, #e2e4e9);
+	border-radius: var(--ysca-radius-sm, 6px);
+}
+
+.ys-mcp-shot figcaption {
+	margin-top: 4px;
+}
+
+/* 工具名稱 */
+.ys-mcp-toolname {
+	display: inline-block;
+	margin-left: 4px;
+	font-size: 12px;
+	overflow-wrap: break-word;
+}
+
+/* 表格欄寬：短欄不折行、工具欄留夠寬 */
+.ys-mcp-nowrap {
+	white-space: nowrap;
+}
+
+.ys-mcp-col-tool {
+	min-width: 170px;
+}
+
+/* 錯誤代碼很長又沒有空白，允許任意處折行，免得把表格撐出外框 */
+.ys-mcp-code-wrap {
+	overflow-wrap: anywhere;
+}
+
+/* 路徑：只在 / 後面換行（模板在 / 後面插 <wbr>），單一段落太長才在字中間斷 */
+.ys-mcp-code-path {
+	overflow-wrap: break-word;
+	word-break: normal;
+}
+
+/*
+ * SKILLS 三張 skills 表（0.3.0-beta.5；0.3.0-beta.6 重新分配）：
+ * beta.5 說明 45%、適用 20% 之後，1440 寬時來源欄只剩約 113px，acme-site-rules.md 這種檔名在連字號處折成 3 行。
+ * 改成：說明欄 35%（1440 寬時約 360px，約 110 字的說明 4 行內）；站台層與模組層的來源欄 18em（約 30 字的路徑一行放得下，
+ * Mac 的 Monaco 字比 Consolas 寬也夠）；
+ * 適用欄不設寬度，拿剩下的（區塊清單很長時會比較高）。寬度不夠時自動表格版面先保百分比欄，來源欄跟著縮回內容的最小寬度。
+ * 共用層是 YS MCP 內附的指引、檔名都短，模板不給它來源欄寬度。
+ * 0.3.0-beta.7（1440 寬實測，表格約 1031px）：說明欄 37%（實測的模組層約 381px；beta.6 是 361px）；適用欄照舊不設寬度，
+ * 剩下的給它（實測最長的區塊清單 4 行內）。來源欄加 min-width：自動表格版面會先保百分比欄，名稱很長（30 字）時
+ * beta.6 的來源欄被擠到約 234px、30 字的路徑折成 2 行；min-width 讓來源欄固定 18em，不夠的寬度改由說明欄與適用欄讓出。
+ * 名稱、狀態不折行、來源固定 18em 之後，說明欄與適用欄合計只剩約 527px（名稱 30 字時約 427px），寬度沒辦法再多給說明欄。
+ */
+.ys-mcp-col-desc {
+	width: 37%;
+}
+
+.ys-mcp-col-applies {
+	width: auto;
+}
+
+.ys-mcp-col-source {
+	width: 18em;
+	min-width: 18em;
+}
+
+/*
+ * 來源欄依內容（0.3.0-beta.10，1440 寬實測）：YS MENU（ys-admin-menu）的主題把後台選單設成 300px，1440 寬時模組層表格 1028px；
+ * 名稱（不換行，197px）、來源（18em＝280px）、狀態（70px）之後，說明欄沒到 37% 前拿走全部剩下的寬度，適用欄只剩最寬標籤的寬度。
+ * 模組層顯示的來源只有檔名（實測最長 25 字約 219px），模板在一張表的來源都在 30 個字寬以內時給表格加 .ys-mcp-src-fit：
+ * 路徑不換行（一行放得下、不會被擠窄，0.3.0-beta.7 要的效果不變），來源欄只拿最長路徑的寬度。有更長的路徑時照上面的 18em。
+ */
+.ys-mcp-src-fit .ys-mcp-col-source {
+	width: auto;
+	min-width: 0;
+}
+
+.ys-mcp-src-fit .ys-mcp-code-path {
+	white-space: nowrap;
+}
+
+/*
+ * SKILLS「適用」欄（0.3.0-beta.8，1440 寬實測：一份 skill 的 7 個區塊名各折成 2 行以上、整格 16 行）：
+ * 每類一列（類別名＋標籤），每個值一個不換行的小標籤，標籤之間可以換行；每類最多 3 個，其餘收在「+N」（中央 .ysca-badge），
+ * 點開才列出其餘。顏色、圓角、字級只用中央 token。
+ * 1440 寬實測：完整區塊名（約 35 字）當標籤不換行時，適用欄最窄約 320px，說明欄被擠到約 190px（長說明 9 行），
+ * 所以同一個命名空間只寫一次（.ys-mcp-applies__ns），標籤寫 / 後面的名稱、title 放完整名稱。
+ * 0.3.0-beta.10（1440 寬實測，一份 skill 的列高 180px、適用欄 6 列）：適用欄只有最寬標籤的寬度時每個標籤各一列，
+ * 標籤高 23.5px＋列距 4px，6 列就 160px。改成：標籤高約 19px（行高 1.3、上下不留 padding、拿掉 WP 核心 code 的左右 1px margin）、
+ * 同一類裡的列距 2px（類別之間照舊 4px，看得出分組）；最後一個標籤和「+N」包在 .ys-mcp-applies__tail 一起換行。
+ */
+.ys-mcp-applies {
+	display: grid;
+	gap: var(--ysca-space-1, 4px);
+}
+
+.ys-mcp-applies__row,
+.ys-mcp-applies__rest {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: calc(var(--ysca-space-1, 4px) / 2) var(--ysca-space-1, 4px);
+}
+
+.ys-mcp-applies__label {
+	color: var(--ysca-muted);
+	font-size: var(--ysca-fs-caption);
+	white-space: nowrap;
+}
+
+/* 同一個命名空間只寫一次（例「ys-acme/」），後面的標籤只寫 / 後面的名稱：完整名稱不換行時適用欄會撐到最長名稱的寬度、把說明欄擠窄 */
+.ys-mcp-applies__ns {
+	color: var(--ysca-muted);
+	font-family: Menlo, Consolas, Monaco, monospace;
+	font-size: var(--ysca-fs-caption);
+	white-space: nowrap;
+}
+
+.ys-mcp-tag {
+	display: inline-block;
+	margin: 0;
+	padding: 0 var(--ysca-space-2, 8px);
+	color: var(--ysca-text-body);
+	background: var(--ysca-card-soft);
+	border: 1px solid var(--ysca-line);
+	border-radius: var(--ysca-radius-pill);
+	font-size: var(--ysca-fs-caption);
+	line-height: 1.3;
+	white-space: nowrap;
+}
+
+/* 最後一個標籤和「+N」一起換行：適用欄窄時「+N」不會自己一列 */
+.ys-mcp-applies__tail {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ysca-space-1, 4px);
+}
+
+/* 展開時拆掉外框：「+N」與其餘標籤照原本的方式自成一列 */
+.ys-mcp-applies__tail:has(> .ys-mcp-applies__more[open]) {
+	display: contents;
+}
+
+.ys-mcp-applies__more > summary {
+	cursor: pointer;
+	list-style: none;
+}
+
+.ys-mcp-applies__more > summary::-webkit-details-marker {
+	display: none;
+}
+
+/* 展開後其餘標籤自成一列 */
+.ys-mcp-applies__more[open] {
+	flex-basis: 100%;
+}
+
+.ys-mcp-applies__more[open] > .ys-mcp-applies__rest {
+	margin-top: var(--ysca-space-1, 4px);
+}
+
+/* 識別名稱（skill 名稱等）不在連字號處折行 */
+code.ys-mcp-nowrap {
+	white-space: nowrap;
+}
+
+/* 「模組註冊」明細的項目欄（0.3.0-beta.5）：表格窄時標籤不在字中間折行（「樣式類／別」）。 */
+.ys-mcp-reg-table td:first-child {
+	white-space: nowrap;
+}
+
+/* 授權表 */
+.ys-mcp-grants__pick {
+	width: 56px;
+	text-align: center;
+}
+
+.ys-mcp-grants__risk {
+	width: 72px;
+	white-space: nowrap;
+}
+
+.ys-mcp-grants__mode {
+	width: 132px;
+	white-space: nowrap;
+}
+
+.ys-mcp-grants__mode .ysca-select {
+	min-width: 112px;
+}
+
+.ys-mcp-grants td p.ysca-field__hint {
+	margin: 4px 0 0;
+}
+
+/* 篩選列 */
+.ys-mcp-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 14px;
+}
+
+.ys-mcp-filterbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 12px;
+	margin-bottom: 16px;
+}
+
+.ys-mcp-filterbar .ysca-field {
+	margin: 0;
+	min-width: 140px;
+}
+
+/* 參數預覽 */
+.ys-mcp-preview summary {
+	cursor: pointer;
+	white-space: nowrap;
+	color: var(--ysca-primary, #2271b1);
+}
+
+.ys-mcp-preview .ys-mcp-pre {
+	margin-top: 6px;
+	max-width: 520px;
+}
+
+/* 核准佇列：摘要與展開後的預覽 */
+.ys-mcp-col-content {
+	min-width: 220px;
+}
+
+.ys-mcp-approval-summary {
+	margin: 4px 0;
+	max-width: 520px;
+	overflow-wrap: anywhere;
+}
+
+.ys-mcp-detail {
+	max-width: 640px;
+}
+
+.ys-mcp-detail > * + * {
+	margin-top: 8px;
+}
+
+.ys-mcp-detail__label {
+	margin: 10px 0 0;
+}
+
+.ys-mcp-human-preview__summary {
+	margin: 6px 0;
+}
+
+.ys-mcp-human-preview__warnings {
+	margin: 0;
+	padding-left: 1.2em;
+	list-style: disc;
+}
+
+/* 標籤欄可以換行（last030）：結構化內容的標籤很長（「1. 更新 Text 通用文字（uid）」），
+   不換行時標籤欄撐滿整張表、值那欄被擠到一個字寬。 */
+.ys-mcp-human-preview__rows th {
+	width: 30%;
+	min-width: 72px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	vertical-align: top;
+}
+
+.ys-mcp-human-preview__rows tr.is-warning > * {
+	background: var(--ysca-warning-soft, #fff7ed);
+}
+
+.ys-mcp-human-preview__rows tr.is-danger > * {
+	background: var(--ysca-danger-soft, #fef2f2);
+}
+
+.ys-mcp-human-preview__rows tr.is-danger td {
+	color: var(--ysca-danger, #b32d2e);
+}
+
+.ys-mcp-pre-wrap {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ys-mcp-audit__msg {
+	max-width: 360px;
+	overflow-wrap: anywhere;
+}
+
+/* 動作與狀態 */
+.ys-mcp-decide {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+
+.ys-mcp-status {
+	font-size: 13px;
+	color: var(--ysca-text-body, #4c505b);
+}
+
+.ys-mcp-status.is-error {
+	color: var(--ysca-danger, #b32d2e);
+}
+
+.ys-mcp-danger {
+	margin-top: 16px;
+	padding-top: 16px;
+	border-top: 1px solid var(--ysca-border, #e2e4e9);
+}
+
+.ys-mcp-notes {
+	margin: 0;
+	padding-left: 1.2em;
+	list-style: disc;
+}
+
+.ys-mcp-kpis {
+	margin-bottom: 16px;
+}
+
+.ys-mcp-pagination {
+	margin-top: 12px;
+}
+
+.ys-mcp-notes--steps {
+	list-style: decimal;
+}
+
+/* REST 路由授權（v0.2）：namespace 分組；權限範圍選擇器的工具分類（0.2.0-beta.2）用同一個折疊框 */
+.ys-mcp-routes,
+.ys-mcp-fold {
+	margin: 0 0 8px;
+	border: 1px solid var(--ysca-border, #e2e4e9);
+	border-radius: var(--ysca-radius-sm, 6px);
+}
+.ys-mcp-routes > summary,
+.ys-mcp-fold > summary {
+	cursor: pointer;
+	padding: 8px 12px;
+}
+.ys-mcp-routes > .ys-admin-table-frame,
+.ys-mcp-fold > .ys-admin-table-frame {
+	margin: 0 12px 12px;
+}
+.ys-mcp-fold > .ys-admin-chips {
+	padding: 0 12px 12px;
+}
+.ys-mcp-fold > .ys-mcp-notes {
+	margin: 0 12px 12px 32px;
+}
+.ys-mcp-fold .ys-admin-chip:has(input:disabled) {
+	cursor: default;
+}
+
+/* 表格裡的狀態標籤不換行（窄欄時「待核准」會被拆成兩行） */
+.ys-mcp-page .ysca-table .ysca-badge {
+	white-space: nowrap;
+}
+
+/* 中央樣式的精靈面板、單選格有自己的 display，hidden 屬性會被蓋掉；本外掛頁面一律讓 hidden 生效 */
+.ys-mcp-page [hidden] {
+	display: none !important;
+}
+
+/* 使用者搜尋（存取政策的指定使用者） */
+.ys-mcp-picker {
+	position: relative;
+	margin-top: 12px;
+}
+.ys-mcp-picker__results {
+	position: absolute;
+	z-index: 10;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 480px;
+	max-height: 280px;
+	margin: 4px 0 0;
+	padding: 4px;
+	overflow-y: auto;
+	list-style: none;
+	border: 1px solid var(--ysca-border, #d1d5db);
+	border-radius: var(--ysca-radius-input, 8px);
+	background: #fff;
+	box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+.ys-mcp-picker__results li {
+	margin: 0;
+	padding: 0;
+}
+.ys-mcp-picker__results .ysca-field__hint {
+	padding: 8px 10px;
+}
+.ys-mcp-picker__item {
+	display: block;
+	width: 100%;
+	padding: 8px 10px;
+	border: 0;
+	border-radius: var(--ysca-radius-sm, 6px);
+	background: transparent;
+	color: var(--ysca-text, #09090a);
+	text-align: left;
+	cursor: pointer;
+}
+.ys-mcp-picker__item:hover,
+.ys-mcp-picker__item:focus-visible {
+	background: var(--ysca-primary-soft, #eef5ff);
+	outline: none;
+}

@@ -1,0 +1,386 @@
+<?php
+/**
+ * 核准單的「人看得懂的預覽」
+ *
+ * 開核准單時呼叫 filter `ys_mcp_approval_preview`，讓工具包補上改之前與改之後、會刪掉什麼、會寄哪些信等說明：
+ *
+ *     add_filter( 'ys_mcp_approval_preview', function ( $preview, string $ability_name, $input, \WP_Ability $ability ) {
+ *         if ( 'my-plugin/do-thing' !== $ability_name ) {
+ *             return $preview;
+ *         }
+ *         return [
+ *             'summary'  => '一行摘要（列表直接顯示）',
+ *             'rows'     => [ [ 'label' => '原價', 'value' => '1,200 → 990', 'tone' => 'normal' ] ],
+ *             'warnings' => [ '會寄信給顧客' ],
+ *         ];
+ *     }, 10, 4 );
+ *
+ * 本外掛的工具包在 ability 定義寫 `preview` 回呼（存在 meta.ys_preview），由 YSPackRegistry 掛在同一個 filter 上。
+ *
+ * 規則：
+ * - 預覽只准讀：整段在 YSReadOnlyGuard 底下跑，寫入的 SQL 一律被擋（次數記在預覽裡）。
+ * - 失敗（例外、回 WP_Error、格式不對）也照樣開單，預覽裡寫「預覽產生失敗」與原因，核准頁照樣顯示完整參數。
+ * - 長度有上限（摘要 200 字、最多 60 列、每列值 4,000 字、最多 20 則警示），超過的截斷並標示。
+ * - 存成 JSON（approvals.human_preview）；摘要另存 preview_summary，有警示或紅色列時 preview_alert=1（列表醒目標示）。
+ *
+ * @package YangSheep\MCP\Approvals
+ */
+
+namespace YangSheep\MCP\Approvals;
+
+use YangSheep\MCP\Security\YSErrorSanitizer;
+use YangSheep\MCP\Security\YSHtmlGuard;
+use YangSheep\MCP\Security\YSReadOnlyGuard;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSApprovalPreview {
+
+	/** filter 名稱。 */
+	public const FILTER = 'ys_mcp_approval_preview';
+
+	public const MAX_SUMMARY  = 200;
+	public const MAX_ROWS     = 60;
+	public const MAX_LABEL    = 80;
+	public const MAX_VALUE    = 4000;
+	public const MAX_WARNINGS = 20;
+	public const MAX_WARNING  = 500;
+
+	/** 列的語氣。 */
+	public const TONES = [ 'normal', 'warning', 'danger' ];
+
+	/**
+	 * 產生預覽（不會丟例外）。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已驗證的輸入。
+	 * @return array{summary: string, alert: bool, json: string}
+	 */
+	public static function build( \WP_Ability $ability, $input ): array {
+		$name = $ability->get_name();
+		try {
+			$run = YSReadOnlyGuard::run(
+				static function () use ( $name, $input, $ability ) {
+					/**
+					 * 核准單的人看得懂的預覽。只准用唯讀查詢；回 null＝沒有預覽。
+					 *
+					 * @param array|\WP_Error|null $preview      目前的預覽（null＝還沒有人提供）。
+					 * @param string               $ability_name ability 名稱。
+					 * @param mixed                $input        已驗證、正規化的輸入（不含 _ys_approval_id）。
+					 * @param \WP_Ability          $ability      ability。
+					 */
+					return apply_filters( self::FILTER, null, $name, $input, $ability );
+				}
+			);
+			$raw     = $run['result'];
+			$blocked = (int) $run['blocked'];
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：核准預覽 ' . $name . ' 拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			$raw     = new \WP_Error( 'preview_exception', '產生預覽時發生未預期的錯誤。' );
+			$blocked = 0;
+		}
+		$preview = self::with_raw_html( self::normalize( $raw ), YSHtmlGuard::pending() );
+		if ( null === $preview ) {
+			return [ 'summary' => '', 'alert' => false, 'json' => '' ];
+		}
+		// 要核准的不安全 HTML 的鍵存進核准單：執行時只放行這些（YSToolCaller 讀回，YSHtmlGuard::begin_execute）。後台不顯示這一欄。
+		$keys = YSHtmlGuard::pending_keys();
+		if ( [] !== $keys ) {
+			$preview['raw_html_keys'] = $keys;
+		}
+		if ( $blocked > 0 ) {
+			$preview['notes'][] = '產生預覽時有 ' . $blocked . ' 個寫入被擋下（預覽只准讀，資料沒有變動）。';
+		}
+		$json = wp_json_encode( $preview, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		return [
+			'summary' => $preview['summary'],
+			'alert'   => self::is_alert( $preview ),
+			'json'    => is_string( $json ) ? $json : '',
+		];
+	}
+
+	/**
+	 * 0.3.0-beta.9：這次要寫入不安全的 HTML（允許原始 HTML 已開，YSHtmlGuard::pending()）時，預覽最前面加一列紅色（danger）
+	 * 與一條警告；工具沒有提供預覽時也補一份。純函式，方便測試。
+	 *
+	 * @param array<string, mixed>|null $preview normalize() 的結果。
+	 * @param string[]                  $raw     要核准的不安全 HTML。
+	 * @return array<string, mixed>|null
+	 */
+	public static function with_raw_html( ?array $preview, array $raw ): ?array {
+		if ( [] === $raw ) {
+			return $preview;
+		}
+		if ( null === $preview ) {
+			$preview = [
+				'summary'  => '',
+				'rows'     => [],
+				'warnings' => [],
+				'error'    => '',
+				'notes'    => [],
+			];
+		}
+		$all  = array_values( array_unique( array_map( 'strval', $raw ) ) );
+		$list = array_slice( $all, 0, 12 );
+		array_unshift(
+			$preview['rows'],
+			[
+				'label' => '不安全的 HTML（' . count( $raw ) . ' 處）',
+				'value' => self::cut( implode( "\n", $list ) . ( count( $all ) > 12 ? "\n…只列前 12 處，其他的請看下面的完整參數" : '' ), 2000 ),
+				'tone'  => 'danger',
+			]
+		);
+		array_unshift( $preview['warnings'], '這次會寫入不安全的 HTML（事件屬性、script、外部嵌入或 javascript: 網址）：只有「允許原始 HTML」打開時才收。請確認是你自己要放的內容，不是 AI 被網頁或文件裡的指示誘導寫進去的。' );
+		if ( '' === (string) $preview['summary'] ) {
+			$preview['summary'] = '寫入不安全的 HTML（' . count( $raw ) . ' 處）';
+		}
+		return $preview;
+	}
+
+	/**
+	 * filter 的結果 → 存檔格式（純函式，方便測試）。null＝沒有預覽。
+	 *
+	 * @param mixed $raw filter 回傳值。
+	 * @return array{summary: string, rows: array<int, array{label: string, value: string, tone: string}>, warnings: string[], error: string, notes: string[]}|null
+	 */
+	public static function normalize( $raw ): ?array {
+		$out = [
+			'summary'  => '',
+			'rows'     => [],
+			'warnings' => [],
+			'error'    => '',
+			'notes'    => [],
+		];
+		if ( null === $raw || [] === $raw ) {
+			return null;
+		}
+		if ( is_wp_error( $raw ) ) {
+			$out['error'] = self::cut( YSErrorSanitizer::clean( $raw->get_error_message() ), self::MAX_WARNING );
+			if ( '' === $out['error'] ) {
+				$out['error'] = '預覽產生失敗。';
+			}
+			$out['summary'] = '（預覽產生失敗）';
+			return $out;
+		}
+		if ( ! is_array( $raw ) ) {
+			$out['error']   = '工具包回傳的預覽格式不對。';
+			$out['summary'] = '（預覽產生失敗）';
+			return $out;
+		}
+		$out['summary'] = self::cut( self::one_line( self::text( $raw['summary'] ?? '' ) ), self::MAX_SUMMARY );
+
+		$rows = is_array( $raw['rows'] ?? null ) ? array_values( $raw['rows'] ) : [];
+		foreach ( $rows as $i => $row ) {
+			if ( $i >= self::MAX_ROWS ) {
+				$out['notes'][] = '還有 ' . ( count( $rows ) - self::MAX_ROWS ) . ' 列沒有顯示。';
+				break;
+			}
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			$tone          = (string) ( $row['tone'] ?? 'normal' );
+			$out['rows'][] = [
+				'label' => self::cut( self::one_line( self::text( $row['label'] ?? '' ) ), self::MAX_LABEL ),
+				'value' => self::cut( self::text( $row['value'] ?? '' ), self::MAX_VALUE ),
+				'tone'  => in_array( $tone, self::TONES, true ) ? $tone : 'normal',
+			];
+		}
+
+		$warnings = is_array( $raw['warnings'] ?? null ) ? array_values( $raw['warnings'] ) : [];
+		foreach ( $warnings as $i => $warning ) {
+			if ( $i >= self::MAX_WARNINGS ) {
+				$out['notes'][] = '還有 ' . ( count( $warnings ) - self::MAX_WARNINGS ) . ' 則警示沒有顯示。';
+				break;
+			}
+			$text = self::cut( self::text( $warning ), self::MAX_WARNING );
+			if ( '' !== trim( $text ) ) {
+				$out['warnings'][] = $text;
+			}
+		}
+		if ( '' === $out['summary'] && [] === $out['rows'] && [] === $out['warnings'] ) {
+			return null;
+		}
+		return $out;
+	}
+
+	/**
+	 * 是否要在列表醒目標示（有警示、紅色列或預覽失敗）。
+	 *
+	 * @param array<string, mixed> $preview normalize() 的結果。
+	 */
+	public static function is_alert( array $preview ): bool {
+		if ( [] !== ( $preview['warnings'] ?? [] ) || '' !== (string) ( $preview['error'] ?? '' ) ) {
+			return true;
+		}
+		foreach ( (array) ( $preview['rows'] ?? [] ) as $row ) {
+			if ( 'danger' === ( $row['tone'] ?? '' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 存檔的 JSON → 陣列（壞掉回 null）。
+	 *
+	 * @param string|null $json human_preview。
+	 * @return array<string, mixed>|null
+	 */
+	public static function decode( ?string $json ): ?array {
+		if ( null === $json || '' === $json ) {
+			return null;
+		}
+		$data = json_decode( $json, true );
+		return is_array( $data ) ? self::normalize_stored( $data ) : null;
+	}
+
+	/**
+	 * 0.3.0-beta.9：核准單記的不安全 HTML 的鍵（build() 存的 raw_html_keys；沒有、壞掉回空陣列＝執行時一個都不放行）。
+	 *
+	 * @param string|null $json human_preview。
+	 * @return string[]
+	 */
+	public static function raw_html_keys( ?string $json ): array {
+		$data = null === $json || '' === $json ? null : json_decode( $json, true );
+		$keys = is_array( $data ) && isset( $data['raw_html_keys'] ) && is_array( $data['raw_html_keys'] ) ? $data['raw_html_keys'] : [];
+		return array_values( array_map( 'strval', array_filter( $keys, 'is_string' ) ) );
+	}
+
+	/**
+	 * 後台核准頁用的 HTML（全部 escape，逐字顯示）。
+	 *
+	 * 一般列（tone＝normal）的值包成可收合的框（clampable()）；警示、黃色／紅色列、錯誤一律整段顯示，不收合。
+	 *
+	 * @param array<string, mixed>|null $preview decode() 的結果。
+	 */
+	public static function render_html( ?array $preview ): string {
+		if ( null === $preview ) {
+			return '<p class="ysca-field__hint">這個工具沒有提供預覽，請看下面的完整參數。</p>';
+		}
+		$out = '<div class="ys-mcp-human-preview">';
+		if ( '' !== $preview['summary'] ) {
+			$out .= '<p class="ys-mcp-human-preview__summary"><strong>' . self::esc_literal( $preview['summary'] ) . '</strong></p>';
+		}
+		if ( '' !== $preview['error'] ) {
+			$out .= '<div class="ys-admin-note ys-admin-note--warning"><p>預覽產生失敗：' . self::esc_literal( $preview['error'] ) . '。請看下面的完整參數再決定。</p></div>';
+		}
+		if ( [] !== $preview['warnings'] ) {
+			$out .= '<div class="ys-admin-note ys-admin-note--error" role="alert"><ul class="ys-mcp-human-preview__warnings">';
+			foreach ( $preview['warnings'] as $warning ) {
+				$out .= '<li>' . self::esc_literal( $warning ) . '</li>';
+			}
+			$out .= '</ul></div>';
+		}
+		if ( [] !== $preview['rows'] ) {
+			$out .= '<table class="ysca-table ys-admin-table--compact ys-mcp-human-preview__rows"><tbody>';
+			foreach ( $preview['rows'] as $row ) {
+				$normal = 'normal' === $row['tone'];
+				$tone   = $normal ? '' : ' class="is-' . esc_attr( $row['tone'] ) . '"';
+				$value  = $normal ? self::clampable( $row['value'], 'ys-mcp-pre-wrap' ) : '<span class="ys-mcp-pre-wrap">' . self::esc_literal( $row['value'] ) . '</span>';
+				$out   .= '<tr' . $tone . '><th scope="row">' . self::esc_literal( $row['label'] ) . '</th><td>' . $value . '</td></tr>';
+			}
+			$out .= '</tbody></table>';
+		}
+		foreach ( $preview['notes'] as $note ) {
+			$out .= '<p class="ysca-field__hint">' . self::esc_literal( $note ) . '</p>';
+		}
+		return $out . '</div>';
+	}
+
+	/**
+	 * 核准頁的跳脫：逐字顯示。
+	 *
+	 * esc_html() 不會重複編碼，內容裡已經是實體的 `&#92;`、`&amp;` 會原樣留著，瀏覽器顯示時又解成 `\`、`&`，
+	 * 核准者看到的就不是原文。這裡連 `&` 一起跳脫，`&#92;` 顯示出來還是 `&#92;`。
+	 * 沒有實體的一般文字，結果和 esc_html() 一樣（ENT_QUOTES：單引號是 &#039;）。
+	 * 不合法的 UTF-8 換成 U+FFFD，不像 esc_html() 整段變空白。
+	 *
+	 * @param string $text 原文。
+	 */
+	public static function esc_literal( string $text ): string {
+		return htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true );
+	}
+
+	/**
+	 * 可收合的長內容（核准單一般列的值、核准列表的摘要）。
+	 *
+	 * 伺服器端只輸出框與預設隱藏的「展開」按鈕；assets/js/ys-mcp-admin.js 量過內容真的超過三行，
+	 * 才加中央樣式的 ysca-line-clamp-3 並顯示按鈕。量不到高度（或沒有 JS）時不收，內容照樣全部顯示。
+	 *
+	 * @param string $text  原文（這裡跳脫）。
+	 * @param string $class 外框的 class（本外掛既有的 class）。
+	 */
+	public static function clampable( string $text, string $class ): string {
+		return '<div class="' . esc_attr( $class ) . '" data-ys-mcp-clamp>' . self::esc_literal( $text ) . '</div>'
+			. '<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--outline" data-ys-mcp-clamp-toggle aria-expanded="false" hidden>展開</button>';
+	}
+
+	/* ───────────── 內部 ───────────── */
+
+	/**
+	 * 讀回存檔資料時再走一次清理（存檔內容理論上已清理過，這裡防資料表被直接改）。
+	 *
+	 * @param array<string, mixed> $data 資料。
+	 * @return array<string, mixed>
+	 */
+	private static function normalize_stored( array $data ): array {
+		$clean = self::normalize( $data ) ?? [
+			'summary'  => '',
+			'rows'     => [],
+			'warnings' => [],
+			'error'    => '',
+			'notes'    => [],
+		];
+		$clean['error'] = self::cut( self::text( $data['error'] ?? '' ), self::MAX_WARNING );
+		$notes          = [];
+		foreach ( (array) ( $data['notes'] ?? [] ) as $note ) {
+			$notes[] = self::cut( self::text( $note ), self::MAX_WARNING );
+		}
+		$clean['notes'] = array_slice( array_merge( $clean['notes'], $notes ), 0, 10 );
+		return $clean;
+	}
+
+	/**
+	 * 任意值 → 字串（陣列與物件轉 JSON）。
+	 *
+	 * @param mixed $value 值。
+	 */
+	private static function text( $value ): string {
+		if ( is_string( $value ) ) {
+			return $value;
+		}
+		if ( is_bool( $value ) ) {
+			return $value ? 'true' : 'false';
+		}
+		if ( null === $value ) {
+			return '';
+		}
+		if ( is_scalar( $value ) ) {
+			return (string) $value;
+		}
+		$json = wp_json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		return is_string( $json ) ? $json : '';
+	}
+
+	/**
+	 * 換行換成空白。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function one_line( string $text ): string {
+		return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+	}
+
+	/**
+	 * 截斷（字元數）。
+	 *
+	 * @param string $text 文字。
+	 * @param int    $max  上限。
+	 */
+	private static function cut( string $text, int $max ): string {
+		if ( ! mb_check_encoding( $text, 'UTF-8' ) ) {
+			$text = mb_convert_encoding( $text, 'UTF-8', 'UTF-8' );
+		}
+		return mb_strlen( $text ) > $max ? mb_substr( $text, 0, $max - 1 ) . '…' : $text;
+	}
+}
