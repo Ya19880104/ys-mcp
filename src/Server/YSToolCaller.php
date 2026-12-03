@@ -419,8 +419,10 @@ final class YSToolCaller {
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', '核准單建立失敗，請稍後再試。' );
 		}
 		$row  = YSApprovalRepository::find( $new_id );
-		$text = "這個操作需要網站管理員核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
-			. '請告訴使用者：到 WordPress 後台「連線 AI 助理 → 我的核准單」核准（只有管理員能核准的帳號，請管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准）。'
+		$text = "這個操作需要核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
+			. ( YSApprovalRules::can_self_approve_ability( (int) $user_id, (string) $name )
+				? '請告訴使用者：到 WordPress 後台「連線 AI 助理 → 我的核准單」核准。'
+				: '這張單只有網站管理員能核准，請告訴使用者：請網站管理員到 WordPress 後台「YS 工具箱 → MCP 系統設定 → 核准佇列」核准（「我的核准單」不能核准這張單）。' )
 			. '核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$new_id}。"
 			. ( $plan['required'] ? '核准後網站會先用 UpdraftPlus 備份資料庫，備份完成才執行；重送時備份還在跑會回 approval_backup_running，稍等再用同樣參數重送。' : '' );
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [

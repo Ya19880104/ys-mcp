@@ -66,6 +66,7 @@
 
 ### 變更
 
+- 送出核准單時回給 AI 的訊息照實際能核准的人寫：本人可以核准時指向「連線 AI 助理 → 我的核准單」；「永遠要核准」的工具或核准規則是「只有管理員能核准」時，只指向「YS 工具箱 → MCP 系統設定 → 核准佇列」。之前一律先寫「我的核准單」，永遠要核准的工具在那裡按核准會被拒（`ys_mcp_self_approve_denied`）。開頭改成「這個操作需要核准」。
 - `rest-request`：`/wp/v2/widgets`、`/wp/v2/sidebars` 只准 GET，寫入回 `ys_mcp_rest_blocked`，訊息指向小工具工具。原本這兩條路由的寫入只檢查不安全 HTML：模組保留前綴的 className、區塊沒宣告的屬性、屬性型別錯、不存在的區塊、行內 style 都會照收。
 - `terms-list`：也收 `show_in_rest` 或 `public` 的分類法，掛在不公開類型上的自訂分類法讀得到；掛的類型全都不公開時要明確設 `show_in_rest=true` 才收（`public` 的預設值不算）。結構性分類法（`nav_menu`、`wp_theme`、`wp_template_part_area`、`link_category`）與只掛在交易類型上的分類法不收。`ys_mcp_core_taxonomies` 拿掉的分類法讀取也不加回來；新的 `ys_mcp_readable_taxonomies` 最後套用，可以再收窄。`term-create`、`term-update`、`term-delete`、`terms-assign` 與 Rank Math 的分類工具照舊只收原本的分類法。
 - `guides/core.md`、`guides/rest.md` 補小工具與 REST 限制。
