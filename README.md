@@ -437,7 +437,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 - **頁面快取**（`YSCachePurger`，1.1.0 起單頁或整站）：工具執行期間記下改到的文章與全站性變更（option、選單、分類、主題、小工具），成功後才清。
   - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下），以及會列出這篇文章的頁面（`related_urls()`：首頁、所屬公開分類法項目的彙整頁與上層分類、文章類型彙整頁、feed；改之前公開的也記改之前的分類）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址（沒開固定網址時帶 `?` 的彙整頁不清）。草稿等不公開的文章沒有網址要清。`cache-purge` 的 `post_id` 單頁只清那一頁。
   - 全站性變更、一次改超過 20 篇、或網址超過 100 個：清整站。
-  - YS CACHE：逐頁用 `YSCache::purgePage()`（本機 HTML 與 CDN 的那一頁）；整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN，不重設 OPcache）；舊版沒有 `purgePage()` 時退回 `purge( 'local' )`。逐頁清時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清會改清整站；`cache-purge` 手動單頁不會自己升級，回 `hint` 給 AI。
+  - YS CACHE：逐頁用 `YSCache::purgePage()`（本機 HTML 與 CDN 的那一頁）；整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN，不重設 OPcache）；舊版沒有 `purgePage()` 時逐頁退回 `purge( 'local' )`，整站先 `purge( 'local' )` 再 `purge( 'cdn' )`（舊版的 `cdn` 只清 CDN，不清本機 HTML）。逐頁清時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清會改清整站；`cache-purge` 手動單頁不會自己升級，回 `hint` 給 AI。
   - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer：逐頁用各自的單頁或單篇函式，整站用整站函式。
   - 其他快取外掛掛 `ys_mcp_purge_cache`（參數：文章 ID、是否整站、逐頁的網址；第三個參數 1.1.0 起才有）。清除本身改到的 option 不算變更，不會再清一次。
   - `cache-purge` 的網址規則（跟 YS CACHE 的單頁清除一樣）：主機與連接埠要是本站的（沒寫連接埠當成本站的、協定換成本站的），不收帳號密碼、`?` 查詢字串、`#` 錨點、`.` 與 `..` 段、編碼過的斜線與不完整的 `%` 編碼；`post_id` 要是已公開的文章。核准前驗證就擋，不會執行。

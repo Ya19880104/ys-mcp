@@ -19,6 +19,9 @@
  *   經 YSToolCaller 時稽核寫清除範圍，清整站附原因。
  * 8 SiteGround Optimizer（站上沒有時換成測試替身，只在這個測試行程裡）：整站叫一次、單頁逐個網址、只改草稿不叫。
  *   替身在 [7] 之後才定義，前面的測項看不到它。
+ * 9 舊版 YS CACHE（沒有 purgePage()，例如 0.1.0）：整站清除要清到本機 HTML（舊版的 purge('cdn') 只清 CDN），先清本機再清 CDN；逐頁退回本機整站。
+ *   站上有舊版就用真的（看全站世代）；站上沒有 YS CACHE 就換成測試替身（tests/fixtures/ys-cache-old-stub.php，只在這個測試行程裡，所以放在最後）；
+ *   站上是新版記 SKIP（新版由 [7] 測）。
  * V CHANGELOG、README、guides/core.md 寫到 cache-purge。
  * 自建資料一律 ysmcp03-110c 前綴（文章、分類、option、代理），結束時讀回前綴再刪。每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
@@ -452,6 +455,49 @@ try {
 					$ok = [ false ] === $site && [] !== $a['urls'] && $a['urls'] === $page && [] === $draft
 						&& in_array( 'SiteGround Optimizer（單頁）', $a['caches'], true ) && ! in_array( 'SiteGround Optimizer（單頁）', $d['caches'], true );
 					return $ok ? true : $c_json( [ $site, $page, $draft, $a['caches'], $d['caches'] ] );
+				}
+			);
+		}
+
+		/* ───── 9 舊版 YS CACHE（沒有 purgePage()）的整站清除 ───── */
+		$c_ys_rows = static fn( array $r ): array => array_column( array_filter( (array) ( $r['results'] ?? [] ), static fn( $row ): bool => 'YS CACHE' === ( $row['cache'] ?? '' ) ), 'layer' );
+		if ( class_exists( '\YangSheep\Cache\YSCache' ) && method_exists( '\YangSheep\Cache\YSCache', 'purgePage' ) ) {
+			$c_skipped( '[9] 舊版 YS CACHE（沒有 purgePage()）的整站清除', '站上是新版 YS CACHE，新版由 [7] 測' );
+		} elseif ( class_exists( '\YangSheep\Cache\YSCache' ) ) {
+			$c_try(
+				'[9] 舊版 YS CACHE（站上的）：整站清除換全站世代（本機 HTML 有清），第一層是 YS CACHE 且成功、寫「YS CACHE（整站）」；寫入後自動清（改 option）也換世代',
+				static function () use ( &$c_opts, $c_ys_rows, $c_json ) {
+					$gen = static fn(): string => class_exists( '\YangSheep\Cache\Database\YSCacheSettingsRepo' ) ? \YangSheep\Cache\Database\YSCacheSettingsRepo::generation() : '';
+					$g0  = $gen();
+					$a   = YSCachePurger::manual( 'site', [], [] );
+					$g1  = $gen();
+					YSCachePurger::begin();
+					$c_opts[] = 'ysmcp03_110c_opt9';
+					update_option( 'ysmcp03_110c_opt9', (string) microtime( true ), false );
+					$names = YSCachePurger::end( true );
+					$g2    = $gen();
+					$first = (array) ( $a['results'][0] ?? [] );
+					$ok    = '' !== $g0 && $g0 !== $g1 && $g1 !== $g2 && 'YS CACHE' === ( $c_ys_rows( $a )[0] ?? '' ) && 'ok' === ( $first['status'] ?? '' )
+						&& in_array( 'YS CACHE（整站）', $a['caches'], true ) && in_array( 'YS CACHE（整站）', $names, true );
+					return $ok ? true : $c_json( [ $g0, $g1, $g2, $a, $names, YSCachePurger::last() ] );
+				}
+			);
+		} else {
+			require_once __DIR__ . '/fixtures/ys-cache-old-stub.php';
+			$c_try(
+				'[9] 舊版 YS CACHE（替身）：整站先 purge(local) 再 purge(cdn)，結果依序是 YS CACHE、CDN，寫「YS CACHE（整站）」；逐頁退回 purge(local)，寫「YS CACHE（本機整站）」',
+				static function () use ( $c_p1, $c_ys_rows, $c_json ) {
+					$stub         = '\YangSheep\Cache\YSCache';
+					$stub::$calls = [];
+					$a            = YSCachePurger::manual( 'site', [], [] );
+					$site         = $stub::$calls;
+					$stub::$calls = [];
+					$b            = YSCachePurger::report( [ $c_p1 ], false );
+					$page         = $stub::$calls;
+					$stub::$calls = [];
+					$ok           = [ 'local', 'cdn' ] === $site && [ 'YS CACHE', 'CDN' ] === $c_ys_rows( $a ) && in_array( 'YS CACHE（整站）', $a['caches'], true )
+						&& [ 'local' ] === $page && in_array( 'YS CACHE（本機整站）', $b['caches'], true );
+					return $ok ? true : $c_json( [ $site, $a, $page, $b ] );
 				}
 			);
 		}

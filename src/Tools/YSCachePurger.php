@@ -10,7 +10,8 @@
  *   YS CACHE 用 YSCache::purgePage()（本機 HTML 與 CDN 的那一頁）；改到超過 PAGE_LIMIT 篇、網址超過 URL_LIMIT 個，
  *   或 YS CACHE 回報某一層（例如 YS CLOUD）只能整站清除時，改清整站。cache-purge 工具的 post_id 單頁只清那一頁（post_urls()）。
  * - 有全站性變更時清整站：YS CACHE 用 YSCache::purge( 'cdn' )（本機 HTML＋CDN；不重設 OPcache，所以不用 'all'）。
- * - 舊版 YS CACHE 沒有 purgePage() 時退回 YSCache::purge( 'local' )（只清本機、整站）。
+ * - 舊版 YS CACHE 沒有 purgePage()：逐頁退回 YSCache::purge( 'local' )（只清本機、整站）；
+ *   清整站先 purge( 'local' ) 再 purge( 'cdn' )（舊版的 cdn 只清 CDN，不清本機 HTML）。
  * - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer 照各自的單篇或整站函式清。沒裝就不呼叫。
  * 其他快取外掛可以掛 ys_mcp_purge_cache；多語外掛的其他網址可以用 ys_mcp_purge_urls 補。
  *
@@ -511,12 +512,19 @@ final class YSCachePurger {
 	}
 
 	/**
-	 * YS CACHE 清整站：本機 HTML＋CDN（purge('cdn')）；舊版不認得 cdn（沒有結果）時退回 local。
+	 * YS CACHE 清整站：本機 HTML＋CDN（purge('cdn')）；不認得 cdn（沒有結果）時退回 local。
+	 * 舊版（沒有 purgePage()）的 purge('cdn') 只清 CDN、不清本機 HTML：先 purge('local') 再 purge('cdn')，
+	 * 跟新版一樣先清本機，CDN 清完回源時才不會又拿到舊的本機 HTML。
 	 *
 	 * @return array{results: array<int, array<string, string>>, site_only: string, fallback: bool}
 	 */
 	private static function ys_cache_site(): array {
-		$class    = self::YS_CACHE;
+		$class = self::YS_CACHE;
+		if ( ! method_exists( $class, 'purgePage' ) ) {
+			$local = self::rows( 'YS CACHE', self::call( static fn() => $class::purge( 'local' ) ), '' );
+			$cdn   = self::rows( 'YS CACHE', self::call( static fn() => $class::purge( 'cdn' ) ), '' );
+			return [ 'results' => array_merge( $local, $cdn ), 'site_only' => '', 'fallback' => [] === $cdn ];
+		}
 		$rows     = self::rows( 'YS CACHE', self::call( static fn() => $class::purge( 'cdn' ) ), '' );
 		$fallback = false;
 		if ( [] === $rows ) {
