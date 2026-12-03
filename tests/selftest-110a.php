@@ -22,6 +22,7 @@
  * V 版本 1.1.0（外掛標頭、常數、README）；CHANGELOG 最上面是 1.1.0。
  * 自建資料一律 ysmcp03- 前綴（代理、測試頁、草稿裡的文字）；草稿、快照、核准單、稽核只刪本輪建的（讀回確認）。
  * 結束時 theme_mods_<主題>、sidebars_widgets、widget_* 逐鍵比對要跟測前一樣。
+ * 執行前備份（UpdraftPlus）由 110b、110d 測：這裡測試期間關掉 updraft_pre_backup，結束時照原始列還原，讀回沒有派備份。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
  * @package YangSheep\MCP
@@ -32,6 +33,7 @@ defined( 'ABSPATH' ) || exit;
 use YangSheep\MCP\Agents\YSAgentRepository;
 use YangSheep\MCP\Agents\YSGrantRepository;
 use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Database\YSSettings;
 use YangSheep\MCP\Database\YSTableMaker;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Security\YSOptionGuard;
@@ -106,6 +108,16 @@ $v1a_cs_start    = (int) $wpdb->get_var( "SELECT COALESCE(MAX(ID),0) FROM {$wpdb
 $v1a_settings    = YSTableMaker::table( 'settings' );
 $v1a_policy_row  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$v1a_settings} WHERE setting_key = %s", 'access_policy' ), ARRAY_A ); // phpcs:ignore WordPress.DB
 $v1a_is_blocksy  = 'blocksy' === get_template();
+// 執行前備份（UpdraftPlus）不在這裡測（110b、110d 測）：測試期間關掉 updraft_pre_backup，站上有 UpdraftPlus 時核准發布、還原
+// 才不會真的備份資料庫（留下備份檔，也要等備份排上排程才執行）。結束時照原始列還原，讀回這個測試沒有派備份。
+$v1a_ubk_row    = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$v1a_settings} WHERE setting_key = %s", 'updraft_pre_backup' ), ARRAY_A ); // phpcs:ignore WordPress.DB
+$v1a_ubk_jobs   =static fn(): array => array_map( 'strval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT cache_key FROM ' . \YangSheep\MCP\Database\YSCacheStore::table() . ' WHERE cache_key LIKE %s', 'updraft\_job:%' ) ) ); // phpcs:ignore WordPress.DB
+$v1a_ubk_hist   = static function () use ( $v1a_option_raw ): array {
+	$h = maybe_unserialize( (string) $v1a_option_raw( 'updraft_backup_history' ) );
+	return is_array( $h ) ? array_map( 'strval', array_keys( $h ) ) : [];
+};
+$v1a_ubk_before = [ $v1a_ubk_jobs(), $v1a_ubk_hist() ];
+YSSettings::set( 'updraft_pre_backup', 0 );
 
 $v1a_created = [
 	'agent'      => 0,
@@ -2022,8 +2034,18 @@ try {
 		}
 		YSAccessPolicy::flush();
 	}
+	// 執行前備份：設定照原始列還原；讀回這個測試沒有派 UpdraftPlus 備份（沒有新的備份工作、UpdraftPlus 的備份紀錄沒有新項目）。
+	if ( is_array( $v1a_ubk_row ) ) {
+		$wpdb->replace( $v1a_settings, $v1a_ubk_row ); // phpcs:ignore WordPress.DB
+	} else {
+		$wpdb->delete( $v1a_settings, [ 'setting_key' => 'updraft_pre_backup' ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+	}
+	YSSettings::flush_cache();
+	$v1a_ubk_back = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$v1a_settings} WHERE setting_key = %s", 'updraft_pre_backup' ), ARRAY_A ); // phpcs:ignore WordPress.DB
+	$v1a_ubk_new  = [ array_values( array_diff( $v1a_ubk_jobs(), $v1a_ubk_before[0] ) ), array_values( array_diff( $v1a_ubk_hist(), $v1a_ubk_before[1] ) ) ];
+	$v1a_check( '清理：沒有派 UpdraftPlus 備份（沒有新的備份工作與備份紀錄），執行前備份的設定照原始列還原', [ [], [] ] === $v1a_ubk_new && $v1a_ubk_back === $v1a_ubk_row, $v1a_json( [ $v1a_ubk_new, $v1a_ubk_row, $v1a_ubk_back ] ) );
 	if ( $v1a_is_blocksy ) {
-		$v1a_left_cs = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_ys_mcp_changeset' WHERE p.post_type = 'customize_changeset' AND p.ID > %d", $v1a_cs_start ) ); // phpcs:ignore WordPress.DB
+		$v1a_left_cs =(int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_ys_mcp_changeset' WHERE p.post_type = 'customize_changeset' AND p.ID > %d", $v1a_cs_start ) ); // phpcs:ignore WordPress.DB
 		$v1a_left_bk = $v1a_agent > 0 ? (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$v1a_backups_tbl} WHERE id > %d AND agent_id = %d", $v1a_bk_start, $v1a_agent ) ) : 0; // phpcs:ignore WordPress.DB
 		$v1a_left_p  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_title LIKE 'ysmcp03-110a%'" ); // phpcs:ignore WordPress.DB
 		$v1a_left_all = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'customize_changeset' AND ID > %d", $v1a_cs_start ) ); // phpcs:ignore WordPress.DB
