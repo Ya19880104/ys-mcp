@@ -113,6 +113,21 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 
 ability 的 meta 帶 `ys_always_approval: true` 也算。
 
+### 破壞性操作前先備份（UpdraftPlus，1.1.0）
+
+「OAuth 與進階設定」的「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開（UpdraftPlus 啟用時預設打開；設定存在 `ys_mcp_settings`）時，要核准的破壞性工具（含永遠要核准的工具）：
+
+- 建單時核准單預覽第一列寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」。沒有 UpdraftPlus 時破壞性工具的核准單改寫「這是破壞性操作，建議先備份資料庫。」，設定頁顯示「未安裝」並說明可以安裝。
+- 人按核准時（系統設定、我的核准單、MCP 主控台、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；UpdraftPlus 自己有含資料庫的備份正在跑（排程或別人按的）就追蹤那一個、不再疊一個；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。同一時間只有一個請求能決定派工（資料庫鎖），拿不到鎖的不派工，下次重送再開始。
+- 備份在 WP-Cron 的行程裡跑，不佔請求：UpdraftPlus 的備份在呼叫它的行程裡跑完、中途不能中止、出錯時會結束行程，大的資料庫要好幾分鐘，放在 MCP 請求裡會讓 AI 客戶端逾時。排隊等網站排程開始最多等「備份逾時」的時間（至少 5 分鐘）；網站關掉 WP-Cron 時，設定卡提醒主機系統排程的間隔要短於這個時間。
+- AI 帶核准單號重送時，消耗核准單之前先看備份（讀寫分離時讀主庫）：好了就執行，稽核紀錄寫備份的工作 ID；還在跑就在請求裡最多等 20 秒（filter `ys_mcp_pre_backup_wait_seconds`，0～25），還沒好回 `approval_backup_running`、核准單不消耗；失敗或逾時（預設 30 分鐘，5～240）回 `approval_backup_failed`、不執行，核准單列表標「備份失敗」寫原因，按「重試備份」（或 `wp ys-mcp approval retry-backup <id>`）重新開始。消耗核准單的條件本身也包含備份狀態：先讀到「待核准」、讀完人才按核准的重送一樣回 `approval_backup_running`，不會沒備份就執行。
+- 執行時再看一次備份還算不算數：引用來的備份要在引用時間內（從執行當下往回算；0＝一律重新備份），為這張單新做的備份在引用時間或 60 分鐘（取長的）內。超過就重新備份一次。設定在等待中被關掉時不再等，稽核記「設定已關閉」。
+- UpdraftPlus 在資料庫備好之前被停用，這次備份算失敗並寫原因；已經備好的照樣算數。
+- 授權設成自動、不用核准的破壞性工具不會先備份。升級到 1.1.0 之前就建立、升級後才核准的破壞性核准單，也不會先備份。
+- 執行前備份會算進 UpdraftPlus 的資料庫保留份數（預設 2 份），會把較舊的好備份輪替掉；設定卡顯示目前的份數，少於 3 份時警告。不使用 UpdraftPlus 的「只能手動刪除」（`always_keep`）：那樣的備份在還沒到保留份數前照樣算進份數，擋不住輪替，而且永遠不會自動刪，會一直累積。
+
+工具包 `updraftplus`（UpdraftPlus 啟用時才註冊，三個工具都要 `manage_options`）：`updraftplus-status`（唯讀）、`updraftplus-backup-db`（寫入，預設要核准，可以改成自動）、`updraftplus-job-status`（唯讀）。不提供還原、刪除備份、改 UpdraftPlus 設定。回傳不含備份檔名、目錄路徑與遠端儲存的帳號金鑰；每個備份用 `ud-` 開頭的工作 ID（UpdraftPlus nonce 的 HMAC，推不回檔名）。
+
 ### 寫入內容的安全規則
 
 AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），誘導它把腳本寫進網站。所以 MCP 寫進前台會輸出的內容時，不安全的 HTML 一律拒收、不偷偷清掉，**不看綁定帳號有沒有 `unfiltered_html`**（管理員帳號也一樣）。錯誤碼 `ys_mcp_unsafe_html`，訊息寫欄位、區塊路徑與名稱、標籤或屬性。
@@ -190,7 +205,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 | 工具包 | 依賴 | 工具數 | 內容 |
 |--------|------|-------:|------|
-| core | 無（永遠註冊） | 94 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（快取、transient、排程、除錯記錄）；受控 REST 通道 |
+| core | 無（永遠註冊） | 95 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（物件快取、頁面快取單頁或整站清除、transient、排程、除錯記錄）；受控 REST 通道 |
 | module | 無（永遠註冊） | 9 | 自建模組自動學習：偵測、側寫、區塊真實範例、文件（唯讀）；模組設定的讀取與葉節點修改（永遠要核准）；模組資料表的結構與唯讀查詢（個資預設遮蔽）。沒有資料表寫入工具 |
 | ys-components | 無（永遠註冊，全部唯讀） | 8 | （舊版，已由 module 取代，保留給 0.1 的授權相容）站上 ys-* 外掛的區塊、短代碼、文章類型、樣板與檔案 |
 | yscart | YS CART 3.0 以上 | 最多 63 | 後台能做的都能做、動錢的不做：商品（含多規格、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
@@ -201,6 +216,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | rankmath | Rank Math | 5～7 | 文章 SEO 讀寫、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
+| updraftplus | UpdraftPlus（免費版即可） | 3 | 最近的備份與遠端儲存類型（唯讀）、觸發只備份資料庫（預設要核准，回傳工作 ID，在背景跑）、查備份進度（唯讀）；不提供還原、刪除備份、改設定。破壞性操作核准後先備份見「破壞性操作前先備份」 |
 | blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（一定要核准；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准；預設只換回那次改到的鍵，`full` 才整份換回）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
 
 工具數是定義數（core 含 SKILLS 的兩個；「最多」與範圍＝依 add-on 或模組開關而定）。站上實際註冊的工具用 `wp ys-mcp tools` 列出。
@@ -209,6 +225,8 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 - `rankmath-term-seo-get`、`rankmath-term-seo-update`：「SEO」組合（rankmath 工具包都在裡面）；`term-seo-get` 另在「唯讀」。
 - `blocksy-settings-get`、`blocksy-post-options-get`、`blocksy-changeset-get`、`widgets-list`：「唯讀」組合（所有唯讀工具都在裡面）。Blocksy 的寫入工具與 `widgets-changeset-draft` 算網站管理，只在「全部」組合。
+- `updraftplus-status`、`updraftplus-job-status`：「唯讀」組合；`updraftplus-backup-db` 只在「全部」（網站管理類）。授權頁在「YS MCP：UpdraftPlus 備份」分組。
+- `cache-purge`（1.1.0）：跟 `cache-flush` 一樣只在「全部」（網站管理類），要 `manage_options`，剛授權時是自動（不用核准）。
 
 依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
 
@@ -306,6 +324,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - 網站在 CDN 或反向代理後面時，IP 白名單與動態註冊限流看到的是代理的 IP，要用 filter `ys_mcp_client_ip` 換成可信的來源 IP（由站台自己驗證）。
 - OAuth 只收 https 與本機 http 的回呼網址；自訂 scheme（例如 `cursor://`）的客戶端請用代理金鑰。
 - ysmenu 工具包只有唯讀工具。
+- 破壞性操作前先備份（UpdraftPlus）：只有要核准的單會先備份，授權設成自動的破壞性工具不會；升級到 1.1.0 前就建立、升級後才核准的單也不會；引用時間內的變動不在被引用的那份備份裡；備份靠 WP-Cron 開始，網站關掉 WP-Cron 又沒有系統排程時，排隊超過備份逾時（至少 5 分鐘）就算失敗；每次備份都算進 UpdraftPlus 的資料庫保留份數，較舊的好備份會被輪替掉；逾時只是不執行，UpdraftPlus 那邊的備份可能還在繼續跑。
 - 唯讀守門只擋經過 `$wpdb` 的寫入；寫檔、外部 API、外部物件快取不在範圍內。
 - 有外部物件快取時，1.0.0 以前的測試版留下的 transient（`ys_mcp_mod_*`、`ys_mcp_skills_*`、`ys_mcp_comp_*`）只在物件快取裡，升級與解除安裝都列舉不到，要等它自己過期（最長 12 小時，新版不會再讀）。
 - 資料表版本改存設定表後，每個請求多一個設定表的主鍵查詢（原本是自動載入的 option，不用查）。
@@ -332,7 +351,7 @@ wp ys-mcp agent create --name="Claude Code" --bind-user=editor01 [--expires=2026
 wp ys-mcp agent list | update <id> | enable <id> | disable <id> | rotate <id> | revoke <id> | delete <id>
 wp ys-mcp grant set <agent> <ability>... [--mode=auto|approval] | grant set <agent> --pack=core   # --pack 也收類別：core-blocks 或 ys-mcp-core-blocks
 wp ys-mcp grant remove <agent> <ability>... | grant list <agent>
-wp ys-mcp approval list [--status=pending] | approve <id> | reject <id> [--note=…]
+wp ys-mcp approval list [--status=pending] | approve <id> | reject <id> [--note=…] | retry-backup <id>
 wp ys-mcp audit list [--agent=<id>] [--result=denied] [--limit=20]
 wp ys-mcp tools
 wp ys-mcp routes [--namespace=/wp/v2] [--search=posts] [--agent=<id>]
@@ -390,7 +409,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | `src/Tools/Skills/` + `docs/skills-spec.md` | SKILLS：YAML 前言最小解析、資料夾掃描與路徑防護、三層覆蓋與快取、`skills-list`／`skill-get`、related_skills、`.json` 區塊範例；規格跟著打包 |
 | `src/Tools/Content/` + `docs/content-model.md` | 結構化內容模型的契約、工具、寫前備份；規範跟著打包 |
 
-資料表（`{prefix}ys_mcp_*`）：settings、agents、grants、approvals、audit、clients、codes、tokens、backups、cache（資料表版本 4：grants 加 `resource_type`，工具授權與 REST 路由授權共用一張表；版本 7：backups 存結構化內容的寫前備份；版本 8：cache 快取表、版本號改存設定表）。
+資料表（`{prefix}ys_mcp_*`）：settings、agents、grants、approvals、audit、clients、codes、tokens、backups、cache（資料表版本 4：grants 加 `resource_type`，工具授權與 REST 路由授權共用一張表；版本 7：backups 存結構化內容的寫前備份；版本 8：cache 快取表、版本號改存設定表；版本 9：approvals 加執行前備份的 `backup_state`、`backup_job`、`backup_note`、`backup_at`）。
 
 ### 資料存放
 
@@ -401,7 +420,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | 設定、存取政策、核准規則、MCP 主控台存取（`console_access`） | `ys_mcp_settings`（值是 JSON） |
 | 資料表版本 | `ys_mcp_settings` 的 `_db_version` 列（不在設定預設值裡，設定頁與 `YSSettings::set()` 碰不到）。表還沒建時讀不到這一列＝要建表；表被刪或還原成舊備份時下一次載入會自己重建。同表的 `_tables_checked_at` 列記上次檢查表在不在的時間：超過一天就查一次，只刪了某張表（例如快取表）也會補建 |
 | 代理、授權、核准單、稽核、OAuth、結構化內容的寫前備份 | 各自的表（agents、grants、approvals、audit、clients、codes、tokens、backups） |
-| 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |
+| 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時）、UpdraftPlus 備份工作紀錄（`updraft_job:<工作 ID>`，7 天，1.1.0） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |
 | AI 翻譯一頁的執行鎖 | 不存：資料庫 `GET_LOCK`（鎖名含站台雜湊，請求結束或中斷時資料庫自己放掉） |
 | 預覽連結權杖 | 文章的 post meta `_ys_mcp_preview_tokens`（跟著文章） |
 
@@ -415,9 +434,16 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 - **YS CART 寫入**（`YSCart/`）：YS CART 後台的寫入多在後台頁私有 handler 裡，MCP 不重寫守門，改成「像店家在瀏覽器裡按儲存」：替綁定帳號建 300 秒的登入工作階段 → loopback 開後台頁 → 照瀏覽器規則解析表單（`YSCartForm`）→ 只改指定欄位、其他照頁面現值送回 → 跟轉址讀提示 → 銷毀工作階段（`YSCartAdminSession`、`YSCartAdmin`）。有後台 REST 的功能走站內 `rest_do_request`（`YSCartRest`）。核准前的驗證與預覽不能開工作階段，只用站內讀取與 AI 帶來的 `expected` 值；執行時用表單現值再比對一次，不符就拒絕。庫存用 YS CART 與結帳同一組原子 SQL 加減。網站要能 loopback 連自己。
 - **自建模組**（`Modules/`）：`YSModuleRegistrations` 收 `ys_mcp_register` 的註冊並逐項核對歸屬（`YSModuleRegistrar` 是交給模組的物件、`YSModuleOwnership` 由檔案位置判斷歸屬並記下文章類型是誰註冊的）；`YSModuleDetector` 判斷哪些是模組（有註冊的直接採用）；`YSModuleSource` 掃原始碼取識別字、前綴與檔案；`YSModuleRegistry` 組側寫（靜態部分快取 12 小時，簽章含版本、主檔修改時間、偵測結果與設定）；`YSModuleOptionGuard` 決定模組設定能不能改；`YSModuleOptionPatch` 做葉節點修改與 HMAC 雜湊；`YSModuleTableQuery` 組 prepare 過的唯讀查詢。
 - **核准與預覽**：破壞性或永遠要核准的工具都有 `ys_validate` 與 `ys_preview`，在唯讀守門（`YSReadOnlyGuard`）裡執行；核准單存完整輸入的雜湊，AI 用同一組參數加 `_ys_approval_id` 重送才執行。
+- **頁面快取**（`YSCachePurger`，1.1.0 起單頁或整站）：工具執行期間記下改到的文章與全站性變更（option、選單、分類、主題、小工具），成功後才清。
+  - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下），以及會列出這篇文章的頁面（`related_urls()`：首頁、所屬公開分類法項目的彙整頁與上層分類、文章類型彙整頁、feed；改之前公開的也記改之前的分類）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址（沒開固定網址時帶 `?` 的彙整頁不清）。草稿等不公開的文章沒有網址要清。`cache-purge` 的 `post_id` 單頁只清那一頁。
+  - 全站性變更、一次改超過 20 篇、或網址超過 100 個：清整站。
+  - YS CACHE：逐頁用 `YSCache::purgePage()`（本機 HTML 與 CDN 的那一頁）；整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN，不重設 OPcache）；舊版沒有 `purgePage()` 時退回 `purge( 'local' )`。逐頁清時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清會改清整站；`cache-purge` 手動單頁不會自己升級，回 `hint` 給 AI。
+  - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer：逐頁用各自的單頁或單篇函式，整站用整站函式。
+  - 其他快取外掛掛 `ys_mcp_purge_cache`（參數：文章 ID、是否整站、逐頁的網址；第三個參數 1.1.0 起才有）。清除本身改到的 option 不算變更，不會再清一次。
+  - `cache-purge` 的網址規則（跟 YS CACHE 的單頁清除一樣）：主機與連接埠要是本站的（沒寫連接埠當成本站的、協定換成本站的），不收帳號密碼、`?` 查詢字串、`#` 錨點、`.` 與 `..` 段、編碼過的斜線與不完整的 `%` 編碼；`post_id` 要是已公開的文章。核准前驗證就擋，不會執行。
 
 ## 測試（開發用，不在打包裡）
 
-- `tests/selftest*.php`：在 WordPress 裡跑（`wp eval-file`），純邏輯加自建自清的資料庫測項。`selftest-p3b` 要 WooCommerce 與 Elementor；`selftest-int2` 的模組設定實測要站上有含 `ys_` 陣列設定的自建模組；`selftest-content` 第 10 段要裝 ys-product-builder 1.32.0；`selftest-register` 在 `wp-content/plugins/` 建兩個暫時的測試外掛資料夾（`ysmcp03-regfx-*`），跑完刪掉；`selftest-store` 測資料存放（快取表、版本列、升級刪舊 wp_options 列、AI 翻譯鎖、解除安裝的表清單），會暫時拿掉設定表的版本列再跑升級；`selftest-console` 測 MCP 主控台（存取等級、設定儲存、管理動作規則、稽核、畫面與 CSV 不洩漏金鑰與參數），建 `ysmcp03-con-` 開頭的帳號與代理，結束時刪掉並還原設定。
+- `tests/selftest*.php`：在 WordPress 裡跑（`wp eval-file`），純邏輯加自建自清的資料庫測項。`selftest-p3b` 要 WooCommerce 與 Elementor；`selftest-int2` 的模組設定實測要站上有含 `ys_` 陣列設定的自建模組；`selftest-content` 第 10 段要裝 ys-product-builder 1.32.0；`selftest-register` 在 `wp-content/plugins/` 建兩個暫時的測試外掛資料夾（`ysmcp03-regfx-*`），跑完刪掉；`selftest-store` 測資料存放（快取表、版本列、升級刪舊 wp_options 列、AI 翻譯鎖、解除安裝的表清單），會暫時拿掉設定表的版本列再跑升級；`selftest-console` 測 MCP 主控台（存取等級、設定儲存、管理動作規則、稽核、畫面與 CSV 不洩漏金鑰與參數），建 `ysmcp03-con-` 開頭的帳號與代理，結束時刪掉並還原設定。`selftest-110b` 測 UpdraftPlus 整合（沒裝 UpdraftPlus 時跳過實際備份的測項）；`selftest-110c` 測頁面快取的單頁與整站清除和 `cache-purge`，站上有 YS CACHE（有 `purgePage()` 的版本）時多跑第 7 段，用 YS CACHE 的全站與單頁世代值判斷清了哪些頁。
 - `tests/w2-fixture.php`：yscart 實測的測試資料建立（setup、buyer）、前後快照（snapshot）、照標記清理（teardown）。
 - `tests/dev-smoke*.sh`：對測試站的端到端實測（curl＋ssh wp-cli），自建自清。站台網址、SSH 主機、管理員 ID 等用環境變數給（沒給就印出說明後結束，見各腳本開頭）。

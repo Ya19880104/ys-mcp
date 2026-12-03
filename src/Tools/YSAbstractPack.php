@@ -41,6 +41,7 @@ abstract class YSAbstractPack {
 	 *   只准用唯讀查詢；失敗也照樣開單。
 	 * - idempotent：bool（選填）
 	 * - always_approval：bool（選填，true＝永遠要核准）
+	 * - default_approval：bool（選填，1.1.0；true＝剛授權時預設要核准，管理員可以改成自動）
 	 * - customer_facing：bool（選填，true＝輸入會寄給顧客或讓顧客看到；輸入裡有遮蔽值就拒絕、不開單）
 	 * - category：string（選填，這個包 categories() 裡的子類別；沒寫＝包的預設類別）
 	 * - policy：callable( array $input )（選填，動態政策）：回 ['risk' => read|write|destructive, 'mode' => auto|approval]

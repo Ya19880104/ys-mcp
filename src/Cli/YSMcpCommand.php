@@ -370,13 +370,14 @@ final class YSMcpCommand {
 	}
 
 	/**
-	 * 核准單：list、approve、reject。
+	 * 核准單：list、approve、reject、retry-backup（1.1.0：執行前備份失敗後重試）。
 	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp ys-mcp approval list --status=pending
 	 *     wp ys-mcp approval approve 12
 	 *     wp ys-mcp approval reject 12 --note="不要刪這篇"
+	 *     wp ys-mcp approval retry-backup 12
 	 *
 	 * @param array<int, string>    $args       位置參數。
 	 * @param array<string, string> $assoc_args 選項。
@@ -400,10 +401,11 @@ final class YSMcpCommand {
 						'expires_at' => $r['expires_at'],
 						'alert'      => empty( $r['preview_alert'] ) ? '' : 'yes',
 						'summary'    => (string) ( $r['preview_summary'] ?? '' ),
+						'backup'     => trim( (string) ( $r['backup_state'] ?? '' ) . ' ' . (string) ( $r['backup_job'] ?? '' ) ),
 					],
 					$result['rows']
 				);
-				\WP_CLI\Utils\format_items( $assoc_args['format'] ?? 'table', $rows, [ 'id', 'agent_id', 'ability', 'risk', 'status', 'created_at', 'expires_at', 'alert', 'summary' ] );
+				\WP_CLI\Utils\format_items( $assoc_args['format'] ?? 'table', $rows, [ 'id', 'agent_id', 'ability', 'risk', 'status', 'created_at', 'expires_at', 'alert', 'summary', 'backup' ] );
 				return;
 
 			case 'approve':
@@ -412,7 +414,21 @@ final class YSMcpCommand {
 				if ( ! YSApprovalRepository::approve( $id, get_current_user_id(), (int) YSSettings::get( 'approval_ttl_hours' ) ) ) {
 					\WP_CLI::error( "核准單 #{$id} 不是待核准狀態（可能已過期或處理過）。" );
 				}
-				\WP_CLI::success( "已核准 #{$id}。" );
+				\WP_CLI::success( "已核准 #{$id}。" . \YangSheep\MCP\Approvals\YSPreBackup::approved_message( $id ) );
+				return;
+
+			case 'retry-backup':
+				// 1.1.0：已核准、執行前備份失敗的單重新開始備份。
+				$this->need_id( $id );
+				$this->check_approval_manage( $id );
+				$retry = \YangSheep\MCP\Approvals\YSPreBackup::retry( $id );
+				if ( is_wp_error( $retry ) ) {
+					\WP_CLI::error( $retry->get_error_message() );
+				}
+				if ( YSApprovalRepository::BACKUP_FAILED === $retry['state'] ) {
+					\WP_CLI::error( "#{$id} 的資料庫備份還是沒有開始：" . $retry['note'] );
+				}
+				\WP_CLI::success( "#{$id}：" . $retry['note'] );
 				return;
 
 			case 'reject':
@@ -424,7 +440,7 @@ final class YSMcpCommand {
 				\WP_CLI::success( "已拒絕 #{$id}。" );
 				return;
 		}
-		\WP_CLI::error( '用法：wp ys-mcp approval <list|approve|reject> [單號]' );
+		\WP_CLI::error( '用法：wp ys-mcp approval <list|approve|reject|retry-backup> [單號]' );
 	}
 
 	/**

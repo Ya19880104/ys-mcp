@@ -6,7 +6,10 @@
  *       pending／approved → rejected（拒絕）或 expired（過期）。
  *
  * 一次性使用：consume() 用「條件式 UPDATE」把 approved 改成 consumed，條件包含同代理、同綁定使用者、同工具、
- * 同輸入雜湊、未過期；只有影響列數剛好 1 才算成功。兩個請求同時重送，只會有一個成功。
+ * 同輸入雜湊、未過期，以及執行前備份已經好了（backup_state 是 CONSUMABLE_BACKUP_STATES 之一，1.1.0）；
+ * 只有影響列數剛好 1 才算成功。兩個請求同時重送，只會有一個成功。
+ * 備份狀態寫在同一個 UPDATE 的條件裡，是為了擋這個時序：YSPreBackup::gate() 讀到「待核准」就放行 → 人剛好按下核准
+ * （備份狀態變成 required／running）→ consume()；只看 status 的話這時會沒備份就執行。
  * 代理改綁使用者時，還有效的單一律關閉（close_for_agent）；user_id 條件是第二道防線。
  *
  * input_preview 存完整的輸入（經秘密遮蔽、不截斷；端點已限制請求 1 MB）。遮蔽器走不完（太深、太多節點）
@@ -48,7 +51,21 @@ final class YSApprovalRepository {
 	private const LEGACY_TRUNCATED = '…（太長，已截斷）';
 
 	/** 列表要的欄位（不含 input_preview、human_preview 全文）。 */
-	private const LIST_COLUMNS = 'id, agent_id, user_id, ability, risk, status, note, created_at, expires_at, decided_at, decided_by, consumed_at, preview_summary, preview_alert, LENGTH(input_preview) AS preview_bytes, LEFT(input_preview, 64) AS preview_head, RIGHT(input_preview, 16) AS preview_tail';
+	private const LIST_COLUMNS = 'id, agent_id, user_id, ability, risk, status, note, created_at, expires_at, decided_at, decided_by, consumed_at, preview_summary, preview_alert, backup_state, backup_job, backup_note, backup_at, LENGTH(input_preview) AS preview_bytes, LEFT(input_preview, 64) AS preview_head, RIGHT(input_preview, 16) AS preview_tail';
+
+	/** 1.1.0：執行前備份的狀態（backup_state；空字串＝不用備份）。 */
+	public const BACKUP_REQUIRED = 'required';
+	public const BACKUP_RUNNING  = 'running';
+	public const BACKUP_DONE     = 'done';
+	public const BACKUP_REUSED   = 'reused';
+	public const BACKUP_FAILED   = 'failed';
+	public const BACKUP_SKIPPED  = 'skipped';
+
+	/** 1.1.0：可以消耗的備份狀態（不用備份、備份好了、引用了最近的備份、設定關閉不備份）。 */
+	public const CONSUMABLE_BACKUP_STATES = [ '', self::BACKUP_DONE, self::BACKUP_REUSED, self::BACKUP_SKIPPED ];
+
+	/** 1.1.0：核准成功後觸發的 action（參數：核准單 ID）。執行前備份（YSPreBackup）掛在這裡。 */
+	public const APPROVED_ACTION = 'ys_mcp_approval_approved';
 
 	private static function table(): string {
 		return YSTableMaker::table( 'approvals' );
@@ -145,6 +162,11 @@ final class YSApprovalRepository {
 			$row['human_preview'] = $human;
 			$formats[]            = '%s';
 		}
+		// 1.1.0：核准後要先備份資料庫的單（YSPreBackup::required()）。
+		if ( self::BACKUP_REQUIRED === ( $data['backup_state'] ?? '' ) ) {
+			$row['backup_state'] = self::BACKUP_REQUIRED;
+			$formats[]           = '%s';
+		}
 		$ok = $wpdb->insert( self::table(), $row, $formats ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		return false === $ok ? 0 : (int) $wpdb->insert_id;
 	}
@@ -172,6 +194,38 @@ final class YSApprovalRepository {
 				$now
 			)
 		);
+		if ( 1 !== (int) $rows ) {
+			return false;
+		}
+		/**
+		 * 核准單剛核准（1.1.0）。所有核准路徑（系統設定、我的核准單、主控台、WP-CLI）都會觸發。
+		 *
+		 * @param int $id 核准單 ID。
+		 * @param int $by 核准者 user ID。
+		 */
+		do_action( self::APPROVED_ACTION, $id, $by );
+		return true;
+	}
+
+	/**
+	 * 1.1.0：寫執行前備份的狀態。$only_from 有給時，目前狀態在清單裡才寫（條件式 UPDATE，避免兩個請求互蓋）。
+	 *
+	 * @param int      $id        核准單 ID。
+	 * @param string   $state     新狀態（BACKUP_*）。
+	 * @param string   $job       UpdraftPlus 工作 ID（ud- 開頭；沒有給空字串）。
+	 * @param string   $note      說明（引用哪一次、失敗原因；限 255 字）。
+	 * @param string[] $only_from 只從這些狀態改（空陣列＝不限）。
+	 * @return bool 有沒有改到。
+	 */
+	public static function set_backup( int $id, string $state, string $job, string $note, array $only_from = [] ): bool {
+		global $wpdb;
+		$sql  = 'UPDATE ' . self::table() . ' SET backup_state = %s, backup_job = %s, backup_note = %s, backup_at = %s WHERE id = %d';
+		$args = [ $state, mb_substr( $job, 0, 32 ), mb_substr( $note, 0, 255 ), self::now(), $id ];
+		if ( [] !== $only_from ) {
+			$sql .= ' AND backup_state IN (' . implode( ', ', array_fill( 0, count( $only_from ), '%s' ) ) . ')';
+			$args = array_merge( $args, array_values( array_map( 'strval', $only_from ) ) );
+		}
+		$rows = $wpdb->query( $wpdb->prepare( $sql, ...$args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名固定、值都是 placeholder
 		return 1 === (int) $rows;
 	}
 
@@ -201,7 +255,8 @@ final class YSApprovalRepository {
 	}
 
 	/**
-	 * 一次性消耗：approved → consumed。條件全部符合且影響 1 列才回 true。
+	 * 一次性消耗：approved → consumed。條件全部符合（含執行前備份已經好了）且影響 1 列才回 true。
+	 * 備份還沒好（required、running）或失敗（failed）的單消耗不了，呼叫端用 YSPreBackup::blocked() 告訴 AI 原因。
 	 *
 	 * @param int    $id         核准單 ID（AI 帶來的 _ys_approval_id）。
 	 * @param int    $agent_id   這次呼叫的代理。
@@ -211,11 +266,12 @@ final class YSApprovalRepository {
 	 */
 	public static function consume( int $id, int $agent_id, int $user_id, string $ability, string $input_hash ): bool {
 		global $wpdb;
-		$now = self::now();
+		$now    = self::now();
+		$states = self::CONSUMABLE_BACKUP_STATES;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$rows = $wpdb->query(
 			$wpdb->prepare(
-				'UPDATE ' . self::table() . ' SET status = %s, consumed_at = %s WHERE id = %d AND agent_id = %d AND user_id = %d AND ability = %s AND input_hash = %s AND status = %s AND expires_at > %s', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+				'UPDATE ' . self::table() . ' SET status = %s, consumed_at = %s WHERE id = %d AND agent_id = %d AND user_id = %d AND ability = %s AND input_hash = %s AND status = %s AND expires_at > %s AND backup_state IN (' . implode( ', ', array_fill( 0, count( $states ), '%s' ) ) . ')', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 				self::STATUS_CONSUMED,
 				$now,
 				$id,
@@ -224,7 +280,8 @@ final class YSApprovalRepository {
 				$ability,
 				$input_hash,
 				self::STATUS_APPROVED,
-				$now
+				$now,
+				...$states
 			)
 		);
 		return 1 === (int) $rows;

@@ -52,11 +52,12 @@ final class YSApprovalPreview {
 	/**
 	 * 產生預覽（不會丟例外）。
 	 *
-	 * @param \WP_Ability $ability ability。
-	 * @param mixed       $input   已驗證的輸入。
+	 * @param \WP_Ability $ability     ability。
+	 * @param mixed       $input       已驗證的輸入。
+	 * @param string      $backup_note 1.1.0：執行前備份的說明（YSPreBackup::plan()；空字串＝不加）。
 	 * @return array{summary: string, alert: bool, json: string}
 	 */
-	public static function build( \WP_Ability $ability, $input ): array {
+	public static function build( \WP_Ability $ability, $input, string $backup_note = '' ): array {
 		$name = $ability->get_name();
 		try {
 			$run = YSReadOnlyGuard::run(
@@ -79,7 +80,7 @@ final class YSApprovalPreview {
 			$raw     = new \WP_Error( 'preview_exception', '產生預覽時發生未預期的錯誤。' );
 			$blocked = 0;
 		}
-		$preview = self::with_raw_html( self::normalize( $raw ), YSHtmlGuard::pending() );
+		$preview = self::with_backup_note( self::with_raw_html( self::normalize( $raw ), YSHtmlGuard::pending() ), $backup_note );
 		if ( null === $preview ) {
 			return [ 'summary' => '', 'alert' => false, 'json' => '' ];
 		}
@@ -134,6 +135,37 @@ final class YSApprovalPreview {
 		if ( '' === (string) $preview['summary'] ) {
 			$preview['summary'] = '寫入不安全的 HTML（' . count( $raw ) . ' 處）';
 		}
+		return $preview;
+	}
+
+	/**
+	 * 1.1.0：破壞性操作的資料庫備份說明（YSPreBackup）放在預覽最前面一列（黃色）。工具沒有提供預覽時也補一份。純函式。
+	 *
+	 * @param array<string, mixed>|null $preview 預覽。
+	 * @param string                    $note    說明（空字串＝不加）。
+	 * @return array<string, mixed>|null
+	 */
+	public static function with_backup_note( ?array $preview, string $note ): ?array {
+		if ( '' === $note ) {
+			return $preview;
+		}
+		if ( null === $preview ) {
+			$preview = [
+				'summary'  => '',
+				'rows'     => [],
+				'warnings' => [],
+				'error'    => '',
+				'notes'    => [],
+			];
+		}
+		array_unshift(
+			$preview['rows'],
+			[
+				'label' => YSPreBackup::ROW_LABEL,
+				'value' => $note,
+				'tone'  => 'warning',
+			]
+		);
 		return $preview;
 	}
 

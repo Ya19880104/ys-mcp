@@ -22,6 +22,8 @@
  * 7＝backups（結構化內容 content-update／content-restore 寫入前的備份，0.3.0-beta.1）。
  * 8＝cache（YSCacheStore：模組掃描、後台頁快照、SKILLS 索引、元件掃描，取代 transient 與 wp_options，0.3.0-beta.1）；
  *   版本號改存設定表；升級時刪掉舊的 wp_options 列（YSLegacyStorageMigration）。
+ * 9＝approvals.backup_state、backup_job、backup_note、backup_at（破壞性操作核准後、執行前先用 UpdraftPlus 備份資料庫，1.1.0）。
+ *   舊單 backup_state 是空字串＝不用備份。
  *
  * MySQL 與 MariaDB 都要能建：InnoDB、utf8mb4、ROW_FORMAT=DYNAMIC；有索引的字串欄位最長 191
  * （utf8mb4 191 字 = 764 bytes，舊版 InnoDB 單欄索引上限 767 bytes）。
@@ -38,8 +40,8 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSTableMaker {
 
-	/** 目前的資料表版本（8＝快取表 cache，版本號改存設定表）。 */
-	public const DB_VERSION = '8';
+	/** 目前的資料表版本（9＝核准單的執行前備份欄位，1.1.0）。 */
+	public const DB_VERSION = '9';
 
 	/** 設定表裡存版本號的鍵（底線開頭，不在 YSSettings::DEFAULTS 裡：設定頁與 YSSettings::set() 都碰不到）。 */
 	public const VERSION_KEY = '_db_version';
@@ -78,6 +80,8 @@ final class YSTableMaker {
 	/** 停用：只拿掉排程，資料留著（解除安裝時再看設定決定要不要刪）。 */
 	public static function deactivate(): void {
 		YSAuditCleanup::unschedule();
+		// 1.1.0：還在排隊的 UpdraftPlus 備份工作（已經開始的由 UpdraftPlus 自己跑完）。
+		wp_unschedule_hook( 'ys_mcp_updraft_run' );
 	}
 
 	/**
@@ -405,6 +409,10 @@ final class YSTableMaker {
 			decided_at datetime NULL DEFAULT NULL,
 			decided_by bigint(20) unsigned NOT NULL DEFAULT 0,
 			consumed_at datetime NULL DEFAULT NULL,
+			backup_state varchar(20) NOT NULL DEFAULT '',
+			backup_job varchar(32) NOT NULL DEFAULT '',
+			backup_note varchar(255) NOT NULL DEFAULT '',
+			backup_at datetime NULL DEFAULT NULL,
 			PRIMARY KEY  (id),
 			KEY status_expires (status,expires_at),
 			KEY agent_id (agent_id),

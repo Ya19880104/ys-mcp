@@ -20,6 +20,7 @@ use YangSheep\MCP\Admin\YSConsolePage;
 use YangSheep\MCP\Agents\YSAgentRepository;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Approvals\YSPreBackup;
 use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Policy\YSConsoleAccess;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
@@ -166,6 +167,14 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 								<?php if ( '' !== (string) $ys_mcp_row['note'] ) : ?>
 									<br><small><?php echo esc_html( (string) $ys_mcp_row['note'] ); ?></small>
 								<?php endif; ?>
+								<?php
+								// 1.1.0：執行前備份（UpdraftPlus）的狀態；執行中的單先同步一次。
+								$ys_mcp_bk = YSPreBackup::display( $ys_mcp_row );
+								?>
+								<?php if ( '' !== $ys_mcp_bk['text'] ) : ?>
+									<br><span class="ysca-badge ysca-badge--<?php echo esc_attr( $ys_mcp_bk['tone'] ); ?>">資料庫備份</span>
+									<small class="ys-mcp-pre-wrap"><?php echo esc_html( $ys_mcp_bk['text'] ); ?></small>
+								<?php endif; ?>
 							</td>
 							<?php
 							// 核准、拒絕按鈕：主控台照 YSConsoleAccess；系統設定與個人頁照原規則（個人頁「永遠要核准」的工具只能拒絕）。
@@ -173,15 +182,23 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 								$ys_mcp_ok_reject  = $ys_mcp_pending && true === YSConsoleAccess::check_reject( $ys_mcp_actor, $ys_mcp_row );
 								$ys_mcp_ok_approve = $ys_mcp_pending && true === YSConsoleAccess::check_approve( $ys_mcp_actor, $ys_mcp_row );
 								$ys_mcp_note       = $ys_mcp_ok_reject && ! $ys_mcp_ok_approve && YSApprovalRules::admin_only_ability( (string) $ys_mcp_row['ability'] ) ? '這個工具一律由網站管理員核准。' : '';
+								$ys_mcp_ok_retry   = $ys_mcp_bk['retry'] && true === YSConsoleAccess::check_approve( $ys_mcp_actor, $ys_mcp_row );
 							} else {
 								$ys_mcp_ok_reject  = $ys_mcp_pending && $ys_mcp_manage;
 								$ys_mcp_admin_only = $ys_mcp_own && YSApprovalRules::admin_only_ability( (string) $ys_mcp_row['ability'] );
 								$ys_mcp_ok_approve = $ys_mcp_ok_reject && $ys_mcp_self && ! $ys_mcp_admin_only;
 								$ys_mcp_note       = $ys_mcp_ok_reject && $ys_mcp_self && $ys_mcp_admin_only ? '這個工具一律由網站管理員核准。' : '';
+								$ys_mcp_ok_retry   = $ys_mcp_bk['retry'] && $ys_mcp_manage && $ys_mcp_self && ! $ys_mcp_admin_only;
 							}
 							?>
 							<td>
-								<?php if ( $ys_mcp_ok_reject || $ys_mcp_ok_approve ) : ?>
+								<?php if ( $ys_mcp_ok_retry ) : ?>
+									<div class="ys-mcp-decide">
+										<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--primary" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="retry_backup" data-confirm="<?php echo esc_attr( '重新用 UpdraftPlus 備份資料庫（#' . $ys_mcp_id . '）？備份完成後 AI 重送才會執行。' ); ?>">重試備份</button>
+										<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--danger" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="reject" data-ys-mcp-prompt="拒絕的原因（選填，AI 重送時會看到）">拒絕</button>
+										<span class="ys-mcp-status" data-ys-mcp-status role="status" aria-live="polite"></span>
+									</div>
+								<?php elseif ( $ys_mcp_ok_reject || $ys_mcp_ok_approve ) : ?>
 									<div class="ys-mcp-decide">
 										<?php if ( '' !== $ys_mcp_note ) : ?><small><?php echo esc_html( $ys_mcp_note ); ?></small><?php endif; ?>
 										<?php if ( $ys_mcp_ok_approve ) : ?><button type="button" class="ysca-btn ysca-btn--sm ysca-btn--primary" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="approve" data-confirm="<?php echo esc_attr( ( $ys_mcp_complete ? '' : '這張單的內容預覽不完整，你沒看到全部參數。' ) . ( $ys_mcp_is_masked ? '這張單的內容有遮蔽，有部分參數你看不到原文。' : '' ) . ( $ys_mcp_alert ? '這張單有要注意的項目（展開「查看內容」看紅色提示）。' : '' ) . '核准 #' . $ys_mcp_id . '？核准後 AI 重送就會執行。' ); ?>">核准</button><?php endif; ?>

@@ -18,8 +18,9 @@
  *   （設定 allow_raw_html 打開、帳號有 unfiltered_html）→ 一律要核准，預覽最上面加紅色列；消耗核准單之後才在執行階段放行
  * → 要核准的：沒帶 _ys_approval_id 就開單（或沿用同一張還有效的單）並回 isError 說明；
  *            開新單時附上工具包給的人看得懂的預覽（filter ys_mcp_approval_preview，失敗也照樣開單）；
- *            有帶就用條件式 UPDATE 一次性消耗，失敗就拒絕
- * → 執行（WP_Ability::execute 會再驗一次輸入與權限）→ 寫稽核 → 清快取。
+ *            有帶就用條件式 UPDATE 一次性消耗，失敗就拒絕；
+ *            1.1.0：要先備份資料庫的單（YSPreBackup），消耗前先確認 UpdraftPlus 的備份完成，還在跑或失敗就擋下、不消耗
+ * → 執行（WP_Ability::execute 會再驗一次輸入與權限）→ 寫稽核（有執行前備份就附工作 ID）→ 清快取。
  *
  * 拒絕、待核准、失敗都回「工具錯誤」（isError=true）而不是協定錯誤，讓 AI 讀到原因轉告使用者；
  * 0.3.0-beta.10 起一律經 YSProtocol::tool_error()：structuredContent 帶 code、message、details（有才帶）、approval_id（有才帶）；
@@ -33,6 +34,7 @@ namespace YangSheep\MCP\Server;
 use YangSheep\MCP\Agents\YSGrantRepository;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Approvals\YSPreBackup;
 use YangSheep\MCP\Audit\YSAuditRepository;
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Database\YSSettings;
@@ -50,6 +52,9 @@ use YangSheep\MCP\Tools\YSCachePurger;
 defined( 'ABSPATH' ) || exit;
 
 final class YSToolCaller {
+
+	/** @var string 1.1.0：這次消耗的核准單的執行前備份說明（稽核用）。 */
+	private static string $backup_note = '';
 
 	/**
 	 * 處理 tools/call。
@@ -209,21 +214,31 @@ final class YSToolCaller {
 		$duration = (int) round( ( microtime( true ) - $start ) * 1000 );
 		$purged   = $writes ? YSCachePurger::end( ! is_wp_error( $result ) ) : [];
 
+		// 1.1.0：執行前備份的說明（工作 ID）寫進稽核。
+		$backup_note       = $approval_id > 0 ? self::$backup_note : '';
+		self::$backup_note = '';
+
 		if ( is_wp_error( $result ) ) {
 			$message = YSErrorSanitizer::clean( $result->get_error_message() );
 			YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 				'result'      => YSAuditRepository::RESULT_ERROR,
 				'error_code'  => (string) $result->get_error_code(),
-				'message'     => $message,
+				'message'     => '' !== $backup_note ? $message . '（' . $backup_note . '）' : $message,
 				'duration_ms' => $duration,
 				'approval_id' => $approval_id,
 			] );
 			return YSProtocol::result( $id, YSProtocol::tool_error( $message, (string) $result->get_error_code(), self::error_details( $result ), [ 'approval_id' => $approval_id ] ) );
 		}
 
+		// 1.1.0：清快取的範圍（單頁幾個網址或整站）寫在名稱後面；改清整站時附原因。
+		$purge_why = [] !== $purged ? (string) ( YSCachePurger::last()['reason'] ?? '' ) : '';
+		$success   = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
+		if ( '' !== $backup_note ) {
+			$success = $backup_note . ( '' !== $success ? ' ' . $success : '' );
+		}
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 			'result'      => YSAuditRepository::RESULT_SUCCESS,
-			'message'     => [] !== $purged ? '已清快取：' . implode( '、', $purged ) : '',
+			'message'     => $success,
 			'duration_ms' => $duration,
 			'approval_id' => $approval_id,
 		] );
@@ -326,8 +341,29 @@ final class YSToolCaller {
 
 		if ( null !== $raw_id && '' !== $raw_id ) {
 			$approval_id = ( is_int( $raw_id ) || ( is_string( $raw_id ) && ctype_digit( $raw_id ) ) ) ? (int) $raw_id : 0;
+			// 1.1.0：核准後要先備份資料庫的單，備份完成才消耗、執行（YSPreBackup；還在跑或失敗就擋下，核准單不消耗）。
+			self::$backup_note = '';
+			if ( $approval_id > 0 ) {
+				$backup = YSPreBackup::gate( $approval_id, $agent_id, $user_id, $name, $hash );
+				if ( is_wp_error( $backup ) ) {
+					$running = 'approval_backup_running' === $backup->get_error_code();
+					return self::fail( $id, $name, $arguments, $running ? YSAuditRepository::RESULT_PENDING : YSAuditRepository::RESULT_ERROR, (string) $backup->get_error_code(), $backup->get_error_message(), $approval_id );
+				}
+				self::$backup_note = $backup;
+			}
 			if ( $approval_id > 0 && YSApprovalRepository::consume( $approval_id, $agent_id, $user_id, $name, $hash ) ) {
+				if ( '' === self::$backup_note ) {
+					// gate() 讀到的還不是要備份的狀態（例如讀完才核准、核准時引用了最近的備份）：稽核照樣附上備份說明。
+					self::$backup_note = YSPreBackup::audit_note( $approval_id );
+				}
 				return $approval_id;
+			}
+			self::$backup_note = '';
+			// consume() 的條件含備份狀態：gate() 讀完之後才核准、備份還沒好或失敗的單在這裡說明，核准單不消耗。
+			$blocked = $approval_id > 0 ? YSPreBackup::blocked( $approval_id, $agent_id, $user_id, $name, $hash ) : null;
+			if ( null !== $blocked ) {
+				$running = 'approval_backup_running' === $blocked->get_error_code();
+				return self::fail( $id, $name, $arguments, $running ? YSAuditRepository::RESULT_PENDING : YSAuditRepository::RESULT_ERROR, (string) $blocked->get_error_code(), $blocked->get_error_message(), $approval_id );
 			}
 			$why = $approval_id > 0
 				? YSApprovalRepository::explain_failure( $approval_id, $agent_id, $user_id, $name, $hash )
@@ -360,8 +396,9 @@ final class YSToolCaller {
 		if ( '' === $preview['text'] ) {
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_preview_failed', '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有建立核准單。' );
 		}
-		// 人看得懂的預覽（工具包提供；只准讀，失敗也照樣開單）。
-		$human  = YSApprovalPreview::build( $ability, $input );
+		// 人看得懂的預覽（工具包提供；只准讀，失敗也照樣開單）。1.1.0：破壞性操作加一列資料庫備份的說明。
+		$plan   = YSPreBackup::plan( $ability, $risk );
+		$human  = YSApprovalPreview::build( $ability, $input, $plan['note'] );
 		$ttl    = (int) YSSettings::get( 'approval_ttl_hours' );
 		$new_id = YSApprovalRepository::create(
 			[
@@ -374,6 +411,7 @@ final class YSToolCaller {
 				'preview_summary' => $human['summary'],
 				'preview_alert'   => $human['alert'],
 				'human_preview'   => $human['json'],
+				'backup_state'    => $plan['required'] ? YSApprovalRepository::BACKUP_REQUIRED : '',
 			],
 			$ttl
 		);
@@ -383,7 +421,8 @@ final class YSToolCaller {
 		$row  = YSApprovalRepository::find( $new_id );
 		$text = "這個操作需要網站管理員核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
 			. '請告訴使用者：到 WordPress 後台「連線 AI 助理 → 我的核准單」核准（只有管理員能核准的帳號，請管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准）。'
-			. '核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$new_id}。";
+			. '核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$new_id}。"
+			. ( $plan['required'] ? '核准後網站會先用 UpdraftPlus 備份資料庫，備份完成才執行；重送時備份還在跑會回 approval_backup_running，稍等再用同樣參數重送。' : '' );
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 			'result'      => YSAuditRepository::RESULT_PENDING,
 			'error_code'  => 'approval_required',

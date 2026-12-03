@@ -38,6 +38,10 @@ final class YSSettings {
 		'allow_raw_html'       => 0,
 		// 0.4.0-beta.1：MCP 主控台的存取（YSConsoleAccess）：檢視、管理兩級各自的角色與使用者；manage_options 一律是管理。
 		'console_access'       => \YangSheep\MCP\Policy\YSConsoleAccess::DEFAULT_CONFIG,
+		// 1.1.0：破壞性操作核准後、執行前先用 UpdraftPlus 備份資料庫（YSPreBackup）；UpdraftPlus 沒啟用時不作用。
+		'updraft_pre_backup'             => 1,
+		'updraft_reuse_minutes'          => 10, // 這麼多分鐘內完成過資料庫備份就引用那一次（0～1440；0＝每次都重新備份）
+		'updraft_backup_timeout_minutes' => 30, // 備份超過這麼多分鐘還沒完成就算失敗、不執行（5～240）
 	];
 
 	/**
@@ -170,6 +174,12 @@ final class YSSettings {
 				return max( 0, min( 1000, (int) $value ) );
 			case 'console_access':
 				return \YangSheep\MCP\Policy\YSConsoleAccess::normalize( $value );
+			case 'updraft_pre_backup':
+				return absint( $value ) ? 1 : 0;
+			case 'updraft_reuse_minutes':
+				return is_numeric( $value ) ? max( 0, min( 1440, (int) $value ) ) : self::DEFAULTS[ $key ];
+			case 'updraft_backup_timeout_minutes':
+				return is_numeric( $value ) ? max( 5, min( 240, (int) $value ) ) : self::DEFAULTS[ $key ];
 		}
 		return self::DEFAULTS[ $key ] ?? null;
 	}

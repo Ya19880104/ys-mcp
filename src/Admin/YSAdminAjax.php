@@ -18,6 +18,7 @@ use YangSheep\MCP\Agents\YSAssistantAccount;
 use YangSheep\MCP\Agents\YSGrantRepository;
 use YangSheep\MCP\Agents\YSQuickCreate;
 use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Approvals\YSPreBackup;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Policy\YSToolScope;
@@ -394,8 +395,11 @@ final class YSAdminAjax {
 		self::require_manage_approval( $id );
 		if ( 'approve' === $decision ) {
 			$ok = YSApprovalRepository::approve( $id, get_current_user_id(), (int) YSSettings::get( 'approval_ttl_hours' ) );
-			$ok ? wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' ] )
+			$ok ? wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' . YSPreBackup::approved_message( $id ) ] )
 				: self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經不是待核准狀態（可能已過期或處理過了）。' ) );
+		}
+		if ( 'retry_backup' === $decision ) {
+			self::send_retry( $id );
 		}
 		if ( 'reject' === $decision ) {
 			$ok = YSApprovalRepository::reject( $id, get_current_user_id(), mb_substr( self::post_text( 'note' ), 0, 500 ) );
@@ -403,6 +407,22 @@ final class YSAdminAjax {
 				: self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經處理過了，不能再拒絕。' ) );
 		}
 		self::fail( new \WP_Error( 'ys_mcp_bad_decision', '不認得的動作。' ) );
+	}
+
+	/**
+	 * 1.1.0：「重試備份」（已核准、執行前備份失敗的單）。三個核准頁共用，權限由呼叫端先檢查。
+	 *
+	 * @param int $id 核准單 ID。
+	 */
+	public static function send_retry( int $id ): void {
+		$result = YSPreBackup::retry( $id );
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( [ 'message' => $result->get_error_message() ], 400 );
+		}
+		if ( YSApprovalRepository::BACKUP_FAILED === $result['state'] ) {
+			wp_send_json_error( [ 'message' => '#' . $id . ' 的資料庫備份還是沒有開始：' . $result['note'] ], 400 );
+		}
+		wp_send_json_success( [ 'message' => '#' . $id . '：' . $result['note'] . '備份完成後 AI 用相同參數重送就會執行。' ] );
 	}
 
 	/**
@@ -506,6 +526,13 @@ final class YSAdminAjax {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() 已驗；表單沒有這個欄位時不動原值
 		if ( isset( $_POST['quick_create_enabled'] ) ) {
 			YSSettings::set( 'quick_create_enabled', self::post_int( 'quick_create_enabled' ) );
+		}
+		// 1.1.0：破壞性操作前先備份（UpdraftPlus）。表單沒有這組欄位時不動原值。
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() 已驗
+		if ( isset( $_POST['updraft_pre_backup'] ) ) {
+			YSSettings::set( 'updraft_pre_backup', self::post_int( 'updraft_pre_backup' ) );
+			YSSettings::set( 'updraft_reuse_minutes', self::post_int( 'updraft_reuse_minutes' ) );
+			YSSettings::set( 'updraft_backup_timeout_minutes', self::post_int( 'updraft_backup_timeout_minutes' ) );
 		}
 		foreach ( $protected as $key => $value ) {
 			YSSettings::set( $key, $value );

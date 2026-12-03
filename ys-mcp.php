@@ -190,6 +190,12 @@ add_action(
 add_action( \YangSheep\MCP\Audit\YSAuditCleanup::CRON_HOOK, [ \YangSheep\MCP\Audit\YSAuditCleanup::class, 'run' ] );
 
 /* ──────────────────────────────────────────────
+ * 1.1.0 UpdraftPlus：只備份資料庫的工作在 WP-Cron 的行程裡跑；破壞性操作核准後先備份資料庫（YSPreBackup）
+ * ────────────────────────────────────────────── */
+add_action( \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftJobs::CRON_HOOK, [ \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftJobs::class, 'run' ], 10, 1 );
+add_action( \YangSheep\MCP\Approvals\YSApprovalRepository::APPROVED_ACTION, [ \YangSheep\MCP\Approvals\YSPreBackup::class, 'on_approved' ], 10, 1 );
+
+/* ──────────────────────────────────────────────
  * 後台（YS 工具箱 → MCP 系統設定、YS 工具箱 → MCP 主控台、頂層「連線 AI 助理」、中央樣式、AJAX）
  * ────────────────────────────────────────────── */
 if ( is_admin() ) {
