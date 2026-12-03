@@ -230,7 +230,9 @@ final class YSToolCaller {
 			return YSProtocol::result( $id, YSProtocol::tool_error( $message, (string) $result->get_error_code(), self::error_details( $result ), [ 'approval_id' => $approval_id ] ) );
 		}
 
-		$success = [] !== $purged ? '已清快取：' . implode( '、', $purged ) : '';
+		// 1.1.0：清快取的範圍（單頁幾個網址或整站）寫在名稱後面；改清整站時附原因。
+		$purge_why = [] !== $purged ? (string) ( YSCachePurger::last()['reason'] ?? '' ) : '';
+		$success   = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
 		if ( '' !== $backup_note ) {
 			$success = $backup_note . ( '' !== $success ? ' ' . $success : '' );
 		}

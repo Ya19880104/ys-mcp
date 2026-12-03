@@ -12,6 +12,17 @@
 - 資料表版本 9：approvals 加 `backup_state`、`backup_job`、`backup_note`、`backup_at`。UpdraftPlus 工作紀錄存在快取表（7 天）。
 - 新指引 `guides/updraftplus.md`。
 
+### 頁面快取：單頁或整站清除
+
+- 寫入類工具成功後的自動清除改成分單頁與整站：只改到文章時只清那幾頁（文章現在的網址、改之前的網址；TranslatePress 加各語言的網址），草稿等不公開的文章不清頁面快取；改了 option、選單、分類、主題或小工具，或一次改超過 20 篇、網址超過 100 個時清整站。
+- YS CACHE：單頁用 `YSCache::purgePage()`，整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN）。之前不管改什麼都是 `purge( 'local' )`：清整個本機 HTML 快取、不清 CDN。沒有 `purgePage()` 的舊版照舊退回 `purge( 'local' )`。單頁清除時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清改清整站。
+- LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache：單頁時除了原本的單篇函式，另外用各自的網址函式清改之前的網址與各語言的網址。SiteGround Optimizer 單頁時改成只清那幾個網址（之前一律清整站）。
+- 新工具 `cache-purge`（core，寫入，要 `manage_options`，剛授權時自動，只在「全部」組合）：`scope=page` 加 `url` 或 `post_id` 清一頁，`scope=site` 清整站；回傳每一層的結果（`layer`、`status`、`message`）。只收本站網址，別站網址、帶查詢字串或錨點的網址、不公開的文章在執行前就拒收（`ys_mcp_cache_url_foreign`、`ys_mcp_cache_url_invalid`、`ys_mcp_cache_post_not_public`）。
+- `cache-flush` 的說明改寫：物件快取加整站頁面快取；只清頁面快取用 `cache-purge`。
+- `ys_mcp_purge_cache` 多一個參數：逐頁清的網址（清整站時是空陣列）。新 filter `ys_mcp_purge_urls`：逐頁清之前補同一篇文章的其他網址。
+- 稽核紀錄的成功訊息寫清了哪些快取（單頁幾個網址或整站），清整站時附原因。
+- 指引 `guides/core.md` 的維護段寫單頁與整站清除。
+
 ## 1.0.0（2026-12-02）
 
 第一個正式版。1.0.0 以前的測試版不公開。

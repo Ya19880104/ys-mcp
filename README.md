@@ -203,7 +203,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 | 工具包 | 依賴 | 工具數 | 內容 |
 |--------|------|-------:|------|
-| core | 無（永遠註冊） | 92 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（快取、transient、排程、除錯記錄）；受控 REST 通道 |
+| core | 無（永遠註冊） | 93 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（物件快取、頁面快取單頁或整站清除、transient、排程、除錯記錄）；受控 REST 通道 |
 | module | 無（永遠註冊） | 9 | 自建模組自動學習：偵測、側寫、區塊真實範例、文件（唯讀）；模組設定的讀取與葉節點修改（永遠要核准）；模組資料表的結構與唯讀查詢（個資預設遮蔽）。沒有資料表寫入工具 |
 | ys-components | 無（永遠註冊，全部唯讀） | 8 | （舊版，已由 module 取代，保留給 0.1 的授權相容）站上 ys-* 外掛的區塊、短代碼、文章類型、樣板與檔案 |
 | yscart | YS CART 3.0 以上 | 最多 63 | 後台能做的都能做、動錢的不做：商品（含多規格、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
@@ -224,6 +224,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 - `rankmath-term-seo-get`、`rankmath-term-seo-update`：「SEO」組合（rankmath 工具包都在裡面）；`term-seo-get` 另在「唯讀」。
 - `blocksy-settings-get`、`blocksy-post-options-get`：「唯讀」組合（所有唯讀工具都在裡面）。
 - `updraftplus-status`、`updraftplus-job-status`：「唯讀」組合；`updraftplus-backup-db` 只在「全部」（網站管理類）。授權頁在「YS MCP：UpdraftPlus 備份」分組。
+- `cache-purge`（1.1.0）：跟 `cache-flush` 一樣只在「全部」（網站管理類），要 `manage_options`，剛授權時是自動（不用核准）。
 
 依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
 
@@ -431,9 +432,16 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 - **YS CART 寫入**（`YSCart/`）：YS CART 後台的寫入多在後台頁私有 handler 裡，MCP 不重寫守門，改成「像店家在瀏覽器裡按儲存」：替綁定帳號建 300 秒的登入工作階段 → loopback 開後台頁 → 照瀏覽器規則解析表單（`YSCartForm`）→ 只改指定欄位、其他照頁面現值送回 → 跟轉址讀提示 → 銷毀工作階段（`YSCartAdminSession`、`YSCartAdmin`）。有後台 REST 的功能走站內 `rest_do_request`（`YSCartRest`）。核准前的驗證與預覽不能開工作階段，只用站內讀取與 AI 帶來的 `expected` 值；執行時用表單現值再比對一次，不符就拒絕。庫存用 YS CART 與結帳同一組原子 SQL 加減。網站要能 loopback 連自己。
 - **自建模組**（`Modules/`）：`YSModuleRegistrations` 收 `ys_mcp_register` 的註冊並逐項核對歸屬（`YSModuleRegistrar` 是交給模組的物件、`YSModuleOwnership` 由檔案位置判斷歸屬並記下文章類型是誰註冊的）；`YSModuleDetector` 判斷哪些是模組（有註冊的直接採用）；`YSModuleSource` 掃原始碼取識別字、前綴與檔案；`YSModuleRegistry` 組側寫（靜態部分快取 12 小時，簽章含版本、主檔修改時間、偵測結果與設定）；`YSModuleOptionGuard` 決定模組設定能不能改；`YSModuleOptionPatch` 做葉節點修改與 HMAC 雜湊；`YSModuleTableQuery` 組 prepare 過的唯讀查詢。
 - **核准與預覽**：破壞性或永遠要核准的工具都有 `ys_validate` 與 `ys_preview`，在唯讀守門（`YSReadOnlyGuard`）裡執行；核准單存完整輸入的雜湊，AI 用同一組參數加 `_ys_approval_id` 重送才執行。
+- **頁面快取**（`YSCachePurger`，1.1.0 起單頁或整站）：工具執行期間記下改到的文章與全站性變更（option、選單、分類、主題、小工具），成功後才清。
+  - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址。草稿等不公開的文章沒有網址要清。
+  - 全站性變更、一次改超過 20 篇、或網址超過 100 個：清整站。
+  - YS CACHE：逐頁用 `YSCache::purgePage()`（本機 HTML 與 CDN 的那一頁）；整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN，不重設 OPcache）；舊版沒有 `purgePage()` 時退回 `purge( 'local' )`。逐頁清時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清會改清整站；`cache-purge` 手動單頁不會自己升級，回 `hint` 給 AI。
+  - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer：逐頁用各自的單頁或單篇函式，整站用整站函式。
+  - 其他快取外掛掛 `ys_mcp_purge_cache`（參數：文章 ID、是否整站、逐頁的網址；第三個參數 1.1.0 起才有）。清除本身改到的 option 不算變更，不會再清一次。
+  - `cache-purge` 的網址規則（跟 YS CACHE 的單頁清除一樣）：主機與連接埠要是本站的（沒寫連接埠當成本站的、協定換成本站的），不收帳號密碼、`?` 查詢字串、`#` 錨點、`.` 與 `..` 段、編碼過的斜線與不完整的 `%` 編碼；`post_id` 要是已公開的文章。核准前驗證就擋，不會執行。
 
 ## 測試（開發用，不在打包裡）
 
-- `tests/selftest*.php`：在 WordPress 裡跑（`wp eval-file`），純邏輯加自建自清的資料庫測項。`selftest-p3b` 要 WooCommerce 與 Elementor；`selftest-int2` 的模組設定實測要站上有含 `ys_` 陣列設定的自建模組；`selftest-content` 第 10 段要裝 ys-product-builder 1.32.0；`selftest-register` 在 `wp-content/plugins/` 建兩個暫時的測試外掛資料夾（`ysmcp03-regfx-*`），跑完刪掉；`selftest-store` 測資料存放（快取表、版本列、升級刪舊 wp_options 列、AI 翻譯鎖、解除安裝的表清單），會暫時拿掉設定表的版本列再跑升級；`selftest-console` 測 MCP 主控台（存取等級、設定儲存、管理動作規則、稽核、畫面與 CSV 不洩漏金鑰與參數），建 `ysmcp03-con-` 開頭的帳號與代理，結束時刪掉並還原設定。
+- `tests/selftest*.php`：在 WordPress 裡跑（`wp eval-file`），純邏輯加自建自清的資料庫測項。`selftest-p3b` 要 WooCommerce 與 Elementor；`selftest-int2` 的模組設定實測要站上有含 `ys_` 陣列設定的自建模組；`selftest-content` 第 10 段要裝 ys-product-builder 1.32.0；`selftest-register` 在 `wp-content/plugins/` 建兩個暫時的測試外掛資料夾（`ysmcp03-regfx-*`），跑完刪掉；`selftest-store` 測資料存放（快取表、版本列、升級刪舊 wp_options 列、AI 翻譯鎖、解除安裝的表清單），會暫時拿掉設定表的版本列再跑升級；`selftest-console` 測 MCP 主控台（存取等級、設定儲存、管理動作規則、稽核、畫面與 CSV 不洩漏金鑰與參數），建 `ysmcp03-con-` 開頭的帳號與代理，結束時刪掉並還原設定。`selftest-110b` 測 UpdraftPlus 整合（沒裝 UpdraftPlus 時跳過實際備份的測項）；`selftest-110c` 測頁面快取的單頁與整站清除和 `cache-purge`，站上有 YS CACHE（有 `purgePage()` 的版本）時多跑第 7 段，用 YS CACHE 的全站與單頁世代值判斷清了哪些頁。
 - `tests/w2-fixture.php`：yscart 實測的測試資料建立（setup、buyer）、前後快照（snapshot）、照標記清理（teardown）。
 - `tests/dev-smoke*.sh`：對測試站的端到端實測（curl＋ssh wp-cli），自建自清。站台網址、SSH 主機、管理員 ID 等用環境變數給（沒給就印出說明後結束，見各腳本開頭）。

@@ -54,7 +54,7 @@ final class YSToolScope {
 	private const CONTENT_CORE_CATEGORIES = [ 'ys-mcp-core', 'ys-mcp-core-media', 'ys-mcp-core-blocks', 'ys-mcp-core-menus', 'ys-mcp-core-comments' ];
 
 	/** 在核心主類別、但屬於網站管理的工具。 */
-	private const SITE_TOOLS_IN_CORE = [ 'ys-mcp/option-get', 'ys-mcp/option-update', 'ys-mcp/cache-flush' ];
+	private const SITE_TOOLS_IN_CORE = [ 'ys-mcp/option-get', 'ys-mcp/option-update', 'ys-mcp/cache-flush', 'ys-mcp/cache-purge' ];
 
 	/** 內容家族的工具包。 */
 	private const CONTENT_PACKS = [ 'greenshift', 'elementor', 'multilingual', 'ys-components', 'content' ];
