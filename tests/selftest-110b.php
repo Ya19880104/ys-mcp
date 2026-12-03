@@ -242,15 +242,15 @@ try {
 
 	/* ───── V 版本與文件 ───── */
 	$u_try(
-		'[V] 版本 1.1.0（外掛標頭、常數、README）、CHANGELOG 最上面是 1.1.0、guides/updraftplus.md 寫明不提供還原與刪除',
+		'[V] 版本不早於 1.1.0（外掛標頭、常數、README 一致）、CHANGELOG 最上面是目前版本且有 1.1.0 段、guides/updraftplus.md 寫明不提供還原與刪除',
 		static function () use ( $u_read ) {
 			$main   = $u_read( 'ys-mcp.php' );
 			$readme = $u_read( 'README.md' );
 			$log    = $u_read( 'CHANGELOG.md' );
 			$guide  = $u_read( 'guides/updraftplus.md' );
 			preg_match( '/^## (\S+)/m', $log, $m );
-			$ok = '1.1.0' === YS_MCP_VERSION && false !== strpos( $main, 'Version:     1.1.0' ) && false !== strpos( $readme, '版本：1.1.0' )
-				&& '1.1.0（未發布）' === ( $m[1] ?? '' ) && false !== strpos( $guide, '不提供' ) && false !== strpos( $guide, '還原' ) && false !== strpos( $guide, '刪除備份' )
+			$ok = version_compare( YS_MCP_VERSION, '1.1.0', '>=' ) && 1 === preg_match( '/\*\s*Version:\s*' . preg_quote( YS_MCP_VERSION, '/' ) . '\s*$/m', $main ) && false !== strpos( $readme, '版本：' . YS_MCP_VERSION )
+				&& 0 === strpos( (string) ( $m[1] ?? '' ), YS_MCP_VERSION . '（' ) && false !== strpos( $log, '## 1.1.0（' ) && false !== strpos( $guide, '不提供' ) && false !== strpos( $guide, '還原' ) && false !== strpos( $guide, '刪除備份' )
 				&& false !== strpos( $readme, 'updraftplus' );
 			return $ok ? true : 'version=' . YS_MCP_VERSION . ' changelog=' . ( $m[1] ?? '' );
 		}
