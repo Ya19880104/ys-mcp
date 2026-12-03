@@ -40,8 +40,19 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 				$ys_mcp_writable = \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::dir_writable();
 				?>
 				<div class="ys-admin-note <?php echo esc_attr( $ys_mcp_writable ? 'ys-admin-note--info' : 'ys-admin-note--warning' ); ?>">
-					<p>UpdraftPlus <?php echo esc_html( \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::version() ); ?> 已啟用。備份目錄<?php echo esc_html( $ys_mcp_writable ? '可以寫入' : '不能寫入：現在備份會失敗，請檢查 UpdraftPlus 設定的備份目錄權限' ); ?>；遠端儲存：<?php echo esc_html( [] !== $ys_mcp_remote ? implode( '、', $ys_mcp_remote ) : '沒有設定（只存本機）' ); ?>。</p>
+					<p>UpdraftPlus <?php echo esc_html( \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::version() ); ?> 已啟用。備份目錄<?php echo esc_html( $ys_mcp_writable ? '可以寫入' : '不能寫入：現在備份會失敗，請檢查 UpdraftPlus 設定的備份目錄權限' ); ?>；遠端儲存：<?php echo esc_html( [] !== $ys_mcp_remote ? implode( '、', $ys_mcp_remote ) : '沒有設定（只存本機）' ); ?>；資料庫備份保留 <?php echo esc_html( (string) \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::db_retain() ); ?> 份。</p>
 				</div>
+				<?php
+				$ys_mcp_backup_notices = array_filter(
+					[
+						\YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::retain_notice( \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::db_retain() ),
+						\YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftJobs::cron_notice( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON, \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftJobs::start_grace() ),
+					]
+				);
+				foreach ( $ys_mcp_backup_notices as $ys_mcp_backup_notice ) :
+					?>
+					<div class="ys-admin-note ys-admin-note--warning"><p><?php echo esc_html( $ys_mcp_backup_notice ); ?></p></div>
+				<?php endforeach; ?>
 			<?php elseif ( 'inactive' === $ys_mcp_updraft ) : ?>
 				<div class="ys-admin-note ys-admin-note--warning">
 					<p>UpdraftPlus 已安裝但沒有啟用，這個選項現在不會作用；破壞性操作的核准單會提醒「這是破壞性操作，建議先備份資料庫。」。到「外掛」頁啟用 UpdraftPlus 後就會照下面的設定備份。</p>
@@ -62,12 +73,12 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-updraft-reuse">幾分鐘內不重複備份</label>
 				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-updraft-reuse" name="updraft_reuse_minutes" min="0" max="1440" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_reuse_minutes'] ); ?>">
-				<p class="ysca-field__hint">0～1440 分鐘。這段時間內已經有成功的資料庫備份（不管是誰觸發的）就引用那一次，核准單會寫明引用哪一次；這段時間裡的變動不在那份備份裡。0＝每次都重新備份。</p>
+				<p class="ysca-field__hint">0～1440 分鐘。這段時間內已經有成功的資料庫備份（不管是誰觸發的）就引用那一次，核准單會寫明引用哪一次；這段時間裡的變動不在那份備份裡。執行時再從當下往回算一次，引用的備份超過這段時間就重新備份。0＝每次都重新備份。</p>
 			</div>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-updraft-timeout">備份逾時（分鐘）</label>
 				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-updraft-timeout" name="updraft_backup_timeout_minutes" min="5" max="240" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_backup_timeout_minutes'] ); ?>">
-				<p class="ysca-field__hint">5～240 分鐘。備份超過這個時間還沒完成就算失敗、不執行。每次備份都會算進 UpdraftPlus 的保留份數，太舊的備份會被輪替掉。</p>
+				<p class="ysca-field__hint">5～240 分鐘。備份超過這個時間還沒完成就算失敗、不執行；排隊等網站排程開始也最多等這麼久（至少 5 分鐘）。每次備份都會算進 UpdraftPlus 的保留份數，太舊的備份會被輪替掉。</p>
 			</div>
 		</div>
 	</section>

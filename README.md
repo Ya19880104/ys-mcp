@@ -118,11 +118,13 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 「OAuth 與進階設定」的「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開（UpdraftPlus 啟用時預設打開；設定存在 `ys_mcp_settings`）時，要核准的破壞性工具（含永遠要核准的工具）：
 
 - 建單時核准單預覽第一列寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」。沒有 UpdraftPlus 時破壞性工具的核准單改寫「這是破壞性操作，建議先備份資料庫。」，設定頁顯示「未安裝」並說明可以安裝。
-- 人按核准時（系統設定、我的核准單、MCP 主控台、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。
-- 備份在 WP-Cron 的行程裡跑，不佔請求：UpdraftPlus 的備份在呼叫它的行程裡跑完、中途不能中止、出錯時會結束行程，大的資料庫要好幾分鐘，放在 MCP 請求裡會讓 AI 客戶端逾時。
-- AI 帶核准單號重送時，消耗核准單之前先看備份：好了就執行，稽核紀錄寫備份的工作 ID；還在跑就在請求裡最多等 20 秒（filter `ys_mcp_pre_backup_wait_seconds`，0～50），還沒好回 `approval_backup_running`、核准單不消耗；失敗或逾時（預設 30 分鐘，5～240）回 `approval_backup_failed`、不執行，核准單列表標「備份失敗」寫原因，按「重試備份」（或 `wp ys-mcp approval retry-backup <id>`）重新開始。
-- 備份好了但核准後隔太久才重送（超過引用時間，至少 60 分鐘），重送時重新備份一次。設定在等待中被關掉時不再等，稽核記「設定已關閉」。
-- 授權設成自動、不用核准的破壞性工具不會先備份。
+- 人按核准時（系統設定、我的核准單、MCP 主控台、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；UpdraftPlus 自己有含資料庫的備份正在跑（排程或別人按的）就追蹤那一個、不再疊一個；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。同一時間只有一個請求能決定派工（資料庫鎖），拿不到鎖的不派工，下次重送再開始。
+- 備份在 WP-Cron 的行程裡跑，不佔請求：UpdraftPlus 的備份在呼叫它的行程裡跑完、中途不能中止、出錯時會結束行程，大的資料庫要好幾分鐘，放在 MCP 請求裡會讓 AI 客戶端逾時。排隊等網站排程開始最多等「備份逾時」的時間（至少 5 分鐘）；網站關掉 WP-Cron 時，設定卡提醒主機系統排程的間隔要短於這個時間。
+- AI 帶核准單號重送時，消耗核准單之前先看備份（讀寫分離時讀主庫）：好了就執行，稽核紀錄寫備份的工作 ID；還在跑就在請求裡最多等 20 秒（filter `ys_mcp_pre_backup_wait_seconds`，0～25），還沒好回 `approval_backup_running`、核准單不消耗；失敗或逾時（預設 30 分鐘，5～240）回 `approval_backup_failed`、不執行，核准單列表標「備份失敗」寫原因，按「重試備份」（或 `wp ys-mcp approval retry-backup <id>`）重新開始。消耗核准單的條件本身也包含備份狀態：先讀到「待核准」、讀完人才按核准的重送一樣回 `approval_backup_running`，不會沒備份就執行。
+- 執行時再看一次備份還算不算數：引用來的備份要在引用時間內（從執行當下往回算；0＝一律重新備份），為這張單新做的備份在引用時間或 60 分鐘（取長的）內。超過就重新備份一次。設定在等待中被關掉時不再等，稽核記「設定已關閉」。
+- UpdraftPlus 在資料庫備好之前被停用，這次備份算失敗並寫原因；已經備好的照樣算數。
+- 授權設成自動、不用核准的破壞性工具不會先備份。升級到 1.1.0 之前就建立、升級後才核准的破壞性核准單，也不會先備份。
+- 執行前備份會算進 UpdraftPlus 的資料庫保留份數（預設 2 份），會把較舊的好備份輪替掉；設定卡顯示目前的份數，少於 3 份時警告。不使用 UpdraftPlus 的「只能手動刪除」（`always_keep`）：那樣的備份在還沒到保留份數前照樣算進份數，擋不住輪替，而且永遠不會自動刪，會一直累積。
 
 工具包 `updraftplus`（UpdraftPlus 啟用時才註冊，三個工具都要 `manage_options`）：`updraftplus-status`（唯讀）、`updraftplus-backup-db`（寫入，預設要核准，可以改成自動）、`updraftplus-job-status`（唯讀）。不提供還原、刪除備份、改 UpdraftPlus 設定。回傳不含備份檔名、目錄路徑與遠端儲存的帳號金鑰；每個備份用 `ud-` 開頭的工作 ID（UpdraftPlus nonce 的 HMAC，推不回檔名）。
 
@@ -322,7 +324,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - 網站在 CDN 或反向代理後面時，IP 白名單與動態註冊限流看到的是代理的 IP，要用 filter `ys_mcp_client_ip` 換成可信的來源 IP（由站台自己驗證）。
 - OAuth 只收 https 與本機 http 的回呼網址；自訂 scheme（例如 `cursor://`）的客戶端請用代理金鑰。
 - ysmenu 工具包只有唯讀工具。
-- 破壞性操作前先備份（UpdraftPlus）：只有要核准的單會先備份，授權設成自動的破壞性工具不會；引用時間內的變動不在被引用的那份備份裡；備份靠 WP-Cron 開始，網站關掉 WP-Cron 又沒有系統排程時 5 分鐘內沒開始就算失敗；每次備份都算進 UpdraftPlus 的保留份數，太舊的會被輪替掉；逾時只是不執行，UpdraftPlus 那邊的備份可能還在繼續跑。
+- 破壞性操作前先備份（UpdraftPlus）：只有要核准的單會先備份，授權設成自動的破壞性工具不會；升級到 1.1.0 前就建立、升級後才核准的單也不會；引用時間內的變動不在被引用的那份備份裡；備份靠 WP-Cron 開始，網站關掉 WP-Cron 又沒有系統排程時，排隊超過備份逾時（至少 5 分鐘）就算失敗；每次備份都算進 UpdraftPlus 的資料庫保留份數，較舊的好備份會被輪替掉；逾時只是不執行，UpdraftPlus 那邊的備份可能還在繼續跑。
 - 唯讀守門只擋經過 `$wpdb` 的寫入；寫檔、外部 API、外部物件快取不在範圍內。
 - 有外部物件快取時，1.0.0 以前的測試版留下的 transient（`ys_mcp_mod_*`、`ys_mcp_skills_*`、`ys_mcp_comp_*`）只在物件快取裡，升級與解除安裝都列舉不到，要等它自己過期（最長 12 小時，新版不會再讀）。
 - 資料表版本改存設定表後，每個請求多一個設定表的主鍵查詢（原本是自動載入的 option，不用查）。
@@ -433,7 +435,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 - **自建模組**（`Modules/`）：`YSModuleRegistrations` 收 `ys_mcp_register` 的註冊並逐項核對歸屬（`YSModuleRegistrar` 是交給模組的物件、`YSModuleOwnership` 由檔案位置判斷歸屬並記下文章類型是誰註冊的）；`YSModuleDetector` 判斷哪些是模組（有註冊的直接採用）；`YSModuleSource` 掃原始碼取識別字、前綴與檔案；`YSModuleRegistry` 組側寫（靜態部分快取 12 小時，簽章含版本、主檔修改時間、偵測結果與設定）；`YSModuleOptionGuard` 決定模組設定能不能改；`YSModuleOptionPatch` 做葉節點修改與 HMAC 雜湊；`YSModuleTableQuery` 組 prepare 過的唯讀查詢。
 - **核准與預覽**：破壞性或永遠要核准的工具都有 `ys_validate` 與 `ys_preview`，在唯讀守門（`YSReadOnlyGuard`）裡執行；核准單存完整輸入的雜湊，AI 用同一組參數加 `_ys_approval_id` 重送才執行。
 - **頁面快取**（`YSCachePurger`，1.1.0 起單頁或整站）：工具執行期間記下改到的文章與全站性變更（option、選單、分類、主題、小工具），成功後才清。
-  - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址。草稿等不公開的文章沒有網址要清。
+  - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下），以及會列出這篇文章的頁面（`related_urls()`：首頁、所屬公開分類法項目的彙整頁與上層分類、文章類型彙整頁、feed；改之前公開的也記改之前的分類）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址（沒開固定網址時帶 `?` 的彙整頁不清）。草稿等不公開的文章沒有網址要清。`cache-purge` 的 `post_id` 單頁只清那一頁。
   - 全站性變更、一次改超過 20 篇、或網址超過 100 個：清整站。
   - YS CACHE：逐頁用 `YSCache::purgePage()`（本機 HTML 與 CDN 的那一頁）；整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN，不重設 OPcache）；舊版沒有 `purgePage()` 時退回 `purge( 'local' )`。逐頁清時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清會改清整站；`cache-purge` 手動單頁不會自己升級，回 `hint` 給 AI。
   - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer：逐頁用各自的單頁或單篇函式，整站用整站函式。

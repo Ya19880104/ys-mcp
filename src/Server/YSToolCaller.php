@@ -352,9 +352,19 @@ final class YSToolCaller {
 				self::$backup_note = $backup;
 			}
 			if ( $approval_id > 0 && YSApprovalRepository::consume( $approval_id, $agent_id, $user_id, $name, $hash ) ) {
+				if ( '' === self::$backup_note ) {
+					// gate() 讀到的還不是要備份的狀態（例如讀完才核准、核准時引用了最近的備份）：稽核照樣附上備份說明。
+					self::$backup_note = YSPreBackup::audit_note( $approval_id );
+				}
 				return $approval_id;
 			}
 			self::$backup_note = '';
+			// consume() 的條件含備份狀態：gate() 讀完之後才核准、備份還沒好或失敗的單在這裡說明，核准單不消耗。
+			$blocked = $approval_id > 0 ? YSPreBackup::blocked( $approval_id, $agent_id, $user_id, $name, $hash ) : null;
+			if ( null !== $blocked ) {
+				$running = 'approval_backup_running' === $blocked->get_error_code();
+				return self::fail( $id, $name, $arguments, $running ? YSAuditRepository::RESULT_PENDING : YSAuditRepository::RESULT_ERROR, (string) $blocked->get_error_code(), $blocked->get_error_message(), $approval_id );
+			}
 			$why = $approval_id > 0
 				? YSApprovalRepository::explain_failure( $approval_id, $agent_id, $user_id, $name, $hash )
 				: YSToolCatalog::APPROVAL_ARG . ' 必須是核准單號（正整數）。';

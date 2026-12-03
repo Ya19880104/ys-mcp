@@ -288,6 +288,38 @@ final class YSUpdraftEnv {
 		return array_keys( $out );
 	}
 
+	/** 資料庫保留份數少於這個數字時，設定頁警告。 */
+	public const RETAIN_WARN_BELOW = 3;
+
+	/**
+	 * UpdraftPlus 的資料庫備份保留份數（updraft_retain_db；沒設定時跟檔案的份數 updraft_retain 一樣，預設 2）。
+	 * 讀法跟 UpdraftPlus 剪除舊備份時一樣；不是數字時它當 1。
+	 */
+	public static function db_retain(): int {
+		$get   = static function ( string $name, $default ) {
+			if ( class_exists( 'UpdraftPlus_Options' ) && method_exists( 'UpdraftPlus_Options', 'get_updraft_option' ) ) {
+				return \UpdraftPlus_Options::get_updraft_option( $name, $default );
+			}
+			return get_option( $name, $default );
+		};
+		$files = $get( 'updraft_retain', 2 );
+		$files = is_numeric( $files ) ? (int) $files : 1;
+		$db    = $get( 'updraft_retain_db', $files );
+		return is_numeric( $db ) ? (int) $db : 1;
+	}
+
+	/**
+	 * 設定頁的警告：資料庫保留份數少於 3 份時，提醒執行前備份也算進份數、會把較舊的好備份輪替掉（3 份以上回空字串）。純函式。
+	 *
+	 * @param int $retain 資料庫保留份數。
+	 */
+	public static function retain_notice( int $retain ): string {
+		if ( $retain >= self::RETAIN_WARN_BELOW ) {
+			return '';
+		}
+		return 'UpdraftPlus 的資料庫備份保留份數只有 ' . $retain . ' 份。AI 的執行前備份也算進保留份數，做幾次就會把較舊的備份（包括排程或手動做的好備份）輪替掉。建議到 UpdraftPlus 設定把資料庫備份的保留份數調高（至少 ' . self::RETAIN_WARN_BELOW . ' 份）。';
+	}
+
 	/** 目前設定的遠端儲存（名稱）。 */
 	public static function configured_storage(): array {
 		return self::storage_labels( get_option( 'updraft_service', [] ) );

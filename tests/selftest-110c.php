@@ -10,7 +10,7 @@
  *   說明寫「整站清除會讓所有頁面重新生成」。
  * 2 own_url：本站網址才收（協定換成本站的）；別的主機、連接埠、帳號密碼、查詢字串、錨點、. 與 ..、相對路徑都拒收。
  * 3 核准前驗證：scope=site 不收 url、post_id；scope=page 要 url 或 post_id 其中一個；別站網址、草稿拒收。
- * 4 清除範圍（ys_mcp_purge_cache 收到的參數）：只改文章＝單頁（文章網址）；全站性變更、超過 20 篇、網址超過 100 個＝整站；
+ * 4 清除範圍（ys_mcp_purge_cache 收到的參數）：只改文章＝單頁（文章網址，含首頁等相關網址）；全站性變更、超過 20 篇、網址超過 100 個＝整站；
  *   草稿沒有網址；ys_mcp_purge_urls 補的網址只收本站的。
  * 5 寫入期間的記錄：改文章＝單頁；移到垃圾桶清的是移之前的網址；新增分類、改 option＝整站；工具失敗不清；
  *   清除本身改到的 option 不算變更。
@@ -200,9 +200,10 @@ try {
 				$sb     = $c_last_seen();
 				$c      = YSCachePurger::report( range( 990000001, 990000021 ), false );
 				$d      = YSCachePurger::report( [ $c_d1 ], false );
-				// 多語網站上 post_urls() 也含各語言的網址。
+				// 多語網站上 post_urls() 也含各語言的網址；1.1.0 審查後另外含首頁、彙整頁、feed 這些相關網址（selftest-110d [5]）。
 				$urls   = YSCachePurger::post_urls( $c_p1 );
-				$ok     = 'page' === $a['scope'] && in_array( get_permalink( $c_p1 ), $urls, true ) && $urls === $a['urls'] && false === $sa['site'] && $urls === $sa['urls'] && [ $c_p1 ] === $sa['posts']
+				$ok     = 'page' === $a['scope'] && in_array( get_permalink( $c_p1 ), $urls, true ) && [] === array_diff( $urls, $a['urls'] ) && in_array( home_url( '/' ), $a['urls'], true )
+					&& false === $sa['site'] && $a['urls'] === $sa['urls'] && [ $c_p1 ] === $sa['posts']
 					&& 'site' === $b['scope'] && [] === $b['urls'] && true === $sb['site']
 					&& 'site' === $c['scope'] && false !== strpos( $c['reason'], '超過 20 篇' )
 					&& 'page' === $d['scope'] && [] === $d['urls'];
@@ -212,7 +213,8 @@ try {
 		$c_try(
 			'[4] ys_mcp_purge_urls：補的本站網址加進去、別站網址丟掉；網址超過 100 個改清整站',
 			static function () use ( $c_p1, $c_home, $c_json ) {
-				$add = static function ( $urls ) use ( $c_home ) {
+				$base = YSCachePurger::report( [ $c_p1 ], false )['urls'];
+				$add  = static function ( $urls ) use ( $c_home ) {
 					$urls[] = $c_home . 'ysmcp03-110c-extra/';
 					$urls[] = 'https://example.com/ysmcp03-110c-foreign/';
 					return $urls;
@@ -229,7 +231,7 @@ try {
 				add_filter( 'ys_mcp_purge_urls', $many );
 				$b = YSCachePurger::report( [ $c_p1 ], false );
 				remove_filter( 'ys_mcp_purge_urls', $many );
-				$ok = in_array( $c_home . 'ysmcp03-110c-extra/', $a['urls'], true ) && ! in_array( 'https://example.com/ysmcp03-110c-foreign/', $a['urls'], true ) && count( YSCachePurger::post_urls( $c_p1 ) ) + 1 === count( $a['urls'] )
+				$ok = in_array( $c_home . 'ysmcp03-110c-extra/', $a['urls'], true ) && ! in_array( 'https://example.com/ysmcp03-110c-foreign/', $a['urls'], true ) && count( $base ) + 1 === count( $a['urls'] )
 					&& 'site' === $b['scope'] && false !== strpos( $b['reason'], '超過 100 個' );
 				return $ok ? true : $c_json( [ $a['urls'], $b['scope'], $b['reason'] ] );
 			}
@@ -243,7 +245,7 @@ try {
 				wp_update_post( [ 'ID' => $c_p1, 'post_title' => 'ysmcp03-110c one 改' ] );
 				$names = YSCachePurger::end( true );
 				$last  = YSCachePurger::last();
-				return 'page' === ( $last['scope'] ?? '' ) && YSCachePurger::post_urls( $c_p1 ) === $last['urls'] ? true : $c_json( [ $names, $last ] );
+				return 'page' === ( $last['scope'] ?? '' ) && [] === array_diff( YSCachePurger::post_urls( $c_p1 ), $last['urls'] ) && in_array( home_url( '/' ), $last['urls'], true ) ? true : $c_json( [ $names, $last ] );
 			}
 		);
 		$c_try(
@@ -254,7 +256,8 @@ try {
 				wp_trash_post( $c_p2 );
 				YSCachePurger::end( true );
 				$last = YSCachePurger::last();
-				$ok   = [] !== $before && [] === YSCachePurger::post_urls( $c_p2 ) && 'page' === ( $last['scope'] ?? '' ) && $before === $last['urls'];
+				$no_trashed = static fn( array $urls ): bool => [] === array_filter( $urls, static fn( $u ) => false !== strpos( (string) $u, '__trashed' ) );
+				$ok   = [] !== $before && [] === YSCachePurger::post_urls( $c_p2 ) && 'page' === ( $last['scope'] ?? '' ) && [] === array_diff( $before, $last['urls'] ) && $no_trashed( $last['urls'] );
 				// 直接用 wp_update_post 改成 trash（不經 wp_trash_post）也一樣。
 				$p4      = $c_mk( 'four' );
 				$before4 = YSCachePurger::post_urls( $p4 );
@@ -262,7 +265,7 @@ try {
 				wp_update_post( [ 'ID' => $p4, 'post_status' => 'trash' ] );
 				YSCachePurger::end( true );
 				$last4 = YSCachePurger::last();
-				$ok    = $ok && [] !== $before4 && 'page' === ( $last4['scope'] ?? '' ) && $before4 === $last4['urls'];
+				$ok    = $ok && [] !== $before4 && 'page' === ( $last4['scope'] ?? '' ) && [] === array_diff( $before4, $last4['urls'] ) && $no_trashed( $last4['urls'] );
 				return $ok ? true : $c_json( [ $before, $last, $before4, $last4 ] );
 			}
 		);
@@ -384,7 +387,7 @@ try {
 					YSCachePurger::begin();
 					wp_update_post( [ 'ID' => $c_p1, 'post_content' => 'ysmcp03-110c ' . time() ] );
 					$names = YSCachePurger::end( true );
-					$ok1   = $g0 === $c_gen() && $a0 !== $c_page( $c_p1 ) && $b0 === $c_page( $c_p3 ) && in_array( 'YS CACHE（單頁 ' . count( YSCachePurger::post_urls( $c_p1 ) ) . ' 個網址）', $names, true );
+					$ok1   = $g0 === $c_gen() && $a0 !== $c_page( $c_p1 ) && $b0 === $c_page( $c_p3 ) && in_array( 'YS CACHE（單頁 ' . count( (array) ( YSCachePurger::last()['urls'] ?? [] ) ) . ' 個網址）', $names, true );
 					YSCachePurger::begin();
 					$t = wp_insert_term( 'ysmcp03-110c 分類二', 'category', [ 'slug' => 'ysmcp03-110c-cat2' ] );
 					if ( is_array( $t ) ) {
@@ -404,6 +407,7 @@ try {
 						YSRequestContext::set( YSAgentRepository::find( $c_agent ), '127.0.0.1' );
 						$audit = static fn( string $ability ): string => (string) $wpdb->get_var( $wpdb->prepare( 'SELECT message FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE agent_id = %d AND ability = %s ORDER BY id DESC LIMIT 1', $c_agent, $ability ) ); // phpcs:ignore WordPress.DB
 						YSToolCaller::call( 8, [ 'name' => 'ys-mcp__post-update', 'arguments' => [ 'post_id' => $c_p3, 'content' => 'ysmcp03-110c 稽核' ] ] );
+						$n1 = count( (array) ( YSCachePurger::last()['urls'] ?? [] ) );
 						$m1 = $audit( 'ys-mcp/post-update' );
 						YSToolCaller::call( 9, [ 'name' => 'ys-mcp__term-create', 'arguments' => [ 'taxonomy' => 'category', 'name' => 'ysmcp03-110c 分類三', 'slug' => 'ysmcp03-110c-cat3' ] ] );
 						$t = get_term_by( 'slug', 'ysmcp03-110c-cat3', 'category' );
@@ -411,7 +415,7 @@ try {
 							$c_terms[] = (int) $t->term_id;
 						}
 						$m2 = $audit( 'ys-mcp/term-create' );
-						$ok = false !== strpos( $m1, '已清快取：YS CACHE（單頁 ' . count( YSCachePurger::post_urls( $c_p3 ) ) . ' 個網址）' ) && false === strpos( $m1, '原因' )
+						$ok = $n1 > 1 && false !== strpos( $m1, '已清快取：YS CACHE（單頁 ' . $n1 . ' 個網址）' ) && false === strpos( $m1, '原因' )
 							&& false !== strpos( $m2, '已清快取：YS CACHE（整站）；原因：有全站性的變更' );
 						return $ok ? true : $c_json( [ $m1, $m2 ] );
 					}

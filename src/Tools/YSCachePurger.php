@@ -4,9 +4,11 @@
  *
  * 工具執行期間記下被改到的文章與「全站性」變更（option、選單、分類、主題、小工具等），成功後：
  * - 清 WordPress 物件快取裡的文章；
- * - 只改到文章時逐頁清（1.1.0）：每篇文章的網址（改網址、移到垃圾桶、刪除前的舊網址也算；多語網站加上各語言的網址）。
+ * - 只改到文章時逐頁清（1.1.0）：每篇文章的網址（改網址、移到垃圾桶、刪除前的舊網址也算），加上會列出這篇文章的頁面
+ *   （related_urls()：首頁、所屬分類與標籤等公開分類法的彙整頁與上層分類、文章類型彙整頁、feed；改之前公開的也記改之前的），
+ *   多語網站再加上各語言的網址，全部經 own_url() 只留本站網址。
  *   YS CACHE 用 YSCache::purgePage()（本機 HTML 與 CDN 的那一頁）；改到超過 PAGE_LIMIT 篇、網址超過 URL_LIMIT 個，
- *   或 YS CACHE 回報某一層（例如 YS CLOUD）只能整站清除時，改清整站。
+ *   或 YS CACHE 回報某一層（例如 YS CLOUD）只能整站清除時，改清整站。cache-purge 工具的 post_id 單頁只清那一頁（post_urls()）。
  * - 有全站性變更時清整站：YS CACHE 用 YSCache::purge( 'cdn' )（本機 HTML＋CDN；不重設 OPcache，所以不用 'all'）。
  * - 舊版 YS CACHE 沒有 purgePage() 時退回 YSCache::purge( 'local' )（只清本機、整站）。
  * - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer 照各自的單篇或整站函式清。沒裝就不呼叫。
@@ -28,7 +30,7 @@ final class YSCachePurger {
 	/** 一次逐頁清最多幾篇文章，超過就清整站。 */
 	public const PAGE_LIMIT = 20;
 
-	/** 一次逐頁清最多幾個網址（含各語言），超過就清整站。 */
+	/** 一次逐頁清最多幾個網址（含相關網址與各語言），超過就清整站。 */
 	public const URL_LIMIT = 100;
 
 	/** YS CACHE 的類別。 */
@@ -116,7 +118,8 @@ final class YSCachePurger {
 	}
 
 	/**
-	 * 文章改之前（更新、移到垃圾桶、永久刪除）：公開的文章先記下目前的網址，改完網址變了也清得到舊的那頁。
+	 * 文章改之前（更新、移到垃圾桶、永久刪除）：公開的文章先記下目前的網址與相關網址（改之前的分類、標籤），
+	 * 改完網址變了、不公開了或換了分類，也清得到舊的那幾頁。
 	 *
 	 * @param int $post_id 文章 ID。
 	 */
@@ -133,7 +136,8 @@ final class YSCachePurger {
 		}
 		$url = $post instanceof \WP_Post ? self::permalink( $post ) : '';
 		if ( '' !== $url ) {
-			self::$before[] = $url;
+			self::$before   = array_merge( self::$before, [ $url ], self::related_urls( $post ) );
+			self::$before   = array_values( array_unique( self::$before ) );
 		}
 	}
 
@@ -214,6 +218,7 @@ final class YSCachePurger {
 				$url = self::permalink( $id );
 				if ( '' !== $url ) {
 					$urls[] = $url;
+					$urls   = array_merge( $urls, self::related_urls( $id ) );
 				}
 			}
 			$urls = self::with_languages( $urls, $post_ids );
@@ -253,6 +258,49 @@ final class YSCachePurger {
 	public static function post_urls( int $post_id ): array {
 		$url = self::permalink( $post_id );
 		return '' === $url ? [] : self::with_languages( [ $url ], [ $post_id ] );
+	}
+
+	/**
+	 * 一篇公開文章被列出的頁面（只改文章時跟文章一起清）：首頁、所屬的公開分類法項目的彙整頁（含上層分類）、
+	 * 文章類型彙整頁、feed（一般文章＝網站 feed；有彙整頁的自訂類型＝那個類型的 feed）。
+	 * 不公開的文章回空陣列。回傳的是原始網址，呼叫端再經 own_url() 只留本站的（例如沒開固定網址時帶 ? 的彙整頁會被丟掉）。
+	 *
+	 * @param int|\WP_Post $post 文章 ID 或文章物件（改之前的狀態可以傳物件）。
+	 * @return string[]
+	 */
+	public static function related_urls( $post ): array {
+		$post = get_post( $post );
+		if ( ! $post instanceof \WP_Post || ! is_post_publicly_viewable( $post ) ) {
+			return [];
+		}
+		$urls = [ home_url( '/' ) ];
+		foreach ( get_object_taxonomies( $post->post_type, 'objects' ) as $taxonomy ) {
+			if ( ! $taxonomy instanceof \WP_Taxonomy || ! $taxonomy->public || ! $taxonomy->publicly_queryable ) {
+				continue;
+			}
+			$terms = get_the_terms( $post, $taxonomy->name );
+			if ( ! is_array( $terms ) ) {
+				continue;
+			}
+			foreach ( $terms as $term ) {
+				$ids = array_merge( [ (int) $term->term_id ], $taxonomy->hierarchical ? array_map( 'intval', get_ancestors( (int) $term->term_id, $taxonomy->name, 'taxonomy' ) ) : [] );
+				foreach ( $ids as $term_id ) {
+					$link = get_term_link( $term_id, $taxonomy->name );
+					if ( is_string( $link ) ) {
+						$urls[] = $link;
+					}
+				}
+			}
+		}
+		$archive = get_post_type_archive_link( $post->post_type );
+		if ( is_string( $archive ) ) {
+			$urls[] = $archive;
+		}
+		$feed = 'post' === $post->post_type ? get_feed_link() : ( is_string( $archive ) ? get_post_type_archive_feed_link( $post->post_type ) : false );
+		if ( is_string( $feed ) ) {
+			$urls[] = $feed;
+		}
+		return array_values( array_unique( $urls ) );
 	}
 
 	/**

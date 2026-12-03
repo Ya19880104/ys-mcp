@@ -10,7 +10,7 @@
  * 3 純函式：要不要備份、核准單預覽文字（含沒有 UpdraftPlus 時）、工作 ID、備份內容／大小／遠端名稱、資料庫備份好了沒。
  * 4 工具包：三個工具、風險、預設模式（backup-db 預設要核准但可以改自動）、說明寫不提供還原／刪除／改設定；initialize 指引。
  * 5 工具：backup-db 回工作 ID、背景工作跑完 done、job-status、status 不洩漏 nonce／檔名／路徑；已有資料庫備份在跑時拒絕。
- * 6 工作的時間判斷：排隊超過 5 分鐘、執行超過逾時都標失敗並寫原因。
+ * 6 工作的時間判斷：排隊超過寬限時間（備份逾時，至少 5 分鐘）、執行超過逾時都標失敗並寫原因。
  * 7 破壞性流程（引用時間 0）：建單 required＋預覽文字 → 核准就派工 → 重送時還在跑回 approval_backup_running、核准單不消耗、沒執行
  *   → 工作跑完 → 重送才執行，稽核寫工作 ID。
  * 8 10 分鐘內第二次：引用剛才那次、核准單寫明、不派新工作，重送直接執行。
@@ -376,20 +376,21 @@ try {
 
 			/* ───── 6 時間判斷 ───── */
 			$u_try(
-				'[6] 排隊超過 5 分鐘 → failed（寫排程原因）；執行超過逾時 → failed（寫逾時）',
+				'[6] 排隊超過寬限時間（備份逾時，至少 5 分鐘）→ failed（寫排程原因與分鐘數）；執行超過逾時 → failed（寫逾時）',
 				static function () use ( &$u_jobs, $u_json ) {
-					$n1 = YSUpdraftEnv::new_nonce();
-					$n2 = YSUpdraftEnv::new_nonce();
-					$i1 = YSUpdraftEnv::public_id( $n1 );
-					$i2 = YSUpdraftEnv::public_id( $n2 );
-					$base = [ 'nocloud' => true, 'label' => 'x', 'source' => 'tool', 'approval_id' => 0, 'finished_at' => 0, 'db_ready_at' => 0, 'db_size' => 0, 'error' => '' ];
-					YSCacheStore::set( YSUpdraftJobs::KEY_PREFIX . $i1, $base + [ 'id' => $i1, 'nonce' => $n1, 'state' => 'queued', 'created_at' => time() - 400, 'started_at' => 0 ], 3600 );
+					$n1    = YSUpdraftEnv::new_nonce();
+					$n2    = YSUpdraftEnv::new_nonce();
+					$i1    = YSUpdraftEnv::public_id( $n1 );
+					$i2    = YSUpdraftEnv::public_id( $n2 );
+					$grace = YSUpdraftJobs::start_grace();
+					$base  = [ 'nocloud' => true, 'label' => 'x', 'source' => 'tool', 'approval_id' => 0, 'finished_at' => 0, 'db_ready_at' => 0, 'db_size' => 0, 'error' => '' ];
+					YSCacheStore::set( YSUpdraftJobs::KEY_PREFIX . $i1, $base + [ 'id' => $i1, 'nonce' => $n1, 'state' => 'queued', 'created_at' => time() - $grace - 100, 'started_at' => 0 ], 3600 );
 					YSCacheStore::set( YSUpdraftJobs::KEY_PREFIX . $i2, $base + [ 'id' => $i2, 'nonce' => $n2, 'state' => 'running', 'created_at' => time() - 3000, 'started_at' => time() - 31 * 60 ], 3600 );
 					$u_jobs[ $i1 ] = true;
 					$u_jobs[ $i2 ] = true;
 					$a = YSUpdraftJobs::refresh( $i1 );
 					$b = YSUpdraftJobs::refresh( $i2 );
-					$ok = 'failed' === ( $a['state'] ?? '' ) && false !== strpos( (string) $a['error'], '5 分鐘' ) && 'failed' === ( $b['state'] ?? '' ) && false !== strpos( (string) $b['error'], '逾時' );
+					$ok = 'failed' === ( $a['state'] ?? '' ) && false !== strpos( (string) $a['error'], (int) floor( $grace / 60 ) . ' 分鐘' ) && 'failed' === ( $b['state'] ?? '' ) && false !== strpos( (string) $b['error'], '逾時' );
 					return $ok ? true : $u_json( [ $a, $b ] );
 				}
 			);
