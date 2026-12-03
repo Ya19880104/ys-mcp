@@ -428,10 +428,11 @@ try {
 		}
 	);
 	$b10_try(
-		'[5] rest-request（核准前驗證）：POST /wp/v2/widgets 的 instance.raw.content 拒收',
+		'[5] rest-request（核准前驗證）：小工具格式的 instance.raw.content 拒收（1.1.0 起 POST /wp/v2/widgets 整條封鎖 ys_mcp_rest_blocked；同樣的內容送 /wp/v2/widget-types/block/encode 照樣擋不安全 HTML）',
 		static function () use ( $b10_widget, $b10_blocked, $b10_json ) {
 			$r = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widgets', 'params' => [ 'id_base' => 'block', 'sidebar' => 'wp_inactive_widgets', 'instance' => [ 'raw' => [ 'content' => $b10_widget ] ] ] ] );
-			return $b10_blocked( $r ) ? true : $b10_json( $r );
+			$e = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widget-types/block/encode', 'params' => [ 'instance' => [ 'raw' => [ 'content' => $b10_widget ] ] ] ] );
+			return is_wp_error( $r ) && 'ys_mcp_rest_blocked' === $r->get_error_code() && $b10_blocked( $e ) ? true : $b10_json( [ $r, $e ] );
 		}
 	);
 
@@ -911,7 +912,8 @@ try {
 			$b64 = base64_encode( serialize( [ 'title' => 'ysmcp03', 'text' => '<img src=x onerror=alert(1)>' ] ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions -- 測試資料
 			$enc = substr( $b64, 0, 4 ) . '*' . substr( $b64, 4 );
 			$d   = YSRestTools::decoded_params( [ 'instance' => [ 'encoded' => $enc ] ] );
-			$r   = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widgets', 'params' => [ 'id_base' => 'text', 'sidebar' => 'wp_inactive_widgets', 'instance' => [ 'encoded' => $enc, 'hash' => 'ysmcp03' ] ] ] );
+			// 1.1.0 起 /wp/v2/widgets 整條寫入封鎖，解碼改在 /wp/v2/widget-types/{id}/encode（同樣收 instance）驗。
+			$r   = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widget-types/text/encode', 'params' => [ 'instance' => [ 'encoded' => $enc, 'hash' => 'ysmcp03' ] ] ] );
 			return false !== strpos( (string) wp_json_encode( $d ), 'onerror' ) && $b10_blocked( $r ) ? true : $b10_json( [ $d, $r ] );
 		}
 	);

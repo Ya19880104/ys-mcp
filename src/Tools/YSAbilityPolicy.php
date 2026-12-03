@@ -43,6 +43,8 @@ final class YSAbilityPolicy {
 		'ys-mcp/terms-bulk-delete',
 		'ys-mcp/media-bulk-delete',
 		'ys-mcp/comments-bulk-delete',
+		'ys-mcp/blocksy-changeset-publish',
+		'ys-mcp/blocksy-restore',
 		'ys-mcp/greenshift-class-upsert', // 全站生效。
 		'ys-mcp/multilingual-ai-translate-post', // 花 API 費用
 		'ys-mcp/option-update', // 改全站設定（sec1）。

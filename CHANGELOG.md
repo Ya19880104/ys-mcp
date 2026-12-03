@@ -1,5 +1,58 @@
 # Changelog
 
+## 1.1.0（未發布）
+
+### Blocksy 主題設定：用自訂器草稿修改（blocksy 工具包）
+
+- 新工具都要 `edit_theme_options`，授權分組「Blocksy／頁首頁尾、調色盤與草稿發布（改全站外觀）」，只在「全部」組合（唯讀的另在「唯讀」組合）。
+- `blocksy-changeset-draft`（寫入）：建立或更新 WordPress 自訂器草稿（customize_changeset），不直接寫 `theme_mods`。`settings` 是「設定 ID → 新的完整值」，一次最多 20 個。
+  - 只收白名單內的設定。
+  - 每個值先過白名單規則，再跑 Blocksy 註冊的 validate／sanitize。
+  - 任何一個不合法就整批拒收，錯誤訊息寫明鍵與路徑。
+  - 一定要帶 `based_on_revision`，設定讀了之後被改過就拒收（`ys_mcp_revision_stale`）。
+  - 回傳預覽網址（自訂器、前台）與逐鍵差異。
+- `blocksy-changeset-get`（讀取）：列出未發布的草稿、可以還原的快照、目前的 revision、Blocksy Pro 偵測結果；或看單一份草稿（含站上已被改過的鍵）。
+- `blocksy-changeset-discard`（寫入）：把草稿移到垃圾桶。
+- `blocksy-changeset-publish`（破壞性，永遠要核准）：發布主題設定或小工具草稿。
+  - 發布前把整份 `theme_mods_<主題>` 與受影響的小工具選項存進寫前備份表。
+  - 發布後逐鍵讀回比對，再清快取。
+  - 清快取時先清掉 Blocksy 在同一個請求裡快取的 `theme_mods`，再讓 Blocksy 重產動態樣式檔（`uploads/blocksy/css/global.css`），調色盤等樣式發布後就生效。
+  - 草稿建立之後站上被改過的鍵會拒收。
+- `blocksy-restore`（破壞性，永遠要核准）：從快照把選項整份換回去，還原前再存一份目前的快照，還原後讀回比對，並照新的值重產動態樣式檔。
+- 草稿回傳的提示：確認外觀請用 `preview_url`（後台自訂器）；`front_preview_url`（前台、不用登入）上 Blocksy 有些元件少了樣式。
+- `blocksy-post-options-update`（寫入）：改單篇的 Blocksy 版面設定（`blocksy_post_meta_options`），只收 14 個白名單鍵與它們的可用值，要帶 `based_on_revision`，回傳改之前的值。
+- 白名單：
+  - `header_placements`、`footer_placements`：只開放白名單元件（logo、各選單、按鈕、搜尋、購物車、會員、社群、文字、版權、語言切換、offcanvas、trigger、小工具區）的設定與擺放，以及黏住頁首、透明頁首、頁首背景。
+  - `colorPalette`、`rootTypography` 與 `h1Typography`～`h6Typography`、`maxSiteWidth`、`narrowContainerWidth`、`wideOffset`。
+  - 各頁型的 `_structure`、`_content_style`、`_content_area_spacing`、`_has_sidebar`、`_sidebar_position`。
+  - 不能改建構器的結構（版本、列、格子）；第三方元件與列不開放；顯示條件、彈出視窗、內容區塊不開放。
+- 值的規則：
+  - 文字或 HTML 元件內容跑不安全 HTML 規則。
+  - 選單只能綁選單位置或站上存在的選單。
+  - 顏色只收色碼、`rgb()`／`hsl()`、CSS 變數與 `transparent`。
+  - 網址跑危險網址檢查。
+  - 圖片要是站上存在的附件。
+- `blocksy-settings-get`、`blocksy-post-options-get` 回 `revision`。`blocksy-settings-get` 用 `keys` 讀能改的設定時回完整原值（上限 256 KB），沒存過的附 Blocksy 預設值。
+- Blocksy Pro：只偵測（Blocksy Companion 的方案），沒有 Pro 專屬工具。有 Pro 時 `blocksy` 指引附支援範圍。
+- `guides/blocksy.md` 改寫：先讀、看懂結構、小步修改、給人預覽、核准發布、還原，附頁首、頁尾、調色盤、小工具範例。
+
+### 小工具（core 工具包）
+
+- `widgets-list`（讀取）：每個小工具區（含停用區）的小工具；區塊小工具附完整區塊內容，回 `revision`。
+- `widgets-changeset-draft`（寫入）：用自訂器草稿新增、修改、移動、刪除（移到停用區）小工具，不直接寫 `widget_*`、`sidebars_widgets`。
+  - 要帶 `based_on_revision`。
+  - 區塊內容跑跟 `block-update` 一樣的檢查（不安全 HTML、屬性型別、模組區塊沒宣告的屬性、模組保留前綴的 className）。
+  - 另外只收區塊標記、區塊外不能有文字；新增或改動的區塊不能用沒註冊的區塊、沒宣告的屬性（核心區塊也一樣）、行內樣式（`ys_mcp_widget_block_rules`）。
+  - 舊式小工具只能移動或刪除。
+- 發布、查看、丟棄、還原用 blocksy 工具包的工具；沒有 Blocksy 的站沒有發布工具，要人在自訂器按發布。
+- 授權分組「核心／小工具（改全站外觀）」，只在「全部」組合（`widgets-list` 另在「唯讀」組合）。
+
+### 變更
+
+- `rest-request`：`/wp/v2/widgets`、`/wp/v2/sidebars` 只准 GET，寫入回 `ys_mcp_rest_blocked`，訊息指向小工具工具。原本這兩條路由的寫入只檢查不安全 HTML：模組保留前綴的 className、區塊沒宣告的屬性、屬性型別錯、不存在的區塊、行內 style 都會照收。
+- `terms-list`：也收 `show_in_rest` 或 `public` 的分類法，掛在不公開類型上的自訂分類法讀得到。結構性分類法（`nav_menu`、`wp_theme`、`wp_template_part_area`、`link_category`）與只掛在交易類型上的分類法不收。`term-create`、`term-update`、`term-delete`、`terms-assign` 與 Rank Math 的分類工具照舊只收原本的分類法。
+- `guides/core.md`、`guides/rest.md` 補小工具與 REST 限制。
+
 ## 1.0.0（2026-12-02）
 
 第一個正式版。1.0.0 以前的測試版不公開。

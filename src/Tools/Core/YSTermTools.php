@@ -4,6 +4,7 @@
  *
  * 只開放「後台看得到、且掛在開放內容類型上」的分類法。商品不開放給文章工具，但商品分類（product_cat 等）
  * 仍可在這裡只讀列出（woocommerce 工具包改商品分類時要先查 ID），見 YSPostTools::taxonomy_source_types()。
+ * 1.1.0：terms-list 另外收 show_in_rest 或 public 的分類法（readable_taxonomies()，掛在不公開類型上的自訂分類法也讀得到）；寫入不放寬。
  *
  * @package YangSheep\MCP\Tools\Core
  */
@@ -38,6 +39,33 @@ final class YSTermTools {
 	}
 
 	/**
+	 * 1.1.0：terms-list（只讀）能讀的分類法：allowed_taxonomies() 加上 show_in_rest 或 public 的分類法。
+	 * 自訂分類法常掛在不公開的自訂類型上（例：模組的「案例」類型 public=false，分類法 show_in_rest=true 給區塊編輯器用），
+	 * 掛的類型不開放時 allowed_taxonomies() 收不到，AI 讀不到分類項目的 ID。只放寬讀：寫入（YSTermWriteTools、Rank Math 分類工具）
+	 * 照舊用 allowed_taxonomies()。結構性分類法（選單、主題、範本區、連結分類）一律不收；只掛在交易類型（訂單、退款、優惠券、訂閱）
+	 * 上的分類法也不收。
+	 *
+	 * @return string[]
+	 */
+	public static function readable_taxonomies(): array {
+		$out = self::allowed_taxonomies();
+		foreach ( get_taxonomies( [], 'objects' ) as $tax ) {
+			if ( ! $tax instanceof \WP_Taxonomy || in_array( $tax->name, $out, true ) || in_array( $tax->name, [ 'nav_menu', 'wp_theme', 'wp_template_part_area', 'link_category' ], true ) ) {
+				continue;
+			}
+			if ( ! $tax->show_in_rest && ! $tax->public ) {
+				continue;
+			}
+			$types = array_map( 'strval', (array) $tax->object_type );
+			if ( [] !== $types && [] === array_filter( $types, static fn( string $type ): bool => ! YSPostTools::is_transaction_type( $type ) ) ) {
+				continue;
+			}
+			$out[] = $tax->name;
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
 	 * terms-list 權限：分類法開放、能 assign_terms（列出來是為了指定給文章）。
 	 *
 	 * @param mixed $input 輸入。
@@ -59,9 +87,9 @@ final class YSTermTools {
 	 */
 	private static function taxonomy( $input ) {
 		$name = is_array( $input ) && isset( $input['taxonomy'] ) && is_string( $input['taxonomy'] ) ? $input['taxonomy'] : 'category';
-		$tax  = in_array( $name, self::allowed_taxonomies(), true ) ? get_taxonomy( $name ) : false;
+		$tax  = in_array( $name, self::readable_taxonomies(), true ) ? get_taxonomy( $name ) : false;
 		if ( ! $tax instanceof \WP_Taxonomy ) {
-			return new \WP_Error( 'ys_mcp_taxonomy_not_allowed', '這個分類法不存在或不開放給 YS MCP：' . mb_substr( $name, 0, 40 ) . '。可用的：' . implode( '、', self::allowed_taxonomies() ) . '。' );
+			return new \WP_Error( 'ys_mcp_taxonomy_not_allowed', '這個分類法不存在或不開放給 YS MCP：' . mb_substr( $name, 0, 40 ) . '。可用的：' . implode( '、', self::readable_taxonomies() ) . '。' );
 		}
 		return $tax;
 	}

@@ -20,8 +20,11 @@
 
 namespace YangSheep\MCP\Tools\Blocksy;
 
+use YangSheep\MCP\Security\YSCanonicalJson;
 use YangSheep\MCP\Security\YSSecretMasker;
 use YangSheep\MCP\Tools\Core\YSPostTools;
+use YangSheep\MCP\Tools\Customizer\YSAppearanceState;
+use YangSheep\MCP\Tools\Customizer\YSCustomizerContext;
 use YangSheep\MCP\Tools\YSPermission;
 
 defined( 'ABSPATH' ) || exit;
@@ -39,6 +42,9 @@ final class YSBlocksyTools {
 
 	/** 單一 theme_mod 原值的上限（位元組，JSON）。 */
 	public const VALUE_MAX = 16384;
+
+	/** 1.1.0：只用 keys 讀時整份輸出的上限（白名單設定要回完整原值給草稿用）。 */
+	public const KEYS_OUTPUT_MAX = 262144;
 
 	/** 頁首選單元件（基底 id）=> 選單位置。 */
 	public const MENU_LOCATIONS = [
@@ -135,9 +141,11 @@ final class YSBlocksyTools {
 				$out[ $name ] = self::section( $name );
 			}
 		}
-		$out['note'] = '判斷下拉選單對齊或翻轉時，看 dropdown 寬度與選單層數（header.items[].dropdown.dropdownMenuWidth 與 menu.depth）。'
-			. 'source=theme_mod 是站上存的值、default 是 Blocksy 的預設（沒存）。這個工具只讀；要改請到「外觀 → 自訂」。';
-		return self::cap_output( $out );
+		$out['revision'] = YSAppearanceState::theme_revision();
+		$out['note']     = '判斷下拉選單對齊或翻轉時，看 dropdown 寬度與選單層數（header.items[].dropdown.dropdownMenuWidth 與 menu.depth）。'
+			. 'source=theme_mod 是站上存的值、default 是 Blocksy 的預設（沒存）。要改：用 keys 讀要改的設定原值（例 ["header_placements"]），'
+			. '只改要改的地方，整份送 blocksy-changeset-draft（based_on_revision 帶這裡的 revision）建草稿，給人看預覽後再發布；流程見 guide blocksy。';
+		return self::cap_output( $out, [] !== $keys && '' === $section ? self::KEYS_OUTPUT_MAX : self::OUTPUT_MAX );
 	}
 
 	/**
@@ -181,8 +189,9 @@ final class YSBlocksyTools {
 			'option_keys' => is_array( $raw ) ? array_slice( array_map( 'strval', array_keys( $raw ) ), 0, 200 ) : [],
 			'options'     => (object) self::trim_value( $options, 0 ),
 			'missing'     => $missing,
+			'revision'    => YSCanonicalJson::hash( is_array( $raw ) ? $raw : [] ),
 			'note'        => is_array( $raw ) && [] !== $raw
-				? '沒列在這裡的欄位照主題的全站設定（blocksy-settings-get section=content）；值是 default 的欄位也是照全站設定。這個工具只讀。'
+				? '沒列在這裡的欄位照主題的全站設定（blocksy-settings-get section=content）；值是 default 的欄位也是照全站設定。要改用 blocksy-post-options-update（based_on_revision 帶這裡的 revision）。'
 				: '這篇沒有 Blocksy 單篇設定，全部照主題的全站設定（blocksy-settings-get section=content）。',
 		];
 		return self::cap_output( $out );
@@ -511,11 +520,21 @@ final class YSBlocksyTools {
 		foreach ( $keys as $key ) {
 			if ( ! array_key_exists( $key, $mods ) ) {
 				$out[ $key ] = [ 'exists' => false ];
+				// 1.1.0：能用草稿改的設定沒存過時，附 Blocksy 註冊的預設值（草稿照這份改）。
+				if ( '' !== YSBlocksyWhitelist::classify( $key ) ) {
+					$manager = YSCustomizerContext::manager();
+					$setting = $manager instanceof \WP_Customize_Manager ? $manager->get_setting( $key ) : null;
+					if ( $setting instanceof \WP_Customize_Setting ) {
+						$out[ $key ]['default'] = YSSecretMasker::mask( $key, $setting->default );
+						$out[ $key ]['note']    = '站上沒存過，這是 Blocksy 的預設值；要改就照這份改，整份送 blocksy-changeset-draft。';
+					}
+				}
 				continue;
 			}
 			$value = YSSecretMasker::mask( $key, $mods[ $key ] );
 			$json  = (string) wp_json_encode( $value );
-			if ( strlen( $json ) > self::VALUE_MAX ) {
+			// 1.1.0：能用草稿改的設定（白名單）要回完整原值，草稿才能照原值改（上限放寬到 KEYS_OUTPUT_MAX）。
+			if ( strlen( $json ) > ( '' !== YSBlocksyWhitelist::classify( $key ) ? self::KEYS_OUTPUT_MAX : self::VALUE_MAX ) ) {
 				$out[ $key ] = [
 					'exists'    => true,
 					'truncated' => true,
@@ -591,9 +610,9 @@ final class YSBlocksyTools {
 	 * @param array<string, mixed> $out 輸出。
 	 * @return array<string, mixed>
 	 */
-	public static function cap_output( array $out ): array {
+	public static function cap_output( array $out, int $max = self::OUTPUT_MAX ): array {
 		$json = (string) wp_json_encode( $out );
-		if ( strlen( $json ) <= self::OUTPUT_MAX ) {
+		if ( strlen( $json ) <= $max ) {
 			return $out;
 		}
 		$sizes = [];
@@ -603,13 +622,13 @@ final class YSBlocksyTools {
 		arsort( $sizes );
 		$total = strlen( $json );
 		foreach ( $sizes as $key => $size ) {
-			if ( $total <= self::OUTPUT_MAX || in_array( $key, [ 'theme', 'note', 'post' ], true ) ) {
+			if ( $total <= $max || in_array( $key, [ 'theme', 'note', 'post', 'revision' ], true ) ) {
 				continue;
 			}
 			$out[ $key ] = [
 				'truncated' => true,
 				'bytes'     => $size,
-				'hint'      => '這段太大（' . $size . ' bytes），整份上限 ' . self::OUTPUT_MAX . ' bytes；請用 section 只讀這一段，或用 keys 指定要的鍵。',
+				'hint'      => '這段太大（' . $size . ' bytes），整份上限 ' . $max . ' bytes；請用 section 只讀這一段，或用 keys 指定要的鍵。',
 			];
 			$total      -= $size;
 		}
@@ -623,7 +642,7 @@ final class YSBlocksyTools {
 	 * @param mixed $input 輸入。
 	 * @return \WP_Post|\WP_Error
 	 */
-	private static function resolve_post( $input ) {
+	public static function resolve_post( $input ) {
 		$id   = YSPermission::int_arg( $input, 'post_id' );
 		$post = $id > 0 ? get_post( $id ) : null;
 		if ( ! $post instanceof \WP_Post || in_array( $post->post_type, [ 'revision', 'nav_menu_item', 'customize_changeset', 'oembed_cache', 'user_request' ], true ) || YSPostTools::is_restricted_type( $post->post_type ) ) {
