@@ -30,6 +30,7 @@
 
 - YS MCP 自己、Abilities API、其他 MCP 伺服器、批次請求（`/batch`）、oEmbed、`/wp/v2/settings`（用 site-* 工具）、登入權杖（JWT）、應用程式密碼、自動儲存。
 - `/wp/v2/plugins`、`/wp/v2/themes`、`/wp/v2/users`、`/wp/v2/font-collections` 只能 GET（帳號、外掛、主題的變更請用對應的工具，要核准）。
+- `/wp/v2/widgets`、`/wp/v2/sidebars` 只能 GET：小工具的新增、修改、移動、刪除請用 `widgets-list` 讀、`widgets-changeset-draft` 建草稿（區塊內容跑完整的區塊檢查），有 Blocksy 的站再用 `blocksy-changeset-publish` 核准後發布。
 - YS 自家外掛的 REST（YS CART 與 add-on、YS MENU、YS Hub，以及其他 `ys-` 開頭、不是這個站自建模組的 namespace，例如 WooCommerce 那邊的 YS 金流物流外掛）只能 GET；要改請用 yscart 等專屬工具，或請使用者到該外掛後台。自建模組（`module-list` 列得到的）的 REST 照授權走。
 - 路徑含 install、activate、blueprint、refund、capture、charge、payout、void、invoice、credit、subscri、shipment、commission、point、payment、checkout、password、token、secret、api-key、credential 的路由不能用寫入方法。
 

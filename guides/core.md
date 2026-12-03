@@ -73,9 +73,19 @@
 
 ## 分類與標籤
 
-- `terms-list`：`taxonomy` 預設 `category`，標籤用 `post_tag`。
+- `terms-list`：`taxonomy` 預設 `category`，標籤用 `post_tag`。自訂分類法只要有開放 REST（`show_in_rest`）或公開，就算掛在不公開的類型上也讀得到（只能讀，用來查 ID）；給不開放的分類法時，錯誤訊息會列出可用的分類法。
 - `terms-assign`：`mode=replace|append|remove`；標籤這類非階層分類可以直接給名稱（沒有就建立）。
-- `term-create`／`term-update`／`term-delete`（預設要核准；預設分類不能刪）。商品分類只能讀。
+- `term-create`／`term-update`／`term-delete`（預設要核准；預設分類不能刪）。商品分類只能讀。寫入只收掛在開放類型上、後台看得到的分類法（比 `terms-list` 嚴）。
+
+## 小工具（改全站外觀）
+
+- `widgets-list`（讀取）：每個小工具區（含停用區 `wp_inactive_widgets`）裡的小工具，依顯示順序。區塊小工具（`block-編號`）附完整的區塊內容；回 `revision`。`sidebar` 只看一個區，`widget_ids` 只讀指定的小工具。
+- `widgets-changeset-draft`（寫入）：用 WordPress 自訂器草稿改小工具（前台不變）。`ops` 依序執行 `add`、`update`、`move`、`delete`；`based_on_revision` 帶 `widgets-list` 的 `revision`。回傳預覽網址與逐鍵差異。
+- 區塊內容跑跟 `block-update` 一樣的檢查，而且更嚴：只收區塊標記、區塊外不能有文字；新增或改動的區塊不能用沒註冊的區塊、沒宣告的屬性、行內樣式。
+- 發布：有 Blocksy 的站用 `blocksy-changeset-publish`（一定要核准、發布前存快照、可以用 `blocksy-restore` 還原）；這時自訂器裡不能發布或存 YS MCP 的草稿，打開 `preview_url` 只能看。沒有 Blocksy 的站沒有發布工具，請使用者打開 `preview_url`（外觀 → 自訂）確認後按「發布」。
+- 草稿從建立起放超過 7 天會被每日清理自動丟棄。「外觀 → 自訂」沒帶草稿網址時不會自動載入 YS MCP 的草稿。
+- `rest-request` 不能寫 `/wp/v2/widgets`、`/wp/v2/sidebars`（讀可以）。
+- 要 `edit_theme_options`；授權頁分在「改全站外觀」組，預設不授權。有 Blocksy 的站，完整流程與範例見 `guide-get`（`blocksy`）。
 
 ## 選單
 

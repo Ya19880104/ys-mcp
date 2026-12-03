@@ -57,6 +57,7 @@ final class YSCorePack extends YSAbstractPack {
 			'ys-mcp-core-users'    => '核心／使用者',
 			'ys-mcp-core-site'     => '核心／網站設定、外掛主題、維護',
 			'ys-mcp-core-rest'     => '核心／受控 REST 通道',
+			'ys-mcp-core-appearance' => '核心／小工具（改全站外觀）',
 		];
 	}
 
@@ -82,7 +83,8 @@ final class YSCorePack extends YSAbstractPack {
 			YSExtensionTools::definitions(),
 			YSMaintenanceTools::definitions(),
 			YSRestTools::definitions(),
-			YSSkillTools::definitions() // 0.3.0-beta.1：SKILLS（skills-list、skill-get）
+			YSSkillTools::definitions(), // 0.3.0-beta.1：SKILLS（skills-list、skill-get）
+			YSWidgetTools::definitions() // 1.1.0：小工具（widgets-list、widgets-changeset-draft）
 		);
 	}
 
@@ -264,7 +266,7 @@ final class YSCorePack extends YSAbstractPack {
 			],
 			'terms-list'    => [
 				'label'        => '列出分類或標籤',
-				'description'  => '列出某個分類法（category、post_tag…）的項目，回傳 ID、名稱、代稱、上層、文章數。',
+				'description'  => '列出某個分類法（category、post_tag、自訂分類法…）的項目，回傳 ID、名稱、代稱、上層、文章數。給不開放的分類法時，錯誤訊息會列出可用的分類法。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => [

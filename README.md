@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.0.0（變更見 `CHANGELOG.md`）
+- 版本：1.1.0（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 或 MariaDB（InnoDB、utf8mb4）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -83,7 +83,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - **綁定規則**：操作者要能 `edit_user` 對方、對方是超級管理員時操作者也要是、對方有的能力操作者都要有，才能把代理綁給他；管理既有代理（改設定、改授權、停用、撤銷、刪除、撤銷 OAuth、核准或拒絕它的核准單）也是同一套規則。WP-CLI 帶 `--user` 時照那個帳號檢查，沒帶視為主機管理者。
 - **授權**：預設為空，逐一勾選。每個工具有風險等級（讀取、寫入、破壞性），模式是「自動」或「要核准」；破壞性預設要核准。
 - **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號。管理員在核准佇列看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
-- **REST 路由授權**：給 `rest-request` 工具用（呼叫沒有專屬工具的外掛 REST API）。授權單位是「方法類別＋路由前綴」：GET＝讀、POST＝寫（含 PUT、PATCH）、DELETE＝刪除；授權 `/wp/v2/posts` 也涵蓋 `/wp/v2/posts/{id}`，最長的前綴優先。預設全部不授權；DELETE 預設要核准。在代理頁的「REST 路由授權」卡片依 namespace 分組、可搜尋，或用 `wp ys-mcp route-grant`。YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、oEmbed、`/wp/v2/settings`、JWT、應用程式密碼、自動儲存永遠不能授權；YS CART 的 API 金鑰、站台鎖、後台再驗證身分、匯出與下載（匯出入、背景匯出、會員／訂單／訂閱匯出、報表 CSV 匯出、多溫層支援匯出）、主機資訊、Webhook 外送紀錄、選單權限、顧客與訂閱的卡片路由也永遠不能授權（連 GET）；`/wp/v2/users`、`plugins`、`themes`、`font-collections` 只能 GET；路徑含 install、activate、refund、payment、checkout、password、token、secret 等字的路由不能用寫入方法。filter `ys_mcp_rest_route_blocked` 只能再加封鎖。
+- **REST 路由授權**：給 `rest-request` 工具用（呼叫沒有專屬工具的外掛 REST API）。授權單位是「方法類別＋路由前綴」：GET＝讀、POST＝寫（含 PUT、PATCH）、DELETE＝刪除；授權 `/wp/v2/posts` 也涵蓋 `/wp/v2/posts/{id}`，最長的前綴優先。預設全部不授權；DELETE 預設要核准。在代理頁的「REST 路由授權」卡片依 namespace 分組、可搜尋，或用 `wp ys-mcp route-grant`。YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、oEmbed、`/wp/v2/settings`、JWT、應用程式密碼、自動儲存永遠不能授權；YS CART 的 API 金鑰、站台鎖、後台再驗證身分、匯出與下載（匯出入、背景匯出、會員／訂單／訂閱匯出、報表 CSV 匯出、多溫層支援匯出）、主機資訊、Webhook 外送紀錄、選單權限、顧客與訂閱的卡片路由也永遠不能授權（連 GET）；`/wp/v2/users`、`plugins`、`themes`、`font-collections`、`widgets`、`sidebars` 只能 GET（小工具的寫入改用 `widgets-changeset-draft`，1.1.0 起）；路徑含 install、activate、refund、payment、checkout、password、token、secret 等字的路由不能用寫入方法。filter `ys_mcp_rest_route_blocked` 只能再加封鎖。
 - **稽核**：每次工具呼叫寫一筆（秘密先遮蔽），OAuth 授權與權杖事件也寫；代理的建立、改設定、授權、重新產生金鑰、停用／啟用、撤銷、刪除（後台、連線 AI 助理、WP-CLI、MCP 主控台）各寫一筆，記操作者、不記金鑰（`agent_*`）；在 MCP 主控台核准、拒絕核准單也各寫一筆（`agent_approval_approved`、`agent_approval_rejected`，帶核准單號）；保留天數可設。
 - **MCP 主控台**（「YS 工具箱 → MCP 主控台」）：全站連線、綁定帳號、使用紀錄（可匯出 CSV，只有畫面上的欄位、不含參數）、核准單的總表。存取分兩級，在「MCP 系統設定 → 主控台存取」勾角色或搜尋加人（存在 `ys_mcp_settings` 的 `console_access`，多站每站各自一份；只有 `manage_options` 能改）：
   - 檢視：只能看。
@@ -190,7 +190,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 | 工具包 | 依賴 | 工具數 | 內容 |
 |--------|------|-------:|------|
-| core | 無（永遠註冊） | 92 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（快取、transient、排程、除錯記錄）；受控 REST 通道 |
+| core | 無（永遠註冊） | 94 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（快取、transient、排程、除錯記錄）；受控 REST 通道 |
 | module | 無（永遠註冊） | 9 | 自建模組自動學習：偵測、側寫、區塊真實範例、文件（唯讀）；模組設定的讀取與葉節點修改（永遠要核准）；模組資料表的結構與唯讀查詢（個資預設遮蔽）。沒有資料表寫入工具 |
 | ys-components | 無（永遠註冊，全部唯讀） | 8 | （舊版，已由 module 取代，保留給 0.1 的授權相容）站上 ys-* 外掛的區塊、短代碼、文章類型、樣板與檔案 |
 | yscart | YS CART 3.0 以上 | 最多 63 | 後台能做的都能做、動錢的不做：商品（含多規格、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
@@ -201,14 +201,14 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | rankmath | Rank Math | 5～7 | 文章 SEO 讀寫、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
-| blocksy | Blocksy 主題（或子主題）啟用中 | 2 | 唯讀：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`）；輸出遮蔽秘密、上限約 60 KB |
+| blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（一定要核准；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准；預設只換回那次改到的鍵，`full` 才整份換回）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
 
 工具數是定義數（core 含 SKILLS 的兩個；「最多」與範圍＝依 add-on 或模組開關而定）。站上實際註冊的工具用 `wp ys-mcp tools` 列出。
 
 ### 預設組合補充
 
 - `rankmath-term-seo-get`、`rankmath-term-seo-update`：「SEO」組合（rankmath 工具包都在裡面）；`term-seo-get` 另在「唯讀」。
-- `blocksy-settings-get`、`blocksy-post-options-get`：「唯讀」組合（所有唯讀工具都在裡面）。
+- `blocksy-settings-get`、`blocksy-post-options-get`、`blocksy-changeset-get`、`widgets-list`：「唯讀」組合（所有唯讀工具都在裡面）。Blocksy 的寫入工具與 `widgets-changeset-draft` 算網站管理，只在「全部」組合。
 
 依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
 

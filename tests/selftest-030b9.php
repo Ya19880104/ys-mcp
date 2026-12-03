@@ -1210,14 +1210,15 @@ try {
 		}
 	);
 	$b9_try(
-		'[12] rest-request：/wp/v2/widgets 的 form_data（網址編碼）、instance.encoded（base64 序列化）裡的 ‹script›、onerror 拒收；decoded_params 解得開',
+		'[12] rest-request：小工具格式的 form_data（網址編碼）、instance.encoded（base64 序列化）裡的 ‹script›、onerror 拒收；decoded_params 解得開（1.1.0 起 /wp/v2/widgets 整條寫入封鎖，解碼改在 /wp/v2/widget-types/{id}/encode 驗）',
 		static function () use ( $b9_err, $b9_unsafe, $b9_json ) {
 			$enc = base64_encode( serialize( [ 'text' => '<img src=x onerror=alert(1)>' ] ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
-			$a   = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widgets', 'params' => [ 'id_base' => 'text', 'sidebar' => 'wp_inactive_widgets', 'form_data' => 'widget-text[2][text]=' . rawurlencode( '<script>alert(1)</script>' ) ] ] );
-			$b   = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widgets', 'params' => [ 'id_base' => 'text', 'sidebar' => 'wp_inactive_widgets', 'instance' => [ 'encoded' => $enc, 'hash' => wp_hash( serialize( [ 'text' => '<img src=x onerror=alert(1)>' ] ) ) ] ] ] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+			$a   = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widget-types/text/encode', 'params' => [ 'form_data' => 'widget-text[2][text]=' . rawurlencode( '<script>alert(1)</script>' ) ] ] );
+			$b   = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widget-types/text/encode', 'params' => [ 'instance' => [ 'encoded' => $enc, 'hash' => wp_hash( serialize( [ 'text' => '<img src=x onerror=alert(1)>' ] ) ) ] ] ] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
 			$c   = YSRestTools::decoded_params( [ 'requests' => [ [ 'body' => [ 'form_data' => 'a[b]=%3Ci%3E' ] ] ] ] );
-			$ok  = $b9_err( $a, $b9_unsafe ) && $b9_err( $b, $b9_unsafe ) && '<i>' === ( $c['requests.0.body.form_data']['a']['b'] ?? null );
-			return $ok ? true : $b9_json( [ $a, $b, $c ] );
+			$w   = YSRestTools::validate( [ 'method' => 'POST', 'path' => '/wp/v2/widgets', 'params' => [ 'id_base' => 'text', 'sidebar' => 'wp_inactive_widgets', 'form_data' => 'widget-text[2][text]=' . rawurlencode( '<script>alert(1)</script>' ) ] ] );
+			$ok  = $b9_err( $a, $b9_unsafe ) && $b9_err( $b, $b9_unsafe ) && '<i>' === ( $c['requests.0.body.form_data']['a']['b'] ?? null ) && $b9_err( $w, 'ys_mcp_rest_blocked' );
+			return $ok ? true : $b9_json( [ $a, $b, $c, $w ] );
 		}
 	);
 	$b9_try(
