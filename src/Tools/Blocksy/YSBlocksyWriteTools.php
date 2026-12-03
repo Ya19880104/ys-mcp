@@ -169,8 +169,9 @@ final class YSBlocksyWriteTools {
 			],
 			'restore'             => [
 				'label'        => '從快照還原主題設定與小工具（改全站外觀）',
-				'description'  => '把主題設定（theme_mods）與小工具選項整份換回某一份快照（發布前存的）；一定要核准。backup_id 與 based_on_revision（restore_revision）'
-					. '從 blocksy-changeset-get 的 backups[] 拿；站上被改過就拒收。還原前會再存一份目前的快照。',
+				'description'  => '把主題設定（theme_mods）與小工具選項換回某一份快照（發布前存的）；一定要核准。backup_id 與 based_on_revision（restore_revision）'
+					. '從 blocksy-changeset-get 的 backups[] 拿；站上被改過就拒收。預設只換回那次發布改到的鍵（backups[].changed），之後被別人改的其他鍵保留；'
+					. '核准單用紅色列標出發布之後被改過的鍵（backups[].changed_since）。full=true 才整份換回快照（之後的所有改動都會被蓋掉）。還原前會再存一份目前的快照。',
 				'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
 				'capability'      => 'edit_theme_options',
 				'category'        => $cat,
@@ -184,6 +185,11 @@ final class YSBlocksyWriteTools {
 							'description' => '快照 ID（blocksy-changeset-get 的 backups[].backup_id，或發布回的 backup_id）。',
 						],
 						'based_on_revision' => $rev + [ 'description' => 'blocksy-changeset-get 的 backups[].restore_revision。' ],
+						'full'              => [
+							'type'        => 'boolean',
+							'default'     => false,
+							'description' => 'true＝整份換回快照（快照之後別人改的鍵也會被蓋掉）；預設 false 只換回那次發布改到的鍵。快照沒有記下發布後的狀態時只能用 true。',
+						],
 					],
 					'required'             => [ 'backup_id', 'based_on_revision' ],
 					'additionalProperties' => false,
@@ -278,7 +284,9 @@ final class YSBlocksyWriteTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
-		$saved = YSChangesetStore::save( $plan['manager'], $plan['existing'], $plan['data'], $plan['meta'] );
+		// 更新是條件式寫入：草稿內容還是讀到的那份（changeset_revision）才寫，檢查之後被改過就拒收。
+		$expected = is_array( $input ) && isset( $input['changeset_revision'] ) && is_string( $input['changeset_revision'] ) ? $input['changeset_revision'] : '';
+		$saved    = YSChangesetStore::save( $plan['manager'], $plan['existing'], $plan['data'], $plan['meta'], $expected );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
@@ -456,16 +464,19 @@ final class YSBlocksyWriteTools {
 			$drafts = [];
 			foreach ( YSChangesetStore::drafts( 20 ) as $post ) {
 				$meta = get_post_meta( $post->ID, YSChangesetStore::META, true );
+				$meta = is_array( $meta ) ? $meta : [];
 				$data = json_decode( (string) $post->post_content, true );
 				$urls = YSChangesetStore::preview_urls( $post->post_name );
 				$drafts[] = [
 					'changeset_uuid'     => $post->post_name,
-					'kind'               => is_array( $meta ) ? (string) ( $meta['kind'] ?? '' ) : '',
+					'kind'               => (string) ( $meta['kind'] ?? '' ),
+					'status'             => $post->post_status,
 					'changeset_revision' => YSChangesetStore::revision( $post ),
 					'settings'           => array_map( [ self::class, 'setting_of_key' ], array_keys( is_array( $data ) ? $data : [] ) ),
-					'updated_at'         => is_array( $meta ) ? (string) ( $meta['updated_at'] ?? '' ) : '',
-					'preview_url'        => $urls['preview_url'],
-					'front_preview_url'  => $urls['front_preview_url'],
+					'updated_at'         => YSChangesetStore::updated_at( $meta ),
+				] + YSChangesetStore::age( $post ) + YSChangesetStore::people( $post, $meta ) + [
+					'preview_url'       => $urls['preview_url'],
+					'front_preview_url' => $urls['front_preview_url'],
 				];
 			}
 			return YSBlocksyTools::cap_output(
@@ -477,8 +488,9 @@ final class YSBlocksyWriteTools {
 						'widgets' => YSAppearanceState::widgets_revision(),
 					],
 					'pro'       => YSBlocksyPro::info(),
-					'note'      => '草稿只列 YS MCP 建的、還沒發布的。還原：blocksy-restore 帶 backups[].backup_id 與它的 restore_revision（一定要核准）。'
-						. '有草稿時，管理員打開「外觀 → 自訂」也會載入最新的一份草稿。',
+					'note'      => '草稿只列 YS MCP 建的、還沒發布的（status pending＝正在發布或發布中斷）；從建立起放超過 ' . YSChangesetStore::EXPIRE_DAYS . ' 天自動丟棄（expires_at）。'
+						. '「外觀 → 自訂」不會自動載入 YS 草稿；從 preview_url 打開只能看，不能在自訂器發布或存檔，發布一律用 blocksy-changeset-publish（一定要核准）。'
+						. '還原：blocksy-restore 帶 backups[].backup_id 與它的 restore_revision（一定要核准）；預設只換回那次改到的鍵（changed），changed_since 是之後被改過的鍵，整份換回要帶 full=true。',
 				]
 			);
 		}
@@ -489,22 +501,29 @@ final class YSBlocksyWriteTools {
 		$kind  = (string) ( $found['meta']['kind'] ?? '' );
 		$base  = is_array( $found['meta']['base'] ?? null ) ? $found['meta']['base'] : [];
 		$stale = YSChangesetStore::KIND_THEME === $kind ? self::theme_stale_keys( $found['data'], $base ) : YSWidgetTools::stale_keys( $found['data'], $base );
-		$urls  = YSChangesetStore::preview_urls( $uuid );
+		$urls   = YSChangesetStore::preview_urls( $uuid );
+		$status = $found['post']->post_status;
+		if ( 'pending' === $status ) {
+			$note = '這份草稿正在發布（或上一次發布中斷），現在不能改、發布或丟棄；中斷的草稿 ' . YSChangesetStore::EXPIRE_DAYS . ' 天後自動丟棄。';
+		} elseif ( 'draft' !== $status ) {
+			$note = '這份草稿已經不是 draft（已發布或丟棄），不能再改或發布。';
+		} else {
+			$note = [] !== $stale ? 'stale 裡的鍵在草稿建立之後被改過，這份草稿不能發布：請丟棄後重讀、重建。' : 'old 是站上現在的值、new 是草稿的值。';
+		}
 		return YSBlocksyTools::cap_output(
 			[
 				'changeset_uuid'     => $uuid,
 				'kind'               => $kind,
-				'status'             => $found['post']->post_status,
+				'status'             => $status,
 				'changeset_revision' => YSChangesetStore::revision( $found['post'] ),
 				'stylesheet'         => (string) ( $found['meta']['stylesheet'] ?? '' ),
-				'updated_at'         => (string) ( $found['meta']['updated_at'] ?? '' ),
-				'preview_url'        => $urls['preview_url'],
-				'front_preview_url'  => $urls['front_preview_url'],
-				'settings'           => YSChangesetStore::KIND_THEME === $kind ? self::describe_theme( $found['data'] ) : YSWidgetTools::describe_entries( $found['data'] ),
-				'stale'              => 'draft' === $found['post']->post_status ? $stale : [],
-				'note'               => 'draft' !== $found['post']->post_status
-					? '這份草稿已經不是 draft（已發布或丟棄），不能再改或發布。'
-					: ( [] !== $stale ? 'stale 裡的鍵在草稿建立之後被改過，這份草稿不能發布：請丟棄後重讀、重建。' : 'old 是站上現在的值、new 是草稿的值。' ),
+				'updated_at'         => YSChangesetStore::updated_at( $found['meta'] ),
+			] + YSChangesetStore::age( $found['post'] ) + YSChangesetStore::people( $found['post'], $found['meta'] ) + [
+				'preview_url'       => $urls['preview_url'],
+				'front_preview_url' => $urls['front_preview_url'],
+				'settings'          => YSChangesetStore::KIND_THEME === $kind ? self::describe_theme( $found['data'] ) : YSWidgetTools::describe_entries( $found['data'] ),
+				'stale'             => 'draft' === $status ? $stale : [],
+				'note'              => $note,
 			]
 		);
 	}
@@ -594,14 +613,30 @@ final class YSBlocksyWriteTools {
 			}
 		} else {
 			foreach ( YSWidgetTools::describe_entries( $found['data'] ) as $entry ) {
+				$value = self::show( $entry['old'] ) . "\n→ " . self::show( $entry['new'] );
+				// 畫面上的內容會截斷：附上完整長度與 sha256，可以跟 blocksy-changeset-get 回的全文核對。
+				foreach ( [ 'new' => '新內容', 'old' => '舊內容' ] as $side => $label ) {
+					if ( is_string( $entry[ $side ] ?? null ) ) {
+						$value .= "\n" . $label . '共 ' . mb_strlen( $entry[ $side ] ) . ' 字，sha256 ' . hash( 'sha256', $entry[ $side ] );
+					}
+				}
 				$rows[] = [
 					'label' => (string) $entry['setting'],
-					'value' => self::show( $entry['old'] ) . "\n→ " . self::show( $entry['new'] ),
+					'value' => $value,
 					'tone'  => 'warning',
 				];
 			}
 		}
-		$urls = YSChangesetStore::preview_urls( $uuid );
+		$people = YSChangesetStore::people( $found['post'], $found['meta'] );
+		$age    = YSChangesetStore::age( $found['post'] );
+		$rows[] = [
+			'label' => '建立者',
+			'value' => YSChangesetStore::person_text( $people['created_by'] )
+				. ( $people['created_by'] === $people['updated_by'] ? '' : "\n最後更新：" . YSChangesetStore::person_text( $people['updated_by'] ) )
+				. "\n建立於 " . $age['created_at'] . '（已放 ' . $age['age_days'] . ' 天，' . $age['expires_at'] . ' 自動丟棄）',
+			'tone'  => 'normal',
+		];
+		$urls   = YSChangesetStore::preview_urls( $uuid );
 		$rows[] = [
 			'label' => '預覽網址',
 			'value' => $urls['front_preview_url'],
@@ -625,51 +660,145 @@ final class YSBlocksyWriteTools {
 		if ( is_wp_error( $ctx ) ) {
 			return $ctx;
 		}
-		$post  = $ctx['found']['post'];
-		$data  = $ctx['found']['data'];
-		$kind  = $ctx['kind'];
-		$names = [ YSAppearanceState::theme_option() ];
+		$post     = $ctx['found']['post'];
+		$data     = $ctx['found']['data'];
+		$kind     = $ctx['kind'];
+		$id       = (int) $post->ID;
+		$approved = YSChangesetStore::revision( $post );
+		$names    = [ YSAppearanceState::theme_option() ];
 		if ( YSChangesetStore::KIND_WIDGETS === $kind ) {
 			$names = array_merge( $names, YSWidgetTools::option_names( $data ) );
 		}
+		$keys = self::draft_option_keys( $kind, $data );
+		// 1. 鎖住草稿：draft → pending，條件是內容還是核准的那份（CAS）。鎖住之後草稿工具改不到、別的發布也鎖不到。
+		if ( ! YSChangesetStore::claim( $id, $approved ) ) {
+			return new \WP_Error( 'ys_mcp_revision_stale', '草稿在核准之後被改過或正在發布（鎖不到），沒有發布。請用 blocksy-changeset-get 重讀狀態。' );
+		}
+		// 2. 寫前快照。
 		$backup = YSAppearanceState::snapshot( $names, 'ys-mcp/blocksy-changeset-publish', '發布草稿 ' . $post->post_name );
 		if ( is_wp_error( $backup ) ) {
+			YSChangesetStore::release( $id );
 			return $backup;
 		}
-		$done = YSCustomizerContext::publish( (int) $post->ID, array_keys( $data ) );
-		if ( is_wp_error( $done ) ) {
-			return new \WP_Error( $done->get_error_code(), $done->get_error_message() . '（發布前的快照 #' . $backup . '）' );
+		$backup  = (int) $backup;
+		$details = [ 'details' => [ [ 'kind' => 'backup', 'backup_id' => $backup ] ] ];
+		// 3. 交給核心發布；在核心讀完草稿、開始存設定之前（customize_save）記下它實際要發布的內容。
+		$published = null;
+		$capture   = static function ( $manager ) use ( &$published, $id ): void {
+			if ( ! $manager instanceof \WP_Customize_Manager || (int) $manager->changeset_post_id() !== $id ) {
+				return;
+			}
+			$now       = get_post( $id );
+			$published = [
+				'revision' => $now instanceof \WP_Post ? YSChangesetStore::revision( $now ) : '',
+				'data'     => YSCanonicalJson::encode( $manager->changeset_data() ),
+			];
+		};
+		add_action( 'customize_save', $capture, -1000 );
+		try {
+			$done = YSCustomizerContext::publish( $id, array_keys( $data ) );
+		} catch ( \Throwable $e ) {
+			$done = $e;
+		} finally {
+			remove_action( 'customize_save', $capture, -1000 );
 		}
-		clean_post_cache( (int) $post->ID );
-		$after = get_post( (int) $post->ID );
-		if ( ! $after instanceof \WP_Post || 'draft' === $after->post_status ) {
-			return new \WP_Error( 'ys_mcp_publish_failed', '發布沒有完成（草稿還是 draft）。如果站上已經部分改動，可以用 blocksy-restore 還原快照 #' . $backup . '。' );
+		if ( $done instanceof \Throwable || is_wp_error( $done ) ) {
+			return self::publish_failed( $id, $backup, $keys, $done );
+		}
+		clean_post_cache( $id );
+		$after = get_post( $id );
+		if ( ! $after instanceof \WP_Post || in_array( $after->post_status, [ 'draft', 'pending' ], true ) || null === $published ) {
+			return self::publish_failed( $id, $backup, $keys, new \WP_Error( 'ys_mcp_publish_failed', '核心沒有發布這份草稿' ) );
 		}
 		wp_cache_delete( 'alloptions', 'options' );
 		foreach ( $names as $name ) {
 			wp_cache_delete( $name, 'options' );
 		}
+		// 4. 實際發布的內容要等於核准的那份；不是（鎖住之後還有路徑改了草稿）就自動換回快照。
+		if ( ! hash_equals( $approved, (string) $published['revision'] ) || YSCanonicalJson::encode( $data ) !== $published['data'] ) {
+			$loaded = YSAppearanceState::load( $backup );
+			$bad    = is_wp_error( $loaded ) ? $names : YSAppearanceState::write_back( $loaded['options'] );
+			YSCustomizerContext::after_save();
+			YSAppearanceState::record_after( $backup, $keys );
+			return new \WP_Error(
+				'ys_mcp_publish_mismatch',
+				'實際發布的草稿內容跟核准的不同（核准之後草稿被改過），'
+					. ( [] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請用 blocksy-restore 還原快照 #' . $backup . '（full=true）。' )
+					. '這份草稿已經用掉，請重讀後重建草稿、重新核准。',
+				$details
+			);
+		}
 		// 核心發布時已經呼叫 customize_save_after，但主題可能用了這個程序裡的舊值重產樣式；清掉主題的快取再重產一次。
 		YSCustomizerContext::after_save( false );
+		// 5. 在快照補記發布後每個鍵的狀態（還原時分得出哪些鍵之後被別人改過）。
+		YSAppearanceState::record_after( $backup, $keys );
 		$bad = YSChangesetStore::KIND_THEME === $kind ? self::theme_readback( $ctx['manager'], $data ) : YSWidgetTools::readback( $ctx['manager'], $data );
 		if ( [] !== $bad ) {
 			return new \WP_Error(
 				'ys_mcp_publish_readback',
 				'已經發布，但讀回時這些設定跟草稿對不上：' . implode( '、', array_slice( $bad, 0, 8 ) ) . '。可以用 blocksy-restore 還原快照 #' . $backup . '（based_on_revision 用 blocksy-changeset-get 的 backups[].restore_revision）。',
-				[ 'backup_id' => (int) $backup ]
+				$details
 			);
 		}
-		YSContentBackups::prune( 0, YSAppearanceState::MODEL, (int) $backup );
+		YSContentBackups::prune( 0, YSAppearanceState::MODEL, $backup );
 		return [
 			'published'      => true,
 			'changeset_uuid' => $post->post_name,
 			'kind'           => $kind,
 			'status'         => $after->post_status,
-			'backup_id'      => (int) $backup,
+			'backup_id'      => $backup,
 			'readback'       => 'ok',
 			'settings'       => array_map( [ self::class, 'setting_of_key' ], array_keys( $data ) ),
-			'restore'        => '要復原：blocksy-changeset-get 的 backups[] 找 backup_id ' . (int) $backup . ' 的 restore_revision，再用 blocksy-restore（一定要核准）。',
+			'restore'        => '要復原：blocksy-changeset-get 的 backups[] 找 backup_id ' . $backup . ' 的 restore_revision，再用 blocksy-restore（一定要核准；預設只換回這次改到的鍵）。',
 		];
+	}
+
+	/**
+	 * 發布中途出錯（例外或核心沒發布）：站上沒變就把草稿放回 draft；有變就留著，請人用快照還原。一律附上快照 ID。
+	 *
+	 * @param int                     $id     changeset 文章 ID。
+	 * @param int                     $backup 發布前的快照 ID。
+	 * @param array<string, string[]> $keys   草稿改的鍵（選項名稱 => 最上層鍵）。
+	 * @param \Throwable|\WP_Error    $why    出錯的原因。
+	 */
+	private static function publish_failed( int $id, int $backup, array $keys, $why ): \WP_Error {
+		$loaded  = YSAppearanceState::load( $backup );
+		$changed = is_wp_error( $loaded ) ? [ '（讀不到快照）' ] : YSAppearanceState::mismatched( $loaded['options'] );
+		if ( [] === $changed ) {
+			YSChangesetStore::release( $id, [ 'pending', 'publish' ] );
+			$state = '站上沒有改動，草稿已放回 draft（可以重新發布或丟棄）。';
+		} else {
+			YSChangesetStore::release( $id );
+			$state = '站上可能已經部分改動（' . implode( '、', array_slice( $changed, 0, 6 ) ) . '），請用 blocksy-restore 還原快照 #' . $backup . '。';
+		}
+		YSAppearanceState::record_after( $backup, $keys );
+		// 例外只回類別名稱（訊息可能含主機上的檔案路徑）。
+		$reason = $why instanceof \Throwable ? get_class( $why ) : $why->get_error_message();
+		return new \WP_Error(
+			'ys_mcp_publish_failed',
+			'發布中途出錯（' . mb_substr( (string) $reason, 0, 200 ) . '）。' . $state . '發布前的快照 #' . $backup . '。',
+			[ 'details' => [ [ 'kind' => 'backup', 'backup_id' => $backup ] ] ]
+		);
+	}
+
+	/**
+	 * 草稿改的鍵，換算成「選項名稱 => 最上層鍵」（快照的 changed 用）。
+	 *
+	 * @param string               $kind 草稿種類。
+	 * @param array<string, mixed> $data 草稿內容。
+	 * @return array<string, string[]>
+	 */
+	private static function draft_option_keys( string $kind, array $data ): array {
+		$out = [];
+		foreach ( array_keys( $data ) as $key ) {
+			$id = YSChangesetStore::KIND_THEME === $kind ? self::setting_of_key( (string) $key ) : (string) $key;
+			if ( YSChangesetStore::KIND_THEME === $kind ) {
+				$out[ YSAppearanceState::theme_option() ][] = (string) preg_replace( '/\[.*$/', '', $id );
+			} elseif ( preg_match( '/^([^\[]+)\[([^\]]+)\]/', $id, $m ) ) {
+				$out[ $m[1] ][] = $m[2];
+			}
+		}
+		return array_map( static fn( array $list ): array => array_values( array_unique( $list ) ), $out );
 	}
 
 	/**
@@ -765,26 +894,76 @@ final class YSBlocksyWriteTools {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function preview_restore( $input = null ) {
-		$id     = YSPermission::int_arg( $input, 'backup_id' );
-		$loaded = YSAppearanceState::load( $id );
-		if ( is_wp_error( $loaded ) ) {
-			return $loaded;
+		$ctx = self::restore_context( $input );
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$id     = $ctx['id'];
+		$loaded = $ctx['loaded'];
+		$full   = 'full' === $ctx['mode'];
+		$rows   = [
+			[
+				'label' => '快照',
+				'value' => '#' . $id . '（' . (string) ( $loaded['row']['created_at'] ?? '' ) . ' UTC，' . $loaded['label'] . '）',
+				'tone'  => 'normal',
+			],
+			[
+				'label' => '還原方式',
+				'value' => $full ? '整份換回快照（full=true）：快照之後的所有改動都會被蓋掉' : '只換回那次發布改到的鍵；之後被別人改的其他鍵保留',
+				'tone'  => 'warning',
+			],
+		];
+		if ( $full ) {
+			$rows[] = [
+				'label' => '會整份換回的選項',
+				'value' => implode( '、', $ctx['names'] ),
+				'tone'  => 'warning',
+			];
+		} else {
+			$labels = YSAppearanceState::labels( $ctx['keys'] );
+			$rows[] = [
+				'label' => '會換回的鍵',
+				'value' => [] === $labels ? '（沒有）' : implode( '、', array_slice( $labels, 0, 40 ) ) . ( count( $labels ) > 40 ? '…共 ' . count( $labels ) . ' 個' : '' ),
+				'tone'  => 'warning',
+			];
+		}
+		if ( ! is_array( $loaded['after'] ) ) {
+			$rows[] = [
+				'label' => '分不出別人的改動',
+				'value' => '這份快照沒有記下發布後的狀態，分不出快照之後哪些鍵被別人改過；整份換回會一起蓋掉。',
+				'tone'  => 'danger',
+			];
+		}
+		$count = 0;
+		foreach ( $ctx['drift'] as $name => $list ) {
+			$restoring = array_flip( (array) ( $ctx['keys'][ $name ] ?? [] ) );
+			foreach ( $list as $key ) {
+				if ( ++$count > 30 ) {
+					break 2;
+				}
+				$rows[] = [
+					'label' => YSAppearanceState::key_label( (string) $name, (string) $key ),
+					'value' => '發布之後被別人改過：' . ( $full || isset( $restoring[ $key ] ) ? '會換回快照的值，這個修改會被蓋掉' : '保留現在的值（不還原）' ),
+					'tone'  => 'danger',
+				];
+			}
+		}
+		$total = count( YSAppearanceState::labels( $ctx['drift'] ) );
+		if ( $total > 30 ) {
+			$rows[] = [
+				'label' => '其他被改過的鍵',
+				'value' => '還有 ' . ( $total - 30 ) . ' 個（見 blocksy-changeset-get 的 backups[].changed_since）',
+				'tone'  => 'danger',
+			];
 		}
 		return [
-			'summary'  => '從快照 #' . $id . ' 還原主題設定' . ( count( $loaded['options'] ) > 1 ? '與小工具' : '' ) . '（全站立即生效）',
-			'rows'     => [
-				[
-					'label' => '快照',
-					'value' => '#' . $id . '（' . (string) ( $loaded['row']['created_at'] ?? '' ) . ' UTC，' . $loaded['label'] . '）',
-					'tone'  => 'normal',
-				],
-				[
-					'label' => '會整份換回的選項',
-					'value' => implode( '、', array_keys( $loaded['options'] ) ),
-					'tone'  => 'warning',
-				],
+			'summary'  => '從快照 #' . $id . ' 還原主題設定' . ( count( $loaded['options'] ) > 1 ? '與小工具' : '' ) . ( $full ? '（整份換回，' : '（只換回改到的鍵，' ) . '全站立即生效）',
+			'rows'     => $rows,
+			'warnings' => [
+				$full
+					? '這些選項會整份換回快照的內容，快照之後的其他改動（包括紅色列）也會被蓋掉；還原前會再存一份目前的快照。'
+					: '只換回那次發布改到的鍵；紅色列是發布之後被別人改過的鍵。還原前會再存一份目前的快照。',
 			],
-			'warnings' => [ '這些選項會整份換回快照的內容，快照之後的其他改動也會被蓋掉；還原前會再存一份目前的快照。' ],
 		];
 	}
 
@@ -803,28 +982,55 @@ final class YSBlocksyWriteTools {
 		if ( is_wp_error( $pre ) ) {
 			return $pre;
 		}
-		YSAppearanceState::write_back( $ctx['loaded']['options'] );
+		$pre     = (int) $pre;
+		$full    = 'full' === $ctx['mode'];
+		$options = $ctx['loaded']['options'];
+		if ( $full ) {
+			YSAppearanceState::write_back( $options );
+		} else {
+			YSAppearanceState::write_back_keys( $options, $ctx['keys'] );
+		}
 		YSCustomizerContext::after_save();
-		$bad = YSAppearanceState::mismatched( $ctx['loaded']['options'] );
+		$bad = $full ? YSAppearanceState::mismatched( $options ) : YSAppearanceState::mismatched_keys( $options, $ctx['keys'] );
+		// 還原前的快照也補記：這次換回的鍵，以後要撤銷這次還原時一樣只換回這些。
+		YSAppearanceState::record_after( $pre, $ctx['keys'] );
 		if ( [] !== $bad ) {
-			return new \WP_Error( 'ys_mcp_restore_readback', '還原後讀回，這些選項跟快照對不上：' . implode( '、', $bad ) . '。還原前的狀態存在快照 #' . $pre . '。', [ 'backup_id' => (int) $pre ] );
+			return new \WP_Error( 'ys_mcp_restore_readback', '還原後讀回，這些' . ( $full ? '選項' : '鍵' ) . '跟快照對不上：' . implode( '、', array_slice( $bad, 0, 8 ) ) . '。還原前的狀態存在快照 #' . $pre . '。', [ 'details' => [ [ 'kind' => 'backup', 'backup_id' => $pre ] ] ] );
 		}
 		YSContentBackups::mark_restored( $ctx['id'] );
 		YSContentBackups::prune( 0, YSAppearanceState::MODEL, $ctx['id'] );
+		$kept        = [];
+		$overwritten = [];
+		foreach ( $ctx['drift'] as $name => $list ) {
+			$restoring = array_flip( (array) ( $ctx['keys'][ $name ] ?? [] ) );
+			foreach ( $list as $key ) {
+				if ( $full || isset( $restoring[ $key ] ) ) {
+					$overwritten[] = YSAppearanceState::key_label( (string) $name, (string) $key );
+				} else {
+					$kept[] = YSAppearanceState::key_label( (string) $name, (string) $key );
+				}
+			}
+		}
 		return [
 			'restored'              => true,
 			'backup_id'             => $ctx['id'],
-			'pre_restore_backup_id' => (int) $pre,
+			'pre_restore_backup_id' => $pre,
+			'mode'                  => $ctx['mode'],
 			'readback'              => 'ok',
 			'options'               => $ctx['names'],
+			'restored_keys'         => $full ? null : YSAppearanceState::labels( $ctx['keys'] ),
+			'kept_changes'          => $kept,
+			'overwritten_changes'   => $overwritten,
 		];
 	}
 
 	/**
-	 * 還原前的檢查：快照存在、主題沒換、based_on_revision 對得上。
+	 * 還原前的檢查：快照存在、主題沒換、based_on_revision 對得上；決定還原方式。
+	 * - full=true：整份換回（mode full）。
+	 * - 預設：快照有記下發布後的狀態（after）就只換回那次改到的鍵（mode partial）；沒有就要 full=true（ys_mcp_restore_needs_full）。
 	 *
 	 * @param mixed $input 輸入。
-	 * @return array{id: int, loaded: array<string, mixed>, names: string[]}|\WP_Error
+	 * @return array{id: int, loaded: array<string, mixed>, names: string[], mode: string, keys: array<string, string[]>, drift: array<string, string[]>}|\WP_Error
 	 */
 	private static function restore_context( $input ) {
 		$id     = YSPermission::int_arg( $input, 'backup_id' );
@@ -840,10 +1046,17 @@ final class YSBlocksyWriteTools {
 		if ( ! hash_equals( YSAppearanceState::revision_of( $names ), $revision ) ) {
 			return new \WP_Error( 'ys_mcp_revision_stale', '主題設定或小工具在你讀取之後被改過（based_on_revision 對不上），沒有還原。請用 blocksy-changeset-get 重讀 backups，帶最新的 restore_revision。' );
 		}
+		$full = is_array( $input ) && true === ( $input['full'] ?? false );
+		if ( ! $full && ! is_array( $loaded['after'] ) ) {
+			return new \WP_Error( 'ys_mcp_restore_needs_full', '快照 #' . $id . ' 沒有記下發布後每個鍵的狀態，分不出哪些鍵是那次改的、哪些是之後別人改的，不能只換回改到的鍵。要整份換回快照請帶 full=true（快照之後的所有改動都會被蓋掉）。' );
+		}
 		return [
 			'id'     => $id,
 			'loaded' => $loaded,
 			'names'  => $names,
+			'mode'   => $full ? 'full' : 'partial',
+			'keys'   => $full ? [] : $loaded['changed'],
+			'drift'  => YSAppearanceState::drift( $loaded ),
 		];
 	}
 

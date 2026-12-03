@@ -201,7 +201,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | rankmath | Rank Math | 5～7 | 文章 SEO 讀寫、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
-| blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（一定要核准；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
+| blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（一定要核准；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准；預設只換回那次改到的鍵，`full` 才整份換回）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
 
 工具數是定義數（core 含 SKILLS 的兩個；「最多」與範圍＝依 add-on 或模組開關而定）。站上實際註冊的工具用 `wp ys-mcp tools` 列出。
 

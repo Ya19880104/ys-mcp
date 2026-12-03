@@ -1,7 +1,8 @@
 <?php
 /**
  * 每日清理：刪掉超過保留天數的稽核紀錄與已結束的核准單，把過期的核准單標成 expired；
- * 也清 OAuth 的過期授權碼、權杖與沒在用的客戶端（YSOAuthCleanup），以及快取表裡過期的列（YSCacheStore，0.3.0-beta.1）。
+ * 也清 OAuth 的過期授權碼、權杖與沒在用的客戶端（YSOAuthCleanup），以及快取表裡過期的列（YSCacheStore，0.3.0-beta.1）；
+ * 1.1.0 起也丟棄放超過 7 天的 YS MCP 外觀草稿（YSChangesetStore::purge_expired）。
  *
  * 一次最多刪 5000 筆、最多跑 20 輪，避免大表一次鎖太久；沒刪完的明天繼續。
  *
@@ -35,7 +36,7 @@ final class YSAuditCleanup {
 	/**
 	 * 執行清理。回傳刪除與標記的筆數。
 	 *
-	 * @return array{audit: int, approvals: int, expired: int, oauth: array{codes: int, tokens: int, clients: int}, cache: int}
+	 * @return array{audit: int, approvals: int, expired: int, oauth: array{codes: int, tokens: int, clients: int}, cache: int, changesets: int}
 	 */
 	public static function run(): array {
 		$days   = (int) YSSettings::get( 'audit_retention_days' );
@@ -66,7 +67,9 @@ final class YSAuditCleanup {
 			'approvals' => $approvals,
 			'expired'   => $expired,
 			'oauth'     => \YangSheep\MCP\OAuth\YSOAuthCleanup::run(),
-			'cache'     => \YangSheep\MCP\Database\YSCacheStore::purge_expired(),
+			'cache'      => \YangSheep\MCP\Database\YSCacheStore::purge_expired(),
+			// 1.1.0：放超過 7 天的 YS MCP 外觀草稿（只動有本外掛標記的）。
+			'changesets' => \YangSheep\MCP\Tools\Customizer\YSChangesetStore::purge_expired(),
 		];
 	}
 }

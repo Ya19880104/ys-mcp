@@ -16,6 +16,9 @@
  * 7 小工具：加一個區塊小工具（草稿 → 發布 → 還原）；移動、丟棄草稿。
  * 8 單篇的 Blocksy 設定：blocksy-post-options-update 只改白名單鍵。
  * 9 說明文件：guides/blocksy.md 的先讀再改流程與範例。
+ * R 審查修正：R1 自訂器不自動接上 YS 草稿、從 preview_url 打開時不能發布或存檔；R2 草稿更新與發布的條件式寫入（CAS）、
+ *   發布後核對實際發布的內容，不符自動還原；R3 還原只還原這次改到的鍵（發布後別人改的保留，full=true 才整份）；
+ *   R4 terms-list 不放寬過頭；R5 共用的 manager 不綁到任何草稿；R6 發布出錯附快照、核准單的長度與雜湊、7 天自動丟棄、建立者。
  * V 版本 1.1.0（外掛標頭、常數、README）；CHANGELOG 最上面是 1.1.0。
  * 自建資料一律 ysmcp03- 前綴（代理、測試頁、草稿裡的文字）；草稿、快照、核准單、稽核只刪本輪建的（讀回確認）。
  * 結束時 theme_mods_<主題>、sidebars_widgets、widget_* 逐鍵比對要跟測前一樣。
@@ -110,6 +113,9 @@ $v1a_created = [
 	'backups'    => [],
 	'posts'      => [],
 ];
+// [R] 審查修正用：別人（不是 YS MCP）在自訂器存的草稿（只在本輪建立、結束時刪）。
+$v1a_f_id   = 0;
+$v1a_f_uuid = '';
 
 $v1a_tools = [
 	'ys-mcp/blocksy-settings-get',
@@ -770,6 +776,13 @@ try {
 			if ( ! $r1['error'] || $r1['approval'] <= 0 ) {
 				return '還原沒有開核准單：' . $r1['text'];
 			}
+			// 第一次發布之後，第二份草稿又改了 colorPalette：核准單要用紅色列標出來（R3）。
+			$row  = YSApprovalRepository::find( $r1['approval'] );
+			$pv   = is_array( $row ) ? json_decode( (string) $row['human_preview'], true ) : null;
+			$reds = array_filter( (array) ( $pv['rows'] ?? [] ), static fn( $x ) => is_array( $x ) && 'danger' === ( $x['tone'] ?? '' ) && false !== mb_strpos( (string) ( $x['label'] ?? '' ) . (string) ( $x['value'] ?? '' ), 'colorPalette' ) );
+			if ( [] === $reds ) {
+				return '核准單沒有用紅色列標出發布後被改過的 colorPalette：' . wp_json_encode( $pv['rows'] ?? null, JSON_UNESCAPED_UNICODE );
+			}
 			$v1a_approve( $r1['approval'] );
 			$r2 = $v1a_call( 63, 'blocksy-restore', $args + [ YSToolCatalog::APPROVAL_ARG => $r1['approval'] ] );
 			if ( $r2['error'] || 'ok' !== ( $r2['data']['readback'] ?? '' ) ) {
@@ -891,6 +904,663 @@ try {
 			return ! $r2['error'] && ! array_key_exists( 'disable_header', (array) $m2 ) ? true : $r2['text'];
 		}
 	);
+
+	// ─── R 審查修正 ───
+	$v1a_store     = \YangSheep\MCP\Tools\Customizer\YSChangesetStore::class;
+	$v1a_ctx       = \YangSheep\MCP\Tools\Customizer\YSCustomizerContext::class;
+	$v1a_theme_opt = 'theme_mods_' . get_stylesheet();
+	$v1a_mods      = static function () use ( $v1a_option_raw, $v1a_theme_opt ): array {
+		$raw  = $v1a_option_raw( $v1a_theme_opt );
+		$mods = null === $raw ? [] : maybe_unserialize( $raw );
+		return is_array( $mods ) ? $mods : [];
+	};
+	$v1a_cs_row = static function ( string $uuid ) use ( $wpdb ): ?array {
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT ID, post_status, post_content, post_date FROM {$wpdb->posts} WHERE post_type = 'customize_changeset' AND post_name = %s ORDER BY ID DESC LIMIT 1", $uuid ), ARRAY_A ); // phpcs:ignore WordPress.DB
+		return is_array( $row ) ? $row : null;
+	};
+	// 新的主題設定草稿：只改 colorPalette 的 color2。
+	$v1a_new_theme_draft = static function ( int $rpc, string $color ) use ( $v1a_call, $v1a_theme_rev, $v1a_mods ): array {
+		$cp = $v1a_mods()['colorPalette'] ?? null;
+		if ( ! is_array( $cp ) ) {
+			throw new \RuntimeException( '讀不到 colorPalette' );
+		}
+		$cp['color2']['color'] = $color;
+		$r                     = $v1a_call( $rpc, 'blocksy-changeset-draft', [ 'based_on_revision' => $v1a_theme_rev(), 'settings' => [ 'colorPalette' => $cp ] ] );
+		if ( $r['error'] ) {
+			throw new \RuntimeException( '建草稿失敗：' . $r['text'] );
+		}
+		return $r['data'];
+	};
+	// 開核准單 → 核准 → 照同樣的參數執行。
+	$v1a_publish_approved = static function ( int $rpc, array $args, string $tool = 'blocksy-changeset-publish' ) use ( $v1a_call, $v1a_approve ): array {
+		$p1 = $v1a_call( $rpc, $tool, $args );
+		if ( $p1['approval'] <= 0 ) {
+			return [
+				'first' => $p1,
+				'final' => $p1,
+			];
+		}
+		$v1a_approve( $p1['approval'] );
+		return [
+			'first' => $p1,
+			'final' => $v1a_call( $rpc + 1, $tool, $args + [ YSToolCatalog::APPROVAL_ARG => $p1['approval'] ] ),
+		];
+	};
+	$v1a_backup_item = static function ( int $backup ) use ( $v1a_call ): array {
+		$list = $v1a_call( 100, 'blocksy-changeset-get', [] );
+		foreach ( (array) ( $list['data']['backups'] ?? [] ) as $b ) {
+			if ( (int) ( $b['backup_id'] ?? 0 ) === $backup ) {
+				return (array) $b;
+			}
+		}
+		return [];
+	};
+	$v1a_preview = static function ( int $approval ): array {
+		$row = YSApprovalRepository::find( $approval );
+		$p   = is_array( $row ) ? json_decode( (string) $row['human_preview'], true ) : null;
+		return is_array( $p ) ? $p : [];
+	};
+	$v1a_red_rows = static function ( array $preview, string $needle ): array {
+		return array_values( array_filter( (array) ( $preview['rows'] ?? [] ), static fn( $x ) => is_array( $x ) && 'danger' === ( $x['tone'] ?? '' ) && false !== mb_strpos( (string) ( $x['label'] ?? '' ) . ' ' . (string) ( $x['value'] ?? '' ), $needle ) ) );
+	};
+	$v1a_details_backup = static function ( array $r ): int {
+		foreach ( (array) ( $r['data']['details'] ?? [] ) as $d ) {
+			if ( is_array( $d ) && isset( $d['backup_id'] ) ) {
+				return (int) $d['backup_id'];
+			}
+		}
+		return 0;
+	};
+	// 照核心 _wp_customize_include() 的方式建一個自訂器（customize.php 沒帶 changeset_uuid 時是 false、不開 branching）。
+	$v1a_core_manager = static function ( $uuid ): \WP_Customize_Manager {
+		$skip = static fn() => [];
+		add_filter( 'customize_loaded_components', $skip, PHP_INT_MAX );
+		try {
+			return new \WP_Customize_Manager(
+				[
+					'changeset_uuid'     => $uuid,
+					'branching'          => false,
+					'settings_previewed' => false,
+				]
+			);
+		} finally {
+			remove_filter( 'customize_loaded_components', $skip, PHP_INT_MAX );
+		}
+	};
+	// 模擬自訂器的 admin-ajax customize_save（wp_die 改成丟例外、輸出收起來）。
+	$v1a_ajax_save = static function ( string $uuid, string $status ) use ( $v1a_core_manager ): array {
+		global $wp_customize;
+		$prev         = $wp_customize;
+		$wp_customize = $v1a_core_manager( $uuid ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		$_POST['customize_changeset_status'] = $status; // phpcs:ignore WordPress.Security.NonceVerification
+		$doing = static fn() => true;
+		$die   = static fn() => static function () {
+			throw new \RuntimeException( 'ysmcp03-ajax-die' );
+		};
+		add_filter( 'wp_doing_ajax', $doing, PHP_INT_MAX );
+		add_filter( 'wp_die_ajax_handler', $die, PHP_INT_MAX );
+		ob_start();
+		$died  = false;
+		$other = null;
+		try {
+			do_action( 'wp_ajax_customize_save' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllNames.NonPrefixedHooknameFound
+		} catch ( \Throwable $e ) {
+			if ( 'ysmcp03-ajax-die' === $e->getMessage() ) {
+				$died = true;
+			} else {
+				$other = $e;
+			}
+		}
+		$out = (string) ob_get_clean();
+		remove_filter( 'wp_doing_ajax', $doing, PHP_INT_MAX );
+		remove_filter( 'wp_die_ajax_handler', $die, PHP_INT_MAX );
+		unset( $_POST['customize_changeset_status'] );
+		$wp_customize = $prev; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		if ( $other instanceof \Throwable ) {
+			throw $other;
+		}
+		$json = json_decode( $out, true );
+		return [
+			'died' => $died,
+			'json' => is_array( $json ) ? $json : null,
+			'raw'  => $out,
+		];
+	};
+	$v1a_same_mods = static function ( ?string $a, ?string $b ): bool {
+		return wp_json_encode( null === $a ? null : maybe_unserialize( $a ) ) === wp_json_encode( null === $b ? null : maybe_unserialize( $b ) );
+	};
+	$v1a_orig_c2 = strtolower( (string) ( $v1a_before[ $v1a_theme_opt ]['colorPalette']['color2']['color'] ?? '' ) );
+
+	// R1：自訂器不自動接上 YS 草稿；從 preview_url 打開時不能發布或存檔。
+	$v1a_y      = $v1a_new_theme_draft( 110, '#2b2b2b' );
+	$v1a_y_uuid = (string) $v1a_y['changeset_uuid'];
+	$v1a_try(
+		'[R1] 最新的未發布草稿是 YS 的：「外觀 → 自訂」（沒帶 changeset_uuid）開一份新的，不接上 YS 草稿',
+		static function () use ( $v1a_core_manager, $v1a_y_uuid ) {
+			$m = $v1a_core_manager( false );
+			$u = $m->changeset_uuid();
+			return $u !== $v1a_y_uuid && null === $m->changeset_post_id() ? true : '接上了 YS 草稿 ' . $u;
+		}
+	);
+	// 別人在自訂器存的草稿（比 YS 草稿新）：核心照原本的行為接上它。
+	$v1a_f_uuid = wp_generate_uuid4();
+	$v1a_f_made = wp_insert_post(
+		[
+			'post_type'    => 'customize_changeset',
+			'post_status'  => 'draft',
+			'post_name'    => $v1a_f_uuid,
+			'post_title'   => 'ysmcp03-110a-foreign',
+			'post_content' => '{}',
+			'post_date'    => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', time() + 120 ) ),
+		],
+		true
+	);
+	if ( is_wp_error( $v1a_f_made ) ) {
+		throw new \RuntimeException( '建立別人的草稿失敗：' . $v1a_f_made->get_error_message() );
+	}
+	$v1a_f_id = (int) $v1a_f_made;
+	$v1a_try(
+		'[R1] 對照：最新的未發布草稿是別人的，自訂器照核心原本的行為接上它',
+		static function () use ( $v1a_core_manager, $v1a_f_uuid ) {
+			$m = $v1a_core_manager( false );
+			return $v1a_f_uuid === $m->changeset_uuid() ? true : '沒有接上別人的草稿：' . $m->changeset_uuid();
+		}
+	);
+	// 別人的草稿改成一天前（之後的測項不受影響）。
+	$wpdb->update( $wpdb->posts, [ 'post_date' => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS ) ) ], [ 'ID' => $v1a_f_id ] ); // phpcs:ignore WordPress.DB
+	clean_post_cache( $v1a_f_id );
+	foreach ( [ 'publish', 'future', 'draft' ] as $v1a_status ) {
+		$v1a_try(
+			'[R1] 在自訂器對 YS 草稿送出 ' . $v1a_status . '：伺服器拒收（ys_mcp_pending_draft）、草稿還是 draft、站上沒變',
+			static function () use ( $v1a_ajax_save, $v1a_y_uuid, $v1a_status, $v1a_cs_row, $v1a_option_raw, $v1a_theme_opt, $v1a_same_mods ) {
+				$before = $v1a_option_raw( $v1a_theme_opt );
+				$r      = $v1a_ajax_save( $v1a_y_uuid, $v1a_status );
+				$row    = $v1a_cs_row( $v1a_y_uuid );
+				if ( ! $r['died'] || ! is_array( $r['json'] ) || false !== ( $r['json']['success'] ?? null ) || 'ys_mcp_pending_draft' !== ( $r['json']['data']['code'] ?? '' ) ) {
+					return '沒有拒收：' . mb_substr( $r['raw'], 0, 300 );
+				}
+				if ( false === mb_strpos( (string) ( $r['json']['data']['message'] ?? '' ), 'MCP' ) ) {
+					return '訊息沒說要用 MCP 核准發布：' . mb_substr( $r['raw'], 0, 300 );
+				}
+				if ( 'draft' !== ( $row['post_status'] ?? '' ) ) {
+					return '草稿狀態變成 ' . (string) ( $row['post_status'] ?? '（沒有）' );
+				}
+				return $v1a_same_mods( $before, $v1a_option_raw( $v1a_theme_opt ) ) ? true : '站上的主題設定被改了';
+			}
+		);
+	}
+	$v1a_try(
+		'[R1] 對照：別人的草稿不是 YS MCP 擋的（照核心處理）',
+		static function () use ( $v1a_ajax_save, $v1a_f_uuid ) {
+			$r = $v1a_ajax_save( $v1a_f_uuid, 'publish' );
+			return $r['died'] && 'ys_mcp_pending_draft' !== ( $r['json']['data']['code'] ?? '' ) ? true : '被擋了：' . mb_substr( $r['raw'], 0, 300 );
+		}
+	);
+	$v1a_try(
+		'[R1] 從 preview_url 打開 YS 草稿：自訂器顯示「待核准草稿」提示、攔下發布與存檔（前端腳本）；別人的草稿不加',
+		static function () use ( $v1a_core_manager, $v1a_y_uuid, $v1a_f_uuid ) {
+			$js = \YangSheep\MCP\Tools\Customizer\YSCustomizerGuard::script_for( $v1a_core_manager( $v1a_y_uuid ) );
+			foreach ( [ '這是 YS MCP 待核准草稿，請用 MCP 核准發布', 'api.previewer.save', 'requestChangesetUpdate', '#save' ] as $want ) {
+				if ( false === mb_strpos( $js, $want ) ) {
+					return '腳本沒有：' . $want;
+				}
+			}
+			$none = \YangSheep\MCP\Tools\Customizer\YSCustomizerGuard::script_for( $v1a_core_manager( $v1a_f_uuid ) );
+			return '' === $none ? true : '別人的草稿也加了提示';
+		}
+	);
+
+	// R2：條件式寫入（CAS）。
+	$v1a_try(
+		'[R2] 草稿更新是條件式寫入：檢查之後、寫入之前被別人改過 → 拒收（ys_mcp_revision_stale），別人的內容沒被蓋掉',
+		static function () use ( $wpdb, $v1a_store, $v1a_ctx, $v1a_y_uuid, $v1a_cs_row ) {
+			$found = $v1a_store::find( $v1a_y_uuid );
+			if ( is_wp_error( $found ) ) {
+				return $found->get_error_message();
+			}
+			$manager = $v1a_ctx::manager();
+			if ( is_wp_error( $manager ) ) {
+				return $manager->get_error_message();
+			}
+			$old_rev = $v1a_store::revision( $found['post'] );
+			$key     = get_stylesheet() . '::colorPalette';
+			$other   = $found['data'];
+			$other[ $key ]['value']['color2']['color'] = '#3b3b3b';
+			$wpdb->update( $wpdb->posts, [ 'post_content' => (string) wp_json_encode( $other, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ) ], [ 'ID' => (int) $found['post']->ID ] ); // phpcs:ignore WordPress.DB
+			clean_post_cache( (int) $found['post']->ID );
+			$mine = $found['data'];
+			$mine[ $key ]['value']['color2']['color'] = '#4c4c4c';
+			$r   = $v1a_store::save( $manager, $found['post'], $mine, $found['meta'], $old_rev );
+			$row = $v1a_cs_row( $v1a_y_uuid );
+			if ( ! is_wp_error( $r ) || 'ys_mcp_revision_stale' !== $r->get_error_code() ) {
+				return '沒有拒收（' . ( is_wp_error( $r ) ? $r->get_error_code() : '存進去了' ) . '）';
+			}
+			return false !== strpos( (string) $row['post_content'], '#3b3b3b' ) && false === strpos( (string) $row['post_content'], '#4c4c4c' ) ? true : '別人的內容被蓋掉了';
+		}
+	);
+	$v1a_try(
+		'[R2] 帶最新的 changeset_revision 照樣可以更新草稿',
+		static function () use ( $v1a_call, $v1a_y_uuid, $v1a_mods, $v1a_theme_rev, $v1a_cs_row ) {
+			$cur = $v1a_call( 111, 'blocksy-changeset-get', [ 'changeset_uuid' => $v1a_y_uuid ] );
+			$cp  = $v1a_mods()['colorPalette'];
+			$cp['color2']['color'] = '#4d4d4d';
+			$r   = $v1a_call( 112, 'blocksy-changeset-draft', [ 'based_on_revision' => $v1a_theme_rev(), 'changeset_uuid' => $v1a_y_uuid, 'changeset_revision' => (string) ( $cur['data']['changeset_revision'] ?? '' ), 'settings' => [ 'colorPalette' => $cp ] ] );
+			if ( $r['error'] ) {
+				return $r['text'];
+			}
+			$row = $v1a_cs_row( $v1a_y_uuid );
+			return hash( 'sha256', (string) $row['post_content'] ) === ( $r['data']['changeset_revision'] ?? '' ) && false !== strpos( (string) $row['post_content'], '#4d4d4d' ) ? true : '回的 changeset_revision 跟存進去的對不上';
+		}
+	);
+	$v1a_try(
+		'[R2] 發布前先鎖住草稿（draft → pending，內容雜湊要等於核准的 revision）；雜湊不對或已經鎖住就鎖不到',
+		static function () use ( $v1a_store, $v1a_y_uuid, $v1a_cs_row ) {
+			$row = $v1a_cs_row( $v1a_y_uuid );
+			$id  = (int) $row['ID'];
+			$rev = hash( 'sha256', (string) $row['post_content'] );
+			if ( $v1a_store::claim( $id, str_repeat( 'f', 64 ) ) ) {
+				$v1a_store::release( $id );
+				return '雜湊不對也鎖到了';
+			}
+			if ( 'draft' !== ( $v1a_cs_row( $v1a_y_uuid )['post_status'] ?? '' ) ) {
+				return '沒鎖到卻改了狀態';
+			}
+			if ( ! $v1a_store::claim( $id, $rev ) ) {
+				return '雜湊對了卻鎖不到（SQL 的 SHA2 跟 PHP 的 sha256 對不上？）';
+			}
+			$locked = (string) ( $v1a_cs_row( $v1a_y_uuid )['post_status'] ?? '' );
+			$again  = $v1a_store::claim( $id, $rev );
+			$v1a_store::release( $id );
+			$back = (string) ( $v1a_cs_row( $v1a_y_uuid )['post_status'] ?? '' );
+			return 'pending' === $locked && ! $again && 'draft' === $back ? true : "locked={$locked} again=" . var_export( $again, true ) . " back={$back}";
+		}
+	);
+	$v1a_try(
+		'[R2] 核准之後、核心發布之前草稿被改：發現實際發布的內容跟核准的不同 → 自動還原快照、回 ys_mcp_publish_mismatch（附 backup_id）',
+		static function () use ( $wpdb, $v1a_call, $v1a_approve, $v1a_y_uuid, $v1a_cs_row, $v1a_option_raw, $v1a_theme_opt, $v1a_same_mods, $v1a_details_backup, $v1a_css_file, $v1a_css_color, $v1a_orig_c2 ) {
+			$cur  = $v1a_call( 120, 'blocksy-changeset-get', [ 'changeset_uuid' => $v1a_y_uuid ] );
+			$args = [
+				'changeset_uuid'     => $v1a_y_uuid,
+				'changeset_revision' => (string) ( $cur['data']['changeset_revision'] ?? '' ),
+			];
+			$p1   = $v1a_call( 121, 'blocksy-changeset-publish', $args );
+			if ( $p1['approval'] <= 0 ) {
+				return '沒開核准單：' . $p1['text'];
+			}
+			$v1a_approve( $p1['approval'] );
+			$before   = $v1a_option_raw( $v1a_theme_opt );
+			$row      = $v1a_cs_row( $v1a_y_uuid );
+			$id       = (int) $row['ID'];
+			$tampered = json_decode( (string) $row['post_content'], true );
+			$tampered[ get_stylesheet() . '::colorPalette' ]['value']['color2']['color'] = '#5e5e5e';
+			$tbl   = YSContentBackups::table();
+			$fired = false;
+			// 發布流程存快照（寫入備份表）的那一刻，模擬另一條路徑改了草稿。
+			$hook = static function ( $sql ) use ( &$fired, $wpdb, $id, $tampered, $tbl ) {
+				if ( ! $fired && is_string( $sql ) && 0 === stripos( ltrim( $sql ), 'INSERT INTO `' . $tbl . '`' ) ) {
+					$fired = true;
+					$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_content = %s WHERE ID = %d", (string) wp_json_encode( $tampered, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ), $id ) ); // phpcs:ignore WordPress.DB
+					clean_post_cache( $id );
+				}
+				return $sql;
+			};
+			add_filter( 'query', $hook );
+			try {
+				$p2 = $v1a_call( 122, 'blocksy-changeset-publish', $args + [ YSToolCatalog::APPROVAL_ARG => $p1['approval'] ] );
+			} finally {
+				remove_filter( 'query', $hook );
+			}
+			if ( ! $fired ) {
+				return '模擬沒有觸發（沒有存快照？）：' . $p2['text'];
+			}
+			if ( ! $p2['error'] || 'ys_mcp_publish_mismatch' !== $p2['code'] ) {
+				return '錯誤碼 ' . $p2['code'] . '：' . $p2['text'];
+			}
+			$bk = $v1a_details_backup( $p2 );
+			if ( $bk <= 0 || false === mb_strpos( $p2['text'], '#' . $bk ) ) {
+				return '沒附快照 ID：' . $p2['text'];
+			}
+			wp_cache_delete( 'alloptions', 'options' );
+			if ( ! $v1a_same_mods( $before, $v1a_option_raw( $v1a_theme_opt ) ) ) {
+				return '站上的主題設定沒有還原（color2＝' . (string) ( maybe_unserialize( (string) $v1a_option_raw( $v1a_theme_opt ) )['colorPalette']['color2']['color'] ?? '' ) . '）';
+			}
+			$css = $v1a_css_file();
+			return null === $css || $v1a_orig_c2 === $v1a_css_color( $css, 'color-2' ) ? true : 'global.css 的 color-2 是 ' . $v1a_css_color( (string) $css, 'color-2' );
+		}
+	);
+
+	// R3：還原只還原這次改到的鍵（主題設定）。
+	$v1a_b1 = 0;
+	$v1a_try(
+		'[R3] 發布後別人加了一個主題設定鍵：changeset-get 的 backups[].changed_since 列出它',
+		static function () use ( $v1a_new_theme_draft, $v1a_publish_approved, $v1a_backup_item, $v1a_mods, $v1a_theme_opt, &$v1a_b1 ) {
+			$d   = $v1a_new_theme_draft( 130, '#5d5d5d' );
+			$pub = $v1a_publish_approved( 131, [ 'changeset_uuid' => $d['changeset_uuid'], 'changeset_revision' => $d['changeset_revision'] ] );
+			if ( $pub['final']['error'] ) {
+				return '發布失敗：' . $pub['final']['text'];
+			}
+			$v1a_b1 = (int) ( $pub['final']['data']['backup_id'] ?? 0 );
+			$mods   = $v1a_mods();
+			$mods['ysmcp03_probe'] = 'x';
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( $v1a_theme_opt, 'options' );
+			update_option( $v1a_theme_opt, $mods );
+			$b = $v1a_backup_item( $v1a_b1 );
+			return in_array( 'ysmcp03_probe', (array) ( $b['changed_since'] ?? [] ), true ) ? true : '沒列出：' . wp_json_encode( $b, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$v1a_try(
+		'[R3] 有差異時預設只還原這次草稿改到的鍵：核准單用紅色列標出被別人改過的鍵；colorPalette 回原值、別人加的鍵保留',
+		static function () use ( $v1a_call, $v1a_approve, $v1a_backup_item, $v1a_preview, $v1a_red_rows, $v1a_mods, $v1a_before, $v1a_theme_opt, &$v1a_b1 ) {
+			$b    = $v1a_backup_item( $v1a_b1 );
+			$args = [
+				'backup_id'         => $v1a_b1,
+				'based_on_revision' => (string) ( $b['restore_revision'] ?? '' ),
+			];
+			$r1   = $v1a_call( 133, 'blocksy-restore', $args );
+			if ( $r1['approval'] <= 0 ) {
+				return '沒開核准單：' . $r1['text'];
+			}
+			if ( [] === $v1a_red_rows( $v1a_preview( $r1['approval'] ), 'ysmcp03_probe' ) ) {
+				return '核准單沒有用紅色列標出 ysmcp03_probe：' . wp_json_encode( $v1a_preview( $r1['approval'] )['rows'] ?? null, JSON_UNESCAPED_UNICODE );
+			}
+			$v1a_approve( $r1['approval'] );
+			$r2 = $v1a_call( 134, 'blocksy-restore', $args + [ YSToolCatalog::APPROVAL_ARG => $r1['approval'] ] );
+			if ( $r2['error'] ) {
+				return $r2['text'];
+			}
+			$mods = $v1a_mods();
+			if ( 'partial' !== ( $r2['data']['mode'] ?? '' ) ) {
+				return 'mode 不是 partial：' . $r2['text'];
+			}
+			if ( 'x' !== ( $mods['ysmcp03_probe'] ?? null ) ) {
+				return '別人加的鍵被蓋掉了';
+			}
+			return wp_json_encode( $mods['colorPalette'] ?? null ) === wp_json_encode( $v1a_before[ $v1a_theme_opt ]['colorPalette'] ?? null ) ? true : 'colorPalette 沒回到原值';
+		}
+	);
+	$v1a_try(
+		'[R3] full=true 才整份換回快照（別人加的鍵也一起蓋掉）：主題設定回到測前',
+		static function () use ( $v1a_call, $v1a_approve, $v1a_backup_item, $v1a_preview, $v1a_mods, $v1a_before, $v1a_theme_opt, &$v1a_b1 ) {
+			$b    = $v1a_backup_item( $v1a_b1 );
+			$args = [
+				'backup_id'         => $v1a_b1,
+				'based_on_revision' => (string) ( $b['restore_revision'] ?? '' ),
+				'full'              => true,
+			];
+			$r1   = $v1a_call( 135, 'blocksy-restore', $args );
+			if ( $r1['approval'] <= 0 ) {
+				return '沒開核准單：' . $r1['text'];
+			}
+			if ( false === mb_strpos( (string) wp_json_encode( $v1a_preview( $r1['approval'] ), JSON_UNESCAPED_UNICODE ), '整份' ) ) {
+				return '核准單沒寫整份換回';
+			}
+			$v1a_approve( $r1['approval'] );
+			$r2 = $v1a_call( 136, 'blocksy-restore', $args + [ YSToolCatalog::APPROVAL_ARG => $r1['approval'] ] );
+			if ( $r2['error'] || 'full' !== ( $r2['data']['mode'] ?? '' ) ) {
+				return $r2['text'];
+			}
+			return wp_json_encode( $v1a_mods() ) === wp_json_encode( $v1a_before[ $v1a_theme_opt ] ) ? true : '主題設定跟測前不一樣';
+		}
+	);
+	$v1a_try(
+		'[R3] 小工具也一樣：發布後別人加的 widget_block 其他編號，在預設還原時保留；小工具區回到原樣',
+		static function () use ( $v1a_call, $v1a_widgets_rev, $v1a_publish_approved, $v1a_backup_item, $v1a_preview, $v1a_red_rows, $v1a_approve, $v1a_option_raw, $v1a_before ) {
+			$r = $v1a_call( 140, 'widgets-changeset-draft', [ 'based_on_revision' => $v1a_widgets_rev(), 'ops' => [ [ 'op' => 'add', 'sidebar' => 'sidebar-1', 'content' => '<!-- wp:paragraph --><p>ysmcp03 R3 小工具</p><!-- /wp:paragraph -->', 'position' => 0 ] ] ] );
+			if ( $r['error'] ) {
+				return $r['text'];
+			}
+			$num = (int) substr( (string) $r['data']['added'][0], 6 );
+			$pub = $v1a_publish_approved( 141, [ 'changeset_uuid' => $r['data']['changeset_uuid'], 'changeset_revision' => $r['data']['changeset_revision'] ] );
+			if ( $pub['final']['error'] ) {
+				return '發布失敗：' . $pub['final']['text'];
+			}
+			$bw    = (int) ( $pub['final']['data']['backup_id'] ?? 0 );
+			$other = $num + 50;
+			$wb    = maybe_unserialize( (string) $v1a_option_raw( 'widget_block' ) );
+			$wb[ $other ] = [ 'content' => '<!-- wp:paragraph --><p>ysmcp03 other</p><!-- /wp:paragraph -->' ];
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( 'widget_block', 'options' );
+			update_option( 'widget_block', $wb );
+			$b    = $v1a_backup_item( $bw );
+			$args = [
+				'backup_id'         => $bw,
+				'based_on_revision' => (string) ( $b['restore_revision'] ?? '' ),
+			];
+			$r1   = $v1a_call( 143, 'blocksy-restore', $args );
+			$keep = '';
+			if ( $r1['approval'] <= 0 ) {
+				$keep = '沒開核准單：' . $r1['text'];
+			} elseif ( [] === $v1a_red_rows( $v1a_preview( $r1['approval'] ), 'widget_block[' . $other . ']' ) ) {
+				$keep = '核准單沒有用紅色列標出 widget_block[' . $other . ']：' . wp_json_encode( $v1a_preview( $r1['approval'] )['rows'] ?? null, JSON_UNESCAPED_UNICODE );
+			} else {
+				$v1a_approve( $r1['approval'] );
+				$r2 = $v1a_call( 144, 'blocksy-restore', $args + [ YSToolCatalog::APPROVAL_ARG => $r1['approval'] ] );
+				$sw = maybe_unserialize( (string) $v1a_option_raw( 'sidebars_widgets' ) );
+				$w2 = maybe_unserialize( (string) $v1a_option_raw( 'widget_block' ) );
+				if ( $r2['error'] ) {
+					$keep = $r2['text'];
+				} elseif ( wp_json_encode( $sw ) !== wp_json_encode( $v1a_before['sidebars_widgets'] ?? null ) ) {
+					$keep = 'sidebars_widgets 沒回到原樣';
+				} elseif ( isset( $w2[ $num ] ) ) {
+					$keep = '這次加的小工具還在';
+				} elseif ( ! isset( $w2[ $other ] ) ) {
+					$keep = '別人加的 widget_block[' . $other . '] 被蓋掉了';
+				}
+			}
+			// 收尾：拿掉模擬的「別人加的」那一筆。
+			$w3 = maybe_unserialize( (string) $v1a_option_raw( 'widget_block' ) );
+			if ( is_array( $w3 ) && isset( $w3[ $other ] ) && false !== strpos( (string) ( $w3[ $other ]['content'] ?? '' ), 'ysmcp03 other' ) ) {
+				unset( $w3[ $other ] );
+				wp_cache_delete( 'alloptions', 'options' );
+				wp_cache_delete( 'widget_block', 'options' );
+				update_option( 'widget_block', $w3 );
+			}
+			return '' === $keep ? true : $keep;
+		}
+	);
+
+	// R6：發布中途出錯；R5：共用的 manager 不綁到任何草稿。
+	$v1a_z = $v1a_new_theme_draft( 150, '#6e6e6e' );
+	$v1a_try(
+		'[R6] 發布中途拋出例外：回 ys_mcp_publish_failed、附快照 backup_id；站上沒變時草稿回到 draft',
+		static function () use ( $v1a_call, $v1a_approve, $v1a_z, $v1a_cs_row, $v1a_option_raw, $v1a_theme_opt, $v1a_same_mods, $v1a_details_backup ) {
+			$args = [
+				'changeset_uuid'     => (string) $v1a_z['changeset_uuid'],
+				'changeset_revision' => (string) $v1a_z['changeset_revision'],
+			];
+			$p1   = $v1a_call( 151, 'blocksy-changeset-publish', $args );
+			if ( $p1['approval'] <= 0 ) {
+				return '沒開核准單：' . $p1['text'];
+			}
+			$v1a_approve( $p1['approval'] );
+			$before = $v1a_option_raw( $v1a_theme_opt );
+			$thrown = false;
+			$boom   = static function () use ( &$thrown ): void {
+				if ( ! $thrown ) {
+					$thrown = true;
+					throw new \RuntimeException( 'ysmcp03 模擬發布中途出錯' );
+				}
+			};
+			add_action( 'customize_save', $boom, 1 );
+			try {
+				$p2 = $v1a_call( 152, 'blocksy-changeset-publish', $args + [ YSToolCatalog::APPROVAL_ARG => $p1['approval'] ] );
+			} finally {
+				remove_action( 'customize_save', $boom, 1 );
+			}
+			if ( ! $thrown ) {
+				return '模擬沒有觸發：' . $p2['text'];
+			}
+			if ( 'ys_mcp_publish_failed' !== $p2['code'] ) {
+				return '錯誤碼 ' . $p2['code'] . '：' . $p2['text'];
+			}
+			$bk = $v1a_details_backup( $p2 );
+			if ( $bk <= 0 || false === mb_strpos( $p2['text'], '#' . $bk ) ) {
+				return '沒附快照 ID：' . $p2['text'];
+			}
+			if ( ! $v1a_same_mods( $before, $v1a_option_raw( $v1a_theme_opt ) ) ) {
+				return '站上的主題設定被改了';
+			}
+			$st = (string) ( $v1a_cs_row( (string) $v1a_z['changeset_uuid'] )['post_status'] ?? '' );
+			return 'draft' === $st ? true : '草稿狀態是 ' . $st;
+		}
+	);
+	$v1a_try(
+		'[R5] 共用的 manager 沒有綁到任何草稿（發布出錯之後也一樣）',
+		static function () use ( $v1a_ctx ) {
+			$m = $v1a_ctx::manager();
+			if ( is_wp_error( $m ) ) {
+				return $m->get_error_message();
+			}
+			$id = $m->changeset_post_id();
+			return null === $id ? true : '綁到了草稿 #' . (int) $id;
+		}
+	);
+	$v1a_try(
+		'[R5] 這個請求的全域自訂器綁著別的草稿（網址帶 customize_changeset_uuid）：YS MCP 不借用它',
+		static function () use ( $v1a_ctx, $v1a_core_manager, &$v1a_f_uuid, &$v1a_f_id ) {
+			global $wp_customize;
+			$get   = \Closure::bind( static fn() => self::$manager, null, $v1a_ctx );
+			$set   = \Closure::bind(
+				static function ( $m ): void {
+					self::$manager = $m;
+				},
+				null,
+				$v1a_ctx
+			);
+			$saved = $get();
+			$prev  = $wp_customize;
+			$set( null );
+			$wp_customize = $v1a_core_manager( $v1a_f_uuid ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			try {
+				$m = $v1a_ctx::manager();
+			} finally {
+				$set( $saved );
+				$wp_customize = $prev; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			}
+			if ( is_wp_error( $m ) ) {
+				echo '資訊  拒用原文（' . $m->get_error_code() . '）：' . $m->get_error_message() . "\n";
+				return true;
+			}
+			return (int) $m->changeset_post_id() === (int) $v1a_f_id ? '借用了綁著別人草稿的全域自訂器' : true;
+		}
+	);
+	$v1a_try(
+		'[R6] 出錯後回到 draft 的草稿可以照常丟棄',
+		static function () use ( $v1a_call, $v1a_z ) {
+			$cur = $v1a_call( 153, 'blocksy-changeset-get', [ 'changeset_uuid' => (string) $v1a_z['changeset_uuid'] ] );
+			$d   = $v1a_call( 154, 'blocksy-changeset-discard', [ 'changeset_uuid' => (string) $v1a_z['changeset_uuid'], 'changeset_revision' => (string) ( $cur['data']['changeset_revision'] ?? '' ) ] );
+			return ! $d['error'] ? true : $d['text'];
+		}
+	);
+	$v1a_try(
+		'[R6] 小工具核准單附完整長度與 sha256（畫面截斷時也能核對全文）',
+		static function () use ( $v1a_call, $v1a_widgets_rev, $v1a_preview ) {
+			$long = '<!-- wp:paragraph --><p>ysmcp03 ' . str_repeat( '長內容', 120 ) . '</p><!-- /wp:paragraph -->';
+			$r    = $v1a_call( 160, 'widgets-changeset-draft', [ 'based_on_revision' => $v1a_widgets_rev(), 'ops' => [ [ 'op' => 'add', 'sidebar' => 'sidebar-1', 'content' => $long ] ] ] );
+			if ( $r['error'] ) {
+				return $r['text'];
+			}
+			$args = [
+				'changeset_uuid'     => $r['data']['changeset_uuid'],
+				'changeset_revision' => $r['data']['changeset_revision'],
+			];
+			$p1   = $v1a_call( 161, 'blocksy-changeset-publish', $args );
+			$new  = '';
+			foreach ( (array) ( $r['data']['settings'] ?? [] ) as $e ) {
+				if ( 'widget' === ( $e['kind'] ?? '' ) && is_string( $e['new'] ?? null ) ) {
+					$new = $e['new'];
+				}
+			}
+			$flat = $p1['approval'] > 0 ? (string) wp_json_encode( $v1a_preview( $p1['approval'] ), JSON_UNESCAPED_UNICODE ) : '';
+			$v1a_call( 162, 'blocksy-changeset-discard', $args );
+			if ( '' === $new || '' === $flat ) {
+				return '沒有核准單或讀不到新內容：' . $p1['text'];
+			}
+			if ( false === mb_strpos( $flat, hash( 'sha256', $new ) ) ) {
+				return '核准單沒有 sha256';
+			}
+			return false !== mb_strpos( $flat, (string) mb_strlen( $new ) . ' 字' ) ? true : '核准單沒有完整長度（' . mb_strlen( $new ) . ' 字）';
+		}
+	);
+	$v1a_g = null;
+	$v1a_try(
+		'[R6] changeset-get 標出建立者（代理、使用者）與草稿放了幾天、到期時間（時間都是站台時間）；核准單也列建立者',
+		static function () use ( $v1a_call, $v1a_new_theme_draft, $v1a_preview, $v1a_runner, &$v1a_created, &$v1a_g ) {
+			$v1a_g = $v1a_new_theme_draft( 170, '#7a7a7a' );
+			$uuid  = (string) $v1a_g['changeset_uuid'];
+			$one   = $v1a_call( 171, 'blocksy-changeset-get', [ 'changeset_uuid' => $uuid ] );
+			$cb    = (array) ( $one['data']['created_by'] ?? [] );
+			if ( (int) ( $cb['agent_id'] ?? 0 ) !== (int) $v1a_created['agent'] || 'ysmcp03-110a-agent' !== ( $cb['agent'] ?? '' ) || (int) ( $cb['user_id'] ?? 0 ) !== (int) $v1a_runner ) {
+				return '單一草稿沒有建立者：' . $one['text'];
+			}
+			if ( 0 !== ( $one['data']['age_days'] ?? null ) || '' === (string) ( $one['data']['expires_at'] ?? '' ) ) {
+				return '單一草稿沒有天數或到期時間：' . $one['text'];
+			}
+			// 剛建的草稿：updated_at 與 created_at 應該只差幾秒（同一份回應的時間都用站台時間）。
+			$skew = abs( (int) strtotime( (string) ( $one['data']['updated_at'] ?? '' ) ) - (int) strtotime( (string) ( $one['data']['created_at'] ?? '' ) ) );
+			if ( $skew > 300 ) {
+				return '同一份回應的 updated_at 與 created_at 時區不同（差 ' . $skew . ' 秒）：' . $one['text'];
+			}
+			$list = $v1a_call( 172, 'blocksy-changeset-get', [] );
+			$hit  = null;
+			foreach ( (array) ( $list['data']['drafts'] ?? [] ) as $d ) {
+				if ( $uuid === ( $d['changeset_uuid'] ?? '' ) ) {
+					$hit = $d;
+				}
+			}
+			if ( ! is_array( $hit ) || 'ysmcp03-110a-agent' !== ( $hit['created_by']['agent'] ?? '' ) || ! array_key_exists( 'age_days', $hit ) ) {
+				return '草稿清單沒有建立者或天數：' . wp_json_encode( $hit, JSON_UNESCAPED_UNICODE );
+			}
+			if ( abs( (int) strtotime( (string) ( $hit['updated_at'] ?? '' ) ) - (int) strtotime( (string) ( $hit['created_at'] ?? '' ) ) ) > 300 ) {
+				return '草稿清單的 updated_at 與 created_at 時區不同：' . wp_json_encode( $hit, JSON_UNESCAPED_UNICODE );
+			}
+			$p1 = $v1a_call( 173, 'blocksy-changeset-publish', [ 'changeset_uuid' => $uuid, 'changeset_revision' => (string) $v1a_g['changeset_revision'] ] );
+			if ( $p1['approval'] <= 0 ) {
+				return '沒開核准單：' . $p1['text'];
+			}
+			$flat = (string) wp_json_encode( $v1a_preview( $p1['approval'] ), JSON_UNESCAPED_UNICODE );
+			return false !== mb_strpos( $flat, '建立者' ) && false !== mb_strpos( $flat, 'ysmcp03-110a-agent' ) ? true : '核准單沒列建立者';
+		}
+	);
+	$v1a_try(
+		'[R6] 超過 7 天的 YS 草稿由每日清理自動丟棄（changeset-get 標出天數）；未滿 7 天的不動',
+		static function () use ( $wpdb, $v1a_call, $v1a_new_theme_draft, $v1a_cs_row, $v1a_store, $v1a_read, &$v1a_created, &$v1a_g ) {
+			if ( false === strpos( $v1a_read( 'src/Audit/YSAuditCleanup.php' ), 'YSChangesetStore::purge_expired' ) ) {
+				return '每日清理沒有呼叫 YSChangesetStore::purge_expired';
+			}
+			$e      = $v1a_new_theme_draft( 180, '#7b7b7b' );
+			$e_uuid = (string) $e['changeset_uuid'];
+			$e_row  = $v1a_cs_row( $e_uuid );
+			$wpdb->update( $wpdb->posts, [ 'post_date' => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', time() - 8 * DAY_IN_SECONDS ) ) ], [ 'ID' => (int) $e_row['ID'] ] ); // phpcs:ignore WordPress.DB
+			clean_post_cache( (int) $e_row['ID'] );
+			// 站上有別人的、已經過期的 YS 草稿就不跑清理（只准動本輪建的）。
+			$cut    = get_date_from_gmt( gmdate( 'Y-m-d H:i:s', time() - 7 * DAY_IN_SECONDS ) );
+			$others = $wpdb->get_col( $wpdb->prepare( "SELECT p.post_name FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_ys_mcp_changeset' WHERE p.post_type = 'customize_changeset' AND p.post_status IN ('draft','pending') AND p.post_date < %s", $cut ) ); // phpcs:ignore WordPress.DB
+			$others = array_values( array_filter( (array) $others, static fn( $n ) => ! isset( $v1a_created['changesets'][ (string) $n ] ) ) );
+			if ( [] !== $others ) {
+				return '站上有別人過期的 YS 草稿（' . count( $others ) . ' 份），不跑清理';
+			}
+			$list = $v1a_call( 181, 'blocksy-changeset-get', [] );
+			$age  = null;
+			foreach ( (array) ( $list['data']['drafts'] ?? [] ) as $d ) {
+				if ( $e_uuid === ( $d['changeset_uuid'] ?? '' ) ) {
+					$age = $d['age_days'] ?? null;
+				}
+			}
+			if ( ! is_int( $age ) || $age < 8 ) {
+				return '清單的天數不對：' . var_export( $age, true );
+			}
+			$n      = $v1a_store::purge_expired();
+			$e_st   = (string) ( $v1a_cs_row( $e_uuid )['post_status'] ?? '' );
+			$g_st   = is_array( $v1a_g ) ? (string) ( $v1a_cs_row( (string) $v1a_g['changeset_uuid'] )['post_status'] ?? '' ) : 'draft';
+			return 1 === $n && 'trash' === $e_st && 'draft' === $g_st ? true : "purged={$n} e={$e_st} g={$g_st}";
+		}
+	);
+	if ( is_array( $v1a_g ) ) {
+		$v1a_g_now = $v1a_call( 182, 'blocksy-changeset-get', [ 'changeset_uuid' => (string) $v1a_g['changeset_uuid'] ] );
+		$v1a_call( 183, 'blocksy-changeset-discard', [ 'changeset_uuid' => (string) $v1a_g['changeset_uuid'], 'changeset_revision' => (string) ( $v1a_g_now['data']['changeset_revision'] ?? '' ) ] );
+	}
 
 	// ─── A2 rest-request 寫小工具繞過區塊檢查；小工具工具的區塊內容走完整檢查 ───
 	$v1a_put = static function ( string $path, string $body ): bool {
@@ -1162,6 +1832,51 @@ try {
 			return $r['error'] && $before === $after && false === in_array( 'ysmcp03_tax', \YangSheep\MCP\Tools\Core\YSTermWriteTools::writable_taxonomies(), true ) ? true : $r['code'] . '：' . $r['text'];
 		}
 	);
+	// R4：terms-list 不放寬過頭。
+	register_taxonomy(
+		'ysmcp03_tax2',
+		[ 'ysmcp03_hid' ],
+		[
+			'show_ui' => true,
+			'label'   => 'ysmcp03 tax2',
+		]
+	);
+	$v1a_try(
+		'[R4] 掛的類型都不公開、只是 public 預設 true（沒明確設 show_in_rest）的分類法不收',
+		static function () use ( $v1a_call ) {
+			$r = $v1a_call( 99, 'terms-list', [ 'taxonomy' => 'ysmcp03_tax2' ] );
+			return $r['error'] && ! in_array( 'ysmcp03_tax2', \YangSheep\MCP\Tools\Core\YSTermTools::readable_taxonomies(), true ) ? true : '收了：' . mb_substr( $r['text'], 0, 300 );
+		}
+	);
+	$v1a_try(
+		'[R4] ys_mcp_core_taxonomies 拿掉的分類法，讀取也不會被加回來（category、ysmcp03_tax）',
+		static function () use ( $v1a_call ) {
+			$drop = static fn( $t ) => array_values( array_diff( (array) $t, [ 'category', 'ysmcp03_tax' ] ) );
+			add_filter( 'ys_mcp_core_taxonomies', $drop );
+			try {
+				$a = $v1a_call( 99, 'terms-list', [ 'taxonomy' => 'category' ] );
+				$b = $v1a_call( 99, 'terms-list', [ 'taxonomy' => 'ysmcp03_tax' ] );
+			} finally {
+				remove_filter( 'ys_mcp_core_taxonomies', $drop );
+			}
+			$c = $v1a_call( 99, 'terms-list', [ 'taxonomy' => 'category' ] );
+			return $a['error'] && $b['error'] && ! $c['error'] ? true : 'category=' . ( $a['error'] ? '拒' : '收' ) . ' ysmcp03_tax=' . ( $b['error'] ? '拒' : '收' ) . ' 拿掉濾鏡後 category=' . ( $c['error'] ? '拒' : '收' );
+		}
+	);
+	$v1a_try(
+		'[R4] 最後套用的 ys_mcp_readable_taxonomies 可以再收窄',
+		static function () use ( $v1a_call ) {
+			$drop = static fn( $t ) => array_values( array_diff( (array) $t, [ 'ysmcp03_tax' ] ) );
+			add_filter( 'ys_mcp_readable_taxonomies', $drop );
+			try {
+				$r = $v1a_call( 99, 'terms-list', [ 'taxonomy' => 'ysmcp03_tax' ] );
+			} finally {
+				remove_filter( 'ys_mcp_readable_taxonomies', $drop );
+			}
+			$again = $v1a_call( 99, 'terms-list', [ 'taxonomy' => 'ysmcp03_tax' ] );
+			return $r['error'] && ! $again['error'] ? true : '濾鏡沒有作用：' . mb_substr( $r['text'], 0, 200 );
+		}
+	);
 	$v1a_try(
 		'[A3] 結構性分類法照舊不收（nav_menu、wp_theme）',
 		static function () use ( $v1a_call ) {
@@ -1233,6 +1948,17 @@ try {
 	if ( taxonomy_exists( 'ysmcp03_tax' ) ) {
 		unregister_taxonomy( 'ysmcp03_tax' );
 	}
+	if ( taxonomy_exists( 'ysmcp03_tax2' ) ) {
+		unregister_taxonomy( 'ysmcp03_tax2' );
+	}
+	// R1：別人的草稿（本輪建的：ID、UUID、標題都對得上才刪）。
+	if ( $v1a_f_id > 0 ) {
+		$v1a_p = get_post( $v1a_f_id );
+		if ( $v1a_p instanceof \WP_Post && 'customize_changeset' === $v1a_p->post_type && $v1a_f_uuid === $v1a_p->post_name && 'ysmcp03-110a-foreign' === $v1a_p->post_title ) {
+			wp_delete_post( $v1a_f_id, true );
+		}
+	}
+	unset( $_POST['customize_changeset_status'] );
 	foreach ( [ 'ysmcp03_hid', 'ysmcp03_pub' ] as $v1a_pt ) {
 		if ( post_type_exists( $v1a_pt ) ) {
 			unregister_post_type( $v1a_pt );
@@ -1300,7 +2026,8 @@ try {
 		$v1a_left_cs = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_ys_mcp_changeset' WHERE p.post_type = 'customize_changeset' AND p.ID > %d", $v1a_cs_start ) ); // phpcs:ignore WordPress.DB
 		$v1a_left_bk = $v1a_agent > 0 ? (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$v1a_backups_tbl} WHERE id > %d AND agent_id = %d", $v1a_bk_start, $v1a_agent ) ) : 0; // phpcs:ignore WordPress.DB
 		$v1a_left_p  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_title LIKE 'ysmcp03-110a%'" ); // phpcs:ignore WordPress.DB
-		$v1a_check( '清理：本輪的草稿、快照、測試頁都刪乾淨', 0 === $v1a_left_cs && 0 === $v1a_left_bk && 0 === $v1a_left_p, "changesets={$v1a_left_cs} backups={$v1a_left_bk} posts={$v1a_left_p}" );
+		$v1a_left_all = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'customize_changeset' AND ID > %d", $v1a_cs_start ) ); // phpcs:ignore WordPress.DB
+		$v1a_check( '清理：本輪的草稿（含別人的草稿）、快照、測試頁都刪乾淨', 0 === $v1a_left_cs && 0 === $v1a_left_bk && 0 === $v1a_left_p && 0 === $v1a_left_all, "changesets={$v1a_left_cs} backups={$v1a_left_bk} posts={$v1a_left_p} all_changesets={$v1a_left_all}" );
 		// 逐鍵比對：主題設定與小工具跟測前一樣。
 		wp_cache_flush();
 		$v1a_after = $v1a_state();

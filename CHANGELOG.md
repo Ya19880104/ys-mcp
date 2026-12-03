@@ -11,14 +11,31 @@
   - 任何一個不合法就整批拒收，錯誤訊息寫明鍵與路徑。
   - 一定要帶 `based_on_revision`，設定讀了之後被改過就拒收（`ys_mcp_revision_stale`）。
   - 回傳預覽網址（自訂器、前台）與逐鍵差異。
+  - 更新草稿是條件式寫入（內容的 sha256 還是讀到的 `changeset_revision` 才寫），檢查之後、寫入之前被改過也回 `ys_mcp_revision_stale`，不蓋掉別人的內容。
 - `blocksy-changeset-get`（讀取）：列出未發布的草稿、可以還原的快照、目前的 revision、Blocksy Pro 偵測結果；或看單一份草稿（含站上已被改過的鍵）。
+  - 草稿附 `status`、建立者與最後更新者（`created_by`、`updated_by`：代理與帳號）、`created_at`、`age_days`、`expires_at`。
+  - 回傳的時間（`updated_at`、`created_at`、`expires_at`、快照的 `created_at`、`restored_at`）都是站台時間。
+  - 快照附 `changed`（那次改到的鍵）、`changed_since`（之後被改過的鍵）、`after_recorded`。
 - `blocksy-changeset-discard`（寫入）：把草稿移到垃圾桶。
 - `blocksy-changeset-publish`（破壞性，永遠要核准）：發布主題設定或小工具草稿。
-  - 發布前把整份 `theme_mods_<主題>` 與受影響的小工具選項存進寫前備份表。
+  - 發布前先鎖住草稿（`draft` → `pending`，條件是內容還是核准的那份），鎖不到回 `ys_mcp_revision_stale`。
+  - 鎖住之後把整份 `theme_mods_<主題>` 與受影響的小工具選項存進寫前備份表。
+  - 核心開始存設定前記下實際要發布的內容；跟核准的不同就自動換回快照，回 `ys_mcp_publish_mismatch`。
+  - 發布中途拋出例外回 `ys_mcp_publish_failed`；站上沒變時草稿放回 `draft`。這兩個錯誤與讀回不符（`ys_mcp_publish_readback`）的 `details` 都有 `{"kind":"backup","backup_id":N}`，訊息寫了快照編號。
+  - 發布後在快照補記每個鍵發布後的雜湊與這次改到的鍵（同一列，資料表不升級）。
   - 發布後逐鍵讀回比對，再清快取。
   - 清快取時先清掉 Blocksy 在同一個請求裡快取的 `theme_mods`，再讓 Blocksy 重產動態樣式檔（`uploads/blocksy/css/global.css`），調色盤等樣式發布後就生效。
   - 草稿建立之後站上被改過的鍵會拒收。
-- `blocksy-restore`（破壞性，永遠要核准）：從快照把選項整份換回去，還原前再存一份目前的快照，還原後讀回比對，並照新的值重產動態樣式檔。
+  - 核准單列出草稿的建立者、建立時間與到期時間；小工具的新舊內容附完整長度與 sha256。
+- `blocksy-restore`（破壞性，永遠要核准）：從快照還原，還原前再存一份目前的快照，還原後讀回比對，並照新的值重產動態樣式檔。
+  - 預設只換回那次發布改到的鍵，之後被別人改的其他鍵保留；核准單用紅色列標出發布之後被改過的鍵。
+  - `full: true` 才把選項整份換回去。快照沒有記下發布後的狀態時不帶 `full` 回 `ys_mcp_restore_needs_full`。
+  - 回傳 `mode`、`restored_keys`、`kept_changes`、`overwritten_changes`。
+- 自訂器：
+  - 最新的未發布草稿是 YS MCP 的時，「外觀 → 自訂」開一份新的草稿，不自動接上它（`customize_changeset_branching`）；別人的草稿照 WordPress 原本的行為。
+  - Blocksy 啟用時，自訂器對 YS MCP 的草稿一律拒收發布、排程、存草稿與自動存檔（`ys_mcp_pending_draft`）；從 `preview_url` 打開時顯示「這是 YS MCP 待核准草稿，請用 MCP 核准發布」，「發布」按鈕停用。
+  - YS MCP 用的自訂器 manager 帶自己的新 UUID；請求網址帶了 `customize_changeset_uuid`（全域自訂器綁著別的草稿）時不借用它，回 `ys_mcp_customizer_unavailable`；發布中途出錯後也把 manager 的草稿綁定改回來。
+- 每日清理丟棄從建立起放超過 7 天的 YS MCP 草稿（`draft` 或發布中斷的 `pending`，只動有本外掛標記的）。
 - 草稿回傳的提示：確認外觀請用 `preview_url`（後台自訂器）；`front_preview_url`（前台、不用登入）上 Blocksy 有些元件少了樣式。
 - `blocksy-post-options-update`（寫入）：改單篇的 Blocksy 版面設定（`blocksy_post_meta_options`），只收 14 個白名單鍵與它們的可用值，要帶 `based_on_revision`，回傳改之前的值。
 - 白名單：
@@ -50,7 +67,7 @@
 ### 變更
 
 - `rest-request`：`/wp/v2/widgets`、`/wp/v2/sidebars` 只准 GET，寫入回 `ys_mcp_rest_blocked`，訊息指向小工具工具。原本這兩條路由的寫入只檢查不安全 HTML：模組保留前綴的 className、區塊沒宣告的屬性、屬性型別錯、不存在的區塊、行內 style 都會照收。
-- `terms-list`：也收 `show_in_rest` 或 `public` 的分類法，掛在不公開類型上的自訂分類法讀得到。結構性分類法（`nav_menu`、`wp_theme`、`wp_template_part_area`、`link_category`）與只掛在交易類型上的分類法不收。`term-create`、`term-update`、`term-delete`、`terms-assign` 與 Rank Math 的分類工具照舊只收原本的分類法。
+- `terms-list`：也收 `show_in_rest` 或 `public` 的分類法，掛在不公開類型上的自訂分類法讀得到；掛的類型全都不公開時要明確設 `show_in_rest=true` 才收（`public` 的預設值不算）。結構性分類法（`nav_menu`、`wp_theme`、`wp_template_part_area`、`link_category`）與只掛在交易類型上的分類法不收。`ys_mcp_core_taxonomies` 拿掉的分類法讀取也不加回來；新的 `ys_mcp_readable_taxonomies` 最後套用，可以再收窄。`term-create`、`term-update`、`term-delete`、`terms-assign` 與 Rank Math 的分類工具照舊只收原本的分類法。
 - `guides/core.md`、`guides/rest.md` 補小工具與 REST 限制。
 
 ## 1.0.0（2026-12-02）

@@ -179,6 +179,12 @@ add_action(
 \YangSheep\MCP\Tools\Core\YSPreviewLinks::register();
 
 /* ──────────────────────────────────────────────
+ * 自訂器防護（1.1.0）：YS MCP 的外觀草稿只能用 MCP 核准發布——自訂器不自動接上 YS 草稿、
+ * 從預覽網址打開時不能發布或存檔（伺服器端拒收＋畫面提示）。
+ * ────────────────────────────────────────────── */
+\YangSheep\MCP\Tools\Customizer\YSCustomizerGuard::register();
+
+/* ──────────────────────────────────────────────
  * 每日清理：稽核紀錄保留天數、過期核准單
  * ────────────────────────────────────────────── */
 add_action( \YangSheep\MCP\Audit\YSAuditCleanup::CRON_HOOK, [ \YangSheep\MCP\Audit\YSAuditCleanup::class, 'run' ] );

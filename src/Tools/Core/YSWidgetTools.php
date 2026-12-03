@@ -281,7 +281,9 @@ final class YSWidgetTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
-		$saved = YSChangesetStore::save( $plan['manager'], $plan['existing'], $plan['data'], $plan['meta'] );
+		// 更新是條件式寫入：草稿內容還是讀到的那份（changeset_revision）才寫，檢查之後被改過就拒收。
+		$expected = is_array( $input ) && isset( $input['changeset_revision'] ) && is_string( $input['changeset_revision'] ) ? $input['changeset_revision'] : '';
+		$saved    = YSChangesetStore::save( $plan['manager'], $plan['existing'], $plan['data'], $plan['meta'], $expected );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}

@@ -4,9 +4,12 @@
  *
  * Blocksy 寫入工具與小工具工具都只走 WordPress 核心的自訂器草稿（customize_changeset），不直接寫 theme_mods 或 widget option。
  * 這裡提供同一個 PHP 程序共用的、已經註冊好設定的 WP_Customize_Manager：
- * - 自訂器頁面或前台預覽（全域 $wp_customize 已經存在、customize_register 也跑過）時直接用它；
- * - 其他情境（MCP 的 REST 請求、WP-CLI）自己建一個：settings_previewed=false（不預覽、不改讀到的值），
- *   不載入選單元件 nav_menus（不改選單；它會在 customize_register 建一大堆選單設定）。
+ * - 自己建一個：帶一個新產生的 changeset_uuid、branching=true（不會載入或接上站上任何一份草稿，包括別人在自訂器存的），
+ *   settings_previewed=false（不預覽、不改讀到的值），不載入選單元件 nav_menus（不改選單；它會在 customize_register 建一大堆選單設定）。
+ * - 全域 $wp_customize 已經存在、customize_register 也跑過時（同一個程序只能註冊一次），只有它沒在預覽、也沒綁著任何草稿才借用；
+ *   請求網址帶了 customize_changeset_uuid（或 wp_customize=on）時核心建的全域自訂器綁著那份草稿、讀到的是預覽值，不借用、回錯誤。
+ * - 核心發布時會暫時把 manager 綁到要發布的草稿（_changeset_uuid／_changeset_post_id／_changeset_data），
+ *   中途出錯會留著；publish() 結束（不論成功或出錯）一律把綁定改回這個 manager 自己的 uuid（reset_binding()）。
  *   比照核心 _wp_customize_publish_changeset()：先註冊核心的控制項，再跑一次 customize_register。
  * - 同一個程序只能跑一次 customize_register：Blocksy 的 customize_register 用 require（不是 require_once）載入類別檔，
  *   跑第二次會重複宣告類別而中止。所以核准前驗證、執行、發布都共用這一個。
@@ -26,6 +29,9 @@ final class YSCustomizerContext {
 	/** @var \WP_Customize_Manager|null 這個程序共用的 manager。 */
 	private static $manager = null;
 
+	/** @var string 共用 manager 自己的 changeset_uuid（不對應任何草稿）。 */
+	private static $uuid = '';
+
 	/**
 	 * 註冊好設定的 manager。
 	 *
@@ -37,7 +43,11 @@ final class YSCustomizerContext {
 			return self::$manager;
 		}
 		if ( $wp_customize instanceof \WP_Customize_Manager && did_action( 'customize_register' ) ) {
+			if ( $wp_customize->is_preview() || null !== $wp_customize->changeset_post_id() ) {
+				return new \WP_Error( 'ys_mcp_customizer_unavailable', '這個請求的自訂器正在預覽一份草稿（網址帶了 customize_changeset_uuid 或 wp_customize），YS MCP 不借用它，沒有讀寫任何東西。請拿掉這些參數再呼叫工具。' );
+			}
 			self::$manager = $wp_customize;
+			self::$uuid    = (string) $wp_customize->changeset_uuid();
 			return self::$manager;
 		}
 		if ( did_action( 'customize_register' ) ) {
@@ -47,12 +57,21 @@ final class YSCustomizerContext {
 		$skip_menus = static function ( $components ) {
 			return array_values( array_diff( (array) $components, [ 'nav_menus' ] ) );
 		};
+		$uuid = wp_generate_uuid4();
 		add_filter( 'customize_loaded_components', $skip_menus, PHP_INT_MAX );
 		try {
-			$manager = new \WP_Customize_Manager( [ 'settings_previewed' => false ] );
+			// 明確給一個新的 uuid、開 branching：不讓核心去找「最新的未發布草稿」接上（那可能是別人的或 YS 的草稿）。
+			$manager = new \WP_Customize_Manager(
+				[
+					'changeset_uuid'     => $uuid,
+					'branching'          => true,
+					'settings_previewed' => false,
+				]
+			);
 		} finally {
 			remove_filter( 'customize_loaded_components', $skip_menus, PHP_INT_MAX );
 		}
+		self::$uuid = $uuid;
 		// 主題的自訂器程式要在 manager 建好之後才載：Blocksy 的 sync.php 宣告 WP_Customize_Partial 的子類別，
 		// 那個核心類別是 manager 建立時（選擇性重新整理元件）才載入的。
 		self::load_theme_customizer();
@@ -105,8 +124,30 @@ final class YSCustomizerContext {
 	}
 
 	/**
+	 * 把 manager 的草稿綁定改回它自己的 uuid（不對應任何草稿）。核心 _publish_changeset_values() 發布時暫時改成要發布的草稿，
+	 * 中途拋出例外就不會改回來；留著的話同一個程序之後的 manager 會綁著那份草稿。
+	 *
+	 * @param \WP_Customize_Manager $manager manager。
+	 */
+	public static function reset_binding( \WP_Customize_Manager $manager ): void {
+		if ( '' === self::$uuid || $manager !== self::$manager ) {
+			return;
+		}
+		$reset = \Closure::bind(
+			static function ( \WP_Customize_Manager $m, string $uuid ): void {
+				$m->_changeset_uuid    = $uuid;
+				$m->_changeset_post_id = null;
+				$m->_changeset_data    = null;
+			},
+			null,
+			\WP_Customize_Manager::class
+		);
+		$reset( $manager, self::$uuid );
+	}
+
+	/**
 	 * 發布一份草稿：交給核心（wp_publish_post → _wp_customize_publish_changeset → 每個設定照自己的 save() 存）。
-	 * 核心那段用全域 $wp_customize，這段期間設成註冊好的 manager。
+	 * 核心那段用全域 $wp_customize，這段期間設成註冊好的 manager。結束後（不論成功或出錯）把綁定改回來。
 	 *
 	 * @param int      $post_id     changeset 文章 ID。
 	 * @param string[] $setting_ids 草稿裡的設定 ID（多維的選項設定先重讀根值，見 refresh_roots()）。
@@ -129,6 +170,7 @@ final class YSCustomizerContext {
 			wp_publish_post( $post_id );
 		} finally {
 			self::reset_post_values( $manager );
+			self::reset_binding( $manager );
 			$wp_customize = $previous; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 		}
 		return true;

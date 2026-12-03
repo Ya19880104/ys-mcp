@@ -137,6 +137,31 @@ final class YSContentBackups {
 	}
 
 	/**
+	 * 改寫一份備份的內容（外觀快照在發布或還原之後補記「寫完當下」每個鍵的雜湊，用同一列，不另開欄位）。
+	 *
+	 * @param int    $id  備份 ID。
+	 * @param string $raw 新的內容。
+	 * @return bool 有寫進去。
+	 */
+	public static function replace_raw( int $id, string $raw ): bool {
+		global $wpdb;
+		if ( $id <= 0 || strlen( $raw ) > self::MAX_BYTES ) {
+			return false;
+		}
+		$ok = $wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			self::table(),
+			[
+				'raw_value'  => $raw,
+				'value_hash' => md5( $raw ),
+			],
+			[ 'id' => $id ],
+			[ '%s', '%s' ],
+			[ '%d' ]
+		);
+		return false !== $ok;
+	}
+
+	/**
 	 * 標記已用來還原過。
 	 *
 	 * @param int $id 備份 ID。
