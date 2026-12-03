@@ -606,9 +606,9 @@ final class YSCachePurger {
 			$ok( 'WP Super Cache', $page_msg );
 		}
 
-		// SiteGround Optimizer（給網址只清那一頁，不給清整站）。
-		if ( function_exists( 'sg_cachepress_purge_cache' ) ) {
-			if ( $site || [] === $urls ) {
+		// SiteGround Optimizer（給網址只清那一頁，不給清整站；逐頁卻沒有網址時，例如只改了草稿，不清）。
+		if ( function_exists( 'sg_cachepress_purge_cache' ) && ( $site || [] !== $urls ) ) {
+			if ( $site ) {
 				sg_cachepress_purge_cache();
 				$ok( 'SiteGround Optimizer', '已要求清除整站。' );
 			} else {

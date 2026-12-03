@@ -3,8 +3,8 @@
  * YS MCP 1.1.0 自我測試（C 件）：頁面快取改成單頁或整站清除、cache-purge 工具。
  *
  * 用法（DEV）：wp eval-file <外掛目錄>/tests/selftest-110c.php --user=<管理員>
- * 站上有 YS CACHE（0.2 以上，有 purgePage()）時多跑 [7]，用 YS CACHE 的世代值（全站 generation、各頁的 page generation）判斷清了哪些頁；
- * 沒有 YS CACHE 時 [7] 記 SKIP。
+ * 站上有 YS CACHE（有 purgePage() 的版本）時多跑 [7]，用 YS CACHE 的世代值（全站 generation、各頁的 page generation）判斷清了哪些頁；
+ * 沒有 YS CACHE 時 [7] 記 SKIP。YS CACHE 自己的自動清除（auto_purge）會在請求結束時另外清，跑這個測試時建議先關掉，結果才看得出 YS MCP 清了什麼。
  * 涵蓋：
  * 1 工具註冊：cache-purge 在 core、寫入、要 manage_options、剛授權時是自動；只在「全部」預設組合（網站管理家族），
  *   說明寫「整站清除會讓所有頁面重新生成」。
@@ -15,7 +15,10 @@
  * 5 寫入期間的記錄：改文章＝單頁；移到垃圾桶清的是移之前的網址；新增分類、改 option＝整站；工具失敗不清；
  *   清除本身改到的 option 不算變更。
  * 6 經 YSToolCaller 叫 cache-purge：別站網址、帶查詢字串拒收（不執行）；post_id 單頁、整站成功；稽核寫清了什麼。
- * 7 YS CACHE：單頁只換那一頁的世代、全站世代不變、別頁不變；整站換全站世代；寫入後自動清也一樣（改文章＝單頁、新增分類＝整站）。
+ * 7 YS CACHE：單頁只換那一頁的世代、全站世代不變、別頁不變；整站換全站世代；寫入後自動清也一樣（改文章＝單頁、新增分類＝整站）；
+ *   經 YSToolCaller 時稽核寫清除範圍，清整站附原因。
+ * 8 SiteGround Optimizer（站上沒有時換成測試替身，只在這個測試行程裡）：整站叫一次、單頁逐個網址、只改草稿不叫。
+ *   替身在 [7] 之後才定義，前面的測項看不到它。
  * V CHANGELOG、README、guides/core.md 寫到 cache-purge。
  * 自建資料一律 ysmcp03-110c 前綴（文章、分類、option、代理），結束時讀回前綴再刪。每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
@@ -414,6 +417,39 @@ try {
 					}
 				);
 			}
+		}
+
+		/* ───── 8 SiteGround Optimizer（測試替身） ───── */
+		if ( function_exists( 'sg_cachepress_purge_cache' ) ) {
+			$c_skipped( '[8] SiteGround Optimizer 的單頁與整站', '站上有 SiteGround Optimizer，不換成測試替身' );
+		} else {
+			/**
+			 * 測試替身：記下 SiteGround Optimizer 清除函式的呼叫（只在這個測試行程裡定義）。
+			 *
+			 * @param string|false $url 網址；不給＝整站。
+			 */
+			function sg_cachepress_purge_cache( $url = false ) { // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed
+				$GLOBALS['ysmcp03_110c_sg'][] = $url;
+				return true;
+			}
+			$c_try(
+				'[8] SiteGround Optimizer（替身）：整站不帶網址叫一次；單頁逐個網址；只改草稿（沒有網址）不叫',
+				static function () use ( $c_p1, $c_d1, $c_json ) {
+					$GLOBALS['ysmcp03_110c_sg'] = [];
+					YSCachePurger::report( [ $c_p1 ], true );
+					$site                         = $GLOBALS['ysmcp03_110c_sg'];
+					$GLOBALS['ysmcp03_110c_sg'] = [];
+					$a                            = YSCachePurger::report( [ $c_p1 ], false );
+					$page                         = $GLOBALS['ysmcp03_110c_sg'];
+					$GLOBALS['ysmcp03_110c_sg'] = [];
+					$d                            = YSCachePurger::report( [ $c_d1 ], false );
+					$draft                        = $GLOBALS['ysmcp03_110c_sg'];
+					unset( $GLOBALS['ysmcp03_110c_sg'] );
+					$ok = [ false ] === $site && [] !== $a['urls'] && $a['urls'] === $page && [] === $draft
+						&& in_array( 'SiteGround Optimizer（單頁）', $a['caches'], true ) && ! in_array( 'SiteGround Optimizer（單頁）', $d['caches'], true );
+					return $ok ? true : $c_json( [ $site, $page, $draft, $a['caches'], $d['caches'] ] );
+				}
+			);
 		}
 	}
 
