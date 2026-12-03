@@ -21,7 +21,7 @@
  *   R4 terms-list 不放寬過頭；R5 共用的 manager 不綁到任何草稿；R6 發布出錯附快照、核准單的長度與雜湊、7 天自動丟棄、建立者。
  * V 版本 1.1.0（外掛標頭、常數、README）；CHANGELOG 最上面是 1.1.0。
  * 自建資料一律 ysmcp03- 前綴（代理、測試頁、草稿裡的文字）；草稿、快照、核准單、稽核只刪本輪建的（讀回確認）。
- * 結束時 theme_mods_<主題>、sidebars_widgets、widget_* 逐鍵比對要跟測前一樣。
+ * 結束時 theme_mods_<主題>、sidebars_widgets、widget_* 逐鍵比對要跟測前一樣；Blocksy 的動態樣式檔拿掉暫時類型後重產，讀回沒有 ysmcp03。
  * 執行前備份（UpdraftPlus）由 110b、110d 測：這裡測試期間關掉 updraft_pre_backup，結束時照原始列還原，讀回沒有派備份。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
@@ -2095,6 +2095,17 @@ try {
 			}
 			echo '資訊  已把測前的原始值寫回：' . implode( '、', $v1a_bytes ) . ( [] === $v1a_still ? '（讀回相同）' : '（讀回仍不同：' . implode( '、', $v1a_still ) . '）' ) . "\n";
 		}
+		// Blocksy 的動態樣式檔不能留下暫時類型（ysmcp03_pub）的樣式：測試裡的發布、還原是在這個公開類型還註冊著的時候重產的。
+		// 類型已經拿掉，但 Blocksy 只在註冊類型時清它的類型清單快取（拿掉時不清），所以先清再重產一次。
+		$v1a_bm = function_exists( 'blocksy_manager' ) ? blocksy_manager() : null;
+		if ( is_object( $v1a_bm ) && isset( $v1a_bm->post_types ) && is_object( $v1a_bm->post_types ) && method_exists( $v1a_bm->post_types, 'wipe_caches' ) ) {
+			$v1a_bm->post_types->wipe_caches();
+		}
+		\YangSheep\MCP\Tools\Customizer\YSCustomizerContext::after_save( false );
+		$v1a_css      =wp_get_upload_dir()['basedir'] . '/blocksy/css/global.css';
+		clearstatcache( true, $v1a_css );
+		$v1a_css_hits = is_file( $v1a_css ) ? substr_count( (string) file_get_contents( $v1a_css ), 'ysmcp03' ) : 0; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$v1a_check( '清理：Blocksy 的動態樣式檔沒有暫時類型的樣式（ysmcp03）', 0 === $v1a_css_hits, "hits={$v1a_css_hits}" );
 	}
 }
 
