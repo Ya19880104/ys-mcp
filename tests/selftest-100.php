@@ -530,6 +530,10 @@ try {
 			$from   = strpos( $log, '## 1.0.0（2026-12-02）' );
 			$sec    = false !== $from ? substr( $log, $from ) : '';
 			$first  = preg_match( '/^## (\S+)/m', $log, $m ) ? $m[1] : '';
+			// 1.2.0：功能分支不升版號，最上面可以先有一節「X（未發布）」（X 比目前版本新），這時看下一節。發布時 X 等於版本就不算。
+			if ( defined( 'YS_MCP_VERSION' ) && 1 === preg_match( '/^(\d+(?:\.\d+)*)（未發布）$/u', $first, $um ) && version_compare( $um[1], YS_MCP_VERSION, '>' ) ) {
+				$first = preg_match_all( '/^## (\S+)/m', $log, $all ) && isset( $all[1][1] ) ? $all[1][1] : '';
+			}
 			$head   = preg_match( '/^\s*\*\s*Version:\s*(\S+)\s*$/m', $main, $hm ) ? $hm[1] : '';
 			$ok     = defined( 'YS_MCP_VERSION' ) && version_compare( YS_MCP_VERSION, '1.0.0', '>=' ) && YS_MCP_VERSION === $head && false !== strpos( $readme, '版本：' . YS_MCP_VERSION )
 				&& 0 === strpos( $first, YS_MCP_VERSION . '（' ) && false !== $from && false !== strpos( $sec, '1.0.0 以前的測試版不公開' ) && false === strpos( $log, '-beta.' );

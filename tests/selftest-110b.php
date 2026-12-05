@@ -249,6 +249,10 @@ try {
 			$log    = $u_read( 'CHANGELOG.md' );
 			$guide  = $u_read( 'guides/updraftplus.md' );
 			preg_match( '/^## (\S+)/m', $log, $m );
+			// 1.2.0：功能分支不升版號，最上面可以先有一節「X（未發布）」（X 比目前版本新），這時看下一節。發布時 X 等於版本就不算。
+			if ( 1 === preg_match( '/^(\d+(?:\.\d+)*)（未發布）$/u', (string) ( $m[1] ?? '' ), $um ) && version_compare( $um[1], YS_MCP_VERSION, '>' ) ) {
+				$m = preg_match_all( '/^## (\S+)/m', $log, $all ) && isset( $all[1][1] ) ? [ 1 => $all[1][1] ] : [];
+			}
 			$ok = version_compare( YS_MCP_VERSION, '1.1.0', '>=' ) && 1 === preg_match( '/\*\s*Version:\s*' . preg_quote( YS_MCP_VERSION, '/' ) . '\s*$/m', $main ) && false !== strpos( $readme, '版本：' . YS_MCP_VERSION )
 				&& 0 === strpos( (string) ( $m[1] ?? '' ), YS_MCP_VERSION . '（' ) && false !== strpos( $log, '## 1.1.0（' ) && false !== strpos( $guide, '不提供' ) && false !== strpos( $guide, '還原' ) && false !== strpos( $guide, '刪除備份' )
 				&& false !== strpos( $readme, 'updraftplus' );
