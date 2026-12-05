@@ -246,7 +246,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；WordPress 核心（`core/*`）與 WooCommerce 10.9 起內建的商品、訂單 abilities（`woocommerce/*`）照第三方 ability 的方式列出，一樣要逐一授權、受存取政策與綁定帳號權限限制、寫入過不安全 HTML 與網址檢查、照模式核准、寫稽核。MCP 工具名是 ability 名稱把 `/` 換成 `__`（例 `woocommerce__products-query`）。
 
-- **分組**：授權頁與個人頁把 `core/` 開頭的放在「WordPress 官方能力」（`ys-official:wordpress`）、`woocommerce/` 開頭的放在「WooCommerce 官方能力」（`ys-official:woocommerce`）、`elementor/` 開頭的放在「Elementor 官方能力」（`ys-official:elementor`，1.2.0；跟本外掛的「YS MCP：Elementor」工具包分開），排在本外掛與自建模組後面、其他第三方前面。授權頁的說明只顯示前三行（最多 200 字），長的按「看完整說明」展開；給 AI 的 tools/list 說明不截。
+- **分組**：授權頁與個人頁把 `core/` 開頭的放在「WordPress 官方能力」（`ys-official:wordpress`）、`woocommerce/` 開頭的放在「WooCommerce 官方能力」（`ys-official:woocommerce`）、`elementor/` 開頭的放在「Elementor 官方能力」（`ys-official:elementor`，1.2.0；跟本外掛的「YS MCP：Elementor」工具包分開），排在本外掛與自建模組後面、其他第三方前面。授權頁的說明只顯示前三行（最多 200 字），長的按「看完整說明」在捲動框裡看全文；給 AI 的 tools/list 說明不截。
 - **預設組合**：唯讀的（`readonly` annotation）照舊在每個組合；`woocommerce/` 命名空間或類別是 `woocommerce` 的寫入與破壞性 ability 算商店類，在「商店管理」組合。
 - **預設模式**：照 annotations（`readonly`＝讀取、`destructive: false`＝寫入、`destructive: true` 或沒寫＝破壞性，破壞性預設要核准）。另外：
   - `woocommerce/order-update-status` 永遠要核准（見上面「永遠要核准」）。

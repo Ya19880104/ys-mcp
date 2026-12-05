@@ -134,7 +134,7 @@ if ( isset( $ys_mcp['grant_groups']['ys-mcp-module'] ) ) {
 									<?php if ( $ys_mcp_excerpt['cut'] ) : ?>
 										<details class="ys-mcp-preview">
 											<summary><?php echo esc_html( '看完整說明（' . number_format_i18n( mb_strlen( $ys_mcp_desc ) ) . ' 字）' ); ?></summary>
-											<div class="ysca-field__hint ys-mcp-pre-wrap"><?php echo esc_html( $ys_mcp_desc ); ?></div>
+											<pre class="ys-mcp-pre"><?php echo esc_html( $ys_mcp_desc ); ?></pre>
 										</details>
 									<?php endif; ?>
 								</td>

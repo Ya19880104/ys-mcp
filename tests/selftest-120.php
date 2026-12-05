@@ -645,7 +645,7 @@ try {
 
 	// ═══════════════ 5. 授權頁說明 ═══════════════
 	$t_try(
-		'[5] 說明摘要：超過三行或 200 字只留前面（cut=true），短的原樣（cut=false）；模板用摘要＋可展開的全文（既有 ys-mcp-preview）',
+		'[5] 說明摘要：超過三行或 200 字只留前面（cut=true），短的原樣（cut=false）；模板用摘要＋可展開的全文（既有 ys-mcp-preview），全文放既有的 ys-mcp-pre 捲動框',
 		static function () use ( $t_read, $t_json ) {
 			$long  = "第一行\n第二行\n第三行\n第四行\n第五行";
 			$wide  = str_repeat( '字', 500 );
@@ -657,7 +657,8 @@ try {
 			$ok    = true === $a['cut'] && false === strpos( $a['text'], '第四行' ) && false !== strpos( $a['text'], '第三行' )
 				&& true === $b['cut'] && mb_strlen( $b['text'] ) <= 201
 				&& false === $c['cut'] && $short === $c['text']
-				&& false !== strpos( $tpl, 'description_excerpt' ) && false !== strpos( $tpl, 'ys-mcp-preview' ) && false !== strpos( $tpl, 'ys-mcp-pre-wrap' );
+				&& false !== strpos( $tpl, 'description_excerpt' ) && false !== strpos( $tpl, 'ys-mcp-preview' ) && false !== strpos( $tpl, 'ys-mcp-pre-wrap' )
+				&& false !== strpos( $tpl, '<pre class="ys-mcp-pre">' ); // 全文放既有的捲動框（最高 320px），展開後整列不會拉到上萬像素
 			return $ok ? true : $t_json( [ $a, mb_strlen( $b['text'] ), $c ] );
 		}
 	);
