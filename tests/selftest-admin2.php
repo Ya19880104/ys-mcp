@@ -325,7 +325,8 @@ try {
 	$ys_mcp_check( '最高權限：建立成功', is_array( $ys_mcp_full ), is_wp_error( $ys_mcp_full ) ? $ys_mcp_full->get_error_message() : '' );
 	if ( is_array( $ys_mcp_full ) ) {
 		$ys_mcp_agents[] = (int) $ys_mcp_full['agent_id'];
-		$ys_mcp_registered = count( function_exists( 'wp_get_abilities' ) ? wp_get_abilities() : [] );
+		// 1.2.0：扣掉 YS MCP 封鎖的（例：Elementor 內附 MCP Adapter 註冊的 mcp-adapter/），快速建立本來就不給。
+		$ys_mcp_registered = count( array_filter( function_exists( 'wp_get_abilities' ) ? wp_get_abilities() : [], static fn( $a ) => ! \YangSheep\MCP\Tools\YSAbilityPolicy::is_blocked( (string) $a->get_name() ) ) );
 		$ys_mcp_check( '最高權限：授權全部已註冊工具', YSGrantRepository::count_for_agent( (int) $ys_mcp_full['agent_id'] ) === $ys_mcp_registered, YSGrantRepository::count_for_agent( (int) $ys_mcp_full['agent_id'] ) . '/' . $ys_mcp_registered );
 		$ys_mcp_check( '最高權限：綁目前管理員', (int) YSAgentRepository::find( (int) $ys_mcp_full['agent_id'] )['user_id'] === $ys_mcp_adm );
 		$ys_mcp_check( '最高權限：管理員上限不是全部時自動補個人設定 all', in_array( 'all', YSAccessPolicy::ceiling( $ys_mcp_adm )['presets'] ?? [], true ) && true === $ys_mcp_full['policy_added'] );

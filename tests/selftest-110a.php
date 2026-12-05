@@ -19,7 +19,7 @@
  * R 審查修正：R1 自訂器不自動接上 YS 草稿、從 preview_url 打開時不能發布或存檔；R2 草稿更新與發布的條件式寫入（CAS）、
  *   發布後核對實際發布的內容，不符自動還原；R3 還原只還原這次改到的鍵（發布後別人改的保留，full=true 才整份）；
  *   R4 terms-list 不放寬過頭；R5 共用的 manager 不綁到任何草稿；R6 發布出錯附快照、核准單的長度與雜湊、7 天自動丟棄、建立者。
- * V 版本 1.1.0（外掛標頭、常數、README）；CHANGELOG 最上面是 1.1.0。
+ * V 版本不低於 1.1.0（外掛標頭與常數一致）；CHANGELOG 有 1.1.0 段且在 1.0.0 段之上；README 提到 1.1.0。
  * 自建資料一律 ysmcp03- 前綴（代理、測試頁、草稿裡的文字）；草稿、快照、核准單、稽核只刪本輪建的（讀回確認）。
  * 結束時 theme_mods_<主題>、sidebars_widgets、widget_* 逐鍵比對要跟測前一樣；Blocksy 的動態樣式檔拿掉暫時類型後重產，讀回沒有 ysmcp03。
  * 執行前備份（UpdraftPlus）由 110b、110d 測：這裡測試期間關掉 updraft_pre_backup，結束時照原始列還原，讀回沒有派備份。
@@ -2111,8 +2111,8 @@ try {
 
 // ─── V 版本 ───
 $v1a_check( '[V] 外掛標頭與常數一致且不低於 1.1.0', version_compare( YS_MCP_VERSION, '1.1.0', '>=' ) && false !== strpos( $v1a_read( 'ys-mcp.php' ), 'Version:     ' . YS_MCP_VERSION ), YS_MCP_VERSION );
-$v1a_check( '[V] CHANGELOG 最上面是 1.1.0', 1 === preg_match( '/^##\s*1\.1\.0/m', $v1a_read( 'CHANGELOG.md' ) ) && strpos( $v1a_read( 'CHANGELOG.md' ), '## 1.1.0' ) < strpos( $v1a_read( 'CHANGELOG.md' ), '## 1.0.0' ) );
-$v1a_check( '[V] README 版本 1.1.0', false !== strpos( $v1a_read( 'README.md' ), '1.1.0' ) );
+$v1a_check( '[V] CHANGELOG 有 1.1.0 段且在 1.0.0 段之上', 1 === preg_match( '/^##\s*1\.1\.0/m', $v1a_read( 'CHANGELOG.md' ) ) && strpos( $v1a_read( 'CHANGELOG.md' ), '## 1.1.0' ) < strpos( $v1a_read( 'CHANGELOG.md' ), '## 1.0.0' ) );
+$v1a_check( '[V] README 提到 1.1.0', false !== strpos( $v1a_read( 'README.md' ), '1.1.0' ) );
 
 echo "\n合計：PASS {$v1a_pass}、FAIL {$v1a_fail}、SKIP {$v1a_skip}\n";
 if ( $v1a_fail > 0 ) {
