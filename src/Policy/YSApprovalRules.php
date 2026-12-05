@@ -112,7 +112,7 @@ final class YSApprovalRules {
 	/**
 	 * 1.2.0：這張單為什麼只有網站管理員能核准（不是的話回空字串）：工具在「永遠要核准」清單，或這次的輸入被判成破壞性
 	 *（YSToolCaller::input_escalation，例：Elementor 刪元素、改頁首；原因存在核准單預覽，YSApprovalPreview::escalation）。
-	 * 我的核准單、MCP 主控台、核准列表、AI 收到的訊息都用這個判斷；系統設定的核准佇列與 WP-CLI 是網站管理員，照舊可以核准。
+	 * 我的核准單、MCP 主控台、核准列表、AI 收到的訊息都用這個判斷；系統設定的核准佇列（網站管理員）與 WP-CLI（有主機權限的人）照舊可以核准。
 	 *
 	 * @param array<string, mixed> $row 核准單（整列或列表的列，至少 id、ability）。
 	 */

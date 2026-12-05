@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0（未發布）
+## 1.2.0（2026-12-06）
 
 ### Elementor 官方能力（Elementor 4.4 起打開它的 MCP 時註冊）
 
@@ -8,7 +8,7 @@
 - 永遠要核准、只有網站管理員能在核准佇列核准：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`（改全域類別的優先順序）、`manage-site-parts`、`manage-form-submissions`（都在 `elementor/` 底下）。
 - `manage-site-parts`、`manage-form-submissions` 在 Elementor 4.4.2 標 `readonly: true`，說明卻寫會刪除全站區塊、把表單資料移到垃圾桶或覆寫欄位值；照說明當破壞性（只升不降），工具說明寫出原因。
 - 依輸入升級成破壞性、一定要核准（授權設自動也一樣）：`manage-elements` 的 operations 有 `delete`、`build-composition` 用 `mode: replace_children`，以及帶文章 ID 的非唯讀官方工具（`post_id`、`source_post_id`、`operations[].post_id`、`revision_id`、`component_id`／`component_ids`；例 `update-page-settings`）指到全站區塊（`elementor_library` 的頁首頁尾與範本、元件、浮動按鈕、全域類別、預設樣式；修訂版先對回原文）。工具說明寫出條件，核准單記破壞性。
-- 依輸入升級成破壞性的單只有網站管理員能在核准佇列（或 WP-CLI）核准：「我的核准單」、MCP 主控台與核准列表的核准一律擋下並指向核准佇列。核准單預覽最前面的警示寫出原因（例「operations 第 2 項是 delete」「post_id 的目標 #12 是全站區塊」），AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單，不是網站管理員核准的拒絕（`approval_invalid`）並開新單。
+- 依輸入升級成破壞性的單只有網站管理員能在核准佇列（或有主機權限的人用 WP-CLI）核准：「我的核准單」、MCP 主控台與核准列表的核准一律擋下並指向核准佇列。核准單預覽最前面的警示寫出原因（例「operations 第 2 項是 delete」「post_id 的目標 #12 是全站區塊」），AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單，不是網站管理員核准的拒絕（`approval_invalid`）並開新單。
 - 非唯讀官方工具的整數 ID 參數只收正整數或純數字字串：`"12.0"`、`12.0`、`" 12"`、`"+12"`、`"1.2e1"`、`0`、負數回 `invalid_input`，不開核准單、不執行（WordPress 的 schema 驗證會放行這些值，Elementor 再轉成別的數字）。
 - 帶 `post_id`、`source_post_id` 或 `operations[].post_id` 的寫入先查 `edit_post`，沒有或文章不存在就拒絕，不開核准單。
 - `publish-document`：綁定帳號的自動儲存比正式版舊時拒絕（`elementor_stale_autosave`），開單前與核准後重送都檢查，訊息請使用者到 Elementor 編輯器處理。

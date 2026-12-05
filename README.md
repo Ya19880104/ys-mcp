@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.1.0（變更見 `CHANGELOG.md`）
+- 版本：1.2.0（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 或 MariaDB（InnoDB、utf8mb4）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -258,7 +258,7 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
   - 永遠要核准、只有網站管理員能在核准佇列核准的 16 支：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`（改全域類別的優先順序＝全站樣式）、`manage-site-parts`、`manage-form-submissions`。
   - annotations 跟說明對不上的照說明調嚴：Elementor 4.4.2 把 `manage-site-parts`（說明寫能 create、update、delete 頁首頁尾等全站區塊）與 `manage-form-submissions`（說明寫能 `trash`、`update_values` 覆寫表單送出資料）標成 `readonly: true`，YS MCP 當成破壞性（`RISK_OVERRIDES`，只升不降），工具說明寫出原因。沒裝 Elementor Pro 時 `manage-site-parts` 只回升級說明，照樣要核准。
   - 依輸入升級成破壞性、一定要核准（授權設自動也一樣，核准單記破壞性）：`elementor/manage-elements` 的 operations 有 `delete`、`elementor/build-composition` 的 `mode` 是 `replace_children`，以及所有帶文章 ID 的 Elementor 官方寫入工具（`post_id`、`source_post_id`、`operations[].post_id`、`revision_id`、`component_id`／`component_ids`；例 `update-page-settings`、`manage-site-parts`、`manage-revisions`、`manage-component`）的目標是全站區塊（文章類型 `elementor_library`〔頁首、頁尾、單篇與彙整範本、彈出視窗、Kit…〕、`elementor_component`、`e-floating-buttons`、`e_global_class`、`e_default_style`；修訂版與自動儲存先對回原文；filter `ys_mcp_elementor_site_part_post_types` 只能再加）。唯讀工具（例 `get-page-structure`）不升級。一般的 update、move、duplicate、`append` 照授權設定。工具說明會寫出條件。
-  - 依輸入升級成破壞性的單只有網站管理員能在「MCP 系統設定 → 核准佇列」（或 WP-CLI）核准，跟「永遠要核准」一樣：「我的核准單」與 MCP 主控台不能核准，本來就是破壞性的工具（例 `update-page-settings` 改頁首）也一樣。核准單預覽最前面的紅色警示寫出原因（例「operations 第 2 項是 delete（刪除元素）」「post_id 的目標 #12 是全站區塊（Elementor 範本庫（header））」），列表標「要注意」，AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單（例：開單後目標變成全站區塊），不是網站管理員核准的就拒絕（`approval_invalid`，核准單不消耗），也不沿用，要重新開單。
+  - 依輸入升級成破壞性的單只有網站管理員能在「MCP 系統設定 → 核准佇列」（或有主機權限的人用 WP-CLI）核准，跟「永遠要核准」一樣：「我的核准單」與 MCP 主控台不能核准，本來就是破壞性的工具（例 `update-page-settings` 改頁首）也一樣。核准單預覽最前面的紅色警示寫出原因（例「operations 第 2 項是 delete（刪除元素）」「post_id 的目標 #12 是全站區塊（Elementor 範本庫（header））」），列表標「要注意」，AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單（例：開單後目標變成全站區塊），不是網站管理員核准的就拒絕（`approval_invalid`，核准單不消耗），也不沿用，要重新開單。
   - 整數 ID 參數（schema 是 `integer` 或 `integer` 陣列、參數名是 `id`、`…_id`、`…_ids`，含 `operations[]` 裡的）只收正整數或純數字字串（例 `12`、`"12"`），非唯讀工具才檢查：WordPress 的 schema 驗證放行 `"12.0"`、`12.0`、`" 12"`、`"+12"`、`"1.2e1"`，Elementor 執行時用 `(int)`／`absint()` 轉成 12（`-12` 用 `absint()` 也是 12），YS MCP 的全站區塊判斷與 `edit_post` 預檢就對不上它實際改的那篇。不合的回 `invalid_input`，不開核准單、不執行。
   - 帶文章 ID 的寫入（`post_id`、`source_post_id`、`operations[].post_id`）先查綁定帳號對那篇的 `edit_post`：沒有或文章不存在就拒絕（`forbidden`），不開核准單、不執行。Elementor 自己的權限檢查只看 `edit_posts`，逐篇的檢查在執行裡面。
   - `publish-document` 會把綁定帳號的自動儲存（待發布內容）整份搬回正式版，不比時間。自動儲存比正式版舊（正式版之後又被改過）時拒絕（`elementor_stale_autosave`），開單前與核准後重送時都檢查，請使用者到 Elementor 編輯器自己處理。

@@ -137,7 +137,7 @@ final class YSElementorOfficial {
 			$part = self::site_part( $id );
 			if ( '' !== $part ) {
 				$main = self::main_post_id( $id );
-				return $ref['path'] . ' 的目標 #' . $id . ( $main !== $id ? '（修訂版，原文 #' . $main . '）' : '' ) . ' 是全站區塊（' . $part . '）';
+				return $ref['path'] . ' 的目標 #' . $id . ( $main !== $id ? '（修訂版，原文 #' . $main . '）' : ' ' ) . '是全站區塊（' . $part . '）';
 			}
 		}
 		return '';

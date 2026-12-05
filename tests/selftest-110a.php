@@ -2110,7 +2110,7 @@ try {
 }
 
 // ─── V 版本 ───
-$v1a_check( '[V] 外掛標頭與常數是 1.1.0', '1.1.0' === YS_MCP_VERSION && false !== strpos( $v1a_read( 'ys-mcp.php' ), 'Version:     1.1.0' ), YS_MCP_VERSION );
+$v1a_check( '[V] 外掛標頭與常數一致且不低於 1.1.0', version_compare( YS_MCP_VERSION, '1.1.0', '>=' ) && false !== strpos( $v1a_read( 'ys-mcp.php' ), 'Version:     ' . YS_MCP_VERSION ), YS_MCP_VERSION );
 $v1a_check( '[V] CHANGELOG 最上面是 1.1.0', 1 === preg_match( '/^##\s*1\.1\.0/m', $v1a_read( 'CHANGELOG.md' ) ) && strpos( $v1a_read( 'CHANGELOG.md' ), '## 1.1.0' ) < strpos( $v1a_read( 'CHANGELOG.md' ), '## 1.0.0' ) );
 $v1a_check( '[V] README 版本 1.1.0', false !== strpos( $v1a_read( 'README.md' ), '1.1.0' ) );
 

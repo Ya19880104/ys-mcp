@@ -1,6 +1,6 @@
 <?php
 /**
- * YS MCP 1.2.0（未發布）自我測試：Elementor 官方 abilities 收進 YS MCP 單一入口。
+ * YS MCP 1.2.0 自我測試：Elementor 官方 abilities 收進 YS MCP 單一入口。
  *
  * 用法（DEV）：wp eval-file <外掛目錄>/tests/selftest-120.php --user=<管理員>
  * 涵蓋（編號＝測項分組）：
@@ -1279,7 +1279,7 @@ try {
 
 	// ═══════════════ V. 文件 ═══════════════
 	$t_try(
-		'[V] guides／README／CHANGELOG：elementor 指引寫明 V4 用官方、V3 用 YS、publish-document 要核准、read-resource、預覽連結 5 分鐘；README 寫單一入口與官方分組；CHANGELOG 有 1.2.0（未發布）段',
+		'[V] guides／README／CHANGELOG：elementor 指引寫明 V4 用官方、V3 用 YS、publish-document 要核准、read-resource、預覽連結 5 分鐘；README 寫單一入口與官方分組；CHANGELOG 有 1.2.0 段',
 		static function () use ( $t_read ) {
 			$guide  = $t_read( 'guides/elementor.md' );
 			$over   = $t_read( 'guides/site-overview.md' );
@@ -1303,7 +1303,7 @@ try {
 			if ( false === strpos( $readme, "\n- **封鎖 `mcp-adapter/`**" ) ) {
 				$miss[] = 'readme:「封鎖 mcp-adapter/」那一項要自己一行';
 			}
-			if ( 0 !== strpos( (string) preg_replace( '/^# Changelog\s*/', '', $log ), '## 1.2.0（未發布）' ) ) {
+			if ( false === strpos( "\n" . $log, "\n## 1.2.0（" ) ) {
 				$miss[] = 'changelog:1.2.0';
 			}
 			return [] === $miss ? true : implode( '、', $miss );
