@@ -534,6 +534,11 @@ final class YSAdminAjax {
 			YSSettings::set( 'updraft_reuse_minutes', self::post_int( 'updraft_reuse_minutes' ) );
 			YSSettings::set( 'updraft_backup_timeout_minutes', self::post_int( 'updraft_backup_timeout_minutes' ) );
 		}
+		// 1.2.0：單一入口模式。表單沒有這個欄位時不動原值。
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() 已驗
+		if ( isset( $_POST['single_entry'] ) ) {
+			YSSettings::set( 'single_entry', self::post_int( 'single_entry' ) );
+		}
 		foreach ( $protected as $key => $value ) {
 			YSSettings::set( $key, $value );
 		}

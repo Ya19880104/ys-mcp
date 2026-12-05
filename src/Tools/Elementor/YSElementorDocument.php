@@ -94,6 +94,19 @@ final class YSElementorDocument {
 		if ( ! hash_equals( $doc['hash'], $expected_hash ) || false === $expected_ts || abs( (int) $actual_ts - (int) $expected_ts ) > 1 ) {
 			return new \WP_Error( 'content_changed', '這頁在你讀取之後被改過了（目前 hash ' . $doc['hash'] . '、modified_gmt ' . $doc['modified'] . '）。請重新 page-read，在最新版本上改。' );
 		}
+		// 1.2.0：有比正式版新的待發布內容（Elementor 官方工具或編輯器留下的自動儲存修訂版）就不寫：
+		// 這時改正式版，之後 elementor/publish-document 會把待發布內容整份蓋回去，YS 的改動就不見了。
+		$pending = self::pending_draft( $doc['post'] );
+		if ( null !== $pending ) {
+			$who = $pending['user_id'] > 0 ? get_userdata( $pending['user_id'] ) : false;
+			return new \WP_Error(
+				'elementor_pending_draft',
+				'這頁有比正式版新的待發布內容（自動儲存修訂版 #' . $pending['id'] . '，' . ( $who ? $who->display_name : '另一位使用者' ) . '，' . $pending['modified_gmt'] . ' UTC；'
+				. '通常是 Elementor 官方 MCP 工具改了已發布的頁面，或有人在 Elementor 編輯器改了沒發布）。現在改正式版的話，之後發布待發布內容會把這次的改動蓋掉，所以沒有寫入。'
+				. '請先處理待發布內容：要保留就用 elementor/publish-document 發布（要核准；只會發布綁定帳號自己的待發布內容），不要的話請使用者在 Elementor 編輯器打開這頁捨棄未發布的變更；處理完再重新 page-read。'
+				. '同一頁請不要混用 Elementor 官方工具與 YS 的 elementor 工具。'
+			);
+		}
 		if ( $check_locks ) {
 			$holder = self::locked_by( $doc['post']->ID );
 			if ( $holder > 0 ) {
@@ -117,6 +130,36 @@ final class YSElementorDocument {
 			return $own;
 		}
 		return $doc;
+	}
+
+	/**
+	 * 1.2.0：這頁有沒有比正式版新的待發布內容：任何使用者的自動儲存修訂版（post_type=revision、post_name 是「<ID>-autosave…」，
+	 * 跟 WordPress 的 wp_get_post_autosave 同一個判斷），修改時間不早於正式版（同一秒也算，寧可多擋）。
+	 * Elementor 4.4 的官方工具改已發布（publish、private）的頁面時寫在這種修訂版裡，elementor/publish-document 再整份搬回正式版。
+	 * 沒有回 null；有的話回最新那份。
+	 *
+	 * @param \WP_Post $post 正式版文章。
+	 * @return array{id: int, user_id: int, modified_gmt: string}|null
+	 */
+	public static function pending_draft( \WP_Post $post ): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- 每次都要讀最新的
+			$wpdb->prepare(
+				"SELECT ID, post_author, post_modified_gmt FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = 'revision' AND post_status = 'inherit' AND post_name LIKE %s AND post_modified_gmt >= %s ORDER BY post_modified_gmt DESC, ID DESC LIMIT 1",
+				$post->ID,
+				$wpdb->esc_like( $post->ID . '-autosave' ) . '%',
+				(string) $post->post_modified_gmt
+			),
+			ARRAY_A
+		);
+		if ( ! is_array( $row ) ) {
+			return null;
+		}
+		return [
+			'id'           => (int) $row['ID'],
+			'user_id'      => (int) $row['post_author'],
+			'modified_gmt' => (string) $row['post_modified_gmt'],
+		];
 	}
 
 	/**

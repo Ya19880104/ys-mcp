@@ -206,6 +206,23 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 	</section>
 
 	<section class="ysca-card">
+		<div class="ysca-card__head"><div><h3 class="ysca-card__title">單一入口模式</h3><p class="ysca-card__sub">外掛自己的 MCP 端點（例：Elementor 4.4 起的 /elementor/mcp）與 WordPress 能力 API 的執行端點，都能讓 AI 直接改網站，不經過 YS MCP 的逐工具授權、核准與稽核。打開後只留 YS MCP 一個入口；這些能力照樣可以在「授權」分頁授權給代理，經 YS MCP 使用。</p></div></div>
+		<div class="ysca-card__body">
+			<input type="hidden" name="single_entry" value="0">
+			<label class="ys-admin-switch">
+				<span class="ysca-toggle">
+					<input type="checkbox" name="single_entry" value="1" <?php checked( (int) $ys_mcp_s['single_entry'], 1 ); ?>>
+					<span class="slider"></span>
+				</span>
+				<span class="ys-admin-switch__text"><strong>只允許經 YS MCP 使用網站的能力</strong>預設關閉。打開後擋掉：其他 MCP 伺服器的端點（路徑有一段是 mcp，例：/elementor/mcp、/mcp/mcp-adapter-default-server）、MCP 代理（mcp-proxy、mcp-media-upload），以及 /wp-abilities/v1/abilities/…/run。能力清單與說明照常可讀，Elementor 的 MCP 開關不用關（關了 YS MCP 也拿不到 Elementor 的能力）。</span>
+			</label>
+			<div class="ys-admin-note ys-admin-note--warning">
+				<p><strong>打開後這些功能可能不能用：</strong>Elementor 編輯器裡的 Angie 與其他瀏覽器 AI 助理（它們經 mcp-proxy 或 /run 執行）；用 request-media-upload 上傳圖片（要改用 upload-media 給圖片網址，或 YS MCP 的媒體工具）；其他直接呼叫 /wp-abilities/…/run 的外掛或程式。另外由 WP-CLI 在主機上跑的 MCP（STDIO）不受這個開關影響。</p>
+			</div>
+		</div>
+	</section>
+
+	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">刪除外掛時</h3></div></div>
 		<div class="ysca-card__body">
 			<input type="hidden" name="purge_on_uninstall" value="0">

@@ -15,3 +15,7 @@
 ## 工具名稱
 
 工具名稱格式是 `ys-mcp__<工具>`（例：`ys-mcp__posts-list`）。其他外掛提供的工具也可能出現在清單裡，名稱前綴是那個外掛的命名空間。
+
+## Elementor 頁面
+
+網站裝了 Elementor 時有兩組工具：YS MCP 的 `ys-mcp__elementor-*`（給舊式 V3 頁面，Section／Column、container 加一般元件），以及 Elementor 4.4 起的官方工具 `elementor__*`（給 V4 原子元件頁面，`e-` 開頭的元素）。**同一頁不要混用**，先讀 `elementor` 指引再動手。官方工具改已發布的頁面時，改動先存成待發布內容，要用 `elementor__publish-document` 發布（要網站管理員核准）。

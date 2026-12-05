@@ -781,6 +781,32 @@ final class YSAdminMenu {
 		return '<span class="ysca-badge ' . esc_attr( $map[ $risk ] ?? 'ysca-badge--neutral' ) . '">' . esc_html( YSAbilityPolicy::RISK_LABELS[ $risk ] ?? $risk ) . '</span>';
 	}
 
+	/** 1.2.0：授權頁工具說明的摘要行數與字數上限（超過就收起來、可展開看全文）。 */
+	public const EXCERPT_LINES = 3;
+	public const EXCERPT_CHARS = 200;
+
+	/**
+	 * 1.2.0：工具說明的摘要（授權頁、權限上限勾選用）：前三個非空行、最多 200 字；有截掉時 cut=true。
+	 * 第三方的說明可能很長（例：Elementor 的 build-composition 約 2.8 萬字）。給 AI 的 tools/list 說明不截。
+	 *
+	 * @param string $text 說明全文。
+	 * @return array{text: string, cut: bool}
+	 */
+	public static function description_excerpt( string $text ): array {
+		$text  = trim( str_replace( [ "\r\n", "\r" ], "\n", $text ) );
+		$lines = array_values( array_filter( array_map( 'trim', explode( "\n", $text ) ), static fn( string $l ): bool => '' !== $l ) );
+		$head  = implode( "\n", array_slice( $lines, 0, self::EXCERPT_LINES ) );
+		$cut   = count( $lines ) > self::EXCERPT_LINES;
+		if ( mb_strlen( $head ) > self::EXCERPT_CHARS ) {
+			$head = rtrim( mb_substr( $head, 0, self::EXCERPT_CHARS ) );
+			$cut  = true;
+		}
+		return [
+			'text' => $cut ? $head . '…' : $text,
+			'cut'  => $cut,
+		];
+	}
+
 	/**
 	 * 核准單狀態徽章。
 	 *

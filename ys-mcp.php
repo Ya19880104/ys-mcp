@@ -97,6 +97,9 @@ add_filter( 'rest_post_dispatch', [ \YangSheep\MCP\Server\YSMcpController::class
 add_filter( 'rest_pre_serve_request', [ \YangSheep\MCP\Server\YSMcpController::class, 'serve_empty_body' ], 10, 4 );
 add_filter( 'rest_json_encode_options', [ \YangSheep\MCP\Server\YSMcpController::class, 'json_options' ], 10, 2 );
 add_filter( 'rest_pre_dispatch', [ \YangSheep\MCP\Server\YSMcpController::class, 'pre_dispatch' ], 5, 3 );
+// 1.2.0：單一入口模式（預設關）：擋其他 MCP 端點、MCP 代理與 Abilities API 的執行端點。
+add_filter( 'rest_pre_dispatch', [ \YangSheep\MCP\Server\YSSingleEntry::class, 'pre_dispatch' ], 0, 3 );
+add_filter( 'rest_dispatch_request', [ \YangSheep\MCP\Server\YSSingleEntry::class, 'dispatch_request' ], 0, 4 );
 
 /* ──────────────────────────────────────────────
  * OAuth 2.1（claude.ai 連接器、ChatGPT）：探索文件、授權頁（admin-post，用登入 cookie）、

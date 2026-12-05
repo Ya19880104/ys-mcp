@@ -111,6 +111,10 @@ final class YSToolCatalog {
 			// 0.4.0-beta.1：已知的官方 ability（說明不是我們寫的）把條件寫出來。
 			$known        = YSAbilityPolicy::known_approval_note( $ability->get_name() );
 			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況一定要網站管理員核准（見上面的說明）：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
+		} elseif ( null !== YSAbilityPolicy::risk_when( $ability ) ) {
+			// 1.2.0：依輸入升級風險（Elementor 刪元素、替換子元素、改全站區塊…）：條件寫出來（說明不是我們寫的）。
+			$known        = YSAbilityPolicy::known_risk_note( $ability->get_name() );
+			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況算破壞性操作、一定要網站管理員核准：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
 		} elseif ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ) {
 			// 授權存「自動」，但綁定帳號依核准規則不能自己核准時，執行時照樣要核准（YSToolCaller::approval_locked）。
 			$description .= "\n\n（" . $confirm . '依網站的核准規則，也可能需要網站管理員核准：需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
@@ -130,7 +134,7 @@ final class YSToolCatalog {
 
 	/**
 	 * 這個工具的呼叫可不可能要核准（inputSchema 要不要列 _ys_approval_id）。授權存「自動」的工具也可能要核准：
-	 * 動態政策（逐次決定）、條件核准（meta.ys_approval_when）、永遠要核准，以及破壞性工具
+	 * 動態政策（逐次決定）、條件核准（meta.ys_approval_when）、依輸入升級風險（1.2.0，meta.ys_risk_when）、永遠要核准，以及破壞性工具
 	 * （綁定帳號依核准規則不能自己核准、授權又不是管理員設的時候，執行時的核准鎖照樣要核准，YSToolCaller::approval_locked）。
 	 * 參數沒列出來的話，inputSchema 的 additionalProperties=false 會讓嚴格驗參數的客戶端在重送時擋掉或丟掉核准單號（0.3.0-beta.2）。
 	 *
@@ -141,6 +145,7 @@ final class YSToolCatalog {
 		return YSAbilityPolicy::MODE_APPROVAL === $mode
 			|| YSAbilityPolicy::is_dynamic( $ability )
 			|| null !== YSAbilityPolicy::approval_when( $ability )
+			|| null !== YSAbilityPolicy::risk_when( $ability )
 			|| YSAbilityPolicy::is_always_approval( $ability )
 			|| YSAbilityPolicy::RISK_DESTRUCTIVE === YSAbilityPolicy::risk( $ability );
 	}

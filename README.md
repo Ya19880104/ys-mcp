@@ -105,6 +105,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - `ys-mcp/woocommerce-order-status-update`
 - `ys-mcp/woocommerce-order-refund-create`
 - WooCommerce 官方：`woocommerce/order-update-status`（比照 `ys-mcp/woocommerce-order-status-update`）
+- Elementor 官方（1.2.0）：`elementor/publish-document`、`elementor/manage-revisions`、`elementor/manage-classes`、`elementor/manage-global-variable`、`elementor/manage-default-styles`、`elementor/manage-component`、`elementor/manage-experiments`、`elementor/clear-cache`、`elementor/upload-media`、`elementor/request-media-upload`、`elementor/enable-agent-ready`、`elementor/create-preview-link`（不用登入就能看的預覽連結）、`elementor/get-system-info`（主機與外掛資訊）。這些只有網站管理員能在核准佇列核准
 - 帳號：`ys-mcp/user-create`、`ys-mcp/user-role-update`、`ys-mcp/user-password-reset-send`
 - 外掛與主題：`ys-mcp/plugin-activate`、`ys-mcp/plugin-deactivate`、`ys-mcp/plugin-update`、`ys-mcp/theme-activate`、`ys-mcp/theme-update`
 - 排程事件：`ys-mcp/cron-event-run`
@@ -128,6 +129,17 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 
 工具包 `updraftplus`（UpdraftPlus 啟用時才註冊，三個工具都要 `manage_options`）：`updraftplus-status`（唯讀）、`updraftplus-backup-db`（寫入，預設要核准，可以改成自動）、`updraftplus-job-status`（唯讀）。不提供還原、刪除備份、改 UpdraftPlus 設定。回傳不含備份檔名、目錄路徑與遠端儲存的帳號金鑰；每個備份用 `ud-` 開頭的工作 ID（UpdraftPlus nonce 的 HMAC，推不回檔名）。
 
+### 單一入口模式（1.2.0）
+
+「MCP 系統設定」的「單一入口模式」（設定鍵 `single_entry`，存在 `ys_mcp_settings`，預設 0）打開時，AI 只能經 YS MCP 使用網站的能力。擋掉的 REST 端點（回 403，代碼 `ys_mcp_single_entry`）：
+
+- 其他 MCP 伺服器：路徑有一段剛好是 `mcp`（例 Elementor 的 `/elementor/mcp`、MCP Adapter 的 `/mcp/mcp-adapter-default-server`）；YS MCP 自己的 `/ys-mcp/…` 不擋。
+- MCP 代理：路徑段 `mcp-proxy`、`mcp-media-upload`（例 `/elementor/v1/mcp-proxy`）。
+- Abilities API 的執行端點 `/wp-abilities/v1/abilities/<名稱>/run`；清單與單一 ability 的說明照常可讀。
+
+做法：`rest_pre_dispatch` 看請求路徑、`rest_dispatch_request` 再看實際分派到的路由樣板（大小寫、多餘斜線繞不過去）；路徑先做字串判斷，不符合的請求不讀設定。站內用 `rest_do_request` 呼叫這些端點也一樣擋。不靠關掉 Elementor 的 MCP 開關（關了 ability 就不註冊，YS MCP 也拿不到）；Elementor 的 MCP 設定端點（`/elementor-mcp-composer/…/mcp-settings`）不擋。
+
+打開後可能不能用：Elementor 編輯器裡的 Angie 與其他瀏覽器 AI 助理、`elementor/request-media-upload` 給的上傳網址（改用 `elementor/upload-media` 帶 `source_url`，或 YS MCP 的媒體工具）、其他直接呼叫 `/run` 的外掛。WP-CLI 在主機上跑的 MCP（STDIO）不經 REST，不受影響。
 ### 寫入內容的安全規則
 
 AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），誘導它把腳本寫進網站。所以 MCP 寫進前台會輸出的內容時，不安全的 HTML 一律拒收、不偷偷清掉，**不看綁定帳號有沒有 `unfiltered_html`**（管理員帳號也一樣）。錯誤碼 `ys_mcp_unsafe_html`，訊息寫欄位、區塊路徑與名稱、標籤或屬性。
@@ -211,7 +223,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | yscart | YS CART 3.0 以上 | 最多 63 | 後台能做的都能做、動錢的不做：商品（含多規格、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
 | ysmenu | YS MENU（API v1） | 3 | 狀態、設定、權限檢查（全部唯讀） |
 | woocommerce | WooCommerce | 16 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准 |
-| elementor | Elementor | 12 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准 |
+| elementor | Elementor | 12 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
 | greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別要核准（`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
 | rankmath | Rank Math | 5～7 | 文章 SEO 讀寫、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
@@ -228,18 +240,25 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 - `updraftplus-status`、`updraftplus-job-status`：「唯讀」組合；`updraftplus-backup-db` 只在「全部」（網站管理類）。授權頁在「YS MCP：UpdraftPlus 備份」分組。
 - `cache-purge`（1.1.0）：跟 `cache-flush` 一樣只在「全部」（網站管理類），要 `manage_options`，剛授權時是自動（不用核准）。
 
-依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
+依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性，但 `meta.mcp.type` 是 `resource`、又沒寫 `readonly`／`destructive` 的算讀取：MCP 的資源是唯讀的，例 Elementor 的 7 支資源；1.2.0）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
 
-### WordPress 與 WooCommerce 官方 abilities
+### WordPress、WooCommerce 與 Elementor 官方 abilities
 
 YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；WordPress 核心（`core/*`）與 WooCommerce 10.9 起內建的商品、訂單 abilities（`woocommerce/*`）照第三方 ability 的方式列出，一樣要逐一授權、受存取政策與綁定帳號權限限制、寫入過不安全 HTML 與網址檢查、照模式核准、寫稽核。MCP 工具名是 ability 名稱把 `/` 換成 `__`（例 `woocommerce__products-query`）。
 
-- **分組**：授權頁與個人頁把 `core/` 開頭的放在「WordPress 官方能力」（`ys-official:wordpress`）、`woocommerce/` 開頭的放在「WooCommerce 官方能力」（`ys-official:woocommerce`），排在本外掛與自建模組後面、其他第三方前面。
+- **分組**：授權頁與個人頁把 `core/` 開頭的放在「WordPress 官方能力」（`ys-official:wordpress`）、`woocommerce/` 開頭的放在「WooCommerce 官方能力」（`ys-official:woocommerce`）、`elementor/` 開頭的放在「Elementor 官方能力」（`ys-official:elementor`，1.2.0；跟本外掛的「YS MCP：Elementor」工具包分開），排在本外掛與自建模組後面、其他第三方前面。授權頁的說明只顯示前三行（最多 200 字），長的按「看完整說明」展開；給 AI 的 tools/list 說明不截。
 - **預設組合**：唯讀的（`readonly` annotation）照舊在每個組合；`woocommerce/` 命名空間或類別是 `woocommerce` 的寫入與破壞性 ability 算商店類，在「商店管理」組合。
 - **預設模式**：照 annotations（`readonly`＝讀取、`destructive: false`＝寫入、`destructive: true` 或沒寫＝破壞性，破壞性預設要核准）。另外：
   - `woocommerce/order-update-status` 永遠要核准（見上面「永遠要核准」）。
   - 條件核准（ability 沒有自己宣告 `ys_approval_when` 時套用，只會更嚴）：`woocommerce/order-add-note` 的 `customer_note` 為真（照 WooCommerce 的 `(bool)` 轉型，字串 `"false"` 也算）、`woocommerce/product-create` 沒帶 `status`（WooCommerce 預設直接上架）或 `status` 不是 `draft`／`pending`／`private`、`woocommerce/product-update` 有 `regular_price`／`sale_price` 或 `status` 改成 `draft`／`pending`／`private` 以外、`woocommerce/product-delete` 的 `force` 為真。工具說明會寫出條件。
-- **封鎖 `mcp-adapter/`**：官方 MCP Adapter 的 `mcp-adapter/execute-ability` 能執行任何已註冊的 ability，等於繞過逐工具的授權與核准，所以整個 `mcp-adapter/` 命名空間不列、不能授權、不在任何預設組合（含「全部」），已存的授權也叫不到（呼叫回 `not_granted`，訊息說明是封鎖）。filter `ys_mcp_blocked_abilities`（完整名稱或以 `/` 結尾的命名空間）只能再加封鎖，本外掛自己的工具不受影響。
+- **Elementor 官方 abilities（Elementor 4.4 起打開它的 MCP 時註冊，1.2.0）**：
+  - 永遠要核准的 13 支見上面「永遠要核准」。
+  - 依輸入升級成破壞性、一定要核准（授權設自動也一樣，核准單記破壞性）：`elementor/manage-elements` 的 operations 有 `delete`、`elementor/build-composition` 的 `mode` 是 `replace_children`，以及這兩支的目標是全站區塊（文章類型 `elementor_library`〔頁首、頁尾、單篇與彙整範本、彈出視窗、Kit…〕、`elementor_component`、`e-floating-buttons`、`e_global_class`、`e_default_style`；filter `ys_mcp_elementor_site_part_post_types` 只能再加）。一般的 update、move、duplicate、`append` 照授權設定。工具說明會寫出條件。
+  - 帶 `post_id`（`manage-component` 是 `source_post_id`）的寫入先查綁定帳號對那篇的 `edit_post`：沒有或文章不存在就拒絕（`forbidden`），不開核准單、不執行。Elementor 自己的權限檢查只看 `edit_posts`，逐篇的檢查在執行裡面。
+  - 結果頂層 `status` 是 `error`（Elementor 把整批失敗包在成功的結果裡）時回錯誤（isError，代碼 `tool_reported_error`，訊息列出失敗的項目），稽核記失敗；`partial_error` 照舊算成功，稽核註明部分失敗。只看 `elementor/`：其他提供者的 `status` 可能是資料本身，要套用的用 filter `ys_mcp_status_error_namespaces` 加命名空間（以 `/` 結尾，只能加）。
+  - Elementor 的官方工具改已發布的頁面時先存成待發布內容（自動儲存修訂版），要 `elementor/publish-document` 才上線。這時 YS 的 `ys-mcp/elementor-*` 寫入工具拒絕這一頁（`elementor_pending_draft`），請 AI 先發布或請使用者在編輯器捨棄，避免之後發布時把 YS 的改動蓋掉。
+  - 指引：V4（原子元件）頁面用官方工具、V3 頁面用 YS 工具，同一頁不要混用（`elementor` 指引）。
+- **依輸入升級風險（給工具作者，1.2.0）**：ability 的 meta 可宣告 `ys_risk_when`（callable，參數是輸入，回 `read`／`write`／`destructive`，null 或空字串＝不改）。只會升不會降，在唯讀守門裡執行、丟例外當破壞性；升到破壞性一定要核准。沒宣告時，已知的官方 ability（目前是上面兩支 Elementor）用內建規則。本外掛的 `rest-request` 由動態政策決定，不套這個。- **封鎖 `mcp-adapter/`**：官方 MCP Adapter 的 `mcp-adapter/execute-ability` 能執行任何已註冊的 ability，等於繞過逐工具的授權與核准，所以整個 `mcp-adapter/` 命名空間不列、不能授權、不在任何預設組合（含「全部」），已存的授權也叫不到（呼叫回 `not_granted`，訊息說明是封鎖）。filter `ys_mcp_blocked_abilities`（完整名稱或以 `/` 結尾的命名空間）只能再加封鎖，本外掛自己的工具不受影響。`wp ys-mcp grant set` 遇到封鎖的 ability 跟後台一樣不存，並印出原因（1.2.0）。
 - **inputSchema 攤平**：最上層用 `oneOf`／`anyOf`／`allOf` 的 schema（例 WooCommerce 的 `product-create`、`product-update` 依 `product_type_alias` 分組），列給客戶端時攤平成一個物件：參數取聯集、`enum` 合併、必填取所有分組共同的（`allOf` 取聯集），每個分組都禁止額外參數時才禁止；工具說明補一句「參數依類型有不同組合」。執行時照 ability 原本的 schema 驗證。
 - 實測（WooCommerce 10.9.1）：`products-query`、`orders-query` 唯讀；`order-add-note`、`product-create` 寫入；`order-update-status`、`product-delete`、`product-update` 破壞性。WooCommerce 10.9 以前沒有這些 ability。
 
@@ -248,7 +267,7 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
 沒有專屬工具的外掛 REST API，用 core 的 `rest-routes-list`（列出可授權的路由）與 `rest-request`（以綁定帳號身分在站內呼叫）處理：
 
 - 要另外做「REST 路由授權」（見上面授權概念）；沒授權的路由一律拒絕。工具授權本身一律存「自動」，風險與要不要核准看路由授權（DELETE 預設要核准）。
-- 回應照樣遮蔽秘密、截短過長內容；YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、`/wp/v2/settings` 等永遠不能授權。
+- 回應照樣遮蔽秘密、截短過長內容；YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、`/wp/v2/settings` 等永遠不能授權。1.2.0 起路徑有任何一段等於 `mcp` 或以 `mcp-` 開頭的（例 `/elementor/mcp`、`/elementor/v1/mcp-proxy`、`/elementor/v1/mcp-media-upload`）全部方法都封鎖：這類是其他 MCP 端點或 MCP 代理，一條路由就能執行任一能力，會繞過逐工具的授權與核准。授權頁不能勾，已存的授權呼叫時拒絕（`ys_mcp_rest_blocked`）。
 - 沒有讀回比對與人看的核准預覽；有專屬工具的事（文章、區塊、WooCommerce、YS CART…）請用專屬工具。指引：`rest`。
 
 ### 自建模組
@@ -316,6 +335,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 
 - ability 的 meta 可宣告 `ys_validate`（callable，參數是輸入，回 true 或 WP_Error）：開核准單前呼叫，不合法就不開單。執行時請自己再檢查一次。
 - filter `ys_mcp_approval_preview`（`$preview, $ability_name, $input, $ability`）回 `['summary' => '…', 'rows' => [['label' => '…', 'value' => '…', 'tone' => 'normal|warning|danger']], 'warnings' => ['…']]`，顯示在核准頁；自家工具用 meta `ys_preview`。
+- ability 的 meta 可宣告 `ys_risk_when`（1.2.0）：依輸入升級風險，見上面「依輸入升級風險」。
 - 驗證與預覽都在唯讀守門裡執行：經過 `$wpdb` 的寫入查詢會被擋下並註記；失敗或丟例外不影響開單。
 
 ## 已知限制
@@ -334,6 +354,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - `media-sideload` 與 yscart 的圖片網址要 WordPress 用 cURL 傳輸、而且沒設 HTTP 代理（要鎖定與核對實際連線的 IP 防 DNS rebinding）；不符合時一律拒收，請改用 base64 或媒體庫 ID。
 - YS CART add-on 供應商（例如街口、PayNow、Giveme）沒在 YS CART 啟用時，YS CART 不產生它的設定頁，`yscart-settings-get` 會說明要先到「金物流管理 → 供應商管理」（電子發票是「電子發票 → 發票供應商」）啟用；MCP 不代為啟用。
 - YS CART 3.0.1～3.0.3 的後台訂單備註沒存進資料庫；`yscart-order-note-add` 讀回失敗時照實回報，要等 YS CART 修正。
+- Elementor 官方能力（1.2.0）：`elementor/publish-document` 發布的是綁定帳號自己的自動儲存（Elementor 的做法，不看時間新舊），別人留下的待發布內容要那個人自己發布或捨棄；Elementor 的 MCP 沒有捨棄待發布內容的工具，要請使用者在編輯器處理。單一入口模式打開後，`request-media-upload` 給的上傳網址不能用。
 - REST 通道只有路由授權、封鎖清單、遮蔽與截短，沒有專屬工具的讀回比對與核准預覽；有專屬工具的事請用專屬工具。
 - `plugin-update`、`theme-update` 需要網站能直接寫檔（filesystem method 是 direct）；要 FTP 帳密的主機不支援。
 - 自建模組：設定名稱同時對得到模組與產品型外掛的識別字時（例如模組設定的開頭剛好跟站上某個產品型外掛的識別字相同），`module-option-patch` 當產品設定拒收，只能到模組後台改。

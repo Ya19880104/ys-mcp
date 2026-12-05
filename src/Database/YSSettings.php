@@ -42,6 +42,8 @@ final class YSSettings {
 		'updraft_pre_backup'             => 1,
 		'updraft_reuse_minutes'          => 10, // 這麼多分鐘內完成過資料庫備份就引用那一次（0～1440；0＝每次都重新備份）
 		'updraft_backup_timeout_minutes' => 30, // 備份超過這麼多分鐘還沒完成就算失敗、不執行（5～240）
+		// 1.2.0：單一入口模式（YSSingleEntry）：擋掉其他 MCP 端點、MCP 代理與 Abilities API 的執行端點，AI 只能經 YS MCP。預設關。
+		'single_entry'                   => 0,
 	];
 
 	/**
@@ -175,6 +177,7 @@ final class YSSettings {
 			case 'console_access':
 				return \YangSheep\MCP\Policy\YSConsoleAccess::normalize( $value );
 			case 'updraft_pre_backup':
+			case 'single_entry':
 				return absint( $value ) ? 1 : 0;
 			case 'updraft_reuse_minutes':
 				return is_numeric( $value ) ? max( 0, min( 1440, (int) $value ) ) : self::DEFAULTS[ $key ];

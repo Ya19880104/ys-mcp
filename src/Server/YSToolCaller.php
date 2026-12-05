@@ -8,11 +8,13 @@
  * → WP 能力檢查兩道都要過：一般性的（meta.ys_capability，和 tools/list 用同一個判斷 user_can_list；
  *   第三方 ability 只看授權與 meta 宣告的 ys_capability，不用空輸入呼叫它的 permission_callback）
  *   與 ability 自己的 permission_callback（逐物件、用真實輸入：例如 edit_post 對那篇文章）
+ *   1.2.0：Elementor 官方帶 post_id 的寫入再查 edit_post（YSElementorOfficial::post_permission），沒有就拒絕、不開單
  * → 核准前驗證（meta.ys_validate，選填）：不合規就回工具錯誤、不開核准單；核准後重送時照樣再驗一次
  *   （在唯讀防護下執行，YSReadOnlyGuard）
  * → 第三方的非唯讀 ability（0.3.0-beta.10）：整份輸入嚴格檢查不安全 HTML，不開單（foreign_html_check）
  * → 會寄給顧客的工具（meta.ys_customer_facing）：輸入有遮蔽值就拒絕，不開單（customer_content_check）
  * → 動態政策（meta.ys_dynamic_policy，只認本外掛）：逐次決定風險與模式（rest-request 依路由授權），失敗＝拒絕
+ * → 1.2.0 依輸入升級風險（meta.ys_risk_when 或已知官方 ability 的內建規則，只升不降）：升到破壞性一定要核准
  * → 核准鎖（approval_locked）：綁定帳號依核准規則不能自己核准、工具是破壞性、這筆自動授權不是管理員設的 → 一律要核准
  * → 原始 HTML（0.3.0-beta.9，YSHtmlGuard）：整個呼叫先進「核准前」階段；核准前驗證記下了待核准的不安全 HTML
  *   （設定 allow_raw_html 打開、帳號有 unfiltered_html）→ 一律要核准，預覽最上面加紅色列；消耗核准單之後才在執行階段放行
@@ -21,6 +23,7 @@
  *            有帶就用條件式 UPDATE 一次性消耗，失敗就拒絕；
  *            1.1.0：要先備份資料庫的單（YSPreBackup），消耗前先確認 UpdraftPlus 的備份完成，還在跑或失敗就擋下、不消耗
  * → 執行（WP_Ability::execute 會再驗一次輸入與權限）→ 寫稽核（有執行前備份就附工作 ID）→ 清快取。
+ *   1.2.0：結果頂層 status=error（預設只看 elementor/，filter ys_mcp_status_error_namespaces 可加）當成失敗：isError、稽核記 error。
  *
  * 拒絕、待核准、失敗都回「工具錯誤」（isError=true）而不是協定錯誤，讓 AI 讀到原因轉告使用者；
  * 0.3.0-beta.10 起一律經 YSProtocol::tool_error()：structuredContent 帶 code、message、details（有才帶）、approval_id（有才帶）；
@@ -45,6 +48,7 @@ use YangSheep\MCP\Security\YSErrorSanitizer;
 use YangSheep\MCP\Security\YSHtmlGuard;
 use YangSheep\MCP\Security\YSReadOnlyGuard;
 use YangSheep\MCP\Security\YSSecretMasker;
+use YangSheep\MCP\Tools\Elementor\YSElementorOfficial;
 use YangSheep\MCP\Tools\Skills\YSSkillHints;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCachePurger;
@@ -134,6 +138,12 @@ final class YSToolCaller {
 				: '綁定的 WordPress 帳號沒有執行這個動作的權限。';
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'forbidden', $message );
 		}
+		// 1.2.0：Elementor 官方帶 post_id 的寫入，它的 permission_callback 只看 edit_posts、逐篇的檢查在執行裡面；
+		// 先查 edit_post，沒有（或文章不存在）就拒絕，不開注定失敗的核准單。
+		$post_ok = YSElementorOfficial::post_permission( $name, $risk, $input );
+		if ( true !== $post_ok ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'forbidden', $post_ok->get_error_message() );
+		}
 
 		// 核准前驗證：輸入不合規就不開單（核准後重送時一樣會跑到這裡再驗一次）。
 		$checked = self::pre_validate( $ability, $input );
@@ -164,6 +174,18 @@ final class YSToolCaller {
 		if ( null !== $dynamic ) {
 			$risk = $dynamic['risk'];
 			$mode = $dynamic['mode'];
+		}
+
+		// 1.2.0：依輸入升級風險（meta.ys_risk_when，或已知官方 ability 的內建規則，例：Elementor 刪元素、替換子元素、改全站區塊）。
+		// 只升不降；這一次升到破壞性就一定要核准（授權設自動也一樣），核准單記破壞性（執行前備份照破壞性）。
+		if ( null === $dynamic ) {
+			$raised = self::raised_risk( $ability, $input, $risk );
+			if ( $raised !== $risk ) {
+				$risk = $raised;
+				if ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ) {
+					$mode = YSAbilityPolicy::MODE_APPROVAL;
+				}
+			}
 		}
 
 		// 條件核准：工具說這一次一定要核准（例：商品上架、已付款訂單改收件資料），授權設自動也一樣開單。
@@ -212,7 +234,14 @@ final class YSToolCaller {
 			$result = new \WP_Error( 'tool_exception', '工具執行時發生未預期的錯誤。' );
 		}
 		$duration = (int) round( ( microtime( true ) - $start ) * 1000 );
-		$purged   = $writes ? YSCachePurger::end( ! is_wp_error( $result ) ) : [];
+		// 1.2.0：工具回「成功」但結果頂層 status=error（Elementor 把整批失敗包在成功的結果裡）：當成失敗。
+		if ( ! is_wp_error( $result ) ) {
+			$reported = self::reported_failure( $name, $result );
+			if ( null !== $reported ) {
+				$result = $reported;
+			}
+		}
+		$purged = $writes ? YSCachePurger::end( ! is_wp_error( $result ) ) : [];
 
 		// 1.1.0：執行前備份的說明（工作 ID）寫進稽核。
 		$backup_note       = $approval_id > 0 ? self::$backup_note : '';
@@ -235,6 +264,10 @@ final class YSToolCaller {
 		$success   = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
 		if ( '' !== $backup_note ) {
 			$success = $backup_note . ( '' !== $success ? ' ' . $success : '' );
+		}
+		// 1.2.0：部分失敗（status=partial_error：有些已經存了）照舊算成功，稽核註明。
+		if ( is_array( $result ) && 'partial_error' === ( $result['status'] ?? null ) && self::status_error_applies( $name ) ) {
+			$success = '工具回報部分失敗（status: partial_error，其餘已套用）' . ( '' !== $success ? '；' . $success : '' );
 		}
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 			'result'      => YSAuditRepository::RESULT_SUCCESS,
@@ -295,6 +328,90 @@ final class YSToolCaller {
 			return new \WP_Error( 'policy_failed', '這個工具的授權判斷失敗，已拒絕。' );
 		}
 		return YSAbilityPolicy::normalize_policy( $raw );
+	}
+
+	/**
+	 * 1.2.0：依輸入升級後的風險（YSAbilityPolicy::risk_when）。唯讀防護下跑；回呼拋例外＝破壞性（只會更嚴）。
+	 * 沒宣告回原本的風險。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已驗證的輸入。
+	 * @param string      $risk    目前的風險。
+	 */
+	public static function raised_risk( \WP_Ability $ability, $input, string $risk ): string {
+		$callback = YSAbilityPolicy::risk_when( $ability );
+		if ( null === $callback ) {
+			return $risk;
+		}
+		try {
+			$run = YSReadOnlyGuard::run( $callback, $input );
+			return YSAbilityPolicy::stricter_risk( $risk, $run['result'] );
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的風險判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return YSAbilityPolicy::RISK_DESTRUCTIVE;
+		}
+	}
+
+	/**
+	 * 1.2.0：這個 ability 的結果要不要看頂層 status（error＝失敗、partial_error＝部分失敗）。
+	 * 預設只看 elementor/（Elementor 把整批失敗包在成功的結果裡，見 Elementor 的 Bulk_Operations_Result）；
+	 * 其他提供者的 status 可能是資料本身（例：工作狀態），不猜。filter ys_mcp_status_error_namespaces 可以加命名空間
+	 * （以 / 結尾），只能加；本外掛自己的工具失敗一律回 WP_Error，不套這條。
+	 *
+	 * @param string $name ability 名稱。
+	 */
+	public static function status_error_applies( string $name ): bool {
+		if ( YSAbilityPolicy::is_own( $name ) ) {
+			return false;
+		}
+		/**
+		 * 結果頂層 status=error 要當成失敗的命名空間（以 / 結尾，例：acme/）。只能加，內建的 elementor/ 拿不掉。
+		 *
+		 * @param string[] $namespaces 命名空間清單。
+		 */
+		$list = array_merge( [ YSElementorOfficial::NS ], (array) apply_filters( 'ys_mcp_status_error_namespaces', [ YSElementorOfficial::NS ] ) );
+		foreach ( $list as $ns ) {
+			if ( is_string( $ns ) && '' !== $ns && '/' === substr( $ns, -1 ) && 0 === strpos( $name, $ns ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 1.2.0：工具回「成功」、但結果頂層 status=error：轉成 WP_Error（代碼 tool_reported_error），
+	 * 訊息列出失敗的項目，details 帶每一項的 index、action、code、message。不適用或不是失敗回 null。
+	 *
+	 * @param string $name   ability 名稱。
+	 * @param mixed  $result 工具的結果。
+	 */
+	public static function reported_failure( string $name, $result ): ?\WP_Error {
+		if ( ! is_array( $result ) || 'error' !== ( $result['status'] ?? null ) || ! self::status_error_applies( $name ) ) {
+			return null;
+		}
+		$details = [];
+		$lines   = [];
+		foreach ( is_array( $result['results'] ?? null ) ? array_values( $result['results'] ) : [] as $row ) {
+			if ( ! is_array( $row ) || 'ok' === ( $row['status'] ?? null ) ) {
+				continue;
+			}
+			$item = [ 'kind' => 'tool_result' ];
+			foreach ( [ 'index', 'action', 'code', 'message' ] as $key ) {
+				if ( isset( $row[ $key ] ) && is_scalar( $row[ $key ] ) ) {
+					$item[ $key ] = is_string( $row[ $key ] ) ? mb_substr( $row[ $key ], 0, 300 ) : $row[ $key ];
+				}
+			}
+			$details[] = $item;
+			if ( count( $lines ) < 5 ) {
+				$lines[] = ( isset( $item['index'] ) ? '第 ' . ( (int) $item['index'] + 1 ) . ' 項' : '一項' )
+					. ( isset( $item['action'] ) ? '（' . $item['action'] . '）' : '' )
+					. '：' . ( isset( $item['code'] ) ? '[' . $item['code'] . '] ' : '' ) . (string) ( $item['message'] ?? '' );
+			}
+		}
+		$message = '工具回報這次的操作失敗（status: error），沒有成功套用任何變更。'
+			. ( [] !== $lines ? implode( '；', $lines ) . ( count( $details ) > count( $lines ) ? '；還有 ' . ( count( $details ) - count( $lines ) ) . ' 項' : '' ) . '。' : '' )
+			. '請照錯誤修正參數後再試；不要當成已經成功。';
+		return new \WP_Error( 'tool_reported_error', $message, [ 'details' => array_slice( $details, 0, 20 ) ] );
 	}
 
 	/**

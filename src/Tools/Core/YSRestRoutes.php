@@ -60,6 +60,12 @@ final class YSRestRoutes {
 	];
 
 	/**
+	 * 1.2.0：路徑裡任何一段等於 mcp 或以 mcp- 開頭（例：/elementor/mcp、/elementor/v1/mcp-proxy、/elementor/v1/mcp-media-upload），
+	 * 全部方法都封鎖。這類端點是其他 MCP 伺服器或 MCP 代理，一條路由就能執行任一 ability，經 REST 通道呼叫等於繞過逐工具的授權與核准。
+	 */
+	public const MCP_SEGMENT_REASON = '其他 MCP 伺服器的端點或 MCP 代理（路徑有一段是 mcp 或 mcp- 開頭）：一條路由就能執行任一能力，經 REST 通道呼叫會繞過逐工具的授權與核准。';
+
+	/**
 	 * 自家產品外掛的 namespace（路徑第一段）：REST 通道只准 GET，寫入一律走專用工具（有核准、預覽、稽核）。
 	 * 鍵＝第一段完全相同，或第一段以「鍵-」開頭（涵蓋 ys-ecommerce-headless／-erp／-pos、ys-cart-wc-import 這類同家族）。
 	 * 名稱照實際註冊的（YS CART 核心 src/Api/*：ys-ecommerce/v1、ys-ecommerce-headless/v1、ys-ecommerce-erp/v1、
@@ -291,7 +297,7 @@ final class YSRestRoutes {
 	}
 
 	/**
-	 * 寫死的全方法封鎖（純函式，不需要 WordPress）：BLOCKED_PREFIXES 與 BLOCKED_PATTERNS；回原因，空字串＝不在這兩張表。
+	 * 寫死的全方法封鎖（純函式，不需要 WordPress）：BLOCKED_PREFIXES、BLOCKED_PATTERNS 與 MCP 分段（1.2.0）；回原因，空字串＝都不符合。
 	 *
 	 * @param string $route 樣板或實際路徑。
 	 */
@@ -307,7 +313,21 @@ final class YSRestRoutes {
 				return $why;
 			}
 		}
-		return '';
+		return self::has_mcp_segment( $lower ) ? self::MCP_SEGMENT_REASON : '';
+	}
+
+	/**
+	 * 1.2.0：路徑有沒有一段等於 mcp 或以 mcp- 開頭（不分大小寫；/mcpx、xmcp 這種不算）。
+	 *
+	 * @param string $route 樣板或實際路徑。
+	 */
+	public static function has_mcp_segment( string $route ): bool {
+		foreach ( explode( '/', strtolower( $route ) ) as $segment ) {
+			if ( 'mcp' === $segment || 0 === strpos( $segment, 'mcp-' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

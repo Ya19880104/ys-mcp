@@ -10,6 +10,7 @@
  * @var array<string, mixed> $ys_mcp picker：id（欄位 id 前綴）、presets（可選的組合）、scope（目前的範圍）、abilities（類別 => 工具）、legend（選填）。
  */
 
+use YangSheep\MCP\Admin\YSAdminMenu;
 use YangSheep\MCP\Policy\YSToolScope;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSPackRegistry;
@@ -63,7 +64,7 @@ foreach ( $ys_mcp_groups as $ys_mcp_list ) {
 						}
 						$ys_mcp_risk = YSAbilityPolicy::risk( $ys_mcp_ability );
 						?>
-						<label class="ys-admin-chip" data-ys-mcp-tool-row data-ys-mcp-tool="<?php echo esc_attr( strtolower( $ys_mcp_name . ' ' . $ys_mcp_ability->get_label() ) ); ?>" data-ys-mcp-presets="<?php echo esc_attr( implode( ' ', $ys_mcp_covered ) ); ?>" title="<?php echo esc_attr( YSAbilityPolicy::tool_name( $ys_mcp_name ) . '：' . $ys_mcp_ability->get_description() ); ?>">
+						<label class="ys-admin-chip" data-ys-mcp-tool-row data-ys-mcp-tool="<?php echo esc_attr( strtolower( $ys_mcp_name . ' ' . $ys_mcp_ability->get_label() ) ); ?>" data-ys-mcp-presets="<?php echo esc_attr( implode( ' ', $ys_mcp_covered ) ); ?>" title="<?php echo esc_attr( YSAbilityPolicy::tool_name( $ys_mcp_name ) . '：' . YSAdminMenu::description_excerpt( (string) $ys_mcp_ability->get_description() )['text'] ); ?>">
 							<input type="checkbox" name="tools[]" value="<?php echo esc_attr( $ys_mcp_name ); ?>" data-ys-mcp-tool <?php checked( in_array( $ys_mcp_name, $ys_mcp_scope['tools'], true ) ); ?>>
 							<span><?php echo esc_html( (string) $ys_mcp_ability->get_label() ); ?> <small>（<?php echo esc_html( YSAbilityPolicy::RISK_LABELS[ $ys_mcp_risk ] ?? $ys_mcp_risk ); ?>）</small></span>
 						</label>

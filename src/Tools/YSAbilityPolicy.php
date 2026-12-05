@@ -69,6 +69,21 @@ final class YSAbilityPolicy {
 		'ys-mcp/module-option-patch', // v0.2 int2：自建模組自己的 ys_* 設定也改得到（定義另外也帶 always_approval）。
 		// 0.4.0-beta.1：WooCommerce 10.9 起的官方 ability，比照 ys-mcp/woocommerce-order-status-update（寄信、庫存、外部串接）。
 		'woocommerce/order-update-status',
+		// 1.2.0：Elementor 官方 ability（Elementor 4.4 起開 MCP 時註冊）。改全站樣式與設定、發布、還原修訂版、上傳媒體、
+		// 開匿名預覽連結、讀主機與外掛資訊（含管理員 email）：一律要網站管理員核准。
+		'elementor/manage-classes',
+		'elementor/manage-global-variable',
+		'elementor/manage-default-styles',
+		'elementor/manage-component',
+		'elementor/manage-experiments',
+		'elementor/clear-cache',
+		'elementor/publish-document',
+		'elementor/manage-revisions',
+		'elementor/upload-media',
+		'elementor/request-media-upload',
+		'elementor/enable-agent-ready',
+		'elementor/create-preview-link',
+		'elementor/get-system-info',
 	];
 
 	/**
@@ -86,6 +101,15 @@ final class YSAbilityPolicy {
 		'woocommerce/product-create' => '沒帶 status（WooCommerce 預設直接上架），或 status 不是 draft、pending、private 時，一定要網站管理員核准；要免核准請明確帶 status: "draft"。',
 		'woocommerce/product-update' => '改 regular_price、sale_price（改價），或 status 改成 draft、pending、private 以外的狀態（上架）時一定要網站管理員核准。',
 		'woocommerce/product-delete' => 'force 為真（永久刪除、不進垃圾桶）時一定要網站管理員核准。',
+	];
+
+	/**
+	 * 1.2.0：已知官方 ability 依輸入升級風險的說明（工具說明用；判斷在 known_risk_when()）。
+	 * 這幾種情況當成破壞性、一定要核准（授權設自動也一樣）。
+	 */
+	public const KNOWN_RISK_NOTES = [
+		'elementor/manage-elements'   => 'operations 裡有 delete（刪除元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕）時，當成破壞性操作，一定要網站管理員核准。',
+		'elementor/build-composition' => 'mode 是 replace_children（先刪掉 parent_id 底下原有的元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕）時，當成破壞性操作，一定要網站管理員核准。',
 	];
 
 	/** 風險顯示文字。 */
@@ -137,6 +161,26 @@ final class YSAbilityPolicy {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * 1.2.0：封鎖的原因（給命令列等不經後台畫面的授權路徑說明；沒封鎖回空字串）。
+	 *
+	 * @param string $name ability 名稱。
+	 */
+	public static function blocked_reason( string $name ): string {
+		if ( ! self::is_blocked( $name ) ) {
+			return '';
+		}
+		if ( self::is_mcp_private( $name ) ) {
+			return "{$name} 的提供者宣告不開放給 MCP 使用（meta.mcp.public=false），YS MCP 照宣告不能授權。";
+		}
+		foreach ( self::BLOCKED_NAMESPACES as $ns ) {
+			if ( 0 === strpos( $name, $ns ) ) {
+				return "{$name} 已被 YS MCP 封鎖，不能授權：{$ns} 開頭的工具能代為執行任何 ability，會繞過 YS MCP 逐工具的授權與核准。";
+			}
+		}
+		return "{$name} 已被 YS MCP 封鎖（filter ys_mcp_blocked_abilities），不能授權。";
 	}
 
 	/**
@@ -285,7 +329,86 @@ final class YSAbilityPolicy {
 		if ( false === ( $ann['destructive'] ?? null ) ) {
 			return self::RISK_WRITE;
 		}
+		// 1.2.0：沒寫 readonly、destructive，但宣告成 MCP 資源（meta.mcp.type=resource）：MCP 規格的資源是唯讀的，當讀取。
+		// 例：Elementor 的 global-classes-resource 這類 7 支資源型 ability。readonly=false 這種有寫的照上面的規則。
+		if ( ! array_key_exists( 'readonly', $ann ) || null === $ann['readonly'] ) {
+			$mcp = $meta['mcp'] ?? null;
+			if ( is_array( $mcp ) && 'resource' === ( $mcp['type'] ?? null ) ) {
+				return self::RISK_READ;
+			}
+		}
 		return self::RISK_DESTRUCTIVE; // 沒寫 annotations：當成最危險的
+	}
+
+	/**
+	 * 風險的嚴重程度（read 0、write 1、destructive 2；不認得的當 destructive）。
+	 *
+	 * @param string $risk 風險。
+	 */
+	public static function risk_rank( string $risk ): int {
+		if ( self::RISK_READ === $risk ) {
+			return 0;
+		}
+		return self::RISK_WRITE === $risk ? 1 : 2;
+	}
+
+	/**
+	 * 1.2.0：已知官方 ability 依輸入升級的風險（純判斷＋讀文章類型）。不升級回 null，升級回新的風險（目前只有 destructive）。
+	 * 輸入不是陣列（不該發生）一律當破壞性（只會更嚴）。
+	 *
+	 * @param string $name  ability 名稱。
+	 * @param mixed  $input 已驗證的輸入。
+	 */
+	public static function known_risk_when( string $name, $input ): ?string {
+		if ( ! isset( self::KNOWN_RISK_NOTES[ $name ] ) ) {
+			return null;
+		}
+		if ( ! is_array( $input ) ) {
+			return self::RISK_DESTRUCTIVE;
+		}
+		return '' !== \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::destructive_reason( $name, $input ) ? self::RISK_DESTRUCTIVE : null;
+	}
+
+	/**
+	 * 1.2.0：依輸入升級風險的回呼（meta.ys_risk_when：callable( mixed $input ): string|null，回 read／write／destructive，
+	 * null 或空字串＝不改）。只會升不會降，所以第三方宣告了也照用；沒宣告時已知的官方 ability（KNOWN_RISK_NOTES）用內建規則。
+	 * 動態政策的工具（本外掛的 rest-request）由動態政策決定，不套這個。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 */
+	public static function risk_when( \WP_Ability $ability ): ?callable {
+		$callback = $ability->get_meta_item( 'ys_risk_when', null );
+		if ( null !== $callback && is_callable( $callback ) ) {
+			return $callback;
+		}
+		$name = $ability->get_name();
+		if ( isset( self::KNOWN_RISK_NOTES[ $name ] ) ) {
+			return static fn( $input ): ?string => self::known_risk_when( $name, $input );
+		}
+		return null;
+	}
+
+	/**
+	 * 1.2.0：依輸入升級風險的說明（工具說明用；沒有回空字串）。
+	 *
+	 * @param string $name ability 名稱。
+	 */
+	public static function known_risk_note( string $name ): string {
+		return self::KNOWN_RISK_NOTES[ $name ] ?? '';
+	}
+
+	/**
+	 * 1.2.0：套用依輸入升級的結果：回傳值不認得（不是 null、空字串或三種風險）＝當破壞性；只取比目前嚴的。
+	 *
+	 * @param string $current 目前的風險。
+	 * @param mixed  $raised  回呼的回傳值。
+	 */
+	public static function stricter_risk( string $current, $raised ): string {
+		if ( null === $raised || '' === $raised || false === $raised ) {
+			return $current;
+		}
+		$raised = is_string( $raised ) && isset( self::RISK_LABELS[ $raised ] ) ? $raised : self::RISK_DESTRUCTIVE;
+		return self::risk_rank( $raised ) > self::risk_rank( $current ) ? $raised : $current;
 	}
 
 	/**

@@ -199,6 +199,12 @@ final class YSMcpCommand {
 						\WP_CLI::warning( "沒有這個 ability：{$name}" );
 						continue;
 					}
+					// 1.2.0：封鎖的（mcp-adapter/、提供者宣告 meta.mcp.public=false、filter 加的）跟後台一樣不存，並說明原因。
+					$blocked = YSAbilityPolicy::blocked_reason( (string) $name );
+					if ( '' !== $blocked ) {
+						\WP_CLI::warning( '沒有授權：' . $blocked );
+						continue;
+					}
 					$mode = isset( $assoc_args['mode'] ) ? (string) $assoc_args['mode'] : YSAbilityPolicy::default_mode_for( $ability );
 					if ( ! YSGrantRepository::set( $agent_id, $name, $mode, YSGrantRepository::SET_BY_ADMIN ) ) {
 						\WP_CLI::warning( "授權失敗：{$name}" );

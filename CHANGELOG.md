@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.2.0（未發布）
+
+### Elementor 官方能力（Elementor 4.4 起打開它的 MCP 時註冊）
+
+- 授權頁新增「Elementor 官方能力」分組（`ys-official:elementor`），跟本外掛的「YS MCP：Elementor」工具包分開。
+- 永遠要核准、只有網站管理員能在核准佇列核准：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`（都在 `elementor/` 底下）。
+- 依輸入升級成破壞性、一定要核准（授權設自動也一樣）：`manage-elements` 的 operations 有 `delete`、`build-composition` 用 `mode: replace_children`，以及目標是全站區塊（`elementor_library` 的頁首頁尾與範本、元件、浮動按鈕、全域類別、預設樣式）。工具說明寫出條件，核准單記破壞性。
+- 帶 `post_id`（或 `source_post_id`）的寫入先查 `edit_post`，沒有或文章不存在就拒絕，不開核准單。
+- 結果頂層 `status: error` 回錯誤（`tool_reported_error`），稽核記失敗；`partial_error` 算成功並在稽核註明。只套用 `elementor/`，filter `ys_mcp_status_error_namespaces` 可以加其他命名空間。
+- 沒寫 annotations、`meta.mcp.type` 是 `resource` 的 ability 算讀取（例 Elementor 的 7 支資源），不再當破壞性。
+
+### 依輸入升級風險
+
+- ability 的 meta 可以宣告 `ys_risk_when`（callable，回 `read`／`write`／`destructive`），只升不降，唯讀守門裡執行，丟例外當破壞性。沒宣告時已知的官方 ability 用內建規則。
+
+### YS 的 Elementor 工具
+
+- 頁面有比正式版新的待發布內容（自動儲存修訂版）時，寫入工具拒絕（`elementor_pending_draft`），訊息請 AI 先用 `elementor/publish-document` 發布或請使用者在編輯器捨棄。
+
+### 封鎖其他 MCP 端點
+
+- 受控 REST 通道：路徑有任何一段等於 `mcp` 或以 `mcp-` 開頭的路由，全部方法都封鎖（其他 MCP 端點、MCP 代理會繞過逐工具的授權與核准）。授權頁不能勾，已存的授權呼叫時拒絕。
+- `wp ys-mcp grant set` 遇到封鎖的 ability（`mcp-adapter/`、`meta.mcp.public=false`、filter 加的）不存，並印出原因。
+
+### 單一入口模式（設定，預設關）
+
+- 打開後擋掉其他 MCP 伺服器的端點（路徑段 `mcp`，YS MCP 自己除外）、`mcp-proxy`、`mcp-media-upload` 與 `/wp-abilities/v1/abilities/…/run`，回 403 `ys_mcp_single_entry`。Elementor 的 MCP 設定端點不擋，也不用關 Elementor 的 MCP 開關。
+- 設定頁警告：Elementor 編輯器裡的 Angie 與瀏覽器 AI 助理可能不能用。
+
+### 授權頁
+
+- 工具說明只顯示前三行（最多 200 字），長的可以展開看全文（沿用既有的 `ys-mcp-preview` 樣式）。tools/list 給 AI 的說明不截。
+
+### 指引與文件
+
+- `elementor` 指引：V4 頁面用官方工具、V3 頁面用 YS 工具，同一頁不要混用；官方工具改已發布的頁面後要 `publish-document`（要核准）；用 `read-resource` 讀 7 份資源；預覽連結不用登入、5 分鐘失效。
+- `site-overview` 指引加 Elementor 兩組工具的說明。README 同步。
 ## 1.1.0（2026-12-04）
 
 ### Blocksy 主題設定：用自訂器草稿修改（blocksy 工具包）

@@ -125,7 +125,18 @@ if ( isset( $ys_mcp['grant_groups']['ys-mcp-module'] ) ) {
 									<?php if ( ! $ys_mcp_edit && '' !== (string) $ys_mcp_row['reason'] ) : ?>
 										<p class="ysca-field__hint" id="<?php echo esc_attr( $ys_mcp_field . '-why' ); ?>">不能勾：<?php echo esc_html( (string) $ys_mcp_row['reason'] ); ?><?php echo $ys_mcp_row['granted'] ? '（原本的授權保留，但用不到）' : ''; ?></p>
 									<?php endif; ?>
-									<p class="ysca-field__hint"><?php echo esc_html( (string) $ys_mcp_ability->get_description() ); ?></p>
+									<?php
+									// 1.2.0：說明只顯示前幾行，長的（第三方 ability 可能上萬字）收在「看完整說明」裡（既有的 ys-mcp-preview）。
+									$ys_mcp_desc    = (string) $ys_mcp_ability->get_description();
+									$ys_mcp_excerpt = YSAdminMenu::description_excerpt( $ys_mcp_desc );
+									?>
+									<p class="ysca-field__hint ys-mcp-pre-wrap"><?php echo esc_html( $ys_mcp_excerpt['text'] ); ?></p>
+									<?php if ( $ys_mcp_excerpt['cut'] ) : ?>
+										<details class="ys-mcp-preview">
+											<summary><?php echo esc_html( '看完整說明（' . number_format_i18n( mb_strlen( $ys_mcp_desc ) ) . ' 字）' ); ?></summary>
+											<div class="ysca-field__hint ys-mcp-pre-wrap"><?php echo esc_html( $ys_mcp_desc ); ?></div>
+										</details>
+									<?php endif; ?>
 								</td>
 								<td class="ys-mcp-grants__risk"><?php echo YSAdminMenu::risk_badge( (string) $ys_mcp_row['risk'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?></td>
 								<td class="ys-mcp-grants__mode">

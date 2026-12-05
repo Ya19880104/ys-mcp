@@ -50,6 +50,8 @@ final class YSPackRegistry {
 	public const OFFICIAL_GROUPS = [
 		'core/'        => [ 'ys-official:wordpress', 'WordPress 官方能力' ],
 		'woocommerce/' => [ 'ys-official:woocommerce', 'WooCommerce 官方能力' ],
+		// 1.2.0：Elementor 4.4 起開 MCP 時註冊的 elementor/ ability（跟本外掛的「YS MCP：Elementor」工具包分開）。
+		'elementor/'   => [ 'ys-official:elementor', 'Elementor 官方能力' ],
 	];
 
 	/** @var array<string, YSAbstractPack>|null slug => 工具包。 */
@@ -342,7 +344,7 @@ final class YSPackRegistry {
 			$out[ '' !== $group ? $group : $ability->get_category() ][] = $ability;
 		}
 		ksort( $out );
-		// 本外掛的類別排前面，其次自建模組、官方（WordPress 核心、WooCommerce），再來其他第三方。
+		// 本外掛的類別排前面，其次自建模組、官方（WordPress 核心、WooCommerce、Elementor），再來其他第三方。
 		uksort(
 			$out,
 			static function ( $a, $b ) {
@@ -368,7 +370,7 @@ final class YSPackRegistry {
 	}
 
 	/**
-	 * 授權頁群組的標題：自建模組群組是「自建模組：<模組名>」，官方群組是「WordPress 官方能力」「WooCommerce 官方能力」，
+	 * 授權頁群組的標題：自建模組群組是「自建模組：<模組名>」，官方群組是「WordPress 官方能力」「WooCommerce 官方能力」「Elementor 官方能力」，
 	 * 其他用 ability 類別的 label。
 	 *
 	 * @param string $category 群組鍵（類別代稱、ys-module:<代稱> 或 ys-official:<來源>）。
