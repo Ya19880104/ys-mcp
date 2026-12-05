@@ -50,14 +50,22 @@ final class YSApprovalPreview {
 	public const TONES = [ 'normal', 'warning', 'danger' ];
 
 	/**
+	 * 1.2.0：存檔 JSON 裡「這張單只限網站管理員核准」的鍵（依輸入判成破壞性的單；值 true）與原因的鍵。
+	 * 只由 YS MCP 在 normalize() 之後加（工具包的預覽經 normalize() 重建，帶不進這兩個鍵）；讀回看 escalation()。
+	 */
+	public const ADMIN_ONLY_KEY = 'ys_admin_only';
+	public const REASON_KEY     = 'ys_escalation';
+
+	/**
 	 * 產生預覽（不會丟例外）。
 	 *
 	 * @param \WP_Ability $ability     ability。
 	 * @param mixed       $input       已驗證的輸入。
 	 * @param string      $backup_note 1.1.0：執行前備份的說明（YSPreBackup::plan()；空字串＝不加）。
+	 * @param string      $escalation  1.2.0：依輸入判成破壞性的原因（YSToolCaller::input_escalation()；空字串＝沒有）。
 	 * @return array{summary: string, alert: bool, json: string}
 	 */
-	public static function build( \WP_Ability $ability, $input, string $backup_note = '' ): array {
+	public static function build( \WP_Ability $ability, $input, string $backup_note = '', string $escalation = '' ): array {
 		$name = $ability->get_name();
 		try {
 			$run = YSReadOnlyGuard::run(
@@ -80,7 +88,7 @@ final class YSApprovalPreview {
 			$raw     = new \WP_Error( 'preview_exception', '產生預覽時發生未預期的錯誤。' );
 			$blocked = 0;
 		}
-		$preview = self::with_backup_note( self::with_raw_html( self::normalize( $raw ), YSHtmlGuard::pending() ), $backup_note );
+		$preview = self::with_escalation( self::with_backup_note( self::with_raw_html( self::normalize( $raw ), YSHtmlGuard::pending() ), $backup_note ), $escalation );
 		if ( null === $preview ) {
 			return [ 'summary' => '', 'alert' => false, 'json' => '' ];
 		}
@@ -93,6 +101,11 @@ final class YSApprovalPreview {
 			$preview['notes'][] = '產生預覽時有 ' . $blocked . ' 個寫入被擋下（預覽只准讀，資料沒有變動）。';
 		}
 		$json = wp_json_encode( $preview, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		if ( ! is_string( $json ) && '' !== trim( $escalation ) ) {
+			// 預覽編不成 JSON 時，只限網站管理員的標記不能跟著不見：只存原因那一份。
+			$preview = (array) self::with_escalation( null, $escalation );
+			$json    = wp_json_encode( $preview, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		}
 		return [
 			'summary' => $preview['summary'],
 			'alert'   => self::is_alert( $preview ),
@@ -167,6 +180,62 @@ final class YSApprovalPreview {
 			]
 		);
 		return $preview;
+	}
+
+	/**
+	 * 1.2.0 審查 S4／M6：依輸入判成破壞性的單：警示最前面寫原因（例「operations 第 2 項是 delete」「目標是全站區塊（…header）」），
+	 * 說明只限網站管理員核准；標 ys_admin_only＝true、ys_escalation＝原因（escalation() 讀回）。工具沒有提供預覽時也補一份。純函式。
+	 *
+	 * @param array<string, mixed>|null $preview 預覽。
+	 * @param string                    $reason  原因（空字串＝不加）。
+	 * @return array<string, mixed>|null
+	 */
+	public static function with_escalation( ?array $preview, string $reason ): ?array {
+		$reason = trim( $reason );
+		if ( '' === $reason ) {
+			return $preview;
+		}
+		if ( null === $preview ) {
+			$preview = [
+				'summary'  => '',
+				'rows'     => [],
+				'warnings' => [],
+				'error'    => '',
+				'notes'    => [],
+			];
+		}
+		$reason = self::cut( self::one_line( $reason ), 300 );
+		array_unshift( $preview['warnings'], '依這次的輸入算破壞性操作：' . $reason . '。這張單只有網站管理員能在「MCP 系統設定 → 核准佇列」核准，「我的核准單」不能核准。' );
+		if ( '' === (string) $preview['summary'] ) {
+			$preview['summary'] = self::cut( '破壞性操作：' . $reason, self::MAX_SUMMARY );
+		}
+		$preview[ self::ADMIN_ONLY_KEY ] = true;
+		$preview[ self::REASON_KEY ]     = $reason;
+		return $preview;
+	}
+
+	/**
+	 * 1.2.0：這張單是不是依輸入判成破壞性（只限網站管理員核准）：是的話回原因，不是回空字串。
+	 * 看 human_preview 全文（find() 讀的整列）；核准列表只讀摘要欄位，看 LIST_COLUMNS 算好的 ys_admin_only；
+	 * 兩個都沒有又有單號時重讀整列。列表欄位沒有原因，回一般說明。
+	 *
+	 * @param array<string, mixed> $row 核准單（整列或列表的列）。
+	 */
+	public static function escalation( array $row ): string {
+		if ( ! array_key_exists( 'human_preview', $row ) && ! array_key_exists( self::ADMIN_ONLY_KEY, $row ) && (int) ( $row['id'] ?? 0 ) > 0 ) {
+			$full = YSApprovalRepository::find( (int) $row['id'] );
+			$row  = is_array( $full ) ? $full : $row;
+		}
+		if ( array_key_exists( 'human_preview', $row ) ) {
+			$json = (string) $row['human_preview'];
+			$data = '' !== $json ? json_decode( $json, true ) : null;
+			if ( ! is_array( $data ) || true !== ( $data[ self::ADMIN_ONLY_KEY ] ?? null ) ) {
+				return '';
+			}
+			$reason = is_string( $data[ self::REASON_KEY ] ?? null ) ? trim( $data[ self::REASON_KEY ] ) : '';
+			return '' !== $reason ? self::cut( self::one_line( $reason ), 300 ) : '依這次的輸入算破壞性操作';
+		}
+		return ! empty( $row[ self::ADMIN_ONLY_KEY ] ) ? '依這次的輸入算破壞性操作' : '';
 	}
 
 	/**

@@ -5,19 +5,23 @@
 ### Elementor 官方能力（Elementor 4.4 起打開它的 MCP 時註冊）
 
 - 授權頁新增「Elementor 官方能力」分組（`ys-official:elementor`），跟本外掛的「YS MCP：Elementor」工具包分開。
-- 永遠要核准、只有網站管理員能在核准佇列核准：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`（都在 `elementor/` 底下）。
-- 依輸入升級成破壞性、一定要核准（授權設自動也一樣）：`manage-elements` 的 operations 有 `delete`、`build-composition` 用 `mode: replace_children`，以及目標是全站區塊（`elementor_library` 的頁首頁尾與範本、元件、浮動按鈕、全域類別、預設樣式）。工具說明寫出條件，核准單記破壞性。
-- 帶 `post_id`（或 `source_post_id`）的寫入先查 `edit_post`，沒有或文章不存在就拒絕，不開核准單。
-- 結果頂層 `status: error` 回錯誤（`tool_reported_error`），稽核記失敗；`partial_error` 算成功並在稽核註明。只套用 `elementor/`，filter `ys_mcp_status_error_namespaces` 可以加其他命名空間。
-- 沒寫 annotations、`meta.mcp.type` 是 `resource` 的 ability 算讀取（例 Elementor 的 7 支資源），不再當破壞性。
+- 永遠要核准、只有網站管理員能在核准佇列核准：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`（改全域類別的優先順序）、`manage-site-parts`、`manage-form-submissions`（都在 `elementor/` 底下）。
+- `manage-site-parts`、`manage-form-submissions` 在 Elementor 4.4.2 標 `readonly: true`，說明卻寫會刪除全站區塊、把表單資料移到垃圾桶或覆寫欄位值；照說明當破壞性（只升不降），工具說明寫出原因。
+- 依輸入升級成破壞性、一定要核准（授權設自動也一樣）：`manage-elements` 的 operations 有 `delete`、`build-composition` 用 `mode: replace_children`，以及帶文章 ID 的非唯讀官方工具（`post_id`、`source_post_id`、`operations[].post_id`、`revision_id`、`component_id`／`component_ids`；例 `update-page-settings`）指到全站區塊（`elementor_library` 的頁首頁尾與範本、元件、浮動按鈕、全域類別、預設樣式；修訂版先對回原文）。工具說明寫出條件，核准單記破壞性。
+- 依輸入升級成破壞性的單只有網站管理員能在核准佇列（或 WP-CLI）核准：「我的核准單」、MCP 主控台與核准列表的核准一律擋下並指向核准佇列。核准單預覽最前面的警示寫出原因（例「operations 第 2 項是 delete」「post_id 的目標 #12 是全站區塊」），AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單，不是網站管理員核准的拒絕（`approval_invalid`）並開新單。
+- 非唯讀官方工具的整數 ID 參數只收正整數或純數字字串：`"12.0"`、`12.0`、`" 12"`、`"+12"`、`"1.2e1"`、`0`、負數回 `invalid_input`，不開核准單、不執行（WordPress 的 schema 驗證會放行這些值，Elementor 再轉成別的數字）。
+- 帶 `post_id`、`source_post_id` 或 `operations[].post_id` 的寫入先查 `edit_post`，沒有或文章不存在就拒絕，不開核准單。
+- `publish-document`：綁定帳號的自動儲存比正式版舊時拒絕（`elementor_stale_autosave`），開單前與核准後重送都檢查，訊息請使用者到 Elementor 編輯器處理。
+- 結果頂層 `status: error` 回錯誤（`tool_reported_error`；結果是物件也看），稽核記失敗；`partial_error` 算成功並在稽核註明。只套用 `elementor/`，filter `ys_mcp_status_error_namespaces` 可以加其他命名空間。
+- `elementor/` 底下沒寫 annotations、`meta.mcp.type` 是 `resource` 的 ability 算讀取（Elementor 的 7 支資源），不再當破壞性。其他命名空間照舊當破壞性（資源宣告是提供者自己寫的，只認核對過的 Elementor）。
 
 ### 依輸入升級風險
 
-- ability 的 meta 可以宣告 `ys_risk_when`（callable，回 `read`／`write`／`destructive`），只升不降，唯讀守門裡執行，丟例外當破壞性。沒宣告時已知的官方 ability 用內建規則。
+- ability 的 meta 可以宣告 `ys_risk_when`（callable，回 `read`／`write`／`destructive`），只升不降，唯讀守門裡執行，丟例外當破壞性；判成破壞性的單只有網站管理員能核准。內建規則也適用的官方 ability 兩邊都跑、取較嚴的。
 
 ### YS 的 Elementor 工具
 
-- 頁面有比正式版新的待發布內容（自動儲存修訂版）時，寫入工具拒絕（`elementor_pending_draft`），訊息請 AI 先用 `elementor/publish-document` 發布或請使用者在編輯器捨棄。
+- 頁面有比正式版新的待發布內容（自動儲存修訂版）時，寫入工具拒絕（`elementor_pending_draft`），訊息請 AI 先用 `elementor/publish-document` 發布或請使用者在編輯器捨棄；待發布內容是別人留下的時候，改成請使用者聯絡那個人到編輯器發布或捨棄。
 
 ### 封鎖其他 MCP 端點
 
@@ -27,6 +31,7 @@
 ### 單一入口模式（設定，預設關）
 
 - 打開後擋掉其他 MCP 伺服器的端點（路徑段 `mcp`，YS MCP 自己除外）、`mcp-proxy`、`mcp-media-upload` 與 `/wp-abilities/v1/abilities/…/run`，回 403 `ys_mcp_single_entry`。Elementor 的 MCP 設定端點不擋，也不用關 Elementor 的 MCP 開關。
+- 路徑段的封鎖（這裡與受控 REST 通道）是盡力判斷：路徑有 `mcp` 段的一般路由也會被擋，沒有 `mcp` 段的 MCP 伺服器擋不到；README 寫明。
 - 設定頁警告：Elementor 編輯器裡的 Angie 與瀏覽器 AI 助理可能不能用。
 
 ### 授權頁
@@ -37,6 +42,8 @@
 
 - `elementor` 指引：V4 頁面用官方工具、V3 頁面用 YS 工具，同一頁不要混用；官方工具改已發布的頁面後要 `publish-document`（要核准）；用 `read-resource` 讀 7 份資源；預覽連結不用登入、5 分鐘失效。
 - `site-overview` 指引加 Elementor 兩組工具的說明。README 同步。
+- `elementor` 指引：ID 參數用正整數、`elementor_stale_autosave`、別人留下的待發布內容、只有網站管理員能核准的單怎麼處理；要核准的表補上 `reorder-classes`、`manage-site-parts`、`manage-form-submissions` 與指到全站區塊的寫入工具。
+
 ## 1.1.0（2026-12-04）
 
 ### Blocksy 主題設定：用自訂器草稿修改（blocksy 工具包）

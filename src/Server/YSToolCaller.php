@@ -119,6 +119,12 @@ final class YSToolCaller {
 		if ( ! YSCanonicalJson::depth_ok( $input ) ) {
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'input_too_deep', self::too_deep_message() );
 		}
+		// 1.2.0 審查 B1：Elementor 官方非唯讀工具的整數 ID 欄位只收正整數（或純數字字串）。schema 驗證放行 "12.0"、" 12"、-12 這類值，
+		// Elementor 執行時轉成別的數字，後面的全站區塊判斷、edit_post 預檢就對不上它實際改的那篇。
+		$id_error = YSElementorOfficial::id_format_error( $name, $risk, $input, $ability->get_input_schema() );
+		if ( null !== $id_error ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'invalid_input', $id_error->get_error_message() );
+		}
 
 		// WP 能力（一般性）：和 tools/list 同一個判斷，沒列出來的工具也不能靠直接呼叫名稱執行。
 		$general = self::general_permission( $ability );
@@ -143,6 +149,12 @@ final class YSToolCaller {
 		$post_ok = YSElementorOfficial::post_permission( $name, $risk, $input );
 		if ( true !== $post_ok ) {
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'forbidden', $post_ok->get_error_message() );
+		}
+		// 1.2.0 審查 S3：publish-document 會用綁定帳號的自動儲存整份蓋掉正式版、不比時間；自動儲存比正式版舊就拒絕。
+		// 在核准關卡前面，開單前與核准後重送時都會檢查。
+		$stale = YSElementorOfficial::stale_autosave( $name, $input );
+		if ( true !== $stale ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, (string) $stale->get_error_code(), $stale->get_error_message() );
 		}
 
 		// 核准前驗證：輸入不合規就不開單（核准後重送時一樣會跑到這裡再驗一次）。
@@ -177,14 +189,15 @@ final class YSToolCaller {
 		}
 
 		// 1.2.0：依輸入升級風險（meta.ys_risk_when，或已知官方 ability 的內建規則，例：Elementor 刪元素、替換子元素、改全站區塊）。
-		// 只升不降；這一次升到破壞性就一定要核准（授權設自動也一樣），核准單記破壞性（執行前備份照破壞性）。
+		// 只升不降；這一次判成破壞性就一定要核准（授權設自動也一樣），核准單記破壞性（執行前備份照破壞性），
+		// 而且只有網站管理員能核准（審查 S4：原因寫進核准單預覽的警示，YSApprovalRules::admin_only_why 讀回）。
+		$escalation = '';
 		if ( null === $dynamic ) {
-			$raised = self::raised_risk( $ability, $input, $risk );
-			if ( $raised !== $risk ) {
-				$risk = $raised;
-				if ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ) {
-					$mode = YSAbilityPolicy::MODE_APPROVAL;
-				}
+			$raise = self::input_escalation( $ability, $input, $risk );
+			$risk  = $raise['risk'];
+			if ( '' !== $raise['reason'] ) {
+				$escalation = $raise['reason'];
+				$mode       = YSAbilityPolicy::MODE_APPROVAL;
 			}
 		}
 
@@ -208,7 +221,7 @@ final class YSToolCaller {
 		// 核准。
 		$approval_id = 0;
 		if ( YSAbilityPolicy::MODE_APPROVAL === $mode ) {
-			$gate = self::approval_gate( $id, $ability, $risk, $input, $arguments );
+			$gate = self::approval_gate( $id, $ability, $risk, $input, $arguments, $escalation );
 			if ( is_array( $gate ) ) {
 				return $gate; // 開單或拒絕，已寫稽核
 			}
@@ -266,7 +279,7 @@ final class YSToolCaller {
 			$success = $backup_note . ( '' !== $success ? ' ' . $success : '' );
 		}
 		// 1.2.0：部分失敗（status=partial_error：有些已經存了）照舊算成功，稽核註明。
-		if ( is_array( $result ) && 'partial_error' === ( $result['status'] ?? null ) && self::status_error_applies( $name ) ) {
+		if ( 'partial_error' === ( self::as_array( $result )['status'] ?? null ) && self::status_error_applies( $name ) ) {
 			$success = '工具回報部分失敗（status: partial_error，其餘已套用）' . ( '' !== $success ? '；' . $success : '' );
 		}
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
@@ -331,6 +344,36 @@ final class YSToolCaller {
 	}
 
 	/**
+	 * 1.2.0 審查 S4：重送時這次的輸入算破壞性（只限網站管理員核准），帶來的核准單卻不是只限網站管理員的單、核准的人也不是網站管理員
+	 *（例：開單時目標是一般頁面、本人在「我的核准單」核准，之後目標變成全站區塊）：回拒絕的說明；沒問題回空字串。
+	 * 只看這個代理、這個帳號、同一個工具與同一份輸入、已核准的單；其他情況交給 consume()／explain_failure() 照舊處理。
+	 *
+	 * @param int    $approval_id 核准單號。
+	 * @param int    $agent_id    代理。
+	 * @param int    $user_id     綁定帳號。
+	 * @param string $name        ability 名稱。
+	 * @param string $hash        輸入雜湊。
+	 * @param string $escalation  這次判成破壞性的原因。
+	 */
+	private static function escalation_unapproved( int $approval_id, int $agent_id, int $user_id, string $name, string $hash, string $escalation ): string {
+		$row = YSApprovalRepository::find( $approval_id );
+		if ( ! is_array( $row ) || YSApprovalRepository::STATUS_APPROVED !== ( $row['status'] ?? '' )
+			|| (int) ( $row['agent_id'] ?? 0 ) !== $agent_id || (int) ( $row['user_id'] ?? 0 ) !== $user_id
+			|| (string) ( $row['ability'] ?? '' ) !== $name || ! hash_equals( (string) ( $row['input_hash'] ?? '' ), $hash ) ) {
+			return '';
+		}
+		if ( YSApprovalRules::admin_only_row( $row ) ) {
+			return '';
+		}
+		$by = (int) ( $row['decided_by'] ?? 0 );
+		if ( $by > 0 && user_can( $by, 'manage_options' ) ) {
+			return '';
+		}
+		return "核准單 #{$approval_id} 開的時候不是只限網站管理員核准的單，但這次的輸入算破壞性操作（{$escalation}），要網站管理員核准，所以沒有執行、核准單也沒有消耗。"
+			. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准。';
+	}
+
+	/**
 	 * 1.2.0：依輸入升級後的風險（YSAbilityPolicy::risk_when）。唯讀防護下跑；回呼拋例外＝破壞性（只會更嚴）。
 	 * 沒宣告回原本的風險。
 	 *
@@ -339,17 +382,41 @@ final class YSToolCaller {
 	 * @param string      $risk    目前的風險。
 	 */
 	public static function raised_risk( \WP_Ability $ability, $input, string $risk ): string {
+		return self::input_escalation( $ability, $input, $risk )['risk'];
+	}
+
+	/**
+	 * 1.2.0：依輸入升級（YSAbilityPolicy::risk_when）：回升級後的風險，與這一次被判成破壞性的原因（沒有判成破壞性回空字串）。
+	 * 原因不是空字串時這一次一定要核准，而且只有網站管理員能核准（審查 S4；本來就是破壞性的工具也一樣，例：改頁首的 update-page-settings）。
+	 * 原因：Elementor 官方工具用內建規則的說明（例「operations 第 2 項是 delete（刪除元素）」「post_id 的目標 #12 是全站區塊（…header）」），
+	 * 其他是工具自己宣告的 ys_risk_when 判的。唯讀防護下跑；回呼拋例外＝破壞性。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已驗證的輸入。
+	 * @param string      $risk    目前的風險。
+	 * @return array{risk: string, reason: string}
+	 */
+	public static function input_escalation( \WP_Ability $ability, $input, string $risk ): array {
 		$callback = YSAbilityPolicy::risk_when( $ability );
 		if ( null === $callback ) {
-			return $risk;
+			return [ 'risk' => $risk, 'reason' => '' ];
 		}
+		$name = $ability->get_name();
 		try {
 			$run = YSReadOnlyGuard::run( $callback, $input );
-			return YSAbilityPolicy::stricter_risk( $risk, $run['result'] );
+			$raw = $run['result'];
 		} catch ( \Throwable $e ) {
-			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的風險判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			return YSAbilityPolicy::RISK_DESTRUCTIVE;
+			error_log( 'YS MCP：工具 ' . $name . ' 的風險判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return [ 'risk' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'reason' => '風險判斷失敗，當成破壞性操作' ];
 		}
+		if ( YSAbilityPolicy::RISK_DESTRUCTIVE !== YSAbilityPolicy::strictest_risk( [ $raw ] ) ) {
+			return [ 'risk' => YSAbilityPolicy::stricter_risk( $risk, $raw ), 'reason' => '' ];
+		}
+		$reason = YSElementorOfficial::is_official( $name ) && is_array( $input ) ? YSElementorOfficial::destructive_reason( $name, $input ) : '';
+		return [
+			'risk'   => YSAbilityPolicy::RISK_DESTRUCTIVE,
+			'reason' => '' !== $reason ? $reason : '工具依這次的輸入判定為破壞性操作（ys_risk_when）',
+		];
 	}
 
 	/**
@@ -386,13 +453,17 @@ final class YSToolCaller {
 	 * @param mixed  $result 工具的結果。
 	 */
 	public static function reported_failure( string $name, $result ): ?\WP_Error {
-		if ( ! is_array( $result ) || 'error' !== ( $result['status'] ?? null ) || ! self::status_error_applies( $name ) ) {
+		// 審查 M4：結果是物件（stdClass、JsonSerializable）時一樣看頂層 status。
+		$result = self::as_array( $result );
+		if ( null === $result || 'error' !== ( $result['status'] ?? null ) || ! self::status_error_applies( $name ) ) {
 			return null;
 		}
 		$details = [];
 		$lines   = [];
-		foreach ( is_array( $result['results'] ?? null ) ? array_values( $result['results'] ) : [] as $row ) {
-			if ( ! is_array( $row ) || 'ok' === ( $row['status'] ?? null ) ) {
+		$rows    = self::as_array( $result['results'] ?? null );
+		foreach ( null !== $rows ? array_values( $rows ) : [] as $row ) {
+			$row = self::as_array( $row );
+			if ( null === $row || 'ok' === ( $row['status'] ?? null ) ) {
 				continue;
 			}
 			$item = [ 'kind' => 'tool_result' ];
@@ -412,6 +483,29 @@ final class YSToolCaller {
 			. ( [] !== $lines ? implode( '；', $lines ) . ( count( $details ) > count( $lines ) ? '；還有 ' . ( count( $details ) - count( $lines ) ) . ' 項' : '' ) . '。' : '' )
 			. '請照錯誤修正參數後再試；不要當成已經成功。';
 		return new \WP_Error( 'tool_reported_error', $message, [ 'details' => array_slice( $details, 0, 20 ) ] );
+	}
+
+	/**
+	 * 結果（或其中一段）→ 陣列：陣列原樣、JsonSerializable 用 jsonSerialize()、其他物件取公開屬性；其他型別回 null。
+	 *
+	 * @param mixed $value 值。
+	 * @return array<mixed>|null
+	 */
+	private static function as_array( $value ): ?array {
+		if ( is_array( $value ) ) {
+			return $value;
+		}
+		if ( $value instanceof \JsonSerializable ) {
+			try {
+				$value = $value->jsonSerialize();
+			} catch ( \Throwable $e ) {
+				return null;
+			}
+			if ( is_array( $value ) ) {
+				return $value;
+			}
+		}
+		return is_object( $value ) ? get_object_vars( $value ) : null;
 	}
 
 	/**
@@ -441,11 +535,12 @@ final class YSToolCaller {
 	 * @param mixed                $id        JSON-RPC id。
 	 * @param \WP_Ability          $ability   ability。
 	 * @param string               $risk      風險。
-	 * @param mixed                $input     已正規化的輸入。
-	 * @param array<string, mixed> $arguments 原始 arguments（稽核用）。
+	 * @param mixed                $input      已正規化的輸入。
+	 * @param array<string, mixed> $arguments  原始 arguments（稽核用）。
+	 * @param string               $escalation 1.2.0：依輸入判成破壞性的原因（input_escalation()；空字串＝沒有）。有的話這張單只限網站管理員核准。
 	 * @return int|array<string, mixed>
 	 */
-	private static function approval_gate( $id, \WP_Ability $ability, string $risk, $input, array $arguments ) {
+	private static function approval_gate( $id, \WP_Ability $ability, string $risk, $input, array $arguments, string $escalation = '' ) {
 		$name     = $ability->get_name();
 		$agent_id = YSRequestContext::agent_id();
 		$user_id  = YSRequestContext::user_id();
@@ -458,6 +553,11 @@ final class YSToolCaller {
 
 		if ( null !== $raw_id && '' !== $raw_id ) {
 			$approval_id = ( is_int( $raw_id ) || ( is_string( $raw_id ) && ctype_digit( $raw_id ) ) ) ? (int) $raw_id : 0;
+			// 1.2.0 審查 S4：這次的輸入算破壞性，但核准單開的時候不是（例：開單後目標變成全站區塊），又不是網站管理員核准的：不消耗、不執行。
+			$unlocked = $approval_id > 0 && '' !== $escalation ? self::escalation_unapproved( $approval_id, $agent_id, $user_id, $name, $hash, $escalation ) : '';
+			if ( '' !== $unlocked ) {
+				return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_invalid', $unlocked, $approval_id );
+			}
 			// 1.1.0：核准後要先備份資料庫的單，備份完成才消耗、執行（YSPreBackup；還在跑或失敗就擋下，核准單不消耗）。
 			self::$backup_note = '';
 			if ( $approval_id > 0 ) {
@@ -488,8 +588,11 @@ final class YSToolCaller {
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_invalid', $why, $approval_id );
 		}
 
-		// 同一個請求還有效的單就沿用，不重複開。
+		// 同一個請求還有效的單就沿用，不重複開。1.2.0：這次的輸入算破壞性、那張單開的時候不是（只限網站管理員的標記不在）就不沿用，開新的。
 		$open = YSApprovalRepository::find_open( $agent_id, $user_id, $name, $hash );
+		if ( $open && '' !== $escalation && ! YSApprovalRules::admin_only_row( $open ) ) {
+			$open = null;
+		}
 		if ( $open ) {
 			$open_id = (int) $open['id'];
 			$text    = YSApprovalRepository::STATUS_APPROVED === $open['status']
@@ -515,7 +618,7 @@ final class YSToolCaller {
 		}
 		// 人看得懂的預覽（工具包提供；只准讀，失敗也照樣開單）。1.1.0：破壞性操作加一列資料庫備份的說明。
 		$plan   = YSPreBackup::plan( $ability, $risk );
-		$human  = YSApprovalPreview::build( $ability, $input, $plan['note'] );
+		$human  = YSApprovalPreview::build( $ability, $input, $plan['note'], $escalation );
 		$ttl    = (int) YSSettings::get( 'approval_ttl_hours' );
 		$new_id = YSApprovalRepository::create(
 			[
@@ -537,7 +640,8 @@ final class YSToolCaller {
 		}
 		$row  = YSApprovalRepository::find( $new_id );
 		$text = "這個操作需要核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
-			. ( YSApprovalRules::can_self_approve_ability( (int) $user_id, (string) $name )
+			. ( '' !== $escalation ? '這次的輸入算破壞性操作（' . $escalation . '）。' : '' )
+			. ( '' === $escalation && YSApprovalRules::can_self_approve_ability( (int) $user_id, (string) $name )
 				? '請告訴使用者：到 WordPress 後台「連線 AI 助理 → 我的核准單」核准。'
 				: '這張單只有網站管理員能核准，請告訴使用者：請網站管理員到 WordPress 後台「YS 工具箱 → MCP 系統設定 → 核准佇列」核准（「我的核准單」不能核准這張單）。' )
 			. '核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$new_id}。"

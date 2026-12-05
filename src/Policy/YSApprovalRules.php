@@ -8,12 +8,14 @@
  * - 只有管理員能核准的人：個人頁的破壞性工具鎖在「要核准」，不能自己改成自動（YSConnectAjax）；
  *   執行時也再檢查一次（YSToolCaller::approval_locked：授權不是管理員設的就一律要核准）。
  * - 「永遠要核准」清單裡的工具（YSAbilityPolicy::is_always_approval）一律只有管理員能核准，本人一律不能核准（admin_only_ability）。
+ * - 1.2.0：依輸入判成破壞性的單（例：Elementor 刪元素、改頁首）也一樣只有管理員能核准（admin_only_why／admin_only_row，看核准單）。
  *
  * @package YangSheep\MCP\Policy
  */
 
 namespace YangSheep\MCP\Policy;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Database\YSSettings;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 
@@ -98,12 +100,37 @@ final class YSApprovalRules {
 
 	/**
 	 * 本人能不能核准這張單（核准規則允許本人核准，而且工具不在「永遠要核准」清單）。
+	 * 只看工具；依輸入判成破壞性的單另外看 admin_only_row()。
 	 *
 	 * @param int    $user_id 本人。
 	 * @param string $ability ability 名稱。
 	 */
 	public static function can_self_approve_ability( int $user_id, string $ability ): bool {
 		return self::can_self_approve( $user_id ) && ! self::admin_only_ability( $ability );
+	}
+
+	/**
+	 * 1.2.0：這張單為什麼只有網站管理員能核准（不是的話回空字串）：工具在「永遠要核准」清單，或這次的輸入被判成破壞性
+	 *（YSToolCaller::input_escalation，例：Elementor 刪元素、改頁首；原因存在核准單預覽，YSApprovalPreview::escalation）。
+	 * 我的核准單、MCP 主控台、核准列表、AI 收到的訊息都用這個判斷；系統設定的核准佇列與 WP-CLI 是網站管理員，照舊可以核准。
+	 *
+	 * @param array<string, mixed> $row 核准單（整列或列表的列，至少 id、ability）。
+	 */
+	public static function admin_only_why( array $row ): string {
+		if ( self::admin_only_ability( (string) ( $row['ability'] ?? '' ) ) ) {
+			return '這個工具在「永遠要核准」清單裡';
+		}
+		$reason = YSApprovalPreview::escalation( $row );
+		return '' !== $reason ? '這張單依輸入算破壞性操作（' . $reason . '）' : '';
+	}
+
+	/**
+	 * 1.2.0：這張單是不是只有網站管理員能核准（admin_only_why() 不是空字串）。
+	 *
+	 * @param array<string, mixed> $row 核准單（整列或列表的列）。
+	 */
+	public static function admin_only_row( array $row ): bool {
+		return '' !== self::admin_only_why( $row );
 	}
 
 	/**

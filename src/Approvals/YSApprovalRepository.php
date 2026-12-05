@@ -50,8 +50,12 @@ final class YSApprovalRepository {
 	/** 舊版（截斷到 64 KB）的結尾標記。 */
 	private const LEGACY_TRUNCATED = '…（太長，已截斷）';
 
-	/** 列表要的欄位（不含 input_preview、human_preview 全文）。 */
-	private const LIST_COLUMNS = 'id, agent_id, user_id, ability, risk, status, note, created_at, expires_at, decided_at, decided_by, consumed_at, preview_summary, preview_alert, backup_state, backup_job, backup_note, backup_at, LENGTH(input_preview) AS preview_bytes, LEFT(input_preview, 64) AS preview_head, RIGHT(input_preview, 16) AS preview_tail';
+	/**
+	 * 列表要的欄位（不含 input_preview、human_preview 全文）。
+	 * 1.2.0：ys_admin_only＝依輸入判成破壞性、只限網站管理員核准的單（human_preview 裡有 "ys_admin_only":true，YSApprovalPreview::with_escalation）。
+	 * JSON 字串值裡的雙引號一定跳脫成 \"，這段只會對到 YS MCP 自己加的鍵；對錯了也只會更嚴。
+	 */
+	private const LIST_COLUMNS = 'id, agent_id, user_id, ability, risk, status, note, created_at, expires_at, decided_at, decided_by, consumed_at, preview_summary, preview_alert, backup_state, backup_job, backup_note, backup_at, LENGTH(input_preview) AS preview_bytes, LEFT(input_preview, 64) AS preview_head, RIGHT(input_preview, 16) AS preview_tail, (INSTR(human_preview, \'"ys_admin_only":true\') > 0) AS ys_admin_only';
 
 	/** 1.1.0：執行前備份的狀態（backup_state；空字串＝不用備份）。 */
 	public const BACKUP_REQUIRED = 'required';

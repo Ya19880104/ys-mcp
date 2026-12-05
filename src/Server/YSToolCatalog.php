@@ -113,11 +113,20 @@ final class YSToolCatalog {
 			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況一定要網站管理員核准（見上面的說明）：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
 		} elseif ( null !== YSAbilityPolicy::risk_when( $ability ) ) {
 			// 1.2.0：依輸入升級風險（Elementor 刪元素、替換子元素、改全站區塊…）：條件寫出來（說明不是我們寫的）。
-			$known        = YSAbilityPolicy::known_risk_note( $ability->get_name() );
-			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況算破壞性操作、一定要網站管理員核准：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
+			$known        = YSAbilityPolicy::known_risk_applies( $ability ) ? YSAbilityPolicy::known_risk_note( $ability->get_name() ) : '';
+			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況算破壞性操作、一定要網站管理員在核准佇列核准：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
 		} elseif ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ) {
 			// 授權存「自動」，但綁定帳號依核准規則不能自己核准時，執行時照樣要核准（YSToolCaller::approval_locked）。
 			$description .= "\n\n（" . $confirm . '依網站的核准規則，也可能需要網站管理員核准：需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
+		}
+		// 1.2.0 審查 S1：annotations 跟說明對不上、YS MCP 照說明調嚴的工具（RISK_OVERRIDES），原因寫出來。
+		$override = YSAbilityPolicy::risk_override_note( $ability->get_name() );
+		if ( '' !== $override ) {
+			$description .= "\n\n（" . $override . '）';
+		}
+		// 1.2.0 審查 S2：授權設要核准的工具也可能依輸入只限網站管理員核准（例：update-page-settings 改頁首）。永遠要核准的本來就只限管理員。
+		if ( YSAbilityPolicy::MODE_APPROVAL === $mode && ! YSAbilityPolicy::is_dynamic( $ability ) && ! YSAbilityPolicy::is_always_approval( $ability ) && YSAbilityPolicy::known_risk_applies( $ability ) ) {
+			$description .= "\n\n（" . YSAbilityPolicy::known_risk_note( $ability->get_name() ) . '）';
 		}
 		if ( self::has_combinators( $ability->get_input_schema() ) ) {
 			// 0.4.0-beta.1：最上層的 oneOf／anyOf／allOf 攤平了（input_schema()），提醒 AI 不是每個組合都收。

@@ -181,13 +181,14 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 							if ( $ys_mcp_console ) {
 								$ys_mcp_ok_reject  = $ys_mcp_pending && true === YSConsoleAccess::check_reject( $ys_mcp_actor, $ys_mcp_row );
 								$ys_mcp_ok_approve = $ys_mcp_pending && true === YSConsoleAccess::check_approve( $ys_mcp_actor, $ys_mcp_row );
-								$ys_mcp_note       = $ys_mcp_ok_reject && ! $ys_mcp_ok_approve && YSApprovalRules::admin_only_ability( (string) $ys_mcp_row['ability'] ) ? '這個工具一律由網站管理員核准。' : '';
+								$ys_mcp_note       = $ys_mcp_ok_reject && ! $ys_mcp_ok_approve && YSApprovalRules::admin_only_row( $ys_mcp_row ) ? '這張單一律由網站管理員核准。' : '';
 								$ys_mcp_ok_retry   = $ys_mcp_bk['retry'] && true === YSConsoleAccess::check_approve( $ys_mcp_actor, $ys_mcp_row );
 							} else {
 								$ys_mcp_ok_reject  = $ys_mcp_pending && $ys_mcp_manage;
-								$ys_mcp_admin_only = $ys_mcp_own && YSApprovalRules::admin_only_ability( (string) $ys_mcp_row['ability'] );
+								// 1.2.0：「永遠要核准」的工具，或依輸入算破壞性的單（列表欄位 ys_admin_only），個人頁只能拒絕。
+								$ys_mcp_admin_only = $ys_mcp_own && YSApprovalRules::admin_only_row( $ys_mcp_row );
 								$ys_mcp_ok_approve = $ys_mcp_ok_reject && $ys_mcp_self && ! $ys_mcp_admin_only;
-								$ys_mcp_note       = $ys_mcp_ok_reject && $ys_mcp_self && $ys_mcp_admin_only ? '這個工具一律由網站管理員核准。' : '';
+								$ys_mcp_note       = $ys_mcp_ok_reject && $ys_mcp_self && $ys_mcp_admin_only ? '這張單一律由網站管理員核准。' : '';
 								$ys_mcp_ok_retry   = $ys_mcp_bk['retry'] && $ys_mcp_manage && $ys_mcp_self && ! $ys_mcp_admin_only;
 							}
 							?>

@@ -6,6 +6,7 @@
  * - 本外掛自己的 ability（ys-mcp/…）：採用 meta.ys_risk。
  * - 第三方 ability：只看 annotations，不信它自己寫的 ys_risk（只會更嚴不會更鬆）：
  *   readonly=true → read；destructive=true → destructive；destructive=false → write；其他（沒寫）→ destructive。
+ * - 1.2.0：annotations 跟工具說明對不上的已知 ability（RISK_OVERRIDES）照說明調嚴（只升不降）。
  *
  * 模式：auto（直接執行）、approval（先進核准佇列）。「永遠要核准」的工具不管授權存什麼都是 approval。
  *
@@ -84,6 +85,25 @@ final class YSAbilityPolicy {
 		'elementor/enable-agent-ready',
 		'elementor/create-preview-link',
 		'elementor/get-system-info',
+		// 1.2.0 審查：改全域類別的優先順序（全站樣式）；annotations 寫 readonly、但會刪頁首頁尾與表單資料的兩支（見 RISK_OVERRIDES）。
+		'elementor/reorder-classes',
+		'elementor/manage-site-parts',
+		'elementor/manage-form-submissions',
+	];
+
+	/**
+	 * 1.2.0：annotations 跟工具說明對不上的已知 ability：風險照這裡寫的（只升不降，risk_from_meta()），why 寫在工具說明與文件。
+	 * Elementor 4.4.2 這兩支標 readonly=true、destructive=false，說明卻寫會刪除或覆寫資料；YS MCP 照說明當破壞性，另外列在「永遠要核准」。
+	 */
+	public const RISK_OVERRIDES = [
+		'elementor/manage-site-parts'       => [
+			'risk' => self::RISK_DESTRUCTIVE,
+			'why'  => 'Elementor 把這個工具標成唯讀（readonly），但說明寫它能 create、update、delete 頁首、頁尾、單篇與彙整範本、彈出視窗等全站區塊（裝了 Elementor Pro 時是真的會改）。annotations 跟說明對不上，YS MCP 照說明當成破壞性操作，一律要網站管理員核准。',
+		],
+		'elementor/manage-form-submissions' => [
+			'risk' => self::RISK_DESTRUCTIVE,
+			'why'  => 'Elementor 把這個工具標成唯讀（readonly），但說明寫它能把表單送出資料移到垃圾桶（trash）、覆寫顧客送出的欄位值（update_values）。annotations 跟說明對不上，YS MCP 照說明當成破壞性操作，一律要網站管理員核准。',
+		],
 	];
 
 	/**
@@ -108,9 +128,15 @@ final class YSAbilityPolicy {
 	 * 這幾種情況當成破壞性、一定要核准（授權設自動也一樣）。
 	 */
 	public const KNOWN_RISK_NOTES = [
-		'elementor/manage-elements'   => 'operations 裡有 delete（刪除元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕）時，當成破壞性操作，一定要網站管理員核准。',
-		'elementor/build-composition' => 'mode 是 replace_children（先刪掉 parent_id 底下原有的元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕）時，當成破壞性操作，一定要網站管理員核准。',
+		'elementor/manage-elements'   => 'operations 裡有 delete（刪除元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員在核准佇列核准（「我的核准單」不能核准）。',
+		'elementor/build-composition' => 'mode 是 replace_children（先刪掉 parent_id 底下原有的元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員在核准佇列核准（「我的核准單」不能核准）。',
 	];
+
+	/**
+	 * 1.2.0 審查：其他帶文章 ID 的 Elementor 官方寫入工具（update-page-settings、manage-site-parts…）的條件說明。
+	 * 判斷在 known_risk_when()，哪些工具適用看 known_risk_applies()。
+	 */
+	public const ELEMENTOR_SITE_PART_NOTE = '指到的文章（post_id 這類參數）是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員在核准佇列核准（「我的核准單」不能核准）。';
 
 	/** 風險顯示文字。 */
 	public const RISK_LABELS = [
@@ -319,6 +345,21 @@ final class YSAbilityPolicy {
 				return $declared;
 			}
 		}
+		$risk = self::risk_from_annotations( $name, $meta );
+		// 1.2.0：annotations 跟說明對不上的已知 ability（RISK_OVERRIDES）照說明調嚴，只升不降。
+		if ( isset( self::RISK_OVERRIDES[ $name ] ) ) {
+			$risk = self::stricter_risk( $risk, self::RISK_OVERRIDES[ $name ]['risk'] );
+		}
+		return $risk;
+	}
+
+	/**
+	 * annotations（與 elementor/ 的資源宣告）→ 風險。
+	 *
+	 * @param string               $name ability 名稱。
+	 * @param array<string, mixed> $meta ability meta。
+	 */
+	private static function risk_from_annotations( string $name, array $meta ): string {
 		$ann = is_array( $meta['annotations'] ?? null ) ? $meta['annotations'] : [];
 		if ( true === ( $ann['destructive'] ?? null ) ) {
 			return self::RISK_DESTRUCTIVE;
@@ -330,14 +371,25 @@ final class YSAbilityPolicy {
 			return self::RISK_WRITE;
 		}
 		// 1.2.0：沒寫 readonly、destructive，但宣告成 MCP 資源（meta.mcp.type=resource）：MCP 規格的資源是唯讀的，當讀取。
-		// 例：Elementor 的 global-classes-resource 這類 7 支資源型 ability。readonly=false 這種有寫的照上面的規則。
-		if ( ! array_key_exists( 'readonly', $ann ) || null === $ann['readonly'] ) {
+		// 只認 elementor/（審查 M2）：資源宣告是提供者自己寫的、會把風險放鬆，YS MCP 只對核對過的提供者採用——Elementor 4.4.2 的
+		// 7 支資源（global-classes-resource 等）都沒有輸入參數、只回資料。其他命名空間沒寫 annotations 的資源照舊當破壞性
+		//（跟「第三方沒寫 annotations 當破壞性」一致）；要當讀取請提供者寫 readonly=true。readonly=false 這種有寫的照上面的規則。
+		if ( \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::is_official( $name ) && ( ! array_key_exists( 'readonly', $ann ) || null === $ann['readonly'] ) ) {
 			$mcp = $meta['mcp'] ?? null;
 			if ( is_array( $mcp ) && 'resource' === ( $mcp['type'] ?? null ) ) {
 				return self::RISK_READ;
 			}
 		}
 		return self::RISK_DESTRUCTIVE; // 沒寫 annotations：當成最危險的
+	}
+
+	/**
+	 * 1.2.0：RISK_OVERRIDES 的原因（工具說明用；沒有回空字串）。
+	 *
+	 * @param string $name ability 名稱。
+	 */
+	public static function risk_override_note( string $name ): string {
+		return (string) ( self::RISK_OVERRIDES[ $name ]['why'] ?? '' );
 	}
 
 	/**
@@ -360,7 +412,7 @@ final class YSAbilityPolicy {
 	 * @param mixed  $input 已驗證的輸入。
 	 */
 	public static function known_risk_when( string $name, $input ): ?string {
-		if ( ! isset( self::KNOWN_RISK_NOTES[ $name ] ) ) {
+		if ( ! isset( self::KNOWN_RISK_NOTES[ $name ] ) && ! \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::is_official( $name ) ) {
 			return null;
 		}
 		if ( ! is_array( $input ) ) {
@@ -370,31 +422,72 @@ final class YSAbilityPolicy {
 	}
 
 	/**
+	 * 1.2.0：這個 ability 套不套內建的依輸入升級規則：KNOWN_RISK_NOTES 的兩支，以及其他 Elementor 官方的非唯讀工具裡
+	 * input_schema 有指到文章參數的（審查 S2：update-page-settings、manage-site-parts、manage-revisions、manage-component、
+	 * create-preview-link…，目標是全站區塊就升級）。唯讀的不套（讀頁首不用核准）。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 */
+	public static function known_risk_applies( \WP_Ability $ability ): bool {
+		$name = $ability->get_name();
+		if ( isset( self::KNOWN_RISK_NOTES[ $name ] ) ) {
+			return true;
+		}
+		return \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::is_official( $name )
+			&& self::RISK_READ !== self::risk( $ability )
+			&& \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::targets_posts( $ability->get_input_schema() );
+	}
+
+	/**
 	 * 1.2.0：依輸入升級風險的回呼（meta.ys_risk_when：callable( mixed $input ): string|null，回 read／write／destructive，
-	 * null 或空字串＝不改）。只會升不會降，所以第三方宣告了也照用；沒宣告時已知的官方 ability（KNOWN_RISK_NOTES）用內建規則。
-	 * 動態政策的工具（本外掛的 rest-request）由動態政策決定，不套這個。
+	 * null 或空字串＝不改）。只會升不會降，所以第三方宣告了也照用。內建規則（known_risk_applies()）也適用時兩邊都跑、取較嚴的
+	 *（審查 M3：宣告不能把內建規則判成破壞性的降回去）。動態政策的工具（本外掛的 rest-request）由動態政策決定，不套這個。
 	 *
 	 * @param \WP_Ability $ability ability。
 	 */
 	public static function risk_when( \WP_Ability $ability ): ?callable {
-		$callback = $ability->get_meta_item( 'ys_risk_when', null );
-		if ( null !== $callback && is_callable( $callback ) ) {
-			return $callback;
+		$declared = $ability->get_meta_item( 'ys_risk_when', null );
+		$declared = null !== $declared && is_callable( $declared ) ? $declared : null;
+		if ( ! self::known_risk_applies( $ability ) ) {
+			return $declared;
 		}
 		$name = $ability->get_name();
-		if ( isset( self::KNOWN_RISK_NOTES[ $name ] ) ) {
+		if ( null === $declared ) {
 			return static fn( $input ): ?string => self::known_risk_when( $name, $input );
 		}
-		return null;
+		return static fn( $input ): ?string => self::strictest_risk( [ self::known_risk_when( $name, $input ), call_user_func( $declared, $input ) ] );
 	}
 
 	/**
-	 * 1.2.0：依輸入升級風險的說明（工具說明用；沒有回空字串）。
+	 * 1.2.0：幾個依輸入升級的結果取最嚴的（null、空字串、false＝不改；不認得的值當破壞性）。全部都不改回 null。
+	 *
+	 * @param array<int, mixed> $values 各規則的回傳值。
+	 */
+	public static function strictest_risk( array $values ): ?string {
+		$out = null;
+		foreach ( $values as $raw ) {
+			if ( null === $raw || '' === $raw || false === $raw ) {
+				continue;
+			}
+			$risk = is_string( $raw ) && isset( self::RISK_LABELS[ $raw ] ) ? $raw : self::RISK_DESTRUCTIVE;
+			if ( null === $out || self::risk_rank( $risk ) > self::risk_rank( $out ) ) {
+				$out = $risk;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.2.0：依輸入升級風險的說明（工具說明用；沒有回空字串）。KNOWN_RISK_NOTES 以外的 Elementor 官方工具用全站區塊的說明
+	 *（呼叫端只在 risk_when() 有回呼時才用，也就是 known_risk_applies() 成立或 ability 自己宣告了 ys_risk_when）。
 	 *
 	 * @param string $name ability 名稱。
 	 */
 	public static function known_risk_note( string $name ): string {
-		return self::KNOWN_RISK_NOTES[ $name ] ?? '';
+		if ( isset( self::KNOWN_RISK_NOTES[ $name ] ) ) {
+			return self::KNOWN_RISK_NOTES[ $name ];
+		}
+		return \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::is_official( $name ) ? self::ELEMENTOR_SITE_PART_NOTE : '';
 	}
 
 	/**

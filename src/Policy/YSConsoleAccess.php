@@ -421,8 +421,10 @@ final class YSConsoleAccess {
 		if ( self::is_site_admin( $actor ) ) {
 			return YSAgentRepository::can_manage( $actor, $owner );
 		}
-		if ( YSApprovalRules::admin_only_ability( $ability ) ) {
-			return self::deny( '這個工具在「永遠要核准」清單裡，一律由網站管理員核准。' );
+		// 1.2.0：工具在「永遠要核准」清單，或這張單依輸入算破壞性（例：Elementor 刪元素、改頁首）：只有網站管理員能核准。
+		$admin_only = YSApprovalRules::admin_only_why( $approval );
+		if ( '' !== $admin_only ) {
+			return self::deny( $admin_only . '，一律由網站管理員核准。' );
 		}
 		if ( $owner === $actor ) {
 			return YSApprovalRules::can_self_approve_ability( $actor, $ability )

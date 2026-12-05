@@ -98,13 +98,23 @@ final class YSElementorDocument {
 		// 這時改正式版，之後 elementor/publish-document 會把待發布內容整份蓋回去，YS 的改動就不見了。
 		$pending = self::pending_draft( $doc['post'] );
 		if ( null !== $pending ) {
-			$who = $pending['user_id'] > 0 ? get_userdata( $pending['user_id'] ) : false;
+			$who  = $pending['user_id'] > 0 ? get_userdata( $pending['user_id'] ) : false;
+			$name = ( $who ? $who->display_name : '另一位使用者' ) . '（使用者 #' . $pending['user_id'] . '）';
+			$head = '這頁有比正式版新的待發布內容（自動儲存修訂版 #' . $pending['id'] . '，' . $name . '，' . $pending['modified_gmt'] . ' UTC；'
+				. '通常是 Elementor 官方 MCP 工具改了已發布的頁面，或有人在 Elementor 編輯器改了沒發布）。現在改正式版的話，之後發布待發布內容會把這次的改動蓋掉，所以沒有寫入。';
+			$tail = '同一頁請不要混用 Elementor 官方工具與 YS 的 elementor 工具。';
+			if ( $pending['user_id'] > 0 && get_current_user_id() !== $pending['user_id'] ) {
+				// 1.2.0 審查 M9：別人留下的待發布內容，綁定帳號發布不到（publish-document 只發布自己的）、在編輯器也看不到他的自動儲存，捨棄不了。
+				return new \WP_Error(
+					'elementor_pending_draft',
+					$head . '這份待發布內容是 ' . $name . ' 留下的，不是綁定帳號的：elementor/publish-document 只發布綁定帳號自己的待發布內容，綁定帳號在 Elementor 編輯器也看不到、捨棄不了別人的。'
+					. '請使用者聯絡 ' . $name . '，請他到 Elementor 編輯器打開這頁，發布或捨棄他未發布的變更；處理完再重新 page-read。' . $tail
+				);
+			}
 			return new \WP_Error(
 				'elementor_pending_draft',
-				'這頁有比正式版新的待發布內容（自動儲存修訂版 #' . $pending['id'] . '，' . ( $who ? $who->display_name : '另一位使用者' ) . '，' . $pending['modified_gmt'] . ' UTC；'
-				. '通常是 Elementor 官方 MCP 工具改了已發布的頁面，或有人在 Elementor 編輯器改了沒發布）。現在改正式版的話，之後發布待發布內容會把這次的改動蓋掉，所以沒有寫入。'
-				. '請先處理待發布內容：要保留就用 elementor/publish-document 發布（要核准；只會發布綁定帳號自己的待發布內容），不要的話請使用者在 Elementor 編輯器打開這頁捨棄未發布的變更；處理完再重新 page-read。'
-				. '同一頁請不要混用 Elementor 官方工具與 YS 的 elementor 工具。'
+				$head . '請先處理待發布內容：要保留就用 elementor/publish-document 發布（要核准；只會發布綁定帳號自己的待發布內容），不要的話請使用者在 Elementor 編輯器打開這頁捨棄未發布的變更；處理完再重新 page-read。'
+				. $tail
 			);
 		}
 		if ( $check_locks ) {

@@ -105,7 +105,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - `ys-mcp/woocommerce-order-status-update`
 - `ys-mcp/woocommerce-order-refund-create`
 - WooCommerce 官方：`woocommerce/order-update-status`（比照 `ys-mcp/woocommerce-order-status-update`）
-- Elementor 官方（1.2.0）：`elementor/publish-document`、`elementor/manage-revisions`、`elementor/manage-classes`、`elementor/manage-global-variable`、`elementor/manage-default-styles`、`elementor/manage-component`、`elementor/manage-experiments`、`elementor/clear-cache`、`elementor/upload-media`、`elementor/request-media-upload`、`elementor/enable-agent-ready`、`elementor/create-preview-link`（不用登入就能看的預覽連結）、`elementor/get-system-info`（主機與外掛資訊）。這些只有網站管理員能在核准佇列核准
+- Elementor 官方（1.2.0）：`elementor/publish-document`、`elementor/manage-revisions`、`elementor/manage-classes`、`elementor/manage-global-variable`、`elementor/manage-default-styles`、`elementor/manage-component`、`elementor/manage-experiments`、`elementor/clear-cache`、`elementor/upload-media`、`elementor/request-media-upload`、`elementor/enable-agent-ready`、`elementor/create-preview-link`（不用登入就能看的預覽連結）、`elementor/get-system-info`（主機與外掛資訊）、`elementor/reorder-classes`（改全域類別的優先順序）、`elementor/manage-site-parts`、`elementor/manage-form-submissions`（Elementor 標唯讀、說明卻寫會刪除或覆寫，見下面「Elementor 官方 abilities」）。這些只有網站管理員能在核准佇列核准
 - 帳號：`ys-mcp/user-create`、`ys-mcp/user-role-update`、`ys-mcp/user-password-reset-send`
 - 外掛與主題：`ys-mcp/plugin-activate`、`ys-mcp/plugin-deactivate`、`ys-mcp/plugin-update`、`ys-mcp/theme-activate`、`ys-mcp/theme-update`
 - 排程事件：`ys-mcp/cron-event-run`
@@ -140,6 +140,9 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 做法：`rest_pre_dispatch` 看請求路徑、`rest_dispatch_request` 再看實際分派到的路由樣板（大小寫、多餘斜線繞不過去）；路徑先做字串判斷，不符合的請求不讀設定。站內用 `rest_do_request` 呼叫這些端點也一樣擋。不靠關掉 Elementor 的 MCP 開關（關了 ability 就不註冊，YS MCP 也拿不到）；Elementor 的 MCP 設定端點（`/elementor-mcp-composer/…/mcp-settings`）不擋。
 
 打開後可能不能用：Elementor 編輯器裡的 Angie 與其他瀏覽器 AI 助理、`elementor/request-media-upload` 給的上傳網址（改用 `elementor/upload-media` 帶 `source_url`，或 YS MCP 的媒體工具）、其他直接呼叫 `/run` 的外掛。WP-CLI 在主機上跑的 MCP（STDIO）不經 REST，不受影響。
+
+看路徑段是盡力判斷：路徑有一段剛好是 `mcp` 的一般路由也會被擋（例代稱剛好是 `mcp` 的範本 `/wp/v2/templates/<佈景>//mcp`），路徑裡沒有 `mcp` 段的 MCP 伺服器擋不到（例 `/ai/v1/streamable-mcp`）。要完全只經 YS MCP，請停用或關掉其他 MCP 外掛的端點。
+
 ### 寫入內容的安全規則
 
 AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），誘導它把腳本寫進網站。所以 MCP 寫進前台會輸出的內容時，不安全的 HTML 一律拒收、不偷偷清掉，**不看綁定帳號有沒有 `unfiltered_html`**（管理員帳號也一樣）。錯誤碼 `ys_mcp_unsafe_html`，訊息寫欄位、區塊路徑與名稱、標籤或屬性。
@@ -240,7 +243,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 - `updraftplus-status`、`updraftplus-job-status`：「唯讀」組合；`updraftplus-backup-db` 只在「全部」（網站管理類）。授權頁在「YS MCP：UpdraftPlus 備份」分組。
 - `cache-purge`（1.1.0）：跟 `cache-flush` 一樣只在「全部」（網站管理類），要 `manage_options`，剛授權時是自動（不用核准）。
 
-依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性，但 `meta.mcp.type` 是 `resource`、又沒寫 `readonly`／`destructive` 的算讀取：MCP 的資源是唯讀的，例 Elementor 的 7 支資源；1.2.0）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
+依賴外掛沒啟用時，該工具包不註冊，授權也不會出現在 tools/list。第三方外掛註冊的 ability 也會出現在授權清單（預設不授權；沒有 annotations 的視為破壞性。1.2.0 起 `elementor/` 的 ability 如果 `meta.mcp.type` 是 `resource`、又沒寫 `readonly`／`destructive`，算讀取：MCP 的資源是唯讀的，Elementor 4.4.2 的 7 支資源都沒有輸入參數、只回資料。這個宣告是提供者自己寫的、會把風險放鬆，所以只認核對過的 `elementor/`，其他命名空間沒寫 annotations 的資源照舊當破壞性，要當讀取請提供者寫 `readonly: true`）。ability 宣告 `meta.mcp.public = false`（或 `meta.mcp` 不是陣列）的不列、不能授權、已存的授權也叫不到，照官方 MCP Adapter 的規則；沒寫 `meta.mcp.public` 的照舊可以授權（不看頂層 `meta.public`）。
 
 ### WordPress、WooCommerce 與 Elementor 官方 abilities
 
@@ -252,13 +255,18 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
   - `woocommerce/order-update-status` 永遠要核准（見上面「永遠要核准」）。
   - 條件核准（ability 沒有自己宣告 `ys_approval_when` 時套用，只會更嚴）：`woocommerce/order-add-note` 的 `customer_note` 為真（照 WooCommerce 的 `(bool)` 轉型，字串 `"false"` 也算）、`woocommerce/product-create` 沒帶 `status`（WooCommerce 預設直接上架）或 `status` 不是 `draft`／`pending`／`private`、`woocommerce/product-update` 有 `regular_price`／`sale_price` 或 `status` 改成 `draft`／`pending`／`private` 以外、`woocommerce/product-delete` 的 `force` 為真。工具說明會寫出條件。
 - **Elementor 官方 abilities（Elementor 4.4 起打開它的 MCP 時註冊，1.2.0）**：
-  - 永遠要核准的 13 支見上面「永遠要核准」。
-  - 依輸入升級成破壞性、一定要核准（授權設自動也一樣，核准單記破壞性）：`elementor/manage-elements` 的 operations 有 `delete`、`elementor/build-composition` 的 `mode` 是 `replace_children`，以及這兩支的目標是全站區塊（文章類型 `elementor_library`〔頁首、頁尾、單篇與彙整範本、彈出視窗、Kit…〕、`elementor_component`、`e-floating-buttons`、`e_global_class`、`e_default_style`；filter `ys_mcp_elementor_site_part_post_types` 只能再加）。一般的 update、move、duplicate、`append` 照授權設定。工具說明會寫出條件。
-  - 帶 `post_id`（`manage-component` 是 `source_post_id`）的寫入先查綁定帳號對那篇的 `edit_post`：沒有或文章不存在就拒絕（`forbidden`），不開核准單、不執行。Elementor 自己的權限檢查只看 `edit_posts`，逐篇的檢查在執行裡面。
+  - 永遠要核准、只有網站管理員能在核准佇列核准的 16 支：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`（改全域類別的優先順序＝全站樣式）、`manage-site-parts`、`manage-form-submissions`。
+  - annotations 跟說明對不上的照說明調嚴：Elementor 4.4.2 把 `manage-site-parts`（說明寫能 create、update、delete 頁首頁尾等全站區塊）與 `manage-form-submissions`（說明寫能 `trash`、`update_values` 覆寫表單送出資料）標成 `readonly: true`，YS MCP 當成破壞性（`RISK_OVERRIDES`，只升不降），工具說明寫出原因。沒裝 Elementor Pro 時 `manage-site-parts` 只回升級說明，照樣要核准。
+  - 依輸入升級成破壞性、一定要核准（授權設自動也一樣，核准單記破壞性）：`elementor/manage-elements` 的 operations 有 `delete`、`elementor/build-composition` 的 `mode` 是 `replace_children`，以及所有帶文章 ID 的 Elementor 官方寫入工具（`post_id`、`source_post_id`、`operations[].post_id`、`revision_id`、`component_id`／`component_ids`；例 `update-page-settings`、`manage-site-parts`、`manage-revisions`、`manage-component`）的目標是全站區塊（文章類型 `elementor_library`〔頁首、頁尾、單篇與彙整範本、彈出視窗、Kit…〕、`elementor_component`、`e-floating-buttons`、`e_global_class`、`e_default_style`；修訂版與自動儲存先對回原文；filter `ys_mcp_elementor_site_part_post_types` 只能再加）。唯讀工具（例 `get-page-structure`）不升級。一般的 update、move、duplicate、`append` 照授權設定。工具說明會寫出條件。
+  - 依輸入升級成破壞性的單只有網站管理員能在「MCP 系統設定 → 核准佇列」（或 WP-CLI）核准，跟「永遠要核准」一樣：「我的核准單」與 MCP 主控台不能核准，本來就是破壞性的工具（例 `update-page-settings` 改頁首）也一樣。核准單預覽最前面的紅色警示寫出原因（例「operations 第 2 項是 delete（刪除元素）」「post_id 的目標 #12 是全站區塊（Elementor 範本庫（header））」），列表標「要注意」，AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單（例：開單後目標變成全站區塊），不是網站管理員核准的就拒絕（`approval_invalid`，核准單不消耗），也不沿用，要重新開單。
+  - 整數 ID 參數（schema 是 `integer` 或 `integer` 陣列、參數名是 `id`、`…_id`、`…_ids`，含 `operations[]` 裡的）只收正整數或純數字字串（例 `12`、`"12"`），非唯讀工具才檢查：WordPress 的 schema 驗證放行 `"12.0"`、`12.0`、`" 12"`、`"+12"`、`"1.2e1"`，Elementor 執行時用 `(int)`／`absint()` 轉成 12（`-12` 用 `absint()` 也是 12），YS MCP 的全站區塊判斷與 `edit_post` 預檢就對不上它實際改的那篇。不合的回 `invalid_input`，不開核准單、不執行。
+  - 帶文章 ID 的寫入（`post_id`、`source_post_id`、`operations[].post_id`）先查綁定帳號對那篇的 `edit_post`：沒有或文章不存在就拒絕（`forbidden`），不開核准單、不執行。Elementor 自己的權限檢查只看 `edit_posts`，逐篇的檢查在執行裡面。
+  - `publish-document` 會把綁定帳號的自動儲存（待發布內容）整份搬回正式版，不比時間。自動儲存比正式版舊（正式版之後又被改過）時拒絕（`elementor_stale_autosave`），開單前與核准後重送時都檢查，請使用者到 Elementor 編輯器自己處理。
   - 結果頂層 `status` 是 `error`（Elementor 把整批失敗包在成功的結果裡）時回錯誤（isError，代碼 `tool_reported_error`，訊息列出失敗的項目），稽核記失敗；`partial_error` 照舊算成功，稽核註明部分失敗。只看 `elementor/`：其他提供者的 `status` 可能是資料本身，要套用的用 filter `ys_mcp_status_error_namespaces` 加命名空間（以 `/` 結尾，只能加）。
-  - Elementor 的官方工具改已發布的頁面時先存成待發布內容（自動儲存修訂版），要 `elementor/publish-document` 才上線。這時 YS 的 `ys-mcp/elementor-*` 寫入工具拒絕這一頁（`elementor_pending_draft`），請 AI 先發布或請使用者在編輯器捨棄，避免之後發布時把 YS 的改動蓋掉。
+  - Elementor 的官方工具改已發布的頁面時先存成待發布內容（自動儲存修訂版），要 `elementor/publish-document` 才上線。這時 YS 的 `ys-mcp/elementor-*` 寫入工具拒絕這一頁（`elementor_pending_draft`），請 AI 先發布或請使用者在編輯器捨棄，避免之後發布時把 YS 的改動蓋掉。待發布內容是別人留下的時候，綁定帳號發布不到也捨棄不了，訊息改成請使用者聯絡那個人到編輯器處理。
   - 指引：V4（原子元件）頁面用官方工具、V3 頁面用 YS 工具，同一頁不要混用（`elementor` 指引）。
-- **依輸入升級風險（給工具作者，1.2.0）**：ability 的 meta 可宣告 `ys_risk_when`（callable，參數是輸入，回 `read`／`write`／`destructive`，null 或空字串＝不改）。只會升不會降，在唯讀守門裡執行、丟例外當破壞性；升到破壞性一定要核准。沒宣告時，已知的官方 ability（目前是上面兩支 Elementor）用內建規則。本外掛的 `rest-request` 由動態政策決定，不套這個。- **封鎖 `mcp-adapter/`**：官方 MCP Adapter 的 `mcp-adapter/execute-ability` 能執行任何已註冊的 ability，等於繞過逐工具的授權與核准，所以整個 `mcp-adapter/` 命名空間不列、不能授權、不在任何預設組合（含「全部」），已存的授權也叫不到（呼叫回 `not_granted`，訊息說明是封鎖）。filter `ys_mcp_blocked_abilities`（完整名稱或以 `/` 結尾的命名空間）只能再加封鎖，本外掛自己的工具不受影響。`wp ys-mcp grant set` 遇到封鎖的 ability 跟後台一樣不存，並印出原因（1.2.0）。
+- **依輸入升級風險（給工具作者，1.2.0）**：ability 的 meta 可宣告 `ys_risk_when`（callable，參數是輸入，回 `read`／`write`／`destructive`，null 或空字串＝不改）。只會升不會降，在唯讀守門裡執行、丟例外當破壞性；判成破壞性就一定要核准，而且只有網站管理員能核准（核准單警示寫「工具依這次的輸入判定為破壞性操作」）。內建規則（上面的 Elementor 官方工具）也適用時兩邊都跑、取較嚴的。本外掛的 `rest-request` 由動態政策決定，不套這個。
+- **封鎖 `mcp-adapter/`**：官方 MCP Adapter 的 `mcp-adapter/execute-ability` 能執行任何已註冊的 ability，等於繞過逐工具的授權與核准，所以整個 `mcp-adapter/` 命名空間不列、不能授權、不在任何預設組合（含「全部」），已存的授權也叫不到（呼叫回 `not_granted`，訊息說明是封鎖）。filter `ys_mcp_blocked_abilities`（完整名稱或以 `/` 結尾的命名空間）只能再加封鎖，本外掛自己的工具不受影響。`wp ys-mcp grant set` 遇到封鎖的 ability 跟後台一樣不存，並印出原因（1.2.0）。
 - **inputSchema 攤平**：最上層用 `oneOf`／`anyOf`／`allOf` 的 schema（例 WooCommerce 的 `product-create`、`product-update` 依 `product_type_alias` 分組），列給客戶端時攤平成一個物件：參數取聯集、`enum` 合併、必填取所有分組共同的（`allOf` 取聯集），每個分組都禁止額外參數時才禁止；工具說明補一句「參數依類型有不同組合」。執行時照 ability 原本的 schema 驗證。
 - 實測（WooCommerce 10.9.1）：`products-query`、`orders-query` 唯讀；`order-add-note`、`product-create` 寫入；`order-update-status`、`product-delete`、`product-update` 破壞性。WooCommerce 10.9 以前沒有這些 ability。
 
@@ -267,7 +275,7 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
 沒有專屬工具的外掛 REST API，用 core 的 `rest-routes-list`（列出可授權的路由）與 `rest-request`（以綁定帳號身分在站內呼叫）處理：
 
 - 要另外做「REST 路由授權」（見上面授權概念）；沒授權的路由一律拒絕。工具授權本身一律存「自動」，風險與要不要核准看路由授權（DELETE 預設要核准）。
-- 回應照樣遮蔽秘密、截短過長內容；YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、`/wp/v2/settings` 等永遠不能授權。1.2.0 起路徑有任何一段等於 `mcp` 或以 `mcp-` 開頭的（例 `/elementor/mcp`、`/elementor/v1/mcp-proxy`、`/elementor/v1/mcp-media-upload`）全部方法都封鎖：這類是其他 MCP 端點或 MCP 代理，一條路由就能執行任一能力，會繞過逐工具的授權與核准。授權頁不能勾，已存的授權呼叫時拒絕（`ys_mcp_rest_blocked`）。
+- 回應照樣遮蔽秘密、截短過長內容；YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、`/wp/v2/settings` 等永遠不能授權。1.2.0 起路徑有任何一段等於 `mcp` 或以 `mcp-` 開頭的（例 `/elementor/mcp`、`/elementor/v1/mcp-proxy`、`/elementor/v1/mcp-media-upload`）全部方法都封鎖：這類是其他 MCP 端點或 MCP 代理，一條路由就能執行任一能力，會繞過逐工具的授權與核准。授權頁不能勾，已存的授權呼叫時拒絕（`ys_mcp_rest_blocked`）。這是看路徑的盡力判斷：路徑有 `mcp` 段或 `mcp-` 開頭段的一般路由也會被擋（例代稱是 `mcp-landing` 的範本 `/wp/v2/templates/<佈景>//mcp-landing`），路徑裡沒有這種段的 MCP 伺服器擋不到（例 `/ai/v1/streamable-mcp`），授權 REST 路由前請自己確認那條路由是什麼。
 - 沒有讀回比對與人看的核准預覽；有專屬工具的事（文章、區塊、WooCommerce、YS CART…）請用專屬工具。指引：`rest`。
 
 ### 自建模組
@@ -354,7 +362,8 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - `media-sideload` 與 yscart 的圖片網址要 WordPress 用 cURL 傳輸、而且沒設 HTTP 代理（要鎖定與核對實際連線的 IP 防 DNS rebinding）；不符合時一律拒收，請改用 base64 或媒體庫 ID。
 - YS CART add-on 供應商（例如街口、PayNow、Giveme）沒在 YS CART 啟用時，YS CART 不產生它的設定頁，`yscart-settings-get` 會說明要先到「金物流管理 → 供應商管理」（電子發票是「電子發票 → 發票供應商」）啟用；MCP 不代為啟用。
 - YS CART 3.0.1～3.0.3 的後台訂單備註沒存進資料庫；`yscart-order-note-add` 讀回失敗時照實回報，要等 YS CART 修正。
-- Elementor 官方能力（1.2.0）：`elementor/publish-document` 發布的是綁定帳號自己的自動儲存（Elementor 的做法，不看時間新舊），別人留下的待發布內容要那個人自己發布或捨棄；Elementor 的 MCP 沒有捨棄待發布內容的工具，要請使用者在編輯器處理。單一入口模式打開後，`request-media-upload` 給的上傳網址不能用。
+- Elementor 官方能力（1.2.0）：`elementor/publish-document` 發布的是綁定帳號自己的自動儲存（Elementor 的做法，不看時間新舊；比正式版舊的 YS MCP 拒發，`elementor_stale_autosave`），別人留下的待發布內容要那個人自己發布或捨棄；Elementor 的 MCP 沒有捨棄待發布內容的工具，要請使用者在編輯器處理。單一入口模式打開後，`request-media-upload` 給的上傳網址不能用。
+- 其他 MCP 端點的封鎖（受控 REST 通道的「路徑段 `mcp`／`mcp-` 開頭」、單一入口模式）是看路徑的盡力判斷：路徑有 `mcp` 段的一般路由也會被擋（例代稱剛好是 `mcp` 或 `mcp-` 開頭的範本），路徑裡沒有這種段的 MCP 伺服器擋不到（例 `/ai/v1/streamable-mcp`、`/acme/v1/agent`）。要完全只經 YS MCP，請停用或關掉其他 MCP 外掛的端點。
 - REST 通道只有路由授權、封鎖清單、遮蔽與截短，沒有專屬工具的讀回比對與核准預覽；有專屬工具的事請用專屬工具。
 - `plugin-update`、`theme-update` 需要網站能直接寫檔（filesystem method 是 direct）；要 FTP 帳密的主機不支援。
 - 自建模組：設定名稱同時對得到模組與產品型外掛的識別字時（例如模組設定的開頭剛好跟站上某個產品型外掛的識別字相同），`module-option-patch` 當產品設定拒收，只能到模組後台改。
