@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1（未發布）
+
+### Blocksy 自訂器草稿
+
+- 修正：Blocksy 2.1.61 起，`blocksy-changeset-draft` 對所有能改的設定（例如 `maxSiteWidth`、`colorPalette`、`rootTypography`）都回 `ys_mcp_blocksy_not_allowed`「這個站的 Blocksy 沒有註冊這個主題設定」，草稿建不起來（`blocksy-settings-get` 照常，但沒存過的設定不附 Blocksy 的預設值）。原因：Blocksy 2.1.61 把 `blocksy_sanitize_builder_value` 從 `inc/customizer/validator.php` 移到每次都載入的 `inc/helpers.php`，YS MCP 看到這個函式存在就以為 Blocksy 的自訂器程式已經載過，沒有載入 `inc/customizer/init.php`，Blocksy 的設定都沒有註冊。
+- 判斷「Blocksy 的自訂器程式載過沒有」改看判斷用的函式定義在哪個檔（`blocksy_sanitize_builder_value` 在 `inc/customizer/validator.php`、`blocksy_get_frontend_selector_for_prefix` 在 `inc/customizer/sync.php`），不只看函式存不存在；函式定義在別的檔不算載過。`widgets-changeset-draft`、`blocksy-changeset-publish`、`blocksy-restore` 用同一個自訂器環境，一併適用。
+
 ## 1.2.0（2026-12-06）
 
 ### Elementor 官方能力（Elementor 4.4 起打開它的 MCP 時註冊）

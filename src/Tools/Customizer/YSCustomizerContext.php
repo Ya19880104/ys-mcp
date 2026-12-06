@@ -90,20 +90,68 @@ final class YSCustomizerContext {
 	}
 
 	/**
-	 * Blocksy 的自訂器程式（只在自訂器請求時由主題載入）。函式都已經存在就不載。
+	 * Blocksy 的自訂器程式（只在自訂器請求時由主題載入）。已經載過（init.php 的函式在，或見 theme_customizer_loaded()）就不載。
 	 */
 	private static function load_theme_customizer(): void {
 		if ( 'blocksy' !== get_template() || function_exists( 'blocksy_customizer_register_options' ) ) {
 			return;
 		}
-		// validator.php、sync.php 裡有沒包 function_exists 的函式：已經被別處載入過就不能再載。
-		if ( function_exists( 'blocksy_sanitize_builder_value' ) || function_exists( 'blocksy_get_frontend_selector_for_prefix' ) ) {
+		if ( self::theme_customizer_loaded() ) {
 			return;
 		}
 		$file = get_template_directory() . '/inc/customizer/init.php';
 		if ( is_readable( $file ) ) {
 			require_once $file;
 		}
+	}
+
+	/**
+	 * 判斷 Blocksy 的 validator.php、sync.php 載過沒有用的函式 => 它沒包 function_exists 時所在的檔（路徑結尾）。
+	 * - blocksy_get_frontend_selector_for_prefix：sync.php（到 2.1.64 都沒包）。
+	 * - blocksy_sanitize_builder_value：2.1.60 以前只在 validator.php（沒包）；2.1.61 起移到每次都載入的 inc/helpers.php（有包），
+	 *   validator.php 裡的函式也都包了。
+	 * 只看函式存不存在會把「搬到每次都載入的檔」誤判成載過（2.1.61 的缺陷），所以一律看定義在哪個檔。
+	 */
+	private const LOADED_SENTINELS = [
+		'blocksy_get_frontend_selector_for_prefix' => '/inc/customizer/sync.php',
+		'blocksy_sanitize_builder_value'           => '/inc/customizer/validator.php',
+	];
+
+	/**
+	 * Blocksy 的 inc/customizer/init.php 會 require（不是 require_once）validator.php 與 sync.php；
+	 * 裡面有沒包 function_exists 的函式，已經被載入過就不能再載（重複宣告會中止）。
+	 * 函式定義在別的檔（Blocksy 搬到每次都載入的檔、外面包 function_exists）不算載過：Blocksy 自己在自訂器請求也是先載那個檔再載 init.php，
+	 * 這時 validator.php、sync.php 裡的同名函式一定有包，載入不會重複宣告。
+	 */
+	private static function theme_customizer_loaded(): bool {
+		foreach ( self::LOADED_SENTINELS as $function => $suffix ) {
+			if ( self::defined_in( $function, $suffix ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 函式是否存在且定義在路徑結尾為 $suffix 的檔案（斜線方向不拘）。
+	 *
+	 * @param string $function 函式名稱。
+	 * @param string $suffix   檔案路徑結尾，用 / 分隔。
+	 */
+	public static function defined_in( string $function, string $suffix ): bool {
+		if ( ! function_exists( $function ) ) {
+			return false;
+		}
+		try {
+			$file = ( new \ReflectionFunction( $function ) )->getFileName();
+		} catch ( \ReflectionException $e ) {
+			return false;
+		}
+		if ( ! is_string( $file ) || '' === $file ) {
+			return false;
+		}
+		$file = str_replace( '\\', '/', $file );
+		return substr( $file, -strlen( $suffix ) ) === $suffix;
 	}
 
 	/**
