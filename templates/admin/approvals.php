@@ -214,8 +214,9 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 						<?php if ( $ys_mcp_manage ) : ?>
 							<tr class="ys-mcp-detail-row" id="<?php echo esc_attr( 'ys-mcp-detail-' . $ys_mcp_id ); ?>" hidden>
 								<td colspan="7">
-									<p class="ys-mcp-detail-row__head"><strong><?php echo esc_html( '#' . $ys_mcp_id . ' 的內容' ); ?></strong> <code class="ys-mcp-toolname"><?php echo esc_html( YSAbilityPolicy::tool_name( (string) $ys_mcp_row['ability'] ) ); ?></code></p>
-									<div class="ys-mcp-detail" data-ys-mcp-detail-body aria-live="polite"></div>
+									<div class="ys-mcp-detail-panel">
+										<div class="ys-mcp-detail" data-ys-mcp-detail-body aria-live="polite"></div>
+									</div>
 								</td>
 							</tr>
 						<?php endif; ?>

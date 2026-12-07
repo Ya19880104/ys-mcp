@@ -358,19 +358,20 @@ final class YSApprovalPreview {
 		if ( null === $preview ) {
 			return '<p class="ysca-field__hint">這個工具沒有提供預覽，請看下面的完整參數。</p>';
 		}
+		// 1.2.2：展開區塊一律一般文字（不用帶色的說明框、粗黑字），標題跟表格欄名同一種樣式（ys-mcp-detail__label）。
 		$out = '<div class="ys-mcp-human-preview">';
 		if ( '' !== $preview['summary'] ) {
-			$out .= '<p class="ys-mcp-human-preview__summary"><strong>' . self::esc_literal( $preview['summary'] ) . '</strong></p>';
+			$out .= '<p class="ys-mcp-human-preview__summary">' . self::esc_literal( $preview['summary'] ) . '</p>';
 		}
 		if ( '' !== $preview['error'] ) {
-			$out .= '<div class="ys-admin-note ys-admin-note--warning"><p>預覽產生失敗：' . self::esc_literal( $preview['error'] ) . '。請看下面的完整參數再決定。</p></div>';
+			$out .= '<p class="ys-mcp-detail__note">預覽產生失敗：' . self::esc_literal( $preview['error'] ) . '。請看下面的完整參數再決定。</p>';
 		}
 		if ( [] !== $preview['warnings'] ) {
-			$out .= '<div class="ys-admin-note ys-admin-note--error" role="alert"><ul class="ys-mcp-human-preview__warnings">';
+			$out .= '<p class="ys-mcp-detail__label">注意</p><ul class="ys-mcp-human-preview__warnings">';
 			foreach ( $preview['warnings'] as $warning ) {
 				$out .= '<li>' . self::esc_literal( $warning ) . '</li>';
 			}
-			$out .= '</ul></div>';
+			$out .= '</ul>';
 		}
 		if ( [] !== $preview['rows'] ) {
 			$out .= '<table class="ysca-table ys-admin-table--compact ys-mcp-human-preview__rows"><tbody>';

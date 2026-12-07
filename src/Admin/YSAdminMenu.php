@@ -926,13 +926,14 @@ final class YSAdminMenu {
 		$masked   = YSApprovalRepository::preview_masked( $preview );
 		$preview  = YSApprovalRepository::strip_markers( $preview );
 		$out      = YSApprovalPreview::render_html( YSApprovalPreview::decode( isset( $row['human_preview'] ) ? (string) $row['human_preview'] : null ) );
+		// 1.2.2：提醒一律一般文字（列表那列與頁首已有紅色標示），不用帶色的說明框。
+		$out .= '<p class="ys-mcp-detail__label">完整參數（' . esc_html( size_format( strlen( $preview ), strlen( $preview ) >= KB_IN_BYTES ? 1 : 0 ) ) . '）</p>';
 		if ( ! $complete ) {
-			$out .= '<div class="ys-admin-note ys-admin-note--error" role="alert"><p>參數太長、太深或太多，下面的完整參數有部分沒辦法顯示（被截斷或整段遮蔽）。看不到完整內容就不要核准。</p></div>';
+			$out .= '<p class="ys-mcp-detail__note">參數太長、太深或太多，下面的完整參數有部分沒辦法顯示（被截斷或整段遮蔽）。看不到完整內容就不要核准。</p>';
 		}
 		if ( $masked ) {
-			$out .= '<div class="ys-admin-note ys-admin-note--error" role="alert"><p>內容有遮蔽：下面的完整參數有部分換成了 <code>[ys-mcp-masked: …]</code>（像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串），你看不到原文。不確定裡面是什麼就不要核准。</p></div>';
+			$out .= '<p class="ys-mcp-detail__note">內容有遮蔽：下面的完整參數有部分換成了 <code>[ys-mcp-masked: …]</code>（像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串），你看不到原文。不確定裡面是什麼就不要核准。</p>';
 		}
-		$out .= '<p class="ys-mcp-detail__label"><strong>完整參數</strong>（' . esc_html( size_format( strlen( $preview ), strlen( $preview ) >= KB_IN_BYTES ? 1 : 0 ) ) . '）</p>';
 		$out .= '<pre class="ys-mcp-pre">' . YSApprovalPreview::esc_literal( $preview ) . '</pre>';
 		return $out;
 	}

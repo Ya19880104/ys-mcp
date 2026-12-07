@@ -395,27 +395,105 @@ code.ys-mcp-nowrap {
 /*
  * 1.2.2：展開的內容放在該列下面、橫跨整張表的一列。原本塞在內容欄裡，預覽表格與完整參數把內容欄撐寬、
  * 整張表被擠出外框（狀態、動作欄看不到）。
+ * 展開區塊（使用者 12-07 回饋）：整塊一個淺底色的框跟列表區隔；裡面一律一般文字與字級，不用帶色的說明框、
+ * 紅黃底的列、粗黑字；小標題跟表格欄名同一種樣式（灰、小字）；摘要、表格、完整參數左邊對齊、同寬。
  */
 .ys-mcp-approvals tr.is-expanded > td {
 	border-bottom-color: transparent;
-	background: var(--ysca-card-soft);
 }
 
 .ys-mcp-detail-row[hidden] {
 	display: none;
 }
 
+.ysca-table tbody tr.ys-mcp-detail-row:hover {
+	background: transparent;
+}
+
 .ys-mcp-detail-row > td {
-	padding: var(--ysca-space-3, 12px) var(--ysca-space-4, 16px) var(--ysca-space-4, 16px);
-	background: var(--ysca-card-soft);
+	padding: 0 var(--ysca-space-4, 16px) var(--ysca-space-4, 16px);
+}
+
+.ys-mcp-detail-panel {
+	padding: var(--ysca-space-4, 16px) var(--ysca-space-5, 20px);
+	border: 1px solid var(--ysca-line-strong, #dfe5ef);
+	border-radius: var(--ysca-radius-sm, 6px);
+	background: var(--ysca-bg, #f8f9fb);
 }
 
 .ys-mcp-detail-row .ys-mcp-detail {
 	max-width: 960px;
+	color: var(--ysca-text-body, #4c505b);
+	font-size: var(--ysca-fs-body, 14px);
 }
 
-.ys-mcp-detail-row__head {
-	margin: 0 0 var(--ysca-space-2, 8px);
+.ys-mcp-detail-row .ys-mcp-detail > :first-child,
+.ys-mcp-detail-row .ys-mcp-human-preview > :first-child {
+	margin-top: 0;
+}
+
+.ys-mcp-detail-row .ys-mcp-human-preview > * + * {
+	margin-top: var(--ysca-space-2, 8px);
+}
+
+/* 小標題：跟表格欄名同樣式 */
+.ys-mcp-detail-row .ys-mcp-detail__label {
+	margin: var(--ysca-space-4, 16px) 0 var(--ysca-space-1, 4px);
+	color: var(--ysca-muted, #5f6773);
+	font-size: var(--ysca-fs-caption, 12px);
+	font-weight: 700;
+}
+
+.ys-mcp-detail-row .ys-mcp-human-preview__summary,
+.ys-mcp-detail-row .ys-mcp-detail__note {
+	margin: 0;
+}
+
+.ys-mcp-detail-row .ys-mcp-human-preview__warnings {
+	margin: 0;
+	padding-left: 1.2em;
+}
+
+/* 預覽表格：白底、跟其他區塊同寬，欄名灰色小字，沒有紅黃底 */
+.ys-mcp-detail-row .ys-mcp-human-preview__rows {
+	width: 100%;
+	border: 1px solid var(--ysca-line-strong, #dfe5ef);
+	border-radius: var(--ysca-radius-sm, 6px);
+	border-collapse: separate;
+	border-spacing: 0;
+	overflow: hidden;
+	background: var(--ysca-card, #fff);
+}
+
+.ys-mcp-detail-row .ys-mcp-human-preview__rows th,
+.ys-mcp-detail-row .ys-mcp-human-preview__rows td {
+	padding: 10px 14px;
+	background: transparent;
+	color: var(--ysca-text-body, #4c505b);
+	font-size: var(--ysca-fs-body, 14px);
+	vertical-align: top;
+}
+
+.ys-mcp-detail-row .ys-mcp-human-preview__rows th {
+	position: static;
+	width: 28%;
+	color: var(--ysca-muted, #5f6773);
+	font-size: var(--ysca-fs-caption, 12px);
+	font-weight: 700;
+	letter-spacing: 0;
+	text-transform: none;
+}
+
+.ys-mcp-detail-row .ys-mcp-human-preview__rows tr:last-child > * {
+	border-bottom: 0;
+}
+
+.ys-mcp-detail-row .ys-mcp-pre {
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	border-color: var(--ysca-line-strong, #dfe5ef);
+	background: var(--ysca-card, #fff);
 }
 
 /* 全站的代理：勾選欄與批次操作列（1.2.2） */
@@ -468,18 +546,6 @@ code.ys-mcp-nowrap {
 	white-space: normal;
 	overflow-wrap: anywhere;
 	vertical-align: top;
-}
-
-.ys-mcp-human-preview__rows tr.is-warning > * {
-	background: var(--ysca-warning-soft, #fff7ed);
-}
-
-.ys-mcp-human-preview__rows tr.is-danger > * {
-	background: var(--ysca-danger-soft, #fef2f2);
-}
-
-.ys-mcp-human-preview__rows tr.is-danger td {
-	color: var(--ysca-danger, #b32d2e);
 }
 
 .ys-mcp-pre-wrap {
