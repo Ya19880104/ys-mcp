@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.2.3（變更見 `CHANGELOG.md`）
+- 版本：1.2.4（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 或 MariaDB（InnoDB、utf8mb4）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 

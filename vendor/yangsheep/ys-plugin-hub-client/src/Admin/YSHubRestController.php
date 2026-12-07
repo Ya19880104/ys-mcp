@@ -234,6 +234,8 @@ final class YSHubRestController {
                 'slug'             => $slug,
                 'name'             => self::normalize_string( $row['name'] ?? null, $slug ),
                 'version'          => self::normalize_string( $row['version'] ?? null ),
+                'requires_php'     => self::normalize_string( $row['requires_php'] ?? null ),
+                'requires'         => self::normalize_string( $row['requires'] ?? null ),
                 'description'      => self::normalize_string( $row['description'] ?? null ),
                 'icon'             => self::normalize_token( $row['icon'] ?? null, 'dashicons-admin-plugins' ),
                 'category'         => self::normalize_string( $row['category'] ?? null ),
@@ -370,9 +372,7 @@ final class YSHubRestController {
         $result = YSMarketplaceInstaller::update( $slug, $version );
 
         if ( is_wp_error( $result ) ) {
-            return self::failure( array(
-                'message' => $result->get_error_message(),
-            ) );
+            return self::failure( self::update_error_payload( $result ) );
         }
 
         // 回傳更新後的外掛完整狀態（讓 JS 整張卡片重新渲染）
@@ -916,6 +916,49 @@ final class YSHubRestController {
             ),
             $status
         );
+    }
+
+    /** Public copy never uses upstream messages; only validated compatibility data is exposed. */
+    private static function update_error_payload( WP_Error $error ): array {
+        $code = $error->get_error_code();
+        $message = match ( $code ) {
+            'ys_hub_plugin_not_found'           => __( '找不到要更新的外掛，請重新整理外掛清單。', 'ys-plugin-hub-client' ),
+            'ys_hub_no_download_url'            => __( '無法取得外掛下載連結，請稍後再試。', 'ys-plugin-hub-client' ),
+            'ys_hub_package_host_blocked'       => __( '外掛套件的下載來源未通過安全檢查，更新未執行。', 'ys-plugin-hub-client' ),
+            'ys_hub_update_failed'              => __( '外掛更新未完成，請稍後再試或聯絡支援。', 'ys-plugin-hub-client' ),
+            'incompatible_php_required_version' => __( '此外掛版本與目前的 PHP 版本不相容，更新未執行。', 'ys-plugin-hub-client' ),
+            'incompatible_wp_required_version'  => __( '此外掛版本與目前的 WordPress 版本不相容，更新未執行。', 'ys-plugin-hub-client' ),
+            default => sprintf(
+                /* translators: %s: Stable error code, never an upstream error message. */
+                __( '外掛更新未完成，請稍後再試或聯絡支援（錯誤碼：%s）。', 'ys-plugin-hub-client' ),
+                $code
+            ),
+        };
+        $payload = array( 'code' => $code, 'message' => $message, 'data' => null );
+        $platform = match ( $error->get_error_code() ) {
+            'incompatible_php_required_version' => 'php',
+            'incompatible_wp_required_version'  => 'wordpress',
+            default                            => null,
+        };
+        $details = $error->get_error_data();
+        if ( null === $platform || ! is_array( $details ) || ( $details['platform'] ?? null ) !== $platform
+            || ! is_string( $details['current_version'] ?? null ) || ! preg_match( '/^\d+(?:\.\d+)*(?:[-+][a-zA-Z0-9.-]+)?$/D', $details['current_version'] )
+            || ! is_string( $details['required_version'] ?? null ) || ! preg_match( '/^\d+(?:\.\d+)*$/D', $details['required_version'] ) ) {
+            return $payload;
+        }
+        $payload['data'] = array(
+            'platform'         => $platform,
+            'current_version'  => $details['current_version'],
+            'required_version' => $details['required_version'],
+        );
+        $payload['message'] = sprintf(
+            /* translators: 1: PHP or WordPress, 2: Required version, 3: Current version. */
+            __( '此外掛版本需要 %1$s %2$s 或更新版本；目前為 %1$s %3$s，更新未執行。', 'ys-plugin-hub-client' ),
+            'php' === $platform ? 'PHP' : 'WordPress',
+            $payload['data']['required_version'],
+            $payload['data']['current_version']
+        );
+        return $payload;
     }
 
     private static function failure( array $data, int $status = 200 ): WP_REST_Response {

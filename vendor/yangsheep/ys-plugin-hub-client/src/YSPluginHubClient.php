@@ -24,6 +24,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class YSPluginHubClient {
 
     /**
+     * 署名連結的樣式（程式常數，不接受外部輸入）
+     *
+     * @var array<string, string>
+     */
+    private const CREDIT_LINK_STYLES = array(
+        'footer' => 'text-decoration:none;',
+        'hero'   => 'color:rgba(255,255,255,0.95);text-decoration:none;',
+    );
+
+    /**
      * 單例實例
      *
      * @var self|null
@@ -102,10 +112,10 @@ final class YSPluginHubClient {
         }
 
         if ( ! $toolbox_exists ) {
-            // 頂層選單：首頁直接顯示市集；名稱、圖示與位置由共用契約固定。
+            // 頂層選單：首頁直接顯示市集；名稱、圖示與位置由共用契約固定（2.0.9 起名稱「YS 工具箱」）。
             add_menu_page(
-                esc_html__( '電商工具箱', 'ys-plugin-hub-client' ),
-                esc_html__( '電商工具箱', 'ys-plugin-hub-client' ),
+                esc_html__( 'YS 工具箱', 'ys-plugin-hub-client' ),
+                esc_html__( 'YS 工具箱', 'ys-plugin-hub-client' ),
                 'manage_options',
                 'ys-toolbox',
                 array( YSMarketplacePage::class, 'render' ),
@@ -114,7 +124,7 @@ final class YSPluginHubClient {
             );
         }
 
-        // 第一個子選單覆蓋（顯示為「外掛市集」）
+        // 第一個子選單覆蓋（顯示為「外掛市集」；頁面標題是市集頁本身的名稱「YS 外掛市集」）
         add_submenu_page(
             'ys-toolbox',
             esc_html__( 'YS 外掛市集', 'ys-plugin-hub-client' ),
@@ -169,13 +179,73 @@ final class YSPluginHubClient {
      * @return string
      */
     public function admin_footer_text( string $text ): string {
-        $ys_credit = sprintf(
-            /* translators: %s: YANGSHEEP CLOUD link */
-            __( '由 %s 開發與維護', 'ys-plugin-hub-client' ),
-            '<a href="https://yangsheep.com.tw" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">YANGSHEEP CLOUD</a>'
+        return $text . ' | ' . self::developer_credit_html( 'footer' );
+    }
+
+    /**
+     * 「由 YANGSHEEP CLOUD 開發與維護」署名行
+     *
+     * WP 後台頁尾、系統資訊頁與市集頁共用。譯文只當文字：先 esc_html 跳脫，
+     * 再把唯一的佔位符換成程式自建、已跳脫的連結；不把譯文交給 sprintf／printf
+     * 當格式字串，避免 %.2s 這類精度格式截斷連結、或 %2$s、單獨 % 讓頁面拋例外。
+     * 譯文格式不合時退回原文。
+     *
+     * @param string $context footer＝WP 後台頁尾；hero＝外掛中心自己頁面的標題列。
+     * @return string 可直接輸出的 HTML
+     */
+    public static function developer_credit_html( string $context = 'footer' ): string {
+        $credit_link = sprintf(
+            '<a href="%s" target="_blank" rel="noopener noreferrer" style="%s">%s</a>',
+            esc_url( 'https://yangsheep.com.tw' ),
+            self::CREDIT_LINK_STYLES[ $context ] ?? self::CREDIT_LINK_STYLES['footer'],
+            esc_html( 'YANGSHEEP CLOUD' )
         );
 
-        return $text . ' | ' . $ys_credit;
+        /* translators: %s: YANGSHEEP CLOUD link */
+        $translated = esc_html__( '由 %s 開發與維護', 'ys-plugin-hub-client' );
+        $credit     = self::fill_credit_placeholder( $translated, $credit_link );
+        if ( null === $credit ) {
+            $credit = self::fill_credit_placeholder( esc_html( '由 %s 開發與維護' ), $credit_link ) ?? $credit_link;
+        }
+
+        return $credit;
+    }
+
+    /**
+     * 把已跳脫譯文裡的佔位符換成連結
+     *
+     * 只接受恰好一個 %s 或 %1$s；%% 輸出字面 %。其他以 % 開頭的寫法
+     * （精度、寬度、%2$s 以後的位置、其他轉換字元、單獨 %）一律視為不合格。
+     *
+     * @param string $escaped 已跳脫的譯文
+     * @param string $link    程式自建、已跳脫的連結 HTML
+     * @return string|null 不合格時回傳 null
+     */
+    private static function fill_credit_placeholder( string $escaped, string $link ): ?string {
+        $parts = preg_split( '/(%%|%1\$s|%s)/', $escaped, -1, PREG_SPLIT_DELIM_CAPTURE );
+        if ( false === $parts ) {
+            return null;
+        }
+
+        $output       = '';
+        $placeholders = 0;
+        foreach ( $parts as $index => $part ) {
+            if ( 1 === $index % 2 ) {
+                if ( '%%' === $part ) {
+                    $output .= '%';
+                } else {
+                    ++$placeholders;
+                    $output .= $link;
+                }
+                continue;
+            }
+            if ( false !== strpos( $part, '%' ) ) {
+                return null;
+            }
+            $output .= $part;
+        }
+
+        return 1 === $placeholders ? $output : null;
     }
 
     /**
