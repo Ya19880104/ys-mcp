@@ -392,6 +392,56 @@ code.ys-mcp-nowrap {
 	max-width: 640px;
 }
 
+/*
+ * 1.2.2：展開的內容放在該列下面、橫跨整張表的一列。原本塞在內容欄裡，預覽表格與完整參數把內容欄撐寬、
+ * 整張表被擠出外框（狀態、動作欄看不到）。
+ */
+.ys-mcp-approvals tr.is-expanded > td {
+	border-bottom-color: transparent;
+	background: var(--ysca-card-soft);
+}
+
+.ys-mcp-detail-row[hidden] {
+	display: none;
+}
+
+.ys-mcp-detail-row > td {
+	padding: var(--ysca-space-3, 12px) var(--ysca-space-4, 16px) var(--ysca-space-4, 16px);
+	background: var(--ysca-card-soft);
+}
+
+.ys-mcp-detail-row .ys-mcp-detail {
+	max-width: 960px;
+}
+
+.ys-mcp-detail-row__head {
+	margin: 0 0 var(--ysca-space-2, 8px);
+}
+
+/* 全站的代理：勾選欄與批次操作列（1.2.2） */
+.ys-mcp-col-pick {
+	width: 36px;
+	text-align: center;
+}
+
+.ys-mcp-bulkbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 12px;
+	margin-bottom: 12px;
+}
+
+.ys-mcp-bulkbar .ysca-field {
+	margin: 0;
+	min-width: 200px;
+}
+
+.ys-mcp-bulk-count {
+	color: var(--ysca-muted);
+	font-size: var(--ysca-fs-caption);
+}
+
 .ys-mcp-detail > * + * {
 	margin-top: 8px;
 }

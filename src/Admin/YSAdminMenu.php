@@ -349,20 +349,26 @@ final class YSAdminMenu {
 				if ( $agent ) {
 					return self::agent_detail_data( $agent, 'admin' );
 				}
-				$agents    = YSAgentRepository::all();
+				$all = YSAgentRepository::all();
+				// 1.2.2：全站的代理加篩選（搜尋、狀態、綁定帳號）與分頁；工具數、OAuth 數只替這一頁的列算（一次查完）。
+				$list  = self::agent_list( $all, $_GET );
+				$ids   = array_map( static fn( array $row ): int => (int) $row['id'], $list['agents'] );
+				$raw   = YSGrantRepository::for_agents( $ids );
+				$oauth = YSTokenRepository::count_connections_many( array_map( static fn( array $row ): int => (int) $row['id'], $all ) );
 				$counts    = [];
 				$effective = [];
-				$oauth     = [];
 				$allowed   = [];
-				$conns     = [];
-				foreach ( $agents as $row ) {
+				foreach ( $list['agents'] as $row ) {
 					$id                 = (int) $row['id'];
-					$raw                = YSGrantRepository::for_agent( $id );
-					$counts[ $id ]      = count( $raw );
-					$effective[ $id ]   = count( YSAccessPolicy::filter_grants( (int) $row['user_id'], $raw ) );
-					$oauth[ $id ]       = YSTokenRepository::count_connections( $id );
+					$counts[ $id ]      = count( $raw[ $id ] ?? [] );
+					$effective[ $id ]   = count( YSAccessPolicy::filter_grants( (int) $row['user_id'], $raw[ $id ] ?? [] ) );
 					$allowed[ $id ]     = YSAccessPolicy::user_allowed( (int) $row['user_id'] );
-					if ( $oauth[ $id ] > 0 ) {
+				}
+				// 全站的 OAuth 連線（不分頁；只查有連線的代理）。
+				$conns = [];
+				foreach ( $all as $row ) {
+					$id = (int) $row['id'];
+					if ( (int) ( $oauth[ $id ] ?? 0 ) > 0 ) {
 						foreach ( YSTokenRepository::connections_for_agent( $id ) as $conn ) {
 							$conn['agent_id']   = $id;
 							$conn['agent_name'] = (string) $row['name'];
@@ -371,7 +377,14 @@ final class YSAdminMenu {
 					}
 				}
 				return [
-					'agents'        => $agents,
+					'agents'        => $list['agents'],
+					'all_agents'    => $all,
+					'filters'       => $list['filters'],
+					'status_counts' => $list['status_counts'],
+					'total'         => $list['total'],
+					'page'          => $list['page'],
+					'per_page'      => self::PER_PAGE,
+					'owners'        => $list['owners'],
 					'grant_count'   => $counts,
 					'effective'     => $effective,
 					'oauth_count'   => $oauth,
@@ -428,6 +441,83 @@ final class YSAdminMenu {
 		}
 		// phpcs:enable
 		return [];
+	}
+
+	/** 全站的代理：狀態篩選（1.2.2）。 */
+	public const AGENT_STATUS_FILTERS = [
+		''         => '全部',
+		'active'   => '啟用中',
+		'expired'  => '已到期',
+		'disabled' => '停用',
+		'revoked'  => '已撤銷',
+	];
+
+	/** 批次操作一次最多幾個代理（1.2.2）。 */
+	public const BULK_MAX = 200;
+
+	/**
+	 * 全站的代理列表（1.2.2）：搜尋（名稱、說明、帳號）、狀態、綁定帳號篩選，新到舊，每頁 PER_PAGE 筆。
+	 * 狀態跟 MCP 主控台同一套（YSConsolePage::state：啟用中但過了到期日＝已到期）。
+	 *
+	 * @param array<int, array<string, mixed>> $all   全部代理（新到舊）。
+	 * @param array<string, mixed>             $query 網址參數（$_GET）。
+	 * @return array{agents: array<int, array<string, mixed>>, filters: array<string, mixed>, status_counts: array<string, int>, total: int, page: int, owners: array<int, string>}
+	 */
+	public static function agent_list( array $all, array $query ): array {
+		$str     = static fn( string $k ): string => isset( $query[ $k ] ) && is_string( $query[ $k ] ) ? sanitize_text_field( wp_unslash( $query[ $k ] ) ) : '';
+		$filters = [
+			'status'  => sanitize_key( $str( 'status' ) ),
+			'user_id' => isset( $query['user_id'] ) && is_scalar( $query['user_id'] ) ? absint( $query['user_id'] ) : 0,
+			'q'       => mb_substr( $str( 'q' ), 0, 100 ),
+		];
+		if ( ! isset( self::AGENT_STATUS_FILTERS[ $filters['status'] ] ) ) {
+			$filters['status'] = '';
+		}
+		$uids = array_values( array_unique( array_filter( array_map( static fn( array $row ): int => (int) $row['user_id'], $all ) ) ) );
+		if ( [] !== $uids && function_exists( 'cache_users' ) ) {
+			cache_users( $uids );
+		}
+		$counts = array_fill_keys( array_keys( self::AGENT_STATUS_FILTERS ), 0 );
+		$owners = [];
+		$rows   = [];
+		foreach ( $all as $row ) {
+			[ $state ] = YSConsolePage::state( $row );
+			$uid       = (int) $row['user_id'];
+			$user      = $uid > 0 ? get_userdata( $uid ) : false;
+			if ( $uid > 0 && ! isset( $owners[ $uid ] ) ) {
+				$owners[ $uid ] = $user ? (string) $user->user_login : '#' . $uid . '（帳號已刪除）';
+			}
+			// 狀態按鈕上的數字：照搜尋與帳號篩選算，不照狀態篩選。
+			if ( $filters['user_id'] > 0 && $filters['user_id'] !== $uid ) {
+				continue;
+			}
+			if ( '' !== $filters['q'] ) {
+				$hay = implode( "\n", [ (string) $row['name'], (string) $row['description'], $user ? $user->user_login . "\n" . $user->display_name : '' ] );
+				if ( false === mb_stripos( $hay, $filters['q'] ) ) {
+					continue;
+				}
+			}
+			++$counts[''];
+			if ( isset( $counts[ $state ] ) ) {
+				++$counts[ $state ];
+			}
+			if ( '' === $filters['status'] || $filters['status'] === $state ) {
+				$row['ys_state'] = $state;
+				$rows[]          = $row;
+			}
+		}
+		asort( $owners, SORT_STRING );
+		$total = count( $rows );
+		$pages = max( 1, (int) ceil( $total / self::PER_PAGE ) );
+		$page  = isset( $query['paged'] ) && is_scalar( $query['paged'] ) ? min( $pages, max( 1, absint( $query['paged'] ) ) ) : 1;
+		return [
+			'agents'        => array_slice( $rows, ( $page - 1 ) * self::PER_PAGE, self::PER_PAGE ),
+			'filters'       => $filters,
+			'status_counts' => $counts,
+			'total'         => $total,
+			'page'          => $page,
+			'owners'        => $owners,
+		];
 	}
 
 	/**

@@ -275,12 +275,12 @@ final class YSConsolePage {
 	}
 
 	/**
-	 * 連線的狀態：revoked／disabled／expired／active，與是否快到期。
+	 * 連線的狀態：revoked／disabled／expired／active，與是否快到期（1.2.2 起系統設定的全站連線也用）。
 	 *
 	 * @param array<string, mixed> $agent 代理。
 	 * @return array{0: string, 1: bool}
 	 */
-	private static function state( array $agent ): array {
+	public static function state( array $agent ): array {
 		$status = (string) $agent['status'];
 		if ( YSAgentRepository::STATUS_ACTIVE !== $status ) {
 			return [ $status, false ];

@@ -43,6 +43,7 @@ final class YSAdminAjax {
 		'ys_mcp_agent_revoke'     => 'agent_revoke',
 		'ys_mcp_agent_rotate'     => 'agent_rotate',
 		'ys_mcp_agent_delete'     => 'agent_delete',
+		'ys_mcp_agent_bulk'       => 'agent_bulk',
 		'ys_mcp_grants_save'      => 'grants_save',
 		'ys_mcp_route_grants_save' => 'route_grants_save',
 		'ys_mcp_approval_decide'  => 'approval_decide',
@@ -272,6 +273,123 @@ final class YSAdminAjax {
 			[
 				'message' => '代理已刪除（稽核紀錄保留）。',
 				'next'    => YSAdminMenu::url( 'connections' ),
+			]
+		);
+	}
+
+	/** 批次操作的動作（1.2.2）。 */
+	private const BULK_OPS = [
+		'disable'       => '停用',
+		'enable'        => '啟用',
+		'revoke'        => '撤銷',
+		'delete'        => '刪除',
+		'purge_revoked' => '刪除',
+	];
+
+	/**
+	 * 批次操作代理（1.2.2）：op＝disable／enable／revoke／delete（agent_ids[]，最多 YSAdminMenu::BULK_MAX 個），
+	 * purge_revoked＝刪除全部已撤銷的代理。每個代理照單一操作的規則逐一處理（can_manage_agent、啟用中不能刪除、
+	 * 已撤銷不能啟用），各自寫稽核紀錄；一個失敗不影響其他的，回應列出沒處理的代理與原因。
+	 */
+	public static function agent_bulk(): void {
+		self::guard();
+		$op = self::post_text( 'op' );
+		if ( ! isset( self::BULK_OPS[ $op ] ) ) {
+			self::fail( new \WP_Error( 'ys_mcp_bulk_op', '請選擇要做的操作。' ) );
+		}
+		if ( 'purge_revoked' === $op ) {
+			$ids = [];
+			foreach ( YSAgentRepository::all() as $row ) {
+				if ( YSAgentRepository::STATUS_REVOKED === (string) $row['status'] ) {
+					$ids[] = (int) $row['id'];
+				}
+			}
+		} else {
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() 已驗
+			$raw = isset( $_POST['agent_ids'] ) && is_array( $_POST['agent_ids'] ) ? wp_unslash( $_POST['agent_ids'] ) : [];
+			$ids = array_values( array_unique( array_filter( array_map( static fn( $v ): int => is_scalar( $v ) ? absint( $v ) : 0, $raw ) ) ) );
+		}
+		if ( [] === $ids ) {
+			self::fail( new \WP_Error( 'ys_mcp_bulk_empty', 'purge_revoked' === $op ? '沒有已撤銷的代理。' : '請先勾選代理。' ) );
+		}
+		if ( 'purge_revoked' !== $op && count( $ids ) > YSAdminMenu::BULK_MAX ) {
+			self::fail( new \WP_Error( 'ys_mcp_bulk_many', '一次最多處理 ' . YSAdminMenu::BULK_MAX . ' 個代理。' ) );
+		}
+		$actor   = get_current_user_id();
+		$done    = 0;
+		$skipped = 0;
+		$failed  = [];
+		foreach ( $ids as $id ) {
+			$before = YSAgentRepository::find( $id );
+			if ( ! $before ) {
+				$failed[] = '#' . $id . '（找不到，可能已經刪除）';
+				continue;
+			}
+			$label = '「' . (string) $before['name'] . '」';
+			$can   = YSAgentRepository::can_manage_agent( $actor, $id );
+			if ( is_wp_error( $can ) ) {
+				$failed[] = $label . '（' . $can->get_error_message() . '）';
+				continue;
+			}
+			$status = (string) $before['status'];
+			$result = true;
+			switch ( $op ) {
+				case 'disable':
+					if ( YSAgentRepository::STATUS_ACTIVE !== $status ) {
+						++$skipped; // 已停用或已撤銷：不用再停用。
+						continue 2;
+					}
+					$result = YSAgentRepository::set_status( $id, YSAgentRepository::STATUS_DISABLED, $actor );
+					if ( true === $result ) {
+						YSAgentAudit::record( YSAgentAudit::DISABLED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, '批次停用（OAuth 連線撤銷、未用掉的核准單關閉）' );
+					}
+					break;
+				case 'enable':
+					if ( YSAgentRepository::STATUS_ACTIVE === $status ) {
+						++$skipped;
+						continue 2;
+					}
+					$result = YSAgentRepository::set_status( $id, YSAgentRepository::STATUS_ACTIVE, $actor );
+					if ( true === $result ) {
+						YSAgentAudit::record( YSAgentAudit::ENABLED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, '批次啟用' );
+					}
+					break;
+				case 'revoke':
+					if ( YSAgentRepository::STATUS_REVOKED === $status ) {
+						++$skipped;
+						continue 2;
+					}
+					$result = YSAgentRepository::revoke( $id );
+					if ( true === $result ) {
+						YSAgentAudit::record( YSAgentAudit::REVOKED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, '批次撤銷（金鑰與 OAuth 連線永久失效）' );
+					}
+					break;
+				default: // delete、purge_revoked。
+					$result = YSAgentRepository::delete( $id );
+					if ( true === $result ) {
+						YSAgentAudit::record( YSAgentAudit::DELETED, $before, $actor, YSAgentAudit::VIA_ADMIN, '批次刪除（連同授權；稽核紀錄保留）' );
+					}
+			}
+			if ( is_wp_error( $result ) ) {
+				$failed[] = $label . '（' . $result->get_error_message() . '）';
+				continue;
+			}
+			++$done;
+		}
+		$verb = self::BULK_OPS[ $op ];
+		$msg  = '已' . $verb . ' ' . $done . ' 個代理。';
+		if ( $skipped > 0 ) {
+			$msg .= $skipped . ' 個原本就是這個狀態，沒有變動。';
+		}
+		if ( [] !== $failed ) {
+			$shown = array_slice( $failed, 0, 10 );
+			$msg  .= count( $failed ) . ' 個沒有' . $verb . '：' . implode( '、', $shown ) . ( count( $failed ) > 10 ? ' 等' : '' ) . '。';
+		}
+		wp_send_json_success(
+			[
+				'message' => $msg,
+				'done'    => $done,
+				'failed'  => count( $failed ),
 			]
 		);
 	}

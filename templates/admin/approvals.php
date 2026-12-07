@@ -152,9 +152,9 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 									<?php if ( '' !== (string) $ys_mcp_row['preview_summary'] ) : ?>
 										<?php echo YSApprovalPreview::clampable( (string) $ys_mcp_row['preview_summary'], 'ys-mcp-approval-summary' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape（逐字顯示） ?>
 									<?php endif; ?>
-									<details class="ys-mcp-preview" data-ys-mcp-detail="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-ys-mcp-detail-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_detail' ); ?>">
-										<summary>查看內容（<?php echo esc_html( size_format( $ys_mcp_bytes, $ys_mcp_bytes >= KB_IN_BYTES ? 1 : 0 ) ); ?>）</summary>
-										<div class="ys-mcp-detail" data-ys-mcp-detail-body aria-live="polite"></div>
+									<?php // 1.2.2：展開的內容放在這列下面、橫跨整張表的一列（ys-mcp-detail-row），不擠在內容欄裡。 ?>
+									<details class="ys-mcp-preview" data-ys-mcp-detail="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-ys-mcp-detail-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_detail' ); ?>" data-ys-mcp-detail-row="<?php echo esc_attr( 'ys-mcp-detail-' . $ys_mcp_id ); ?>">
+										<summary aria-controls="<?php echo esc_attr( 'ys-mcp-detail-' . $ys_mcp_id ); ?>">查看內容（<?php echo esc_html( size_format( $ys_mcp_bytes, $ys_mcp_bytes >= KB_IN_BYTES ? 1 : 0 ) ); ?>）</summary>
 									</details>
 								<?php endif; ?>
 							</td>
@@ -211,6 +211,14 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 								<?php endif; ?>
 							</td>
 						</tr>
+						<?php if ( $ys_mcp_manage ) : ?>
+							<tr class="ys-mcp-detail-row" id="<?php echo esc_attr( 'ys-mcp-detail-' . $ys_mcp_id ); ?>" hidden>
+								<td colspan="7">
+									<p class="ys-mcp-detail-row__head"><strong><?php echo esc_html( '#' . $ys_mcp_id . ' 的內容' ); ?></strong> <code class="ys-mcp-toolname"><?php echo esc_html( YSAbilityPolicy::tool_name( (string) $ys_mcp_row['ability'] ) ); ?></code></p>
+									<div class="ys-mcp-detail" data-ys-mcp-detail-body aria-live="polite"></div>
+								</td>
+							</tr>
+						<?php endif; ?>
 					<?php endforeach; ?>
 					</tbody>
 				</table>

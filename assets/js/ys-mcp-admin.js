@@ -818,6 +818,12 @@
 						return;
 					}
 					setStatus( host, data.message || i18n.saved );
+					// 批次（刪除全部已撤銷）有沒處理的：留著訊息讓人看原因，不自動重新整理。
+					if ( data.failed > 0 ) {
+						setStatus( host, data.message + '重新整理頁面看最新狀態。', true );
+						button.disabled = false;
+						return;
+					}
 					if ( button.hasAttribute( 'data-ys-mcp-keyaction' ) ) {
 						// 重新產生／產生金鑰：金鑰只在金鑰視窗顯示；關掉視窗後重新整理（金鑰前綴、按鈕文字跟著更新）。
 						button.disabled = false;
@@ -831,6 +837,100 @@
 							window.location.reload();
 						}
 					}, 700 );
+				} )
+				.catch( function () {
+					setStatus( host, i18n.failed, true );
+					button.disabled = false;
+				} );
+		} );
+	} );
+
+	/* ───── 批次操作（1.2.2，全站的代理）：表格勾選＋操作下拉＋套用 ───── */
+
+	var BULK_CONFIRM = {
+		disable: '停用勾選的 %d 個代理？金鑰暫停、OAuth 連線撤銷、還沒用掉的核准單關閉。',
+		enable: '啟用勾選的 %d 個代理？',
+		revoke: '撤銷勾選的 %d 個代理？金鑰與 OAuth 連線永久失效、不能再啟用。',
+		'delete': '刪除勾選的 %d 個代理與它們的授權？啟用中的不會刪（要先停用或撤銷）；稽核紀錄保留。這個動作不能復原。'
+	};
+
+	document.querySelectorAll( 'form[data-ys-mcp-bulk]' ).forEach( function ( form ) {
+		var table = document.getElementById( form.getAttribute( 'data-ys-mcp-bulk-table' ) || '' );
+		var all = table ? table.querySelector( '[data-ys-mcp-bulk-all]' ) : null;
+		var count = form.querySelector( '[data-ys-mcp-bulk-count]' );
+		function items() {
+			return table ? Array.prototype.slice.call( table.querySelectorAll( '[data-ys-mcp-bulk-item]' ) ) : [];
+		}
+		function picked() {
+			return items().filter( function ( box ) {
+				return box.checked;
+			} );
+		}
+		function refresh() {
+			var list = items();
+			var n = picked().length;
+			if ( count ) {
+				count.textContent = '已勾選 ' + n + ' 個';
+			}
+			if ( all ) {
+				all.checked = list.length > 0 && n === list.length;
+				all.indeterminate = n > 0 && n < list.length;
+			}
+		}
+		if ( all ) {
+			all.addEventListener( 'change', function () {
+				items().forEach( function ( box ) {
+					box.checked = all.checked;
+				} );
+				refresh();
+			} );
+		}
+		items().forEach( function ( box ) {
+			box.addEventListener( 'change', refresh );
+		} );
+		refresh();
+		form.addEventListener( 'submit', function ( event ) {
+			event.preventDefault();
+			var host = form.querySelector( '.ys-admin-actions' ) || form;
+			var op = form.querySelector( 'select[name="op"]' ).value;
+			var list = picked();
+			if ( ! op ) {
+				setStatus( host, '請選擇要做的操作。', true );
+				return;
+			}
+			if ( 0 === list.length ) {
+				setStatus( host, '請先勾選代理。', true );
+				return;
+			}
+			if ( ! window.confirm( ( BULK_CONFIRM[ op ] || '' ).replace( '%d', String( list.length ) ) ) ) {
+				return;
+			}
+			var body = new FormData();
+			body.append( 'op', op );
+			list.forEach( function ( box ) {
+				body.append( 'agent_ids[]', box.value );
+			} );
+			var button = form.querySelector( 'button[type="submit"]' );
+			button.disabled = true;
+			setStatus( host, i18n.saving );
+			post( form.getAttribute( 'data-ys-mcp-bulk' ), body )
+				.then( function ( res ) {
+					var data = res && res.data ? res.data : {};
+					if ( ! res || ! res.success ) {
+						setStatus( host, data.message || i18n.failed, true );
+						button.disabled = false;
+						return;
+					}
+					// 全部成功就重新整理；有沒處理的留著訊息，讓人看完原因（列表要重新整理才會更新）。
+					if ( data.failed > 0 ) {
+						setStatus( host, data.message + '重新整理頁面看最新狀態。', true );
+						button.disabled = false;
+						return;
+					}
+					setStatus( host, data.message || i18n.saved );
+					window.setTimeout( function () {
+						window.location.reload();
+					}, 900 );
 				} )
 				.catch( function () {
 					setStatus( host, i18n.failed, true );
@@ -865,12 +965,18 @@
 	clampLong( document );
 
 	// 核准單展開時才讀內容（列表只有摘要）。伺服器回的 html 已全部跳脫。個人頁的單用 data-ys-mcp-detail-action 指定動作。
+	// 1.2.2：內容放在這列下面橫跨整張表的那一列（data-ys-mcp-detail-row 指向它），收合時藏起來。
 	document.querySelectorAll( 'details[data-ys-mcp-detail]' ).forEach( function ( details ) {
+		var row = document.getElementById( details.getAttribute( 'data-ys-mcp-detail-row' ) || '' );
 		details.addEventListener( 'toggle', function () {
+			if ( row ) {
+				row.hidden = ! details.open;
+				details.closest( 'tr' ).classList.toggle( 'is-expanded', details.open );
+			}
 			if ( ! details.open || details.hasAttribute( 'data-ys-mcp-loaded' ) || details.hasAttribute( 'data-ys-mcp-loading' ) ) {
 				return;
 			}
-			var target = details.querySelector( '[data-ys-mcp-detail-body]' );
+			var target = ( row || details ).querySelector( '[data-ys-mcp-detail-body]' );
 			if ( ! target ) {
 				return;
 			}
