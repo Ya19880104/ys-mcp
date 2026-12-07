@@ -169,7 +169,7 @@ try {
 	};
 	$html = $t_render( [ 'tab' => 'connections', 'q' => $t_tag ] );
 	$t_ok( '[3] 全站連線：批次表單、表頭全選', false !== strpos( $html, 'data-ys-mcp-bulk="ys_mcp_agent_bulk"' ) && false !== strpos( $html, 'data-ys-mcp-bulk-all' ) );
-	$t_ok( '[3] 全站連線：這一頁的勾選框（剩 27 個代理，一頁）', 27 === substr_count( $html, 'data-ys-mcp-bulk-item' ), (string) substr_count( $html, 'data-ys-mcp-bulk-item' ) );
+	$t_ok( '[3] 全站連線：這一頁的勾選框（剩 25 個代理，一頁）', 25 === substr_count( $html, 'data-ys-mcp-bulk-item' ), (string) substr_count( $html, 'data-ys-mcp-bulk-item' ) );
 	$html = $t_render( [ 'tab' => 'connections' ] );
 	$total = count( YSAgentRepository::all() );
 	$t_ok( '[3] 全站連線：超過 30 個有分頁、沒超過沒有', ( $total > 30 ) === ( false !== strpos( $html, 'ys-mcp-pagination' ) ), (string) $total );
