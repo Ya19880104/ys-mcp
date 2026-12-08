@@ -362,7 +362,7 @@ final class YSRankMathTools {
 			self::forget_rank_math_cache( $post->ID );
 			$link_after = (string) get_permalink( $post->ID );
 			if ( '' !== $link_before && $link_after !== $link_before ) {
-				$warn[] = 'permalink_changed：主要分類換了，這篇的網址從 ' . $link_before . ' 變成 ' . $link_after . '；舊網址的連結與收錄要靠轉址處理。';
+				$warn[] = 'permalink_changed：主要分類換了，這篇的網址從 ' . rawurldecode( $link_before ) . ' 變成 ' . rawurldecode( $link_after ) . '；舊網址的連結與收錄要靠轉址處理。';
 			}
 		}
 		$tpl_after = self::templates( $post );

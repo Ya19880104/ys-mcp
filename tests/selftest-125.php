@@ -212,7 +212,7 @@ try {
 	remove_filter( 'pre_option_permalink_structure', $pl );
 	$GLOBALS['wp_rewrite']->init();
 	$w4 = is_array( $su2 ) ? implode( "\n", $su2['warnings'] ) : '';
-	$t_ok( '[4] 網址含分類時換主要分類：permalink_changed 警告寫出新舊網址', false !== strpos( $w4, 'permalink_changed' ) && false !== strpos( $w4, $t_tag . '-a' ) && false !== strpos( $w4, $t_tag . '-b' ), $w4 );
+	$t_ok( '[4] 網址含分類時換主要分類：permalink_changed 警告寫出新舊網址', false !== strpos( $w4, 'permalink_changed' ) && false !== strpos( $w4, strtolower( $t_tag ) . '-a/' ) && false !== strpos( $w4, strtolower( $t_tag ) . '-b/' ) && false !== strpos( $w4, '社群測試' ), $w4 );
 
 	$su3 = YSRankMathTools::seo_update( $pin + [ 'expected_hash' => $su2['hash'], 'pillar_content' => false, 'primary_terms' => [ 'category' => 0 ], 'reset' => [ 'breadcrumb_title', 'title' ] ] );
 	$t_ok( '[4] pillar false、主要分類 0、reset 麵包屑與標題：meta 都清掉', is_array( $su3 ) && '' === get_post_meta( $t_post, 'rank_math_pillar_content', true ) && '' === get_post_meta( $t_post, 'rank_math_primary_category', true ) && '' === get_post_meta( $t_post, 'rank_math_breadcrumb_title', true ) && '' === get_post_meta( $t_post, 'rank_math_title', true ) );
