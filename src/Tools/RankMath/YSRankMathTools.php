@@ -935,7 +935,9 @@ final class YSRankMathTools {
 		}
 		try {
 			$prop = new \ReflectionProperty( '\RankMath\Metadata', 'objects' );
-			$prop->setAccessible( true );
+			if ( PHP_VERSION_ID < 80100 ) {
+				$prop->setAccessible( true ); // 8.1 起不需要，8.5 起標為棄用。
+			}
 			$objects = $prop->getValue();
 			if ( is_array( $objects ) && isset( $objects[ $post_id ] ) ) {
 				unset( $objects[ $post_id ] );

@@ -38,6 +38,14 @@ final class YSRankMathPack extends YSAbstractPack {
 		return [ 'rankmath', 'rankmath-settings', 'rankmath-redirects' ];
 	}
 
+	public function guide_meta(): array {
+		return [
+			'rankmath'           => [ 'Rank Math SEO', '文章、分類項目、作者頁的 SEO 標題與描述、焦點關鍵字、社群分享、主要分類、robots、canonical、結構化資料。' ],
+			'rankmath-settings'  => [ 'Rank Math 全站設定', '首頁與各類型模板、知識圖譜與在地商家、麵包屑、圖片 SEO、網站驗證、robots.txt、llms.txt、網站地圖、模組開關（一律核准）。' ],
+			'rankmath-redirects' => [ 'Rank Math 轉址與 404', '轉址的新增、修改、刪除，404 紀錄，從 404 建轉址，IndexNow 送出。' ],
+		];
+	}
+
 	/**
 	 * Rank Math 模組有沒有開。直接讀 option：Helper::is_module_active() 要等 Rank Math 的模組管理器建好才準。
 	 *

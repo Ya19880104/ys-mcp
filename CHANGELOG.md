@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.3.0（2026-12-08）
+
+### Rank Math：補齊 SEO 功能
+
+升級影響：沒有資料表變更，可以直接降回 1.2.5。
+
+**文章、分類項目、作者頁**
+
+- 分類項目的 SEO 與社群分享工具改成支援 Rank Math 會顯示 SEO 欄位的所有分類法，包含自訂文章類型的自訂分類法（之前只限文章分類、標籤這類預設清單）。
+- 主要分類（`primary_terms`）可選的分類法改成跟 Rank Math 編輯畫面一樣；`used_by_rank_math` 照 Rank Math「主要分類法」設定判斷。部分文章類型可選的分類法變多，升級前拿到的 `hash` 會失效一次，重新讀即可。
+- 分類項目可以改 `advanced_robots`（max-snippet、max-video-preview、max-image-preview），改了要核准。
+- 新工具 `rankmath-author-seo-get`、`rankmath-author-seo-update`：作者彙整頁的 SEO 標題、描述、焦點關鍵字、robots、advanced_robots、canonical、麵包屑標題；改 robots、advanced_robots、canonical 要核准。Rank Math 作者彙整關著時只能讀。社群分享工具多了 `user_id`（作者頁）。
+- `rankmath-post-seo-get` 多回唯讀的 SEO 分數（`seo_score`，沒算過是 null）。
+
+**結構化資料**
+
+- `rankmath-post-schema-update` 新增時可選的類型擴到 Rank Math 免費版的全部模板；缺必填欄位會警告。HowTo、FAQ 區塊在 Rank Math 裡是內容裡的區塊，請用區塊工具。
+- 新工具 `rankmath-post-schema-delete`：刪一篇的某一筆結構化資料，一律核准。
+
+**全站設定與模組**
+
+- 新工具 `rankmath-settings-get`、`rankmath-settings-update`：分組讀寫 Rank Math 設定（首頁、各文章類型與分類法的模板、彙整頁、分隔符號、知識圖譜、在地商家、社群帳號與預設分享圖、麵包屑、連結、圖片 SEO、網站驗證碼、robots.txt、llms.txt、網站地圖、WooCommerce 等）。只收白名單內的鍵、逐鍵驗證；API 金鑰、帳號連線、.htaccess 相關設定不讀也不寫。寫入一律核准，核准單列出每個鍵的前後值。
+- 新工具 `rankmath-modules-list`、`rankmath-module-toggle`：列出與開關 Rank Math 模組，開關一律核准、照 Rank Math 自己的流程（會建資料表）。權限管理、Analytics、Content AI、SEO 分析、資料庫工具這類會動權限或要外部帳號的模組只列出、不能由 MCP 開關。`module-toggle` 只在「全部」組合。
+
+**轉址、404、即時索引**
+
+- 新工具 `rankmath-redirects-list`、`-get`、`-create`、`-update`、`-delete`（Redirections 模組開著才有）：多個來源、比對方式（完全相符、包含、開頭、結尾、正規表示式）、301／302／307／410／451、啟用或停用；透過 Rank Math 自己的程式寫入。目標等於來源會拒絕；正規表示式來源、會比對到首頁或轉到首頁的要核准；刪除一律核准。
+- 新工具 `rankmath-404-list`、`rankmath-404-delete`（404 Monitor 模組開著才有）：清空全部要核准。建立轉址可以帶 `from_404_id`，直接把某筆 404 轉走。
+- 新工具 `rankmath-indexnow-submit`（Instant Indexing 模組開著才有）：送本站網址給 IndexNow，最多 100 筆，一律核准；輸出不含 IndexNow 金鑰。
+
+**其他**
+
+- 新增操作指引「Rank Math 全站設定」與「Rank Math 轉址與 404」。
+- 清 Rank Math 暫存時，PHP 8.1 以上不再呼叫已棄用的 `setAccessible`。
+- 欄位名稱、設定鍵與資料表照 Rank Math 1.0.283 原始碼核對。Rank Math Pro 專屬的欄位（新聞與影片網站地圖、多地點在地商家、Pro 的結構化資料類型）這版還沒有。
 ## 1.2.5（2026-12-08）
 
 ### Rank Math：社群分享、麵包屑標題、主要分類

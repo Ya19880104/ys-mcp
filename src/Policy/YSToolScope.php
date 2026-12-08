@@ -62,6 +62,9 @@ final class YSToolScope {
 	/** SEO 家族的工具包。 */
 	private const SEO_PACKS = [ 'rankmath' ];
 
+	/** 在 SEO 工具包、但屬於網站管理的工具（開關外掛模組會改網站功能，只在「全部」組合）。 */
+	private const SITE_TOOLS_IN_SEO = [ 'ys-mcp/rankmath-module-toggle' ];
+
 	/** SEO 組合另外包含的工具。 */
 	private const SEO_EXTRA = [ 'ys-mcp/post-update' ];
 
@@ -277,7 +280,7 @@ final class YSToolScope {
 			} elseif ( in_array( $pack, self::CONTENT_PACKS, true ) ) {
 				$family = self::FAMILY_CONTENT;
 			} elseif ( in_array( $pack, self::SEO_PACKS, true ) ) {
-				$family = self::FAMILY_SEO;
+				$family = in_array( $name, self::SITE_TOOLS_IN_SEO, true ) ? self::FAMILY_SITE : self::FAMILY_SEO;
 			} elseif ( in_array( $pack, self::STORE_PACKS, true ) ) {
 				$family = self::FAMILY_STORE;
 			} else {
