@@ -139,9 +139,10 @@ $t_paper = static function ( array $query ): ?array {
 		return [
 			'robots'    => is_array( $robots ) ? implode( ', ', array_values( $robots ) ) : '',
 			'canonical' => (string) $paper->get_canonical(),
+			'title'     => (string) $paper->get_title(),
 		];
 	} catch ( \Throwable $e ) {
-		return [ 'robots' => 'ERR ' . $e->getMessage(), 'canonical' => '' ];
+		return [ 'robots' => 'ERR ' . $e->getMessage(), 'canonical' => '', 'title' => '' ];
 	} finally {
 		remove_filter( 'pre_option_blog_public', $pub );
 		$GLOBALS['wp_query']     = $old_q;
@@ -150,8 +151,25 @@ $t_paper = static function ( array $query ): ?array {
 	}
 };
 
-$t_fetch = static function ( string $url ): array {
-	$res  = wp_remote_get( add_query_arg( 'ysmcp03', wp_generate_password( 6, false ), $url ), [ 'timeout' => 20, 'sslverify' => false ] );
+// $logged_in：用目前的使用者（跑測具的管理員）登入狀態抓（給對訪客擋作者彙整的站用）；臨時的登入 session 抓完立刻銷毀。
+$t_fetch = static function ( string $url, bool $logged_in = false ): array {
+	$args     = [ 'timeout' => 20, 'sslverify' => false ];
+	$uid      = get_current_user_id();
+	$sessions = null;
+	$token    = '';
+	if ( $logged_in && $uid > 0 && class_exists( 'WP_Session_Tokens' ) && defined( 'LOGGED_IN_COOKIE' ) ) {
+		$expire          = time() + 300;
+		$sessions        = WP_Session_Tokens::get_instance( $uid );
+		$token           = $sessions->create( $expire );
+		$args['cookies'] = [ LOGGED_IN_COOKIE => wp_generate_auth_cookie( $uid, $expire, 'logged_in', $token ) ];
+	}
+	try {
+		$res = wp_remote_get( add_query_arg( 'ysmcp03', wp_generate_password( 6, false ), $url ), $args );
+	} finally {
+		if ( null !== $sessions && '' !== $token ) {
+			$sessions->destroy( $token );
+		}
+	}
 	$code = is_wp_error( $res ) ? 0 : (int) wp_remote_retrieve_response_code( $res );
 	return [ $code, is_wp_error( $res ) ? $res->get_error_message() : (string) wp_remote_retrieve_body( $res ) ];
 };
@@ -534,6 +552,7 @@ try {
 	} else {
 		$t_ok( '[5] Rank Math 實際算出的作者頁 robots 是 index 並帶 max-snippet:30', false !== strpos( $pa['robots'], 'max-snippet:30' ) && false === strpos( $pa['robots'], 'noindex' ), $pa['robots'] );
 		$t_ok( '[5] Rank Math 實際算出的作者頁 canonical 是自訂值', $canon === $pa['canonical'], $pa['canonical'] );
+		$t_ok( '[5] Rank Math 實際算出的作者頁標題是自訂值（變數已展開）', 0 === strpos( $pa['title'], 'ysmcp03 作者標題 ' ) && false === strpos( $pa['title'], '%' ), $pa['title'] );
 	}
 	// 讀回不一致：寫入後讀到的描述被別的外掛改掉 → 還原原值。
 	$armed = false;
@@ -581,11 +600,17 @@ try {
 
 	/* ───── 9 前台：作者頁（趁值還在） ───── */
 	[ $code9, $html9 ] = $t_fetch( get_author_posts_url( $t_author ) );
+	$how9 = '訪客';
+	if ( 404 === $code9 ) {
+		// 有的站對訪客擋作者彙整（防使用者名稱外洩，回 404）；改用跑測具的管理員登入狀態再抓一次。
+		[ $code9, $html9 ] = $t_fetch( get_author_posts_url( $t_author ), true );
+		$how9 = '管理員登入（訪客 404）';
+	}
 	if ( 200 !== $code9 ) {
 		$t_skip_it( '[9] 作者頁前台', '抓不到：' . $code9 . ' ' . substr( $html9, 0, 80 ) );
 	} else {
-		$t_ok( '[9] 作者頁 <title> 是剛寫的作者標題（變數已展開）', (bool) preg_match( '/<title>ysmcp03 作者標題 (?!%sep%)[^<]+<\/title>/u', $html9 ) );
-		$t_ok( '[9] 作者頁 og:title 是剛寫的分享標題', (bool) preg_match( '/<meta property="og:title" content="ysmcp03 作者分享"/u', $html9 ) );
+		$t_ok( '[9] 作者頁 <title> 是剛寫的作者標題（變數已展開；' . $how9 . '）', (bool) preg_match( '/<title>ysmcp03 作者標題 (?!%sep%)[^<]+<\/title>/u', $html9 ) );
+		$t_ok( '[9] 作者頁 og:title 是剛寫的分享標題（' . $how9 . '）', (bool) preg_match( '/<meta property="og:title" content="ysmcp03 作者分享"/u', $html9 ) );
 	}
 
 	if ( is_array( $uw ) ) {

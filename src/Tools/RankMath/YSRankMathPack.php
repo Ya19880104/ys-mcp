@@ -291,7 +291,7 @@ final class YSRankMathPack extends YSAbstractPack {
 					'properties'           => [
 						'post_id'       => $post_id,
 						'meta_id'       => [ 'type' => 'integer', 'minimum' => 1, 'description' => '要改的那一筆（post-schema-get 的 meta_id）；新增時不給。' ],
-						'type'          => [ 'type' => 'string', 'enum' => array_merge( YSRankMathTools::NEW_SCHEMA_TYPES, [ 'HowTo' ] ), 'description' => '新增時的類型（HowTo 會回錯誤說明改用區塊）。' ],
+						'type'          => [ 'type' => 'string', 'enum' => YSRankMathTools::NEW_SCHEMA_TYPES, 'description' => '新增時的類型（HowTo 是區塊，見上）。' ],
 						'data'          => [ 'type' => 'object', 'description' => 'schema 欄位（例 FAQPage 的 mainEntity）。' ],
 						'expected_hash' => $hash,
 					],
