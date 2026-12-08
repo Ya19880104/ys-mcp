@@ -708,9 +708,17 @@ final class YSRankMathRedirectTools {
 		}
 
 		// 交給 Rank Math 清理（同 Rank Math 後台：Redirection::from）。
+		$rm_input    = array_map(
+			static fn( array $s ): array => [
+				'pattern'    => $s['pattern'],
+				'comparison' => $s['comparison'],
+				'ignore'     => $s['ignore'] ? 'case' : '',
+			],
+			$rm_sources
+		);
 		$settings    = [
 			'id'          => $self_id > 0 ? $self_id : '',
-			'sources'     => $rm_sources,
+			'sources'     => $rm_input,
 			'url_to'      => $target['url'],
 			'header_code' => $code,
 			'status'      => $status,
@@ -718,7 +726,7 @@ final class YSRankMathRedirectTools {
 		$redirection = \RankMath\Redirections\Redirection::from(
 			[
 				'id'          => $self_id,
-				'sources'     => array_map( static fn( array $s ): array => [ 'pattern' => $s['pattern'], 'comparison' => $s['comparison'], 'ignore' => $s['ignore'] ], $rm_sources ),
+				'sources'     => $rm_input,
 				'url_to'      => $target['url'],
 				'header_code' => $code,
 				'status'      => $status,
