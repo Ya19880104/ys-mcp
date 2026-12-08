@@ -410,7 +410,12 @@ try {
 	}
 	$v = YSRankMathSettingsTools::validate_robots_txt( "User-agent: *\nDisallow: /" );
 	$t_ok( '[4] robots.txt 檢查：User-agent: * 加 Disallow: / 有 block_all 警告', [] === $v['errors'] && false !== strpos( implode( "\n", $v['warnings'] ), 'block_all' ) );
-	$v = YSRankMathSettingsTools::validate_robots_txt( "Disallow: /x/\nFoo-bar: 1" );
+	foreach ( [ '/*', '*', '/ # 全部' ] as $t_blk ) {
+		$v = YSRankMathSettingsTools::validate_robots_txt( "User-agent: *\nDisallow: " . $t_blk );
+		$t_ok( '[4] robots.txt 檢查：Disallow: ' . $t_blk . ' 也有 block_all 警告', false !== strpos( implode( "\n", $v['warnings'] ), 'block_all' ) );
+	}
+	$v = YSRankMathSettingsTools::validate_robots_txt( "User-agent: *\nDisallow: /wp-admin/" );
+	$t_ok( '[4] robots.txt 檢查：只擋 /wp-admin/ 沒有 block_all', false === strpos( implode( "\n", $v['warnings'] ), 'block_all' ) );	$v = YSRankMathSettingsTools::validate_robots_txt( "Disallow: /x/\nFoo-bar: 1" );
 	$t_ok( '[4] robots.txt 檢查：沒有 User-agent、不認得的欄位有警告', [] === $v['errors'] && false !== strpos( implode( "\n", $v['warnings'] ), 'robots_no_agent' ) && false !== strpos( implode( "\n", $v['warnings'] ), 'robots_unknown_field' ) );
 
 	/* ───── 5 權限 ───── */

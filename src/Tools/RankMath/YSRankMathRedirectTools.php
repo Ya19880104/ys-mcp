@@ -2,7 +2,7 @@
 /**
  * rankmath：轉址（Rank Math 的 Redirections 模組，1.3.0）
  *
- * 工具：rankmath-redirects-list／-get（讀）；-create／-update（寫；regex 來源、會動到首頁或目標是首頁的一律核准）；
+ * 工具：rankmath-redirects-list／-get（讀）；-create／-update（寫；regex、範圍很廣的來源、會動到首頁、目標是首頁或外站的一律核准）；
  * -delete（破壞性，一律核准）。只在 Rank Math 的 Redirections 模組開著時註冊（YSRankMathPack::module_active）。
  * definitions() 也一併帶入 404 監控（YSRankMath404Tools）與即時索引（YSRankMathIndexNowTools），各自看自己的模組開關。
  *
@@ -59,6 +59,9 @@ final class YSRankMathRedirectTools {
 
 	/** 目標網址長度上限。 */
 	public const MAX_URL = 2000;
+
+	/** contains／start／end 來源少於這麼多字（去掉前後斜線）就算範圍很廣，要核准。 */
+	public const MIN_BROAD_PATTERN = 4;
 
 	/** 一次最多刪幾筆。 */
 	public const MAX_DELETE = 100;
@@ -180,7 +183,7 @@ final class YSRankMathRedirectTools {
 			],
 			'redirects-create' => [
 				'label'         => '新增轉址',
-				'description'   => '新增一筆 Rank Math 轉址。給 sources（一個或多個來源）或 from_404_id（照那筆 404 紀錄的網址建 exact 來源；Rank Math 不會刪那筆紀錄），二擇一；301／302／307 要給 url_to，410／451 不給。會拒絕：目標等於來源（轉址迴圈）、同一個來源已經有轉址（改用 rankmath-redirects-update）、regex 語法錯或太慢、首頁當 exact 來源。regex 來源、來源會比對到首頁、目標是首頁的，一律要網站管理員核准。',
+				'description'   => '新增一筆 Rank Math 轉址。給 sources（一個或多個來源）或 from_404_id（照那筆 404 紀錄的網址建 exact 來源；Rank Math 不會刪那筆紀錄），二擇一；301／302／307 要給 url_to，410／451 不給。會拒絕：目標等於來源（轉址迴圈）、同一個來源已經有轉址（改用 rankmath-redirects-update）、regex 語法錯或太慢、首頁當 exact 來源。regex 來源、來源會比對到首頁（含首頁帶查詢字串）、contains／start／end 來源不到 4 個字（範圍很廣）、目標是首頁或外部網站的，一律要網站管理員核准。',
 				'risk'          => YSAbilityPolicy::RISK_WRITE,
 				'capability'    => self::CAP,
 				'input_schema'  => [
@@ -202,7 +205,7 @@ final class YSRankMathRedirectTools {
 			],
 			'redirects-update' => [
 				'label'         => '修改轉址',
-				'description'   => '改一筆 Rank Math 轉址：只送要改的欄位。sources 是整組換掉（不是追加）；header_code 改成 410／451 會清掉目標；status 改 active 也能把垃圾桶裡的救回來。要帶 rankmath-redirects-get／list 的 hash（expected_hash）。改完的結果有 regex 來源、比對到首頁或目標是首頁的，一律要網站管理員核准。',
+				'description'   => '改一筆 Rank Math 轉址：只送要改的欄位。sources 是整組換掉（不是追加）；header_code 改成 410／451 會清掉目標；status 改 active 也能把垃圾桶裡的救回來。要帶 rankmath-redirects-get／list 的 hash（expected_hash）。改完的結果有regex 來源、來源會比對到首頁（含首頁帶查詢字串）、contains／start／end 來源不到 4 個字（範圍很廣）、目標是首頁或外部網站的，一律要網站管理員核准（只改 status 也一樣）。',
 				'risk'          => YSAbilityPolicy::RISK_WRITE,
 				'capability'    => self::CAP,
 				'input_schema'  => [
@@ -365,7 +368,7 @@ final class YSRankMathRedirectTools {
 	}
 
 	/**
-	 * rankmath-redirects-create 要不要核准：regex 來源、比對到首頁、目標是首頁。輸入有誤（不該走到這裡）一律要。
+	 * rankmath-redirects-create 要不要核准：regex 來源、比對到首頁、範圍很廣的來源、目標是首頁或外站。輸入有誤（不該走到這裡）一律要。
 	 *
 	 * @param mixed $input 輸入。
 	 */
@@ -779,12 +782,14 @@ final class YSRankMathRedirectTools {
 			}
 		}
 
-		// 首頁。
+		// 首頁（含首頁帶查詢字串：?fbclid=、?utm_*、?s=、?p= 這類，每種比對方式都拿樣本實際比一次）。
 		$home_hit = false;
-		foreach ( self::home_uris() as $uri ) {
-			if ( \RankMath\Redirections\DB::compare_sources( $stored, $uri ) ) {
-				$home_hit = true;
-				break;
+		foreach ( self::home_uris() as $home ) {
+			foreach ( [ $home, $home . '?x=1', $home . '?s=a', $home . '?utm_source=a', $home . '?p=1' ] as $uri ) {
+				if ( \RankMath\Redirections\DB::compare_sources( $stored, $uri ) ) {
+					$home_hit = true;
+					break 2;
+				}
 			}
 		}
 		foreach ( $stored as $src ) {
@@ -797,7 +802,15 @@ final class YSRankMathRedirectTools {
 			$approval[] = 'home_source';
 			$warn[]     = 'home_source：有來源會比對到首頁（或首頁的別名網址），首頁可能被轉走。';
 		}
-		if ( 'internal' === $target['type'] && '' === $target['uris'][0] && false === strpos( $target['uris'][1], '?' ) ) {
+		// 範圍很廣的來源（contains／start／end 的字很短）：會比對到大量網址，等於把整站轉走。
+		foreach ( $stored as $src ) {
+			if ( in_array( $src['comparison'], [ 'contains', 'start', 'end' ], true ) && mb_strlen( trim( (string) $src['pattern'], '/' ) ) < self::MIN_BROAD_PATTERN ) {
+				$approval[] = 'broad_source';
+				$warn[]     = 'broad_source：來源「' . self::show_pattern( $src ) . '」（' . $src['comparison'] . '）不到 ' . self::MIN_BROAD_PATTERN . ' 個字，會比對到大量網址。';
+				break;
+			}
+		}
+		if ( 'internal' === $target['type'] && in_array( $target['uris'][0], self::home_uris(), true ) && '' === ltrim( (string) substr( $target['uris'][1], strlen( $target['uris'][0] ) ), '?' ) ) {
 			$approval[] = 'home_target';
 			$warn[]     = 'soft_404：目標是首頁。Google 會把大量轉到首頁的網址當成「軟 404」；比較好的做法是轉到內容最接近的頁面，真的沒有替代頁就用 410。';
 		}
@@ -806,7 +819,8 @@ final class YSRankMathRedirectTools {
 			$warn[]     = 'regex：Rank Math 每個前台請求都會拿 regex 來源比對一次，範圍寫太寬會把不該轉的網址也轉走。';
 		}
 		if ( 'external' === $target['type'] ) {
-			$warn[] = 'external_target：目標是外部網站 ' . $target['host'] . '，訪客會離開本站。';
+			$approval[] = 'external_target';
+			$warn[]     = 'external_target：目標是外部網站 ' . $target['host'] . '，訪客會離開本站。';
 		}
 		foreach ( $stored as $src ) {
 			if ( 'exact' !== $src['comparison'] ) {
@@ -1208,7 +1222,7 @@ final class YSRankMathRedirectTools {
 				return 'regex 語法錯誤' . ( '' !== $run['message'] ? '（' . $run['message'] . '）' : '' ) . '。只寫規則本身，不要加 / 或 # 這類分隔符號。';
 			}
 		}
-		foreach ( [ str_repeat( 'a', 3000 ) . '!', str_repeat( 'ab/', 1000 ) . '!', str_repeat( '-a', 1500 ) . '?' ] as $probe ) {
+		foreach ( [ str_repeat( 'a', 3000 ) . '!', str_repeat( 'ab/', 1000 ) . '!', str_repeat( '-a', 1500 ) . '?', str_repeat( '1', 3000 ) . 'x', str_repeat( '1-', 1500 ) . 'x', str_repeat( 'a.', 1500 ) . '!', str_repeat( 'a_', 1500 ) . '!', str_repeat( '%20', 1000 ) . '!', str_repeat( 'a/', 1500 ) . '?' ] as $probe ) {
 			$run = self::quiet_match( '@' . $regex . '@', $probe );
 			if ( false === $run['result'] ) {
 				return 'regex 太容易拖慢網站（對長網址比對時超過 PCRE 的回溯上限）；請改寫，避免 (a+)+ 這種巢狀重複。';
@@ -1576,6 +1590,8 @@ final class YSRankMathRedirectTools {
 			'regex'       => 'regex 來源',
 			'home_source' => '來源會比對到首頁',
 			'home_target' => '目標是首頁',
+			'broad_source'    => '來源範圍很廣',
+			'external_target' => '目標是外部網站',
 		];
 		$why     = array_map( static fn( string $k ): string => $reasons[ $k ] ?? $k, $plan['approval'] );
 		$summary = $title . '：' . implode( '、', array_map( [ self::class, 'show_source' ], $expect['sources'] ) );
@@ -1594,7 +1610,7 @@ final class YSRankMathRedirectTools {
 	 * @param array<string, mixed> $plan  plan。
 	 */
 	private static function row_tone( string $field, array $plan ): ?string {
-		if ( 'sources' === $field && ( in_array( 'regex', $plan['approval'], true ) || in_array( 'home_source', $plan['approval'], true ) ) ) {
+		if ( 'sources' === $field && ( in_array( 'regex', $plan['approval'], true ) || in_array( 'home_source', $plan['approval'], true ) || in_array( 'broad_source', $plan['approval'], true ) ) ) {
 			return 'danger';
 		}
 		if ( 'url_to' === $field && ( in_array( 'home_target', $plan['approval'], true ) || 'external' === $plan['target']['type'] ) ) {

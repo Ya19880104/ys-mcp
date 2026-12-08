@@ -1283,7 +1283,7 @@ final class YSRankMathSettingsTools {
 					if ( '' !== $val && '/' !== $val[0] && '*' !== $val[0] ) {
 						$warn[] = 'robots_path：第 ' . $n . ' 行的路徑通常要以 / 開頭。';
 					}
-					if ( 'disallow' === $field && '/' === $val && '*' === $agent ) {
+					if ( 'disallow' === $field && '*' === $agent && self::blocks_everything( $val ) ) {
 						$block_all = true;
 					}
 					break;
@@ -1301,13 +1301,24 @@ final class YSRankMathSettingsTools {
 			}
 		}
 		if ( $block_all ) {
-			$warn[] = 'block_all：User-agent: * 加上 Disallow: / 會擋掉所有搜尋引擎爬整個網站，網站會從搜尋結果消失。';
+			$warn[] = 'block_all：User-agent: * 加上 Disallow: /（或 /*、*）會擋掉所有搜尋引擎爬整個網站，網站會從搜尋結果消失。';
 		}
 		return [
 			'errors'   => $errors,
 			'warnings' => array_values( array_unique( $warn ) ),
 		];
 	}
+
+	/**
+	 * Disallow 的值是不是等於擋整站（/、/*、*，可帶行尾註解）。
+	 *
+	 * @param string $val Disallow 的值。
+	 */
+	private static function blocks_everything( string $val ): bool {
+		$val = trim( (string) preg_replace( '/#.*$/', '', $val ) );
+		return in_array( $val, [ '/', '/*', '*' ], true );
+	}
+
 
 	/* ───────────── 提醒與預覽 ───────────── */
 
@@ -1324,7 +1335,8 @@ final class YSRankMathSettingsTools {
 			$warn[] = 'noindex：' . $key . ' 設成 noindex，套用的頁面會從搜尋引擎消失，要恢復得等重新收錄。';
 			return 'danger';
 		}
-		if ( 'robots_txt' === $def['kind'] && is_string( $after ) && preg_match( '/^\s*disallow\s*:\s*\/\s*$/mi', $after ) ) {
+		if ( 'robots_txt' === $def['kind'] && is_string( $after ) && preg_match( '/^\s*disallow\s*:\s*(?:\/\*?|\*)\s*(?:#.*)?$/mi', $after ) ) {
+			// 任何 User-agent 底下擋整站（/、/*、*）都標紅；User-agent: * 的另有 block_all 提醒。
 			return 'danger';
 		}
 		if ( in_array( $key, self::flush_fields(), true ) ) {

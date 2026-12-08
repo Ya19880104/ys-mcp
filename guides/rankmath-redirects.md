@@ -8,7 +8,7 @@
 |---|---|---|
 | `ys-mcp__rankmath-redirects-list` | 列出轉址（分頁、`search`、`status`：any／active／inactive／trashed） | 不用 |
 | `ys-mcp__rankmath-redirects-get` | 讀一筆，拿 `hash` | 不用 |
-| `ys-mcp__rankmath-redirects-create` | 新增轉址 | regex 來源、來源會比對到首頁、目標是首頁：要 |
+| `ys-mcp__rankmath-redirects-create` | 新增轉址 | regex 來源、來源會比對到首頁（含首頁帶查詢字串）、`contains`／`start`／`end` 來源不到 4 個字、目標是首頁或外部網站：要 |
 | `ys-mcp__rankmath-redirects-update` | 修改轉址（帶 `expected_hash`） | 改完的結果符合上面任一條：要 |
 | `ys-mcp__rankmath-redirects-delete` | 刪除轉址（預設進垃圾桶） | 一律要 |
 | `ys-mcp__rankmath-404-list` | 列出 404 紀錄（預設依次數由多到少） | 不用 |
@@ -33,8 +33,9 @@
   - `start`：網址開頭是這段文字。
   - `end`：網址結尾是這段文字。
   - `regex`：正規表示式，一律要核准。
+- `contains`、`start`、`end` 的文字不到 4 個字（不算前後斜線）會比對到大量網址，要核准；請寫得具體一點，例 `start` 用 `/old-blog/` 而不是 `/b`。
 - `contains`、`start`、`end` 不能有 `&`、`<`、`>`、`"`、`'` 與反引號，有的話改用 regex。
-- `url_to`：`/` 開頭的本站路徑，或 `https://` 開頭的完整網址。外部網站的回應會標 `target_type: "external"`。
+- `url_to`：`/` 開頭的本站路徑，或 `https://` 開頭的完整網址。外部網站的回應會標 `target_type: "external"`，而且要核准。
 - `header_code`：
   - `301`：永久搬家，SEO 權重會轉過去，換網址時用這個。
   - `302`、`307`：暫時轉走。
