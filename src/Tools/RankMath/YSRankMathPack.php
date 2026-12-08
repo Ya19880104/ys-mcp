@@ -35,7 +35,7 @@ final class YSRankMathPack extends YSAbstractPack {
 	}
 
 	public function guides(): array {
-		return [ 'rankmath', 'rankmath-settings' ];
+		return [ 'rankmath', 'rankmath-settings', 'rankmath-redirects' ];
 	}
 
 	/**
@@ -304,6 +304,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			];
 		}
 		$tools = array_merge( $tools, YSRankMathObjectTools::definitions() );
+		$tools += YSRankMathRedirectTools::definitions();
 		return $tools;
 	}
 }
