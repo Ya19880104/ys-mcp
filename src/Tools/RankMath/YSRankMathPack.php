@@ -61,7 +61,7 @@ final class YSRankMathPack extends YSAbstractPack {
 		$taxonomy = [
 			'type'        => 'string',
 			'maxLength'   => 32,
-			'description' => '分類法（category、post_tag、product_cat…，前台公開的）。',
+			'description' => '分類法（category、post_tag、product_cat…，以及 Rank Math 會顯示 SEO 欄位的自訂分類法）。',
 		];
 		$term_id  = [
 			'type'        => 'integer',
@@ -72,7 +72,7 @@ final class YSRankMathPack extends YSAbstractPack {
 		$tools = [
 			'post-seo-get'         => [
 				'label'        => '讀取 SEO 設定',
-				'description'  => '讀一篇的 Rank Math 標題、描述、焦點關鍵字、canonical、robots、麵包屑標題、基石內容（pillar_content）、主要分類（primary_terms：每個階層式分類法的主要項目與這篇掛的項目），各自標示來源（meta＝這篇自訂、template＝全站模板、default＝預設），附模板原文、展開後的文字與寫入要用的 hash。社群分享欄位用 rankmath-social-get。',
+				'description'  => '讀一篇的 Rank Math 標題、描述、焦點關鍵字、canonical、robots、麵包屑標題、基石內容（pillar_content）、主要分類（primary_terms：Rank Math 編輯畫面可選的每個分類法的主要項目與這篇掛的項目；used_by_rank_math＝Rank Math 麵包屑與網址用的那個），各自標示來源（meta＝這篇自訂、template＝全站模板、default＝預設），附模板原文、展開後的文字與寫入要用的 hash。seo_score 是 Rank Math 編輯畫面算的 SEO 分數（0–100，唯讀；沒算過＝null；用 MCP 改了內容不會重算）。社群分享欄位用 rankmath-social-get。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -101,7 +101,7 @@ final class YSRankMathPack extends YSAbstractPack {
 						'primary_terms'  => [
 							'type'                 => 'object',
 							'additionalProperties' => [ 'type' => 'integer', 'minimum' => 0 ],
-							'description'          => '主要分類 {分類法: 項目 ID}，例 {"category": 12}、{"product_cat": 30}；項目要已經掛在這篇；0＝清除。影響麵包屑（與網址含分類時的網址）。',
+							'description'          => '主要分類 {分類法: 項目 ID}，例 {"category": 12}、{"product_cat": 30}；分類法要是 post-seo-get 的 primary_terms 列出的；項目要已經掛在這篇；0＝清除。影響麵包屑（與網址含分類時的網址）。',
 						],
 						'reset'          => [
 							'type'        => 'array',
@@ -148,7 +148,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			// 分類項目（term）的 SEO（0.2.0-beta.3）。
 			'term-seo-get'         => [
 				'label'        => '讀取分類項目的 SEO 設定',
-				'description'  => '讀一個分類項目（分類、標籤、商品分類等前台公開的分類法）的 Rank Math 標題、描述、焦點關鍵字、canonical、robots，各自標示來源（meta＝這個項目自訂、template＝分類法模板、default＝全站），附模板原文、展開後的文字與寫入要用的 hash。',
+				'description'  => '讀一個分類項目（分類、標籤、商品分類，以及 Rank Math 會顯示 SEO 欄位的自訂分類法）的 Rank Math 標題、描述、焦點關鍵字、canonical、robots、advanced_robots、麵包屑標題，各自標示來源（meta＝這個項目自訂、template＝分類法模板、default＝全站），附模板原文、展開後的文字與寫入要用的 hash。rank_math_metabox=false 表示 Rank Math 後台沒顯示這個分類法的 SEO 欄位（值前台照樣會用）。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -165,7 +165,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			],
 			'term-seo-update'      => [
 				'label'        => '修改分類項目的 SEO 設定',
-				'description'  => '改一個分類項目的 SEO 標題（≤120 字，可含 Rank Math 變數）、描述（≤320 字）、焦點關鍵字（最多 5 個）、麵包屑標題（≤120 字）、robots（index／noindex、follow／nofollow，可加 noarchive、noimageindex、nosnippet）、canonical（只能是本站網址）。reset 清掉欄位回到分類法模板或全站設定。改 robots 或 canonical 一律要網站管理員核准；要帶 rankmath-term-seo-get 的 hash。',
+				'description'  => '改一個分類項目的 SEO 標題（≤120 字，可含 Rank Math 變數）、描述（≤320 字）、焦點關鍵字（最多 5 個）、麵包屑標題（≤120 字）、robots（index／noindex、follow／nofollow，可加 noarchive、noimageindex、nosnippet）、advanced_robots（max-snippet、max-video-preview、max-image-preview）、canonical（只能是本站網址）。reset 清掉欄位回到分類法模板或全站設定。改 robots、advanced_robots 或 canonical 一律要網站管理員核准；要帶 rankmath-term-seo-get 的 hash。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_posts',
 				'idempotent'   => true,
@@ -180,10 +180,21 @@ final class YSRankMathPack extends YSAbstractPack {
 						'robots'         => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'enum' => [ 'index', 'noindex', 'follow', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ] ], 'maxItems' => 7, 'description' => 'robots 值；要回到模板請用 reset。' ],
 						'canonical_url'  => [ 'type' => 'string', 'maxLength' => 2000, 'description' => '本站網址；要清掉請用 reset。' ],
 						'breadcrumb_title' => [ 'type' => 'string', 'maxLength' => 1000, 'description' => '麵包屑顯示的名稱（沒設＝項目名稱）。' ],
+						'advanced_robots' => [
+							'type'                 => 'object',
+							'properties'           => [
+								'max-snippet'       => [ 'type' => 'integer', 'minimum' => -1, 'description' => '搜尋結果摘要最多幾個字元；-1＝不限、0＝不顯示。' ],
+								'max-video-preview' => [ 'type' => 'integer', 'minimum' => -1, 'description' => '影片預覽最多幾秒；-1＝不限。' ],
+								'max-image-preview' => [ 'type' => 'string', 'enum' => [ 'none', 'standard', 'large' ], 'description' => '圖片預覽大小。' ],
+							],
+							'additionalProperties' => false,
+							'minProperties'        => 1,
+							'description'          => '進階 robots；只送要設的鍵；要回到分類法模板或全站設定請用 reset。',
+						],
 						'reset'          => [
 							'type'        => 'array',
 							'items'       => [ 'type' => 'string', 'enum' => YSRankMathTermTools::WRITABLE ],
-							'maxItems'    => 6,
+							'maxItems'    => 7,
 							'description' => '清掉這些欄位，回到分類法模板或全站設定。',
 						],
 						'expected_hash'  => $hash,
@@ -200,7 +211,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			// 社群分享（1.2.5）：文章或分類項目擇一。
 			'social-get'           => [
 				'label'        => '讀取社群分享設定',
-				'description'  => '讀一篇文章（post_id）或一個分類項目（taxonomy＋term_id）的 Rank Math 社群分享設定：Facebook 的標題、描述、圖片，X（Twitter）是否沿用 Facebook、自己的標題、描述、圖片與卡片類型（只有文章）。沒設的欄位標 source=default 並說明前台改用什麼。回傳 hash 給 social-update 用。',
+				'description'  => '讀一篇文章（post_id）、一個分類項目（taxonomy＋term_id）或一位作者的作者彙整頁（user_id）的 Rank Math 社群分享設定：Facebook 的標題、描述、圖片，X（Twitter）是否沿用 Facebook、自己的標題、描述、圖片與卡片類型（只有文章）。沒設的欄位標 source=default 並說明前台改用什麼。回傳 hash 給 social-update 用。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -209,6 +220,7 @@ final class YSRankMathPack extends YSAbstractPack {
 						'post_id'  => $post_id,
 						'taxonomy' => $taxonomy,
 						'term_id'  => $term_id,
+						'user_id'  => [ 'type' => 'integer', 'minimum' => 1, 'description' => '作者（使用者）ID：讀這位作者的作者彙整頁。' ],
 					],
 					'additionalProperties' => false,
 				],
@@ -217,7 +229,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			],
 			'social-update'        => [
 				'label'        => '修改社群分享設定',
-				'description'  => '改一篇文章（post_id）或一個分類項目（taxonomy＋term_id）的 Facebook 標題（≤200 字）、描述（≤500 字）、圖片（媒體 ID），X 是否沿用 Facebook（twitter_use_facebook，沒設＝沿用）、X 標題、描述、圖片，文章另可改 X 卡片類型（summary、summary_large_image）。純文字，可含 Rank Math 變數。reset 清掉欄位回到預設。要帶 rankmath-social-get 的 hash。',
+				'description'  => '改一篇文章（post_id）、一個分類項目（taxonomy＋term_id）或一位作者的作者彙整頁（user_id）的 Facebook 標題（≤200 字）、描述（≤500 字）、圖片（媒體 ID），X 是否沿用 Facebook（twitter_use_facebook，沒設＝沿用）、X 標題、描述、圖片，文章另可改 X 卡片類型（summary、summary_large_image）。純文字，可含 Rank Math 變數。reset 清掉欄位回到預設。要帶 rankmath-social-get 的 hash。作者頁在 Rank Math 作者彙整關著時不能改。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -226,6 +238,7 @@ final class YSRankMathPack extends YSAbstractPack {
 						'post_id'              => $post_id,
 						'taxonomy'             => $taxonomy,
 						'term_id'              => $term_id,
+						'user_id'              => [ 'type' => 'integer', 'minimum' => 1, 'description' => '作者（使用者）ID：改這位作者的作者彙整頁。' ],
 						'facebook_title'       => [ 'type' => 'string', 'maxLength' => 1000 ],
 						'facebook_description' => [ 'type' => 'string', 'maxLength' => 3000 ],
 						'facebook_image_id'    => [ 'type' => 'integer', 'minimum' => 1, 'description' => '媒體庫圖片 ID（建議 1200×630）。' ],
@@ -253,7 +266,7 @@ final class YSRankMathPack extends YSAbstractPack {
 		if ( self::module_active( 'rich-snippet' ) ) {
 			$tools['post-schema-get']    = [
 				'label'        => '讀取結構化資料',
-				'description'  => '讀一篇的 Rank Math 結構化資料（schema）：每筆的 meta_id、類型、是否主要、欄位摘要；raw=true 回完整內容。回傳 hash 給 post-schema-update 用。',
+				'description'  => '讀一篇的 Rank Math 結構化資料（schema）：每筆的 meta_id、類型、是否主要、欄位摘要；raw=true 回完整內容。blocks 列出內容裡會產生結構化資料的 Rank Math 區塊（FAQ、HowTo；唯讀，改內容用區塊工具）。回傳 hash 給 post-schema-update、post-schema-delete 用。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -270,7 +283,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			];
 			$tools['post-schema-update'] = [
 				'label'        => '修改結構化資料',
-				'description'  => '改既有一筆（給 meta_id，data 裡的欄位覆蓋原值；metadata 只能改 title、isPrimary；不能改 @type），或新增內建類型（不給 meta_id，給 type：Article、FAQPage、Product、LocalBusiness、Service、Event）。不收自訂 JSON-LD。內容要與頁面上真的內容一致。',
+				'description'  => '改既有一筆（給 meta_id，data 裡的欄位覆蓋原值；metadata 只能改 title、isPrimary；不能改 @type），或新增 Rank Math 內建類型（不給 meta_id，給 type：Article／BlogPosting／NewsArticle、Book、Course、Event 與各種活動子類型、JobPosting、MusicGroup／MusicAlbum、Person、Product、Recipe、Restaurant、Service、SoftwareApplication、VideoObject、FAQPage、LocalBusiness）。少了 Rank Math 模板的必填欄位會回 missing_fields 警告。HowTo（與 FAQ）在 Rank Math 免費版是區塊，請用 block-insert 插 rank-math/howto-block、rank-math/faq-block。不收自訂 JSON-LD。內容要與頁面上真的內容一致。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -278,7 +291,7 @@ final class YSRankMathPack extends YSAbstractPack {
 					'properties'           => [
 						'post_id'       => $post_id,
 						'meta_id'       => [ 'type' => 'integer', 'minimum' => 1, 'description' => '要改的那一筆（post-schema-get 的 meta_id）；新增時不給。' ],
-						'type'          => [ 'type' => 'string', 'enum' => [ 'Article', 'FAQPage', 'Product', 'LocalBusiness', 'Service', 'Event' ], 'description' => '新增時的類型。' ],
+						'type'          => [ 'type' => 'string', 'enum' => array_merge( YSRankMathTools::NEW_SCHEMA_TYPES, [ 'HowTo' ] ), 'description' => '新增時的類型（HowTo 會回錯誤說明改用區塊）。' ],
 						'data'          => [ 'type' => 'object', 'description' => 'schema 欄位（例 FAQPage 的 mainEntity）。' ],
 						'expected_hash' => $hash,
 					],
@@ -289,6 +302,7 @@ final class YSRankMathPack extends YSAbstractPack {
 				'permission'   => [ YSRankMathTools::class, 'can_update_schema' ],
 			];
 		}
+		$tools = array_merge( $tools, YSRankMathObjectTools::definitions() );
 		return $tools;
 	}
 }

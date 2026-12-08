@@ -8,10 +8,13 @@
  * - rank_math_facebook_image（網址）＋rank_math_facebook_image_id、rank_math_twitter_image＋rank_math_twitter_image_id：
  *   前台用 _image_id 取圖（includes/opengraph/class-image.php），兩個一起寫；空＝用精選圖片或全站預設圖；
  * - rank_math_twitter_use_facebook：'on'／'off'，沒有這筆＝'on'（X 沿用 Facebook 的值；includes/opengraph/class-twitter.php）；
- * - rank_math_twitter_card_type：summary／summary_large_image（只有文章；分類項目 Rank Math 不讀），空＝全站設定。
+ * - rank_math_twitter_card_type：summary／summary_large_image（只有文章；分類項目、作者 Rank Math 不讀），空＝全站設定。
+ * - 1.3.0 加作者（user_id，user meta 同名）：作者頁的 og 標題、描述、圖片讀 user meta（opengraph/class-opengraph.php、class-image.php
+ *   set_author_image）；但「X 是否沿用 Facebook」Rank Math 在作者頁讀的是文章 meta（class-twitter.php use_facebook），不看使用者的設定。
+ *   作者彙整關掉或作者 SEO 欄位關掉時不寫（同 rankmath-author-seo-update，YSRankMathAuthorTools::write_blocked）。
  *
- * 權限：讀要 edit_post／edit_term；改另要 rank_math_onpage_social（Rank Math 社群分頁的能力）。
- * 寫入：expected_hash 樂觀鎖、讀回不一致就還原。不涉及 HPOS（文章 meta 與 term meta）。
+ * 權限：讀要 edit_post／edit_term／edit_user；改另要 rank_math_onpage_social（Rank Math 社群分頁的能力）。
+ * 寫入：expected_hash 樂觀鎖、讀回不一致就還原。不涉及 HPOS（文章、term、user meta）。
  *
  * @package YangSheep\MCP\Tools\RankMath
  */
@@ -47,30 +50,42 @@ final class YSRankMathSocialTools {
 
 	/* ───────────── 對象 ───────────── */
 
+	/** 對象類型 => 讀取要的 meta capability。 */
+	private const READ_CAPS = [
+		'post' => 'edit_post',
+		'term' => 'edit_term',
+		'user' => 'edit_user',
+	];
+
 	/**
-	 * 對象：給 post_id（文章）或 taxonomy＋term_id（分類項目），只能擇一。
+	 * 對象：給 post_id（文章）、taxonomy＋term_id（分類項目）或 user_id（作者彙整頁，1.3.0），只能擇一。
 	 *
 	 * @param mixed $input 輸入。
 	 * @param bool  $write 寫入（文章狀態要可寫）。
-	 * @return array{type: string, id: int, object: \WP_Post|\WP_Term}|\WP_Error
+	 * @return array{type: string, id: int, object: \WP_Post|\WP_Term|\WP_User}|\WP_Error
 	 */
 	private static function target( $input, bool $write ) {
-		$input   = is_array( $input ) ? $input : [];
+		$input    = is_array( $input ) ? $input : [];
 		$has_post = isset( $input['post_id'] );
 		$has_term = isset( $input['term_id'] ) || isset( $input['taxonomy'] );
-		if ( $has_post === $has_term ) {
-			return new \WP_Error( 'ys_mcp_rm_social_target', '給 post_id（文章、頁面、商品）或 taxonomy＋term_id（分類項目），只能擇一。' );
+		$has_user = isset( $input['user_id'] );
+		if ( 1 !== (int) $has_post + (int) $has_term + (int) $has_user ) {
+			return new \WP_Error( 'ys_mcp_rm_social_target', '給 post_id（文章、頁面、商品）、taxonomy＋term_id（分類項目）或 user_id（作者彙整頁），只能擇一。' );
 		}
 		if ( $has_post ) {
 			$post = YSRankMathTools::resolve_post( $input, $write );
 			return is_wp_error( $post ) ? $post : [ 'type' => 'post', 'id' => (int) $post->ID, 'object' => $post ];
+		}
+		if ( $has_user ) {
+			$user = YSRankMathAuthorTools::resolve_user( $input );
+			return is_wp_error( $user ) ? $user : [ 'type' => 'user', 'id' => (int) $user->ID, 'object' => $user ];
 		}
 		$term = YSRankMathTermTools::resolve_term( $input );
 		return is_wp_error( $term ) ? $term : [ 'type' => 'term', 'id' => (int) $term->term_id, 'object' => $term ];
 	}
 
 	/**
-	 * 讀：edit_post／edit_term。
+	 * 讀：edit_post／edit_term／edit_user。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return true|\WP_Error
@@ -80,11 +95,11 @@ final class YSRankMathSocialTools {
 		if ( is_wp_error( $t ) ) {
 			return $t;
 		}
-		return YSPermission::object_cap( 'post' === $t['type'] ? 'edit_post' : 'edit_term', $t['id'], '讀取社群分享設定' );
+		return YSPermission::object_cap( self::READ_CAPS[ $t['type'] ], $t['id'], '讀取社群分享設定' );
 	}
 
 	/**
-	 * 改：edit_post／edit_term＋rank_math_onpage_social。
+	 * 改：edit_post／edit_term／edit_user＋rank_math_onpage_social。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return true|\WP_Error
@@ -117,11 +132,15 @@ final class YSRankMathSocialTools {
 			'image'       => self::image_field( $meta['facebook_image_id'], $meta['facebook_image'], 'post' === $t['type'] ? '沒設：用精選圖片，再沒有就用全站預設分享圖' : '沒設：用全站預設分享圖' ),
 		];
 		$use  = 'off' !== $meta['twitter_use_facebook'];
-		$tw   = [
+		$note = $use ? 'X 沿用 Facebook 的標題、描述與圖片；下面三欄前台不會用。' : 'X 用下面自己的標題、描述與圖片。';
+		if ( 'user' === $t['type'] ) {
+			$note = '作者頁的 X 是否沿用 Facebook，Rank Math 不看這位使用者的設定（讀的是頁面上文章的設定，通常是沿用），所以 X 的標題、描述、圖片前台多半不會用。';
+		}
+		$tw = [
 			'use_facebook' => [
 				'value'  => $use,
 				'source' => '' !== $meta['twitter_use_facebook'] ? 'meta' : 'default',
-				'note'   => $use ? 'X 沿用 Facebook 的標題、描述與圖片；下面三欄前台不會用。' : 'X 用下面自己的標題、描述與圖片。',
+				'note'   => $note,
 			],
 			'title'        => self::field( $meta['twitter_title'], '沒設：用 SEO 標題' ),
 			'description'  => self::field( $meta['twitter_description'], '沒設：用 SEO 描述' ),
@@ -153,13 +172,21 @@ final class YSRankMathSocialTools {
 		if ( is_wp_error( $t ) ) {
 			return $t;
 		}
+		if ( 'user' === $t['type'] ) {
+			$blocked = YSRankMathAuthorTools::write_blocked();
+			if ( null !== $blocked ) {
+				return $blocked;
+			}
+		}
 		$before = self::read_meta( $t );
 		if ( (string) ( $input['expected_hash'] ?? '' ) !== self::hash( $before ) ) {
 			return new \WP_Error( 'ys_mcp_rm_content_changed', 'content_changed：讀取之後被改過（或 expected_hash 不對）。請重新呼叫 rankmath-social-get 拿新的 hash。' );
 		}
 		$reset = array_values( array_intersect( (array) ( $input['reset'] ?? [] ), self::RESETTABLE ) );
-		if ( 'term' === $t['type'] && ( array_key_exists( 'twitter_card_type', $input ) || in_array( 'twitter_card_type', $reset, true ) ) ) {
-			return new \WP_Error( 'ys_mcp_rm_social_card_term', '分類項目沒有 X 卡片類型（Rank Math 只在文章讀這個欄位）。' );
+		if ( 'post' !== $t['type'] && ( array_key_exists( 'twitter_card_type', $input ) || in_array( 'twitter_card_type', $reset, true ) ) ) {
+			return 'term' === $t['type']
+				? new \WP_Error( 'ys_mcp_rm_social_card_term', '分類項目沒有 X 卡片類型（Rank Math 只在文章讀這個欄位）。' )
+				: new \WP_Error( 'ys_mcp_rm_social_card_user', '作者沒有 X 卡片類型（Rank Math 只在文章讀這個欄位）。' );
 		}
 		$set  = []; // meta key => 值（'' ＝刪除）。
 		$warn = [];
@@ -227,11 +254,16 @@ final class YSRankMathSocialTools {
 		if ( 'off' !== $after_use && [] !== array_filter( $touch_tw, 'strlen' ) ) {
 			$warn[] = 'twitter_use_facebook：X 目前沿用 Facebook 的值，剛改的 X 標題、描述或圖片前台不會用；要 X 用自己的值請一起送 twitter_use_facebook: false。';
 		}
+		if ( 'user' === $t['type'] && [] !== array_intersect_key( $set, array_flip( [ 'rank_math_twitter_use_facebook', 'rank_math_twitter_title', 'rank_math_twitter_description', 'rank_math_twitter_image_id' ] ) ) ) {
+			$warn[] = 'author_page：作者頁的 X 是否沿用 Facebook，Rank Math 不看這位使用者的設定（讀的是頁面上文章的設定，通常是沿用），X 的欄位前台多半不會用；Facebook 的標題、描述、圖片會用。';
+		}
 
 		$type  = $t['type'];
 		$id    = $t['id'];
 		$write = static function ( string $key, string $value ) use ( $type, $id ): void {
-			if ( '' === $value ) {
+			if ( 'user' === $type ) {
+				'' === $value ? delete_user_meta( $id, $key ) : update_user_meta( $id, $key, wp_slash( $value ) );
+			} elseif ( '' === $value ) {
 				'post' === $type ? delete_post_meta( $id, $key ) : delete_term_meta( $id, $key );
 			} else {
 				'post' === $type ? update_post_meta( $id, $key, wp_slash( $value ) ) : update_term_meta( $id, $key, wp_slash( $value ) );
@@ -252,12 +284,19 @@ final class YSRankMathSocialTools {
 		}
 		if ( 'post' === $type ) {
 			YSCachePurger::on_post( $id );
-		} else {
+		} elseif ( 'term' === $type ) {
 			clean_term_cache( $id, $t['object']->taxonomy );
+		} else {
+			clean_user_cache( $id );
 		}
 		$after = self::read_meta( $t );
+		$label = [
+			'post' => ' #' . $id,
+			'term' => '分類項目 #' . $id,
+			'user' => '作者 #' . $id,
+		][ $type ];
 		return [
-			'message'  => '已更新' . ( 'post' === $type ? ' #' . $id : '分類項目 #' . $id ) . ' 的社群分享設定' . ( [] !== $reset ? '（' . implode( '、', $reset ) . ' 已清除）' : '' ) . '。',
+			'message'  => '已更新' . $label . ' 的社群分享設定' . ( [] !== $reset ? '（' . implode( '、', $reset ) . ' 已清除）' : '' ) . '。',
 			'hash'     => self::hash( $after ),
 			'warnings' => $warn,
 		];
@@ -300,10 +339,14 @@ final class YSRankMathSocialTools {
 	 * @return array<string, string>
 	 */
 	private static function raw( array $t, array $keys ): array {
-		wp_cache_delete( $t['id'], 'post' === $t['type'] ? 'post_meta' : 'term_meta' );
+		wp_cache_delete( $t['id'], $t['type'] . '_meta' );
 		$out = [];
 		foreach ( $keys as $key ) {
-			$v           = 'post' === $t['type'] ? get_post_meta( $t['id'], $key, true ) : get_term_meta( $t['id'], $key, true );
+			if ( 'user' === $t['type'] ) {
+				$v = get_user_meta( $t['id'], $key, true );
+			} else {
+				$v = 'post' === $t['type'] ? get_post_meta( $t['id'], $key, true ) : get_term_meta( $t['id'], $key, true );
+			}
 			$out[ $key ] = is_scalar( $v ) ? (string) $v : '';
 		}
 		return $out;
@@ -364,6 +407,14 @@ final class YSRankMathSocialTools {
 	 * @return array<string, mixed>
 	 */
 	private static function describe( array $t ): array {
+		if ( 'user' === $t['type'] ) {
+			return [
+				'type'         => 'user',
+				'id'           => $t['id'],
+				'display_name' => (string) $t['object']->display_name,
+				'link'         => (string) get_author_posts_url( $t['id'], $t['object']->user_nicename ),
+			];
+		}
 		if ( 'post' === $t['type'] ) {
 			return [
 				'type'      => 'post',

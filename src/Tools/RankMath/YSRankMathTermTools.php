@@ -7,13 +7,16 @@
  * - rank_math_focus_keyword：逗號分隔字串；
  * - rank_math_canonical_url：esc_url_raw；
  * - rank_math_robots：字串清單（空＝用分類法模板或全站設定）；
- * - rank_math_advanced_robots：關聯陣列（這裡只讀）。
+ * - rank_math_advanced_robots：關聯陣列（max-snippet、max-video-preview、max-image-preview；1.3.0 起可寫，格式同文章）。
  * 分類法模板在 option rank-math-options-titles：tax_{分類法}_title、_description、_custom_robots、_robots；全站 robots_global。
  *
- * 權限：讀要 edit_term（逐項）；改標題、描述、焦點關鍵字另要 rank_math_onpage_general；改 robots、canonical 另要 rank_math_onpage_advanced。
- * 只處理前台公開（is_taxonomy_viewable）、開放給 YS MCP 的分類法（YSTermTools::allowed_taxonomies()），YS CART 前綴一律不收。
+ * 權限：讀要 edit_term（逐項）；改標題、描述、焦點關鍵字另要 rank_math_onpage_general；改 robots、advanced_robots、canonical 另要 rank_math_onpage_advanced。
+ * 分類法（1.3.0）：開放給 YS MCP 的（YSTermTools::allowed_taxonomies()，前台公開）照舊，再加上 Rank Math 自己會顯示 SEO 欄位的
+ * （RankMath\Helpers\Taxonomy::get_allowed_taxonomies：public、Rank Math 認得、沒被 rank_math/excluded_taxonomies 排除、
+ * titles.tax_{分類法}_add_meta_box 沒關）——自訂文章類型上的自訂分類法常只在後者。後者也過站方的 ys_mcp_core_taxonomies；
+ * YS CART 前綴、只掛在交易類型上的一律不收。
  * 寫入：expected_hash 樂觀鎖、讀回不一致就還原、robots 白名單（YSRankMathTools::normalize_robots）、canonical 只准本站；
- * 改 robots 或 canonical 一律要核准（approval_when），核准單有「前 → 後」預覽。
+ * 改 robots、advanced_robots 或 canonical 一律要核准（approval_when），核准單有「前 → 後」預覽。
  *
  * meta 是 term meta（不是訂單），不涉及 HPOS。
  *
@@ -22,6 +25,7 @@
 
 namespace YangSheep\MCP\Tools\RankMath;
 
+use YangSheep\MCP\Tools\Core\YSPostTools;
 use YangSheep\MCP\Tools\Core\YSTermTools;
 use YangSheep\MCP\Tools\YSCachePurger;
 use YangSheep\MCP\Tools\YSPermission;
@@ -41,11 +45,14 @@ final class YSRankMathTermTools {
 		'breadcrumb_title' => 'rank_math_breadcrumb_title',
 	];
 
-	/** 可以寫的欄位（advanced_robots 只讀）。 */
-	public const WRITABLE = [ 'title', 'description', 'focus_keywords', 'canonical_url', 'robots', 'breadcrumb_title' ];
+	/** 可以寫的欄位（1.3.0 加 advanced_robots）。 */
+	public const WRITABLE = [ 'title', 'description', 'focus_keywords', 'canonical_url', 'robots', 'breadcrumb_title', 'advanced_robots' ];
 
 	/** 改了一定要核准的欄位。 */
-	public const APPROVAL_FIELDS = [ 'robots', 'canonical_url' ];
+	public const APPROVAL_FIELDS = [ 'robots', 'canonical_url', 'advanced_robots' ];
+
+	/** 值是陣列的欄位（reset＝空陣列）。 */
+	private const ARRAY_FIELDS = [ 'robots', 'advanced_robots' ];
 
 	/** YS CART 的分類法前綴：一律不收。 */
 	private const BLOCKED_PREFIXES = [ 'ys_ec_', 'ys-ec-', 'ys_cart', 'ys-cart', 'yscart' ];
@@ -53,7 +60,7 @@ final class YSRankMathTermTools {
 	/* ───────────── 分類法與項目 ───────────── */
 
 	/**
-	 * 可以讀寫 SEO 的分類法：開放給 YS MCP、前台公開、不是 YS CART 的。
+	 * 可以讀寫 SEO 的分類法：開放給 YS MCP、前台公開、不是 YS CART 的；1.3.0 再加上 Rank Math 自己會顯示 SEO 欄位的。
 	 *
 	 * @return string[]
 	 */
@@ -65,7 +72,54 @@ final class YSRankMathTermTools {
 			}
 			$out[] = $name;
 		}
+		$rank_math = self::rank_math_taxonomies();
+		/** 站方用 ys_mcp_core_taxonomies 拿掉的分類法，這裡也不加回來（說明見 YSTermTools::allowed_taxonomies()）。 */
+		foreach ( (array) apply_filters( 'ys_mcp_core_taxonomies', $rank_math ) as $name ) {
+			if ( ! is_string( $name ) || in_array( $name, $out, true ) || ! in_array( $name, $rank_math, true ) || self::blocked_name( $name ) || self::transaction_only( $name ) ) {
+				continue;
+			}
+			$out[] = $name;
+		}
 		return $out;
+	}
+
+	/**
+	 * Rank Math 會在編輯畫面顯示 SEO 欄位的分類法（同 RankMath\Helpers\Taxonomy::get_allowed_taxonomies，不用它的靜態快取）：
+	 * public、Rank Math 認得（YSRankMathTools::rank_math_viewable）、過 rank_math/excluded_taxonomies、titles.tax_{分類法}_add_meta_box 沒關
+	 * （沒有這個鍵、off、false 都算關；Rank Math 安裝時只有 category 預設開）。
+	 *
+	 * @return string[]
+	 */
+	public static function rank_math_taxonomies(): array {
+		$taxes = [];
+		foreach ( get_taxonomies( [ 'public' => true ], 'objects' ) as $tax ) {
+			if ( $tax instanceof \WP_Taxonomy && YSRankMathTools::rank_math_viewable( $tax ) ) {
+				$taxes[ $tax->name ] = $tax;
+			}
+		}
+		/** Rank Math 自己的 filter（includes/helpers/class-taxonomy.php filter_exclude_taxonomies）。 */
+		$taxes = apply_filters( 'rank_math/excluded_taxonomies', $taxes );
+		$out   = [];
+		foreach ( is_array( $taxes ) ? array_keys( $taxes ) : [] as $name ) {
+			if ( taxonomy_exists( (string) $name ) && false !== YSRankMathTools::setting( 'tax_' . $name . '_add_meta_box' ) ) {
+				$out[] = (string) $name;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 只掛在交易類型（訂單、退款、優惠券、訂閱…）上的分類法。
+	 *
+	 * @param string $name 分類法。
+	 */
+	private static function transaction_only( string $name ): bool {
+		$tax = get_taxonomy( $name );
+		if ( ! $tax instanceof \WP_Taxonomy ) {
+			return true;
+		}
+		$types = array_map( 'strval', (array) $tax->object_type );
+		return [] !== $types && [] === array_filter( $types, static fn( string $type ): bool => ! YSPostTools::is_transaction_type( $type ) );
 	}
 
 	/**
@@ -119,7 +173,7 @@ final class YSRankMathTermTools {
 	}
 
 	/**
-	 * 改：edit_term＋rank_math_onpage_general；有 robots 或 canonical_url 另要 rank_math_onpage_advanced。
+	 * 改：edit_term＋rank_math_onpage_general；有 robots、advanced_robots 或 canonical_url 另要 rank_math_onpage_advanced。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return true|\WP_Error
@@ -138,13 +192,13 @@ final class YSRankMathTermTools {
 			return $ok;
 		}
 		if ( self::approval_when( $input ) ) {
-			return YSPermission::cap( 'rank_math_onpage_advanced', '修改分類項目的索引設定（robots、canonical）' );
+			return YSPermission::cap( 'rank_math_onpage_advanced', '修改分類項目的索引設定（robots、advanced_robots、canonical）' );
 		}
 		return true;
 	}
 
 	/**
-	 * 這一次是不是一定要核准：有改 robots 或 canonical_url（含 reset 這兩個）。
+	 * 這一次是不是一定要核准：有改 robots、advanced_robots 或 canonical_url（含 reset 這幾個）。
 	 *
 	 * @param mixed $input 輸入。
 	 */
@@ -173,10 +227,11 @@ final class YSRankMathTermTools {
 		if ( is_wp_error( $term ) ) {
 			return $term;
 		}
-		$meta = self::read_meta( (int) $term->term_id );
-		$tpl  = self::templates( $term->taxonomy );
-		$link = get_term_link( $term );
-		$out  = [
+		$meta    = self::read_meta( (int) $term->term_id );
+		$tpl     = self::templates( $term->taxonomy );
+		$link    = get_term_link( $term );
+		$metabox = in_array( $term->taxonomy, self::rank_math_taxonomies(), true );
+		$out     = [
 			'term'            => [
 				'id'       => (int) $term->term_id,
 				'taxonomy' => $term->taxonomy,
@@ -205,6 +260,9 @@ final class YSRankMathTermTools {
 			],
 			'breadcrumb_title' => '' !== $meta['breadcrumb_title'] ? [ 'value' => $meta['breadcrumb_title'], 'source' => 'meta' ] : [ 'value' => '', 'source' => 'default', 'note' => '沒設：麵包屑用項目名稱。' ],
 			'template'        => $tpl,
+			// 1.3.0：Rank Math 在這個分類法的編輯畫面有沒有顯示 SEO 欄位（不算進 hash）。
+			'rank_math_metabox' => $metabox,
+			'notes'           => $metabox ? [] : [ 'Rank Math 沒有在這個分類法的編輯畫面顯示 SEO 欄位（Rank Math → Titles & Meta → 這個分類法的 Add SEO Controls 關著，或分類法被排除）；這裡寫的值前台照樣會用，只是後台編輯畫面看不到。' ],
 			'hash'            => self::hash( $meta ),
 		];
 		$rendered = self::rendered( $meta, $tpl, $term );
@@ -339,7 +397,7 @@ final class YSRankMathTermTools {
 		$changes = [];
 		$warn    = [];
 		foreach ( array_keys( $reset ) as $field ) {
-			$changes[ $field ] = 'robots' === $field ? [] : '';
+			$changes[ $field ] = in_array( $field, self::ARRAY_FIELDS, true ) ? [] : '';
 		}
 		foreach ( [ 'title' => 120, 'description' => 320 ] as $field => $max ) {
 			if ( ! array_key_exists( $field, $input ) ) {
@@ -423,8 +481,25 @@ final class YSRankMathTermTools {
 			}
 			$changes['breadcrumb_title'] = $value;
 		}
+		if ( array_key_exists( 'advanced_robots', $input ) ) {
+			$adv = YSRankMathTools::normalize_advanced( $input['advanced_robots'] );
+			if ( is_wp_error( $adv ) ) {
+				return $adv;
+			}
+			if ( [] === $adv ) {
+				return new \WP_Error( 'ys_mcp_rm_empty', 'advanced_robots 是空的；要回到分類法模板或全站設定請用 reset: ["advanced_robots"]。' );
+			}
+			$changes['advanced_robots'] = $adv;
+		}
 		if ( [] === $changes ) {
-			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、robots、canonical_url、breadcrumb_title 或 reset）。' );
+			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、robots、advanced_robots、canonical_url、breadcrumb_title 或 reset）。' );
+		}
+		if ( [] !== ( $changes['advanced_robots'] ?? [] ) ) {
+			// Rank Math 只在 index 而且沒有 nosnippet 時輸出進階 robots（frontend/paper/class-paper.php advanced_robots）。
+			$robots = self::robots_info( $changes['robots'] ?? $meta['robots'], $term->taxonomy )['value'];
+			if ( in_array( 'noindex', $robots, true ) || in_array( 'nosnippet', $robots, true ) ) {
+				$warn[] = 'advanced_robots：這個項目的 robots 有 noindex 或 nosnippet，Rank Math 不會輸出 max-snippet 這類進階設定。';
+			}
 		}
 		return [
 			'term'    => $term,
@@ -601,7 +676,15 @@ final class YSRankMathTermTools {
 	 */
 	private static function show( $value ): string {
 		if ( is_array( $value ) ) {
-			return [] === $value ? '（模板／全站）' : implode( ', ', array_map( 'strval', $value ) );
+			if ( [] === $value ) {
+				return '（模板／全站）';
+			}
+			$parts = [];
+			foreach ( $value as $key => $item ) {
+				// robots 是清單；advanced_robots 是 鍵: 值。
+				$parts[] = is_int( $key ) ? (string) $item : $key . ': ' . (string) $item;
+			}
+			return implode( ', ', $parts );
 		}
 		$value = (string) $value;
 		return '' === $value ? '（模板）' : mb_substr( $value, 0, 200 );

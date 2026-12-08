@@ -17,7 +17,8 @@
  *   寫入讀回、Rank Math 實際算出的 robots 與 canonical、彙整關掉或 SEO 欄位關掉時拒寫、讀回不一致會還原、reset。
  * 6 社群分享 user_id：對象擇一、讀寫 user meta、卡片類型拒絕、權限、彙整關掉拒寫、X 沿用的說明、reset。
  * 7 結構化資料：內容裡的 FAQ／HowTo 區塊列出來、HowTo 不收成 meta、新類型（metadata.title 照 Rank Math 模板）、缺必要欄位警告、
- *   刪除（樂觀鎖、別篇或不存在的 meta_id、預覽、權限、只刪那一筆、shortcut 刪掉、rank_math_rich_snippet=off、刪除失敗會還原）。
+ *   刪除（樂觀鎖、別篇或不存在的 meta_id、預覽、權限、只刪那一筆、shortcut 刪掉、rank_math_rich_snippet=off、刪除失敗會還原、
+ *   刪光的 no_schema 警告與 note）；指引裡的 FAQ 區塊寫法 block-insert 收得下、schema-get 認得。
  * 8 SEO 分數：沒有回 null、有回整數、不影響 hash。
  * 9 前台：作者頁的 title 與 og:title、文章頁的 ld+json 有新類型（SoftwareApplication）、FAQPage、HowTo。
  *   robots 與 canonical 在 DEV（blog_public=0）前台一律 noindex、不輸出 canonical，改在程序內模擬前台查詢、讓 Rank Math 自己算（[4]、[5]）。
@@ -31,6 +32,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
+use YangSheep\MCP\Tools\Core\YSBlockTools;
 use YangSheep\MCP\Tools\Core\YSTermTools;
 use YangSheep\MCP\Tools\RankMath\YSRankMathAuthorTools;
 use YangSheep\MCP\Tools\RankMath\YSRankMathSocialTools;
@@ -676,8 +678,30 @@ try {
 		} else {
 			$t_ok( '[9] 文章頁 ld+json 有 SoftwareApplication（新類型）、FAQPage（區塊）、HowTo（group 裡的區塊）', false !== strpos( $html7, '"@type":"SoftwareApplication"' ) && false !== strpos( $html7, '"FAQPage"' ) && false !== strpos( $html7, '"@type":"HowTo"' ) );
 		}
+		// 把剩下的逐筆刪光：最後一筆回 no_schema 警告，之後 schema-get 的 note 說明 rich_snippet=off。
+		$last = null;
+		for ( $i = 0; $i < 10; $i++ ) {
+			$gl = YSRankMathTools::schema_get( $sin );
+			if ( ! is_array( $gl ) || [] === $gl['items'] ) {
+				break;
+			}
+			$last = YSRankMathTools::schema_delete( $sin + [ 'meta_id' => (int) $gl['items'][0]['meta_id'], 'expected_hash' => $gl['hash'] ] );
+			if ( ! is_array( $last ) ) {
+				break;
+			}
+		}
+		$t_ok( '[7] 刪掉最後一筆：警告 no_schema', is_array( $last ) && false !== strpos( implode( "\n", $last['warnings'] ), 'no_schema' ), $t_msg( $last ) );
 		$g10 = YSRankMathTools::schema_get( $sin );
-		$t_ok( '[7] rich_snippet=off 時 schema-get 的 note 說明', is_array( $g10 ) && false !== strpos( (string) $g10['note'], 'rank_math_rich_snippet' ), $t_msg( $g10 ) );
+		$t_ok( '[7] 刪光後 rich_snippet=off：schema-get 的 note 說明', is_array( $g10 ) && 0 === $g10['count'] && false !== strpos( (string) $g10['note'], 'rank_math_rich_snippet' ), $t_msg( $g10 ) );
+		// 指引裡的 FAQ 區塊寫法：block-insert 收得下、schema-get 認得。
+		$bg = YSBlockTools::get_blocks( $sin );
+		$fm = '<!-- wp:rank-math/faq-block {"questions":[{"id":"faq-q-ysmcp03","title":"ysmcp03 指引問題","content":"ysmcp03 指引回答","visible":true}]} -->'
+			. '<div class="wp-block-rank-math-faq-block"><div class="rank-math-faq-item"><h3 class="rank-math-question">ysmcp03 指引問題</h3><div class="rank-math-answer">ysmcp03 指引回答</div></div></div>'
+			. '<!-- /wp:rank-math/faq-block -->';
+		$bi = is_array( $bg ) ? YSBlockTools::insert( $sin + [ 'expected_hash' => $bg['content_hash'], 'markup' => $fm ] ) : $bg;
+		$g11 = YSRankMathTools::schema_get( $sin );
+		$faqs = array_values( array_filter( is_array( $g11 ) ? $g11['blocks'] : [], static fn( $b ) => 'rank-math/faq-block' === $b['block'] ) );
+		$t_ok( '[7] 指引的 FAQ 區塊寫法：block-insert 收下、schema-get 多一個 1 題的 FAQ 區塊', is_array( $bi ) && 2 === count( $faqs ) && 1 === $faqs[1]['items'], $t_msg( $bi ) );
 	}
 
 	/* ───── 8 SEO 分數 ───── */
