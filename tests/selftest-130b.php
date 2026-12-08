@@ -555,13 +555,14 @@ try {
 	$w    = $t_upd( 'general_meta', [ 'advanced_robots_global' => [ 'max-snippet' => 77 ] ] );
 	$adv1 = $t_raw( 'titles' )['advanced_robots_global'] ?? null;
 	$t_ok( '[7] 進階 robots 只改 max-snippet，其他子鍵保留', is_array( $w ) && is_array( $adv1 ) && 77 === $adv1['max-snippet'] && ( $adv0['max-video-preview'] ?? null ) === ( $adv1['max-video-preview'] ?? false ) && ( $adv0['max-image-preview'] ?? null ) === ( $adv1['max-image-preview'] ?? false ), $t_msg( $w ) . ' ' . $t_json( $adv1 ) );
-	$w = $t_upd( 'taxonomies', [ 'tax_post_tag_custom_robots' => true, 'tax_post_tag_robots' => [ 'noindex', 'follow' ] ] );
+	// Rank Math 安裝時標籤預設就是自訂 robots＋noindex，所以這裡多加 noarchive 確保真的有改。
+	$w = $t_upd( 'taxonomies', [ 'tax_post_tag_custom_robots' => true, 'tax_post_tag_robots' => [ 'noindex', 'noarchive', 'follow' ] ] );
 	$tr = $t_raw( 'titles' );
-	$t_ok( '[7] robots noindex：存 ["noindex"]（follow 略過並提醒）、danger 提醒', is_array( $w ) && [ 'noindex' ] === ( $tr['tax_post_tag_robots'] ?? null ) && 'on' === ( $tr['tax_post_tag_custom_robots'] ?? null ) && false !== strpos( implode( "\n", $w['warnings'] ), 'noindex' ) && false !== strpos( implode( "\n", $w['warnings'] ), 'follow' ), $t_msg( $w ) );
+	$t_ok( '[7] robots noindex：存 ["noindex","noarchive"]（follow 略過並提醒）、danger 提醒', is_array( $w ) && [ 'noindex', 'noarchive' ] === ( $tr['tax_post_tag_robots'] ?? null ) && 'on' === ( $tr['tax_post_tag_custom_robots'] ?? null ) && false !== strpos( implode( "\n", $w['warnings'] ), 'noindex' ) && false !== strpos( implode( "\n", $w['warnings'] ), 'follow' ), $t_msg( $w ) );
 	$pv = YSRankMathSettingsTools::preview( [ 'group' => 'taxonomies', 'settings' => [ 'tax_post_tag_robots' => [ 'noindex', 'nofollow' ] ], 'expected_hash' => $t_hash( 'taxonomies' ) ] );
 	$tones = array_column( $pv['rows'], 'tone', 'label' );
 	$vals  = array_column( $pv['rows'], 'value', 'label' );
-	$t_ok( '[7] 預覽：noindex 那列是 danger、值是「前 → 後」', 'danger' === ( $tones['tax_post_tag_robots'] ?? '' ) && '["noindex"] → ["noindex","nofollow"]' === ( $vals['tax_post_tag_robots'] ?? '' ), $t_json( $pv ) );
+	$t_ok( '[7] 預覽：noindex 那列是 danger、值是「前 → 後」', 'danger' === ( $tones['tax_post_tag_robots'] ?? '' ) && '["noindex","noarchive"] → ["noindex","nofollow"]' === ( $vals['tax_post_tag_robots'] ?? '' ), $t_json( $pv ) );
 	$w = $t_upd( 'homepage', [ 'homepage_description' => "<b>ysmcp03</b>  描述\n第二行 %sitename%" ] );
 	$t_ok( '[7] 文字照 Rank Math 規則整理（拿掉標籤、合併空白、保留變數）並提醒', is_array( $w ) && 'ysmcp03 描述 第二行 %sitename%' === ( $t_raw( 'titles' )['homepage_description'] ?? null ) && false !== strpos( implode( "\n", $w['warnings'] ), 'cleaned' ), $t_msg( $w ) );
 	$t_ok( '[7] 值沒變再送拒絕', 'ys_mcp_rm_set_nothing' === $t_code( $t_val( 'homepage', [ 'homepage_description' => 'ysmcp03 描述 第二行 %sitename%' ] ) ) );
