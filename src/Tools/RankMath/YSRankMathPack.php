@@ -35,7 +35,7 @@ final class YSRankMathPack extends YSAbstractPack {
 	}
 
 	public function guides(): array {
-		return [ 'rankmath' ];
+		return [ 'rankmath', 'rankmath-settings' ];
 	}
 
 	/**
@@ -262,6 +262,7 @@ final class YSRankMathPack extends YSAbstractPack {
 				'permission'   => [ YSRankMathSocialTools::class, 'can_update' ],
 			],
 		];
+		$tools = array_merge( $tools, YSRankMathSettingsTools::definitions() );
 
 		if ( self::module_active( 'rich-snippet' ) ) {
 			$tools['post-schema-get']    = [
