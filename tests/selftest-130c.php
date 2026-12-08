@@ -358,12 +358,12 @@ try {
 	$t_ok( '[2] exact「?參數」（首頁帶參數）要核准', true === YSRankMathRedirectTools::approval_when_create( $home_q ) );
 	// 1.3.0 審查後補：外站目標、範圍很廣的來源、首頁帶參數（非 exact）、首頁的別名寫法、拖慢網站的 regex。
 	$t_ok( '[2] 外部目標要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => $t_p( 'ext2' ) ] ], 'url_to' => 'https://example.com/ysmcp03-ext2' ] ) );
-	$t_ok( '[2] contains 只有 1 個字要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => '-', 'comparison' => 'contains' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] ) );
+	$t_ok( '[2] contains 只有 1 個字要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => 'q', 'comparison' => 'contains' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] ) );
 	$t_ok( '[2] start 只有 2 個字要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => '/ab', 'comparison' => 'start' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] ) );
 	$t_ok( '[2] end 只有 3 個字要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => 'tml', 'comparison' => 'end' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] ) );
 	$t_ok( '[2] contains 夠具體（本站內部目標）不用核准', false === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => $t_tag . '-wide', 'comparison' => 'contains' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] ) );
 	$t_ok( '[2] start「?」（首頁帶任何參數）要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => '?', 'comparison' => 'start' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] ) );
-	$pvb = YSRankMathRedirectTools::preview_create( [ 'sources' => [ [ 'pattern' => '-', 'comparison' => 'contains' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] );
+	$pvb = YSRankMathRedirectTools::preview_create( [ 'sources' => [ [ 'pattern' => 'q', 'comparison' => 'contains' ] ], 'url_to' => '/' . $t_tag . '-dest/' ] );
 	$t_ok( '[2] 範圍很廣：預覽有 broad_source 警告', is_array( $pvb ) && false !== strpos( implode( "\n", $pvb['warnings'] ), 'broad_source' ) );
 	$t_ok( '[2] 目標「/?」（空查詢字串＝首頁）要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => $t_p( 'hm2' ) ] ], 'url_to' => '/?' ] ) );
 	$t_ok( '[2] 目標「/index.php」要核准', true === YSRankMathRedirectTools::approval_when_create( [ 'sources' => [ [ 'pattern' => $t_p( 'hm3' ) ] ], 'url_to' => '/index.php' ] ) );
