@@ -26,7 +26,7 @@
 
 **轉址、404、即時索引**
 
-- 新工具 `rankmath-redirects-list`、`-get`、`-create`、`-update`、`-delete`（Redirections 模組開著才有）：多個來源、比對方式（完全相符、包含、開頭、結尾、正規表示式）、301／302／307／410／451、啟用或停用；透過 Rank Math 自己的程式寫入。目標等於來源會拒絕；正規表示式來源、會比對到首頁或轉到首頁的要核准；刪除一律核准。
+- 新工具 `rankmath-redirects-list`、`-get`、`-create`、`-update`、`-delete`（Redirections 模組開著才有）：多個來源、比對方式（完全相符、包含、開頭、結尾、正規表示式）、301／302／307／410／451、啟用或停用；透過 Rank Math 自己的程式寫入。目標等於來源會拒絕；正規表示式來源、會比對到首頁（含首頁帶查詢字串）、包含／開頭／結尾比對的字不到 4 個（範圍很廣）、轉到首頁或外部網站的要核准；刪除一律核准。正規表示式會先檢查語法與會不會拖慢網站。
 - 新工具 `rankmath-404-list`、`rankmath-404-delete`（404 Monitor 模組開著才有）：清空全部要核准。建立轉址可以帶 `from_404_id`，直接把某筆 404 轉走。
 - 新工具 `rankmath-indexnow-submit`（Instant Indexing 模組開著才有）：送本站網址給 IndexNow，最多 100 筆，一律核准；輸出不含 IndexNow 金鑰。
 
