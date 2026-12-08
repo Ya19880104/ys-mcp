@@ -9,6 +9,10 @@
  * - rank_math_advanced_robots：關聯陣列（max-snippet、max-video-preview、max-image-preview）；
  * - rank_math_schema_{Type}：陣列（@type、metadata{title,type,shortcode,isPrimary…}），同一篇可多筆，以 meta_id 區分；
  *   新增時另寫 rank_math_shortcode_schema_{shortcode}＝meta_id（同 Rank Math includes/rest/class-shared.php update_schemas）。
+ * - 1.3.0：新增類型照 Rank Math 1.0.283 免費版的結構化資料模板（includes/modules/schema/assets/js/schema-template.js）；
+ *   FAQ、HowTo 在免費版是區塊（rank-math/faq-block、rank-math/howto-block，JSON-LD 由區塊屬性產生），HowTo 不收成 meta。
+ *   刪除一筆照 Rank Math 自己的刪法（class-shared.php maybe_delete_schema）：刪那一筆、刪 shortcut、rank_math_rich_snippet 設 off。
+ * - 1.3.0：rank_math_seo_score（Rank Math 編輯畫面算的 SEO 分數）唯讀回傳，沒有就 null。
  * - 權限：schema 要 rank_math_onpage_snippet；robots／canonical 要 rank_math_onpage_advanced（比 Rank Math 自己的 REST 更嚴）。
  *
  * meta 是文章 meta（不是訂單），不涉及 HPOS。
@@ -49,8 +53,47 @@ final class YSRankMathTools {
 	/** robots 可用值。 */
 	private const ROBOTS = [ 'index', 'noindex', 'follow', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ];
 
-	/** 可新增的 schema 類型（規格 §4.4 #4）。 */
-	private const NEW_SCHEMA_TYPES = [ 'Article', 'FAQPage', 'Product', 'LocalBusiness', 'Service', 'Event' ];
+	/** Event 模板可選的子類型（Rank Math schema-template.js 的 Event @type 選項）。 */
+	private const EVENT_TYPES = [ 'Event', 'BusinessEvent', 'ChildrensEvent', 'ComedyEvent', 'DanceEvent', 'DeliveryEvent', 'EducationEvent', 'ExhibitionEvent', 'Festival', 'FoodEvent', 'LiteraryEvent', 'MusicEvent', 'PublicationEvent', 'SaleEvent', 'ScreeningEvent', 'SocialEvent', 'SportsEvent', 'TheaterEvent', 'VisualArtsEvent' ];
+
+	/**
+	 * 可新增的 schema 類型 => [metadata.title, Rank Math 模板標成必填的頂層欄位]。
+	 * 1.3.0 照 Rank Math 1.0.283 免費版模板擴充（title 用模板的英文名稱：Job Posting、Music、Software、Video；子類型沿用模板名稱）。
+	 * 舊的 6 個（Article、FAQPage、Product、LocalBusiness、Service、Event）title 照舊＝類型名稱；FAQPage、LocalBusiness 不是免費版模板，留著相容。
+	 * WooCommerceProduct、EDDProduct 不收（Rank Math 從商品資料自動產生）；HowTo 不收（免費版是區塊）。
+	 */
+	private const SCHEMA_TEMPLATES = [
+		'Article'             => [ 'Article', [ 'headline', 'keywords', 'datePublished', 'articleSection' ] ],
+		'BlogPosting'         => [ 'Article', [ 'headline', 'keywords', 'datePublished', 'articleSection' ] ],
+		'NewsArticle'         => [ 'Article', [ 'headline', 'keywords', 'datePublished', 'articleSection' ] ],
+		'Book'                => [ 'Book', [ 'name', 'url' ] ],
+		'Course'              => [ 'Course', [ 'name' ] ],
+		'JobPosting'          => [ 'Job Posting', [ 'title' ] ],
+		'MusicGroup'          => [ 'Music', [ 'name' ] ],
+		'MusicAlbum'          => [ 'Music', [ 'name' ] ],
+		'Person'              => [ 'Person', [ 'name' ] ],
+		'Product'             => [ 'Product', [ 'name' ] ],
+		'Recipe'              => [ 'Recipe', [ 'name', 'datePublished' ] ],
+		'Restaurant'          => [ 'Restaurant', [ 'name' ] ],
+		'Service'             => [ 'Service', [ 'name' ] ],
+		'SoftwareApplication' => [ 'Software', [ 'name' ] ],
+		'VideoObject'         => [ 'Video', [ 'name' ] ],
+		'FAQPage'             => [ 'FAQPage', [ 'mainEntity' ] ],
+		'LocalBusiness'       => [ 'LocalBusiness', [ 'name' ] ],
+	];
+
+	/** 可新增的 schema 類型（舊的 6 個＋Rank Math 免費版模板的全部類型與 Event 子類型）。 */
+	public const NEW_SCHEMA_TYPES = [
+		'Article', 'FAQPage', 'Product', 'LocalBusiness', 'Service', 'Event',
+		'BlogPosting', 'NewsArticle', 'Book', 'Course', 'JobPosting', 'MusicGroup', 'MusicAlbum', 'Person', 'Recipe', 'Restaurant', 'SoftwareApplication', 'VideoObject',
+		'BusinessEvent', 'ChildrensEvent', 'ComedyEvent', 'DanceEvent', 'DeliveryEvent', 'EducationEvent', 'ExhibitionEvent', 'Festival', 'FoodEvent', 'LiteraryEvent', 'MusicEvent', 'PublicationEvent', 'SaleEvent', 'ScreeningEvent', 'SocialEvent', 'SportsEvent', 'TheaterEvent', 'VisualArtsEvent',
+	];
+
+	/** Rank Math 免費版用區塊產生的結構化資料：區塊名稱 => 類型。 */
+	public const SCHEMA_BLOCKS = [
+		'rank-math/faq-block'   => 'FAQPage',
+		'rank-math/howto-block' => 'HowTo',
+	];
 
 	/* ───────────── 權限 ───────────── */
 
@@ -199,6 +242,8 @@ final class YSRankMathTools {
 			'pillar_content' => 'on' === $meta['pillar_content'],
 			'primary_terms'  => self::primary_info( $post, $meta['primary_terms'] ),
 			'is_front_page'  => self::is_front_page( $post->ID ),
+			// 1.3.0：Rank Math 編輯畫面算的 SEO 分數（唯讀、不算進 hash）；沒算過＝null。
+			'seo_score'      => self::seo_score( $post->ID ),
 			'hash'           => self::seo_hash( $meta ),
 		];
 		if ( $can ) {
@@ -239,12 +284,143 @@ final class YSRankMathTools {
 			}
 			$items[] = $item;
 		}
+		$note = '';
+		if ( [] === $items ) {
+			$note = 'off' === get_post_meta( $post->ID, 'rank_math_rich_snippet', true )
+				? '這篇沒有自訂結構化資料，而且 rank_math_rich_snippet=off（在 Rank Math 後台或用 post-schema-delete 刪光過）：前台不會輸出預設類型；新增一筆就會輸出。'
+				: '這篇沒有自訂結構化資料；前台用的是 Rank Math 全站設定的預設類型。';
+		}
 		return [
 			'post_id' => $post->ID,
 			'count'   => count( $items ),
 			'items'   => $items,
+			// 1.3.0：內容裡 Rank Math 的 FAQ／HowTo 區塊（唯讀；不算進 hash，改區塊用 blocks-get／block-update）。
+			'blocks'  => self::schema_blocks( $post ),
 			'hash'    => self::schema_hash( $rows ),
-			'note'    => [] === $items ? '這篇沒有自訂結構化資料；前台用的是 Rank Math 全站設定的預設類型。' : '',
+			'note'    => $note,
+		];
+	}
+
+	/**
+	 * rankmath-post-schema-delete：刪一篇的一筆結構化資料（破壞性、永遠要核准）。
+	 * 照 Rank Math 後台的刪法：刪那一筆 → 刪 shortcut → rank_math_rich_snippet 設 off（不再回到全站預設類型）。
+	 * 先刪那一筆：刪不掉（被其他外掛擋下）就什麼都沒動，直接回錯誤。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function schema_delete( $input = null ) {
+		$plan = self::plan_schema_delete( is_array( $input ) ? $input : [] );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$post      = $plan['post'];
+		$mid       = $plan['meta_id'];
+		$row       = $plan['row'];
+		$shortcode = (string) ( $row['value']['metadata']['shortcode'] ?? '' );
+		$deleted   = delete_metadata_by_mid( 'post', $mid );
+		if ( ! $deleted || false !== get_metadata_by_mid( 'post', $mid ) ) {
+			return new \WP_Error( 'ys_mcp_rm_delete_failed', '刪除 meta_id ' . $mid . ' 失敗（可能被其他外掛擋下）；這篇的結構化資料沒有變動。' );
+		}
+		if ( '' !== $shortcode ) {
+			delete_post_meta( $post->ID, 'rank_math_shortcode_schema_' . $shortcode );
+		}
+		update_post_meta( $post->ID, 'rank_math_rich_snippet', 'off' );
+		wp_cache_delete( $post->ID, 'post_meta' );
+		YSCachePurger::on_post( $post->ID );
+		$rows = self::schema_rows( $post->ID );
+		return [
+			'message'   => '已刪除 #' . $post->ID . ' 的結構化資料（' . $plan['summary']['type'] . '，meta_id ' . $mid . '）。',
+			'deleted'   => $plan['summary'],
+			'remaining' => count( $rows ),
+			'hash'      => self::schema_hash( $rows ),
+			'warnings'  => $plan['warn'],
+		];
+	}
+
+	/**
+	 * post-schema-delete 的核准前驗證（與執行共用 plan_schema_delete）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function validate_schema_delete( $input = null ) {
+		$plan = self::plan_schema_delete( is_array( $input ) ? $input : [] );
+		return is_wp_error( $plan ) ? $plan : true;
+	}
+
+	/**
+	 * post-schema-delete 的核准單預覽：要刪的那一筆（刪除前讀回）與刪除後剩幾筆。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>
+	 */
+	public static function preview_schema_delete( $input = null ): array {
+		$plan = self::plan_schema_delete( is_array( $input ) ? $input : [] );
+		if ( is_wp_error( $plan ) ) {
+			return [
+				'summary'  => '刪除結構化資料（輸入有誤，執行時會被拒絕）',
+				'rows'     => [],
+				'warnings' => [ $plan->get_error_message() ],
+			];
+		}
+		$post = $plan['post'];
+		$sum  = $plan['summary'];
+		$keys = array_keys( self::summarize( $plan['row']['value'] ) );
+		return [
+			'summary'  => '刪除 #' . $post->ID . ' 的結構化資料 ' . $sum['type'] . '（meta_id ' . $plan['meta_id'] . '）',
+			'rows'     => [
+				[ 'label' => '文章', 'value' => '#' . $post->ID . '（' . get_the_title( $post ) . '）' ],
+				[ 'label' => '要刪的', 'value' => $sum['type'] . '「' . $sum['title'] . '」，meta_id ' . $plan['meta_id'] . ( $sum['is_primary'] ? '，主要' : '' ), 'tone' => 'danger' ],
+				[ 'label' => '欄位', 'value' => [] !== $keys ? implode( '、', array_slice( $keys, 0, 20 ) ) : '（沒有欄位）' ],
+				[ 'label' => '刪除後', 'value' => '剩 ' . ( count( $plan['rows'] ) - 1 ) . ' 筆；rank_math_rich_snippet 設為 off（同 Rank Math 後台刪除）' ],
+			],
+			'warnings' => $plan['warn'],
+		];
+	}
+
+	/**
+	 * post-schema-delete 的檢查（驗證、預覽、執行共用；只讀）：文章可寫、樂觀鎖、meta_id 是這篇的結構化資料。
+	 *
+	 * @param array<string, mixed> $input 輸入。
+	 * @return array{post: \WP_Post, rows: array<int, array<string, mixed>>, meta_id: int, row: array<string, mixed>, summary: array<string, mixed>, warn: string[]}|\WP_Error
+	 */
+	private static function plan_schema_delete( array $input ) {
+		$post = self::resolve_post( $input, true );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+		$rows = self::schema_rows( $post->ID );
+		if ( (string) ( $input['expected_hash'] ?? '' ) !== self::schema_hash( $rows ) ) {
+			return self::changed( 'rankmath-post-schema-get' );
+		}
+		$mid = YSPermission::int_arg( $input, 'meta_id' );
+		if ( $mid <= 0 || ! isset( $rows[ $mid ] ) ) {
+			return new \WP_Error( 'ys_mcp_rm_schema_not_found', '這篇沒有 meta_id ' . $mid . ' 的結構化資料；先用 rankmath-post-schema-get 確認（只能刪這篇自己的）。' );
+		}
+		$value   = $rows[ $mid ]['value'];
+		$primary = ! empty( $value['metadata']['isPrimary'] );
+		$summary = [
+			'meta_id'    => $mid,
+			'meta_key'   => $rows[ $mid ]['key'],
+			'type'       => is_array( $value['@type'] ?? null ) ? implode( ',', $value['@type'] ) : (string) ( $value['@type'] ?? '' ),
+			'title'      => (string) ( $value['metadata']['title'] ?? '' ),
+			'is_primary' => $primary,
+		];
+		$warn = [];
+		$left = count( $rows ) - 1;
+		if ( 0 === $left ) {
+			$warn[] = 'no_schema：這是這篇最後一筆結構化資料；刪掉後這篇不會輸出結構化資料，也不會回到 Rank Math 全站預設類型（同 Rank Math 後台刪除的行為）。';
+		} elseif ( $primary ) {
+			$warn[] = 'isPrimary：刪掉的是主要結構化資料，剩下的都不是主要；需要的話用 rankmath-post-schema-update 把其中一筆的 metadata.isPrimary 改成 true。';
+		}
+		return [
+			'post'    => $post,
+			'rows'    => $rows,
+			'meta_id' => $mid,
+			'row'     => $rows[ $mid ],
+			'summary' => $summary,
+			'warn'    => $warn,
 		];
 	}
 
@@ -420,15 +596,23 @@ final class YSRankMathTools {
 
 		if ( $is_new ) {
 			$type = (string) ( $input['type'] ?? '' );
-			if ( ! in_array( $type, self::NEW_SCHEMA_TYPES, true ) ) {
+			if ( in_array( $type, self::SCHEMA_BLOCKS, true ) && ! in_array( $type, self::NEW_SCHEMA_TYPES, true ) ) {
+				return new \WP_Error( 'ys_mcp_rm_schema_block_type', $type . ' 在 Rank Math 免費版是區塊（rank-math/howto-block），不是結構化資料條目：請用 block-insert 把 HowTo 區塊插進內容（區塊屬性 steps 會產生 JSON-LD，寫法見 rankmath 指引）。' );
+			}
+			$template = self::schema_template( $type );
+			if ( null === $template ) {
 				return new \WP_Error( 'ys_mcp_rm_schema_type', '新增只支援 ' . implode( '、', self::NEW_SCHEMA_TYPES ) . '；要改既有的請給 meta_id。' );
 			}
 			unset( $data['@type'], $data['metadata'], $data['@context'] );
+			$missing = array_values( array_filter( $template[1], static fn( string $key ): bool => ! isset( $data[ $key ] ) || '' === $data[ $key ] || [] === $data[ $key ] ) );
+			if ( [] !== $missing ) {
+				$warn[] = 'missing_fields：Rank Math 的 ' . $template[0] . ' 模板把 ' . implode( '、', $missing ) . ' 標成必填，這次沒給；搜尋引擎可能不認這筆結構化資料（可用 Rank Math 變數，例 %seo_title%、%date(Y-m-d)%）。';
+			}
 			$primary = [] === array_filter( $rows, static fn( $r ) => ! empty( $r['value']['metadata']['isPrimary'] ) );
 			$schema  = [
 				'@type'    => $type,
 				'metadata' => [
-					'title'       => $type,
+					'title'       => $template[0],
 					'type'        => 'template',
 					'shortcode'   => uniqid( 's-' ),
 					'isPrimary'   => $primary,
@@ -793,7 +977,11 @@ final class YSRankMathTools {
 	}
 
 	/**
-	 * 可以設主要分類的分類法：這個類型的階層式分類法（同 Rank Math 編輯畫面 render_primary_term_fields）。
+	 * 可以設主要分類的分類法（1.3.0 照 Rank Math 編輯畫面的清單，聯集）：
+	 * - 傳統編輯畫面（admin/metabox/class-metabox.php render_primary_term_fields）：Rank Math 認得的分類法（Helper::get_object_taxonomies：
+	 *   publicly_queryable，或內建且 public；過 rank_math/excluded_taxonomies）裡的階層式——含 public=false 但 publicly_queryable 的；
+	 * - 區塊編輯器（class-post-screen.php get_primary_taxonomy）：設定 pt_{類型}_primary_taxonomy 指定的那一個（可以不是階層式）；
+	 * - 1.2.5 的舊規則（階層式且 public）照收，已經在用的不會突然不能設。
 	 *
 	 * @param string $post_type 類型。
 	 * @return string[]
@@ -808,8 +996,171 @@ final class YSRankMathTools {
 				$out[] = $tax->name;
 			}
 		}
+		$rank_math = self::rank_math_object_taxonomies( $post_type );
+		foreach ( $rank_math as $name => $tax ) {
+			if ( $tax instanceof \WP_Taxonomy && $tax->hierarchical ) {
+				$out[] = (string) $name;
+			}
+		}
+		$main = self::setting( 'pt_' . $post_type . '_primary_taxonomy' );
+		if ( is_string( $main ) && '' !== $main && isset( $rank_math[ $main ] ) ) {
+			$out[] = $main;
+		}
+		$out = array_values( array_unique( $out ) );
 		sort( $out );
 		return $out;
+	}
+
+	/**
+	 * Rank Math 認得的分類法可見性（同 RankMath\Helpers\Taxonomy::is_taxonomy_viewable）：publicly_queryable，或內建且 public；不含 wp_pattern_category。
+	 *
+	 * @param \WP_Taxonomy $tax 分類法。
+	 */
+	public static function rank_math_viewable( \WP_Taxonomy $tax ): bool {
+		return 'wp_pattern_category' !== $tax->name && ( $tax->publicly_queryable || ( $tax->_builtin && $tax->public ) );
+	}
+
+	/**
+	 * 掛在某類型上、Rank Math 認得的分類法（同 Helper::get_object_taxonomies( $type, 'objects' )）：名稱 => 物件。
+	 *
+	 * @param string $post_type 類型。
+	 * @return array<string, \WP_Taxonomy>
+	 */
+	public static function rank_math_object_taxonomies( string $post_type ): array {
+		$taxes = [];
+		foreach ( get_object_taxonomies( $post_type, 'objects' ) as $tax ) {
+			if ( $tax instanceof \WP_Taxonomy && self::rank_math_viewable( $tax ) ) {
+				$taxes[ $tax->name ] = $tax;
+			}
+		}
+		/** Rank Math 自己的 filter（includes/helpers/class-taxonomy.php filter_exclude_taxonomies）。 */
+		$taxes = apply_filters( 'rank_math/excluded_taxonomies', $taxes );
+		return is_array( $taxes ) ? array_filter( $taxes, static fn( $t ) => $t instanceof \WP_Taxonomy ) : [];
+	}
+
+	/**
+	 * Rank Math「Titles & Meta」設定（option rank-math-options-titles）。
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function titles(): array {
+		$titles = get_option( 'rank-math-options-titles' );
+		return is_array( $titles ) ? $titles : [];
+	}
+
+	/**
+	 * 讀一個 Titles & Meta 設定，照 Rank Math 的正規化（RankMath\Helpers\Options::normalize_data）：
+	 * 'on'／'true' → true、'off'／'false' → false、'0'／'1' → 整數；沒有這個鍵回 $missing（Rank Math Helper::get_settings 的預設是 false）。
+	 *
+	 * @param string $key     鍵（不含 titles.）。
+	 * @param mixed  $missing 沒有這個鍵時的值。
+	 * @return mixed
+	 */
+	public static function setting( string $key, $missing = false ) {
+		$titles = self::titles();
+		if ( ! array_key_exists( $key, $titles ) ) {
+			return $missing;
+		}
+		$value = $titles[ $key ];
+		if ( 'true' === $value || 'on' === $value ) {
+			return true;
+		}
+		if ( 'false' === $value || 'off' === $value ) {
+			return false;
+		}
+		if ( '0' === $value || '1' === $value ) {
+			return (int) $value;
+		}
+		return $value;
+	}
+
+	/**
+	 * Rank Math 的 SEO 分數（rank_math_seo_score；同 Rank Math 自己的 ability：空字串或沒有＝null，其他取非負整數）。
+	 *
+	 * @param int $post_id 文章 ID。
+	 */
+	private static function seo_score( int $post_id ): ?int {
+		$raw = get_post_meta( $post_id, 'rank_math_seo_score', true );
+		if ( '' === $raw || false === $raw || null === $raw || ! is_scalar( $raw ) ) {
+			return null;
+		}
+		return absint( $raw );
+	}
+
+	/**
+	 * 新增類型對應的 Rank Math 模板：[metadata.title, 必填欄位]；不收的類型回 null。
+	 *
+	 * @param string $type 類型。
+	 * @return array{0: string, 1: string[]}|null
+	 */
+	private static function schema_template( string $type ): ?array {
+		if ( ! in_array( $type, self::NEW_SCHEMA_TYPES, true ) ) {
+			return null;
+		}
+		if ( in_array( $type, self::EVENT_TYPES, true ) ) {
+			return [ 'Event', [ 'name', 'startDate' ] ];
+		}
+		return self::SCHEMA_TEMPLATES[ $type ] ?? [ $type, [] ];
+	}
+
+	/**
+	 * 內容裡 Rank Math 會拿來產生結構化資料的區塊（FAQ、HowTo）。
+	 * 掃法同 Rank Math（includes/modules/schema/blocks/class-block-parser.php）：最上層，加上 core/group、core/columns、core/column
+	 * （filter rank_math/schema/nested_blocks）裡面的；其他容器裡的 Rank Math 不會輸出。
+	 *
+	 * @param \WP_Post $post 文章。
+	 * @return array<int, array{block: string, schema: string, items: int}>
+	 */
+	private static function schema_blocks( \WP_Post $post ): array {
+		if ( ! function_exists( 'parse_blocks' ) || false === strpos( (string) $post->post_content, '<!-- wp:rank-math/' ) ) {
+			return [];
+		}
+		/** Rank Math 自己的 filter：會往裡面找區塊的容器。 */
+		$nested = (array) apply_filters( 'rank_math/schema/nested_blocks', [ 'core/group', 'core/columns', 'core/column' ] );
+		$out    = [];
+		self::walk_schema_blocks( parse_blocks( (string) $post->post_content ), $nested, $out );
+		return $out;
+	}
+
+	/**
+	 * 走訪區塊樹（schema_blocks 用）。
+	 *
+	 * @param array<int, array<string, mixed>>                          $blocks 區塊。
+	 * @param string[]                                                  $nested 會往裡面找的容器。
+	 * @param array<int, array{block: string, schema: string, items: int}> $out   結果。
+	 */
+	private static function walk_schema_blocks( array $blocks, array $nested, array &$out ): void {
+		foreach ( $blocks as $block ) {
+			$name = is_string( $block['blockName'] ?? null ) ? $block['blockName'] : '';
+			if ( '' === $name ) {
+				continue;
+			}
+			if ( in_array( $name, $nested, true ) ) {
+				self::walk_schema_blocks( is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : [], $nested, $out );
+				continue;
+			}
+			if ( ! isset( self::SCHEMA_BLOCKS[ $name ] ) ) {
+				continue;
+			}
+			$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : [];
+			$list  = 'rank-math/faq-block' === $name ? ( $attrs['questions'] ?? [] ) : ( $attrs['steps'] ?? [] );
+			$count = 0;
+			foreach ( is_array( $list ) ? $list : [] as $item ) {
+				if ( ! is_array( $item ) || empty( $item['visible'] ) ) {
+					continue;
+				}
+				// FAQ：Rank Math 只輸出有問題、有回答的；HowTo：只看 visible。
+				if ( 'rank-math/faq-block' === $name && ( empty( $item['title'] ) || empty( $item['content'] ) ) ) {
+					continue;
+				}
+				++$count;
+			}
+			$out[] = [
+				'block'  => $name,
+				'schema' => self::SCHEMA_BLOCKS[ $name ],
+				'items'  => $count,
+			];
+		}
 	}
 
 	/**
@@ -945,12 +1296,12 @@ final class YSRankMathTools {
 	}
 
 	/**
-	 * advanced_robots 正規化。
+	 * advanced_robots 正規化（1.3.0 起分類項目、作者工具共用）。
 	 *
 	 * @param mixed $value 輸入。
 	 * @return array<string, string>|\WP_Error
 	 */
-	private static function normalize_advanced( $value ) {
+	public static function normalize_advanced( $value ) {
 		if ( ! is_array( $value ) ) {
 			return new \WP_Error( 'ys_mcp_rm_advanced_invalid', 'advanced_robots 要是物件（max-snippet、max-video-preview、max-image-preview）；{} 表示回到預設。' );
 		}
