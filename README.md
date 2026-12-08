@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.2.4（變更見 `CHANGELOG.md`）
+- 版本：1.2.5（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 或 MariaDB（InnoDB、utf8mb4）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -229,7 +229,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | woocommerce | WooCommerce | 16 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准 |
 | elementor | Elementor | 12 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
 | greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別要核准（`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
-| rankmath | Rank Math | 5～7 | 文章 SEO 讀寫、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
+| rankmath | Rank Math | 7～9 | 文章 SEO 讀寫（含麵包屑標題、基石內容、主要分類）、索引設定（破壞性）；分類項目 SEO 讀寫（`term-seo-get`、`term-seo-update`，改 robots 或 canonical 一律核准）；社群分享讀寫（`social-get`、`social-update`，Facebook 與 X 的標題、描述、圖片，文章與分類項目都可以）；schema 讀寫要 Rank Math 的 Schema 模組開著 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
 | updraftplus | UpdraftPlus（免費版即可） | 3 | 最近的備份與遠端儲存類型（唯讀）、觸發只備份資料庫（預設要核准，回傳工作 ID，在背景跑）、查備份進度（唯讀）；不提供還原、刪除備份、改設定。破壞性操作核准後先備份見「破壞性操作前先備份」 |
@@ -239,7 +239,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 ### 預設組合補充
 
-- `rankmath-term-seo-get`、`rankmath-term-seo-update`：「SEO」組合（rankmath 工具包都在裡面）；`term-seo-get` 另在「唯讀」。
+- `rankmath-term-seo-get`、`rankmath-term-seo-update`、`rankmath-social-get`、`rankmath-social-update`：「SEO」組合（rankmath 工具包都在裡面）；`term-seo-get`、`social-get` 另在「唯讀」。
 - `blocksy-settings-get`、`blocksy-post-options-get`、`blocksy-changeset-get`、`widgets-list`：「唯讀」組合（所有唯讀工具都在裡面）。Blocksy 的寫入工具與 `widgets-changeset-draft` 算網站管理，只在「全部」組合。
 - `updraftplus-status`、`updraftplus-job-status`：「唯讀」組合；`updraftplus-backup-db` 只在「全部」（網站管理類）。授權頁在「YS MCP：UpdraftPlus 備份」分組。
 - `cache-purge`（1.1.0）：跟 `cache-flush` 一樣只在「全部」（網站管理類），要 `manage_options`，剛授權時是自動（不用核准）。

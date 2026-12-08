@@ -36,7 +36,15 @@ final class YSRankMathTools {
 		'canonical_url'   => 'rank_math_canonical_url',
 		'robots'          => 'rank_math_robots',
 		'advanced_robots' => 'rank_math_advanced_robots',
+		'breadcrumb_title' => 'rank_math_breadcrumb_title',
+		'pillar_content'  => 'rank_math_pillar_content',
 	];
+
+	/** post-seo-update 可以 reset 的欄位。 */
+	public const SEO_RESETTABLE = [ 'title', 'description', 'focus_keywords', 'breadcrumb_title', 'pillar_content' ];
+
+	/** 主要分類的 meta 前綴（後面接分類法名稱）。 */
+	private const PRIMARY_PREFIX = 'rank_math_primary_';
 
 	/** robots 可用值。 */
 	private const ROBOTS = [ 'index', 'noindex', 'follow', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ];
@@ -180,6 +188,16 @@ final class YSRankMathTools {
 				'title'       => self::is_frozen( $meta['title'], $tpl['title'], $post ),
 				'description' => self::is_frozen( $meta['description'], $tpl['description'], $post ),
 			],
+			'breadcrumb_title' => '' !== $meta['breadcrumb_title'] ? [
+				'value'  => $meta['breadcrumb_title'],
+				'source' => 'meta',
+			] : [
+				'value'  => '',
+				'source' => 'default',
+				'note'   => '沒設：麵包屑用文章標題。',
+			],
+			'pillar_content' => 'on' === $meta['pillar_content'],
+			'primary_terms'  => self::primary_info( $post, $meta['primary_terms'] ),
 			'is_front_page'  => self::is_front_page( $post->ID ),
 			'hash'           => self::seo_hash( $meta ),
 		];
@@ -246,7 +264,7 @@ final class YSRankMathTools {
 		if ( (string) ( $input['expected_hash'] ?? '' ) !== self::seo_hash( $meta ) ) {
 			return self::changed();
 		}
-		$reset = array_values( array_intersect( (array) ( $input['reset'] ?? [] ), [ 'title', 'description', 'focus_keywords' ] ) );
+		$reset = array_values( array_intersect( (array) ( $input['reset'] ?? [] ), self::SEO_RESETTABLE ) );
 		$tpl   = self::templates( $post );
 		$set   = [];
 		$warn  = [];
@@ -286,8 +304,32 @@ final class YSRankMathTools {
 			}
 			$set['focus_keywords'] = implode( ',', $list );
 		}
-		if ( [] === $set && [] === $reset ) {
-			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords 或 reset）。' );
+		if ( array_key_exists( 'breadcrumb_title', $input ) && ! in_array( 'breadcrumb_title', $reset, true ) ) {
+			$value = self::plain( is_scalar( $input['breadcrumb_title'] ) ? (string) $input['breadcrumb_title'] : '' );
+			if ( '' === $value ) {
+				return new \WP_Error( 'ys_mcp_rm_empty', 'breadcrumb_title 是空的；要回到文章標題請用 reset: ["breadcrumb_title"]。' );
+			}
+			if ( mb_strlen( $value ) > 120 ) {
+				return new \WP_Error( 'ys_mcp_rm_too_long', 'breadcrumb_title 超過 120 字。' );
+			}
+			$set['breadcrumb_title'] = $value;
+		}
+		if ( array_key_exists( 'pillar_content', $input ) && ! in_array( 'pillar_content', $reset, true ) ) {
+			if ( $input['pillar_content'] ) {
+				$set['pillar_content'] = 'on';
+			} else {
+				$reset[] = 'pillar_content';
+			}
+		}
+		$primary = null;
+		if ( array_key_exists( 'primary_terms', $input ) ) {
+			$primary = self::plan_primary( $post, $input['primary_terms'], $meta['primary_terms'] );
+			if ( is_wp_error( $primary ) ) {
+				return $primary;
+			}
+		}
+		if ( [] === $set && [] === $reset && null === $primary ) {
+			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、breadcrumb_title、pillar_content、primary_terms 或 reset）。' );
 		}
 
 		foreach ( $reset as $field ) {
@@ -295,6 +337,17 @@ final class YSRankMathTools {
 		}
 		foreach ( $set as $field => $value ) {
 			update_post_meta( $post->ID, self::SEO_META[ $field ], wp_slash( $value ) );
+		}
+		$link_before = null !== $primary ? (string) get_permalink( $post ) : '';
+		if ( null !== $primary ) {
+			foreach ( $primary as $tax => $tid ) {
+				if ( $tid > 0 ) {
+					update_post_meta( $post->ID, self::PRIMARY_PREFIX . $tax, (string) $tid );
+				} else {
+					delete_post_meta( $post->ID, self::PRIMARY_PREFIX . $tax );
+				}
+			}
+			$set['primary_terms'] = array_replace( $meta['primary_terms'], $primary );
 		}
 		$after = self::read_meta( $post->ID );
 		foreach ( $set as $field => $value ) {
@@ -304,9 +357,16 @@ final class YSRankMathTools {
 			}
 		}
 		YSCachePurger::on_post( $post->ID );
+		if ( null !== $primary ) {
+			clean_post_cache( $post->ID );
+			$link_after = (string) get_permalink( $post->ID );
+			if ( '' !== $link_before && $link_after !== $link_before ) {
+				$warn[] = 'permalink_changed：主要分類換了，這篇的網址從 ' . $link_before . ' 變成 ' . $link_after . '；舊網址的連結與收錄要靠轉址處理。';
+			}
+		}
 		$tpl_after = self::templates( $post );
 		$out       = [
-			'message' => '已更新 #' . $post->ID . ' 的 SEO 設定' . ( [] !== $reset ? '（' . implode( '、', $reset ) . ' 回到全站模板）' : '' ) . '。',
+			'message' => '已更新 #' . $post->ID . ' 的 SEO 設定' . ( [] !== $reset ? '（' . implode( '、', $reset ) . ' 已清除，回到模板或預設）' : '' ) . '。',
 			'hash'    => self::seo_hash( $after ),
 			'warnings' => $warn,
 		];
@@ -597,7 +657,7 @@ final class YSRankMathTools {
 	 * @param bool  $write 寫入。
 	 * @return \WP_Post|\WP_Error
 	 */
-	private static function resolve_post( $input, bool $write ) {
+	public static function resolve_post( $input, bool $write ) {
 		$id   = YSPermission::int_arg( $input, 'post_id' );
 		$post = $id > 0 ? get_post( $id ) : null;
 		if ( ! $post instanceof \WP_Post || in_array( $post->post_type, [ 'revision', 'attachment', 'nav_menu_item' ], true ) || \YangSheep\MCP\Tools\Core\YSPostTools::is_restricted_type( $post->post_type ) ) {
@@ -624,16 +684,108 @@ final class YSRankMathTools {
 			$v = get_post_meta( $post_id, $key, true );
 			return is_scalar( $v ) ? (string) $v : '';
 		};
-		$robots = get_post_meta( $post_id, 'rank_math_robots', true );
-		$adv    = get_post_meta( $post_id, 'rank_math_advanced_robots', true );
+		$robots  = get_post_meta( $post_id, 'rank_math_robots', true );
+		$adv     = get_post_meta( $post_id, 'rank_math_advanced_robots', true );
+		$primary = [];
+		foreach ( self::primary_taxonomies( (string) get_post_type( $post_id ) ) as $tax ) {
+			$primary[ $tax ] = (int) $str( self::PRIMARY_PREFIX . $tax );
+		}
 		return [
-			'title'           => $str( 'rank_math_title' ),
-			'description'     => $str( 'rank_math_description' ),
-			'focus_keywords'  => $str( 'rank_math_focus_keyword' ),
-			'canonical_url'   => $str( 'rank_math_canonical_url' ),
-			'robots'          => is_array( $robots ) ? array_values( array_map( 'strval', $robots ) ) : [],
-			'advanced_robots' => is_array( $adv ) ? $adv : [],
+			'title'            => $str( 'rank_math_title' ),
+			'description'      => $str( 'rank_math_description' ),
+			'focus_keywords'   => $str( 'rank_math_focus_keyword' ),
+			'canonical_url'    => $str( 'rank_math_canonical_url' ),
+			'robots'           => is_array( $robots ) ? array_values( array_map( 'strval', $robots ) ) : [],
+			'advanced_robots'  => is_array( $adv ) ? $adv : [],
+			'breadcrumb_title' => $str( 'rank_math_breadcrumb_title' ),
+			'pillar_content'   => $str( 'rank_math_pillar_content' ),
+			'primary_terms'    => $primary,
 		];
+	}
+
+	/**
+	 * 主要分類的說明：每個可設的分類法、目前的主要項目、這篇掛的項目、Rank Math 用不用它。
+	 *
+	 * @param \WP_Post        $post    文章。
+	 * @param array<string,int> $primary 目前的主要項目。
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function primary_info( \WP_Post $post, array $primary ): array {
+		$titles = get_option( 'rank-math-options-titles' );
+		$used   = is_array( $titles ) && is_string( $titles[ 'pt_' . $post->post_type . '_primary_taxonomy' ] ?? null ) ? $titles[ 'pt_' . $post->post_type . '_primary_taxonomy' ] : '';
+		$out    = [];
+		foreach ( $primary as $tax => $tid ) {
+			$terms    = wp_get_object_terms( $post->ID, $tax, [ 'fields' => 'id=>name' ] );
+			$assigned = [];
+			foreach ( is_array( $terms ) ? array_slice( $terms, 0, 50, true ) : [] as $id => $name ) {
+				$assigned[] = [ 'term_id' => (int) $id, 'name' => (string) $name ];
+			}
+			$item = [
+				'taxonomy'        => $tax,
+				'term_id'         => $tid,
+				'name'            => $tid > 0 && is_array( $terms ) && isset( $terms[ $tid ] ) ? (string) $terms[ $tid ] : '',
+				'source'          => $tid > 0 ? 'meta' : 'default',
+				'assigned'        => $assigned,
+				'used_by_rank_math' => $used === $tax,
+			];
+			if ( $tid > 0 && ! isset( $terms[ $tid ] ) ) {
+				$item['note'] = '主要項目 #' . $tid . ' 已不在這篇的' . $tax . '裡。';
+			} elseif ( 0 === $tid ) {
+				$item['note'] = '沒設：麵包屑用這篇掛的其中一個項目（Rank Math 自己挑）。';
+			}
+			$out[] = $item;
+		}
+		return $out;
+	}
+
+	/**
+	 * primary_terms 輸入檢查：{分類法: 項目 ID}，0＝清除；分類法要是這個類型的階層式分類法，項目要已經掛在這篇上。
+	 *
+	 * @param \WP_Post          $post    文章。
+	 * @param mixed             $input   輸入。
+	 * @param array<string,int> $current 目前值。
+	 * @return array<string,int>|\WP_Error 要寫的（只含有變的分類法）。
+	 */
+	private static function plan_primary( \WP_Post $post, $input, array $current ) {
+		if ( ! is_array( $input ) || [] === $input || self::is_list( $input ) ) {
+			return new \WP_Error( 'ys_mcp_rm_primary_invalid', 'primary_terms 要是物件 {分類法: 項目 ID}，例 {"category": 12}；0＝清除。' );
+		}
+		$out = [];
+		foreach ( $input as $tax => $tid ) {
+			$tax = (string) $tax;
+			if ( ! array_key_exists( $tax, $current ) ) {
+				return new \WP_Error( 'ys_mcp_rm_primary_taxonomy', $post->post_type . ' 不能對「' . mb_substr( $tax, 0, 40 ) . '」設主要項目；可用的：' . ( [] !== $current ? implode( '、', array_keys( $current ) ) : '（沒有階層式分類法）' ) . '。' );
+			}
+			if ( ! is_numeric( $tid ) || (int) $tid < 0 ) {
+				return new \WP_Error( 'ys_mcp_rm_primary_invalid', 'primary_terms.' . $tax . ' 要是項目 ID（0＝清除）。' );
+			}
+			$tid = (int) $tid;
+			if ( $tid > 0 && ! has_term( $tid, $tax, $post ) ) {
+				return new \WP_Error( 'ys_mcp_rm_primary_not_assigned', '#' . $post->ID . ' 沒有掛 ' . $tax . ' #' . $tid . '；主要項目要從這篇已經掛的項目裡選（先用 terms-assign 掛上）。' );
+			}
+			$out[ $tax ] = $tid;
+		}
+		return $out;
+	}
+
+	/**
+	 * 可以設主要分類的分類法：這個類型的階層式分類法（同 Rank Math 編輯畫面 render_primary_term_fields）。
+	 *
+	 * @param string $post_type 類型。
+	 * @return string[]
+	 */
+	private static function primary_taxonomies( string $post_type ): array {
+		if ( '' === $post_type ) {
+			return [];
+		}
+		$out = [];
+		foreach ( get_object_taxonomies( $post_type, 'objects' ) as $tax ) {
+			if ( $tax->hierarchical && $tax->public ) {
+				$out[] = $tax->name;
+			}
+		}
+		sort( $out );
+		return $out;
 	}
 
 	/**
@@ -646,6 +798,16 @@ final class YSRankMathTools {
 	private static function restore( int $post_id, array $before, array $fields ): void {
 		foreach ( $fields as $field ) {
 			$value = $before[ $field ];
+			if ( 'primary_terms' === $field ) {
+				foreach ( (array) $value as $tax => $tid ) {
+					if ( (int) $tid > 0 ) {
+						update_post_meta( $post_id, self::PRIMARY_PREFIX . $tax, (string) (int) $tid );
+					} else {
+						delete_post_meta( $post_id, self::PRIMARY_PREFIX . $tax );
+					}
+				}
+				continue;
+			}
 			if ( '' === $value || [] === $value ) {
 				delete_post_meta( $post_id, self::SEO_META[ $field ] );
 			} else {

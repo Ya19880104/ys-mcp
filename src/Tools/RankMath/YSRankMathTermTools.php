@@ -38,10 +38,11 @@ final class YSRankMathTermTools {
 		'canonical_url'   => 'rank_math_canonical_url',
 		'robots'          => 'rank_math_robots',
 		'advanced_robots' => 'rank_math_advanced_robots',
+		'breadcrumb_title' => 'rank_math_breadcrumb_title',
 	];
 
 	/** 可以寫的欄位（advanced_robots 只讀）。 */
-	public const WRITABLE = [ 'title', 'description', 'focus_keywords', 'canonical_url', 'robots' ];
+	public const WRITABLE = [ 'title', 'description', 'focus_keywords', 'canonical_url', 'robots', 'breadcrumb_title' ];
 
 	/** 改了一定要核准的欄位。 */
 	public const APPROVAL_FIELDS = [ 'robots', 'canonical_url' ];
@@ -202,6 +203,7 @@ final class YSRankMathTermTools {
 				'value'  => $meta['advanced_robots'],
 				'source' => [] !== $meta['advanced_robots'] ? 'meta' : 'default',
 			],
+			'breadcrumb_title' => '' !== $meta['breadcrumb_title'] ? [ 'value' => $meta['breadcrumb_title'], 'source' => 'meta' ] : [ 'value' => '', 'source' => 'default', 'note' => '沒設：麵包屑用項目名稱。' ],
 			'template'        => $tpl,
 			'hash'            => self::hash( $meta ),
 		];
@@ -411,8 +413,18 @@ final class YSRankMathTermTools {
 			}
 			$changes['canonical_url'] = $canonical;
 		}
+		if ( array_key_exists( 'breadcrumb_title', $input ) ) {
+			$value = self::plain( is_string( $input['breadcrumb_title'] ) ? $input['breadcrumb_title'] : '' );
+			if ( '' === $value ) {
+				return new \WP_Error( 'ys_mcp_rm_empty', 'breadcrumb_title 是空的；要回到項目名稱請用 reset: ["breadcrumb_title"]。' );
+			}
+			if ( mb_strlen( $value ) > 120 ) {
+				return new \WP_Error( 'ys_mcp_rm_too_long', 'breadcrumb_title 超過 120 字。' );
+			}
+			$changes['breadcrumb_title'] = $value;
+		}
 		if ( [] === $changes ) {
-			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、robots、canonical_url 或 reset）。' );
+			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、robots、canonical_url、breadcrumb_title 或 reset）。' );
 		}
 		return [
 			'term'    => $term,
@@ -445,6 +457,7 @@ final class YSRankMathTermTools {
 			'canonical_url'   => $str( 'rank_math_canonical_url' ),
 			'robots'          => is_array( $robots ) ? array_values( array_map( 'strval', $robots ) ) : [],
 			'advanced_robots' => is_array( $adv ) ? $adv : [],
+			'breadcrumb_title' => $str( 'rank_math_breadcrumb_title' ),
 		];
 	}
 

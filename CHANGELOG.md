@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.5（2026-12-08）
+
+### Rank Math：社群分享、麵包屑標題、主要分類
+
+- 新工具 `rankmath-social-get`、`rankmath-social-update`：讀寫文章或分類項目的 Facebook 標題、描述、圖片，X（Twitter）是否沿用 Facebook、X 自己的標題、描述、圖片，文章另有 X 卡片類型（summary、summary_large_image）。圖片給媒體庫 ID（網址與 ID 一起寫，跟 Rank Math 編輯畫面存的一樣）；沒設的欄位標出前台改用什麼。改要 Rank Math「On-Page Social Settings」權限，不用核准。
+- `rankmath-post-seo-get`／`rankmath-post-seo-update` 多三個欄位：麵包屑標題（`breadcrumb_title`）、基石內容（`pillar_content`）、主要分類（`primary_terms`，每個階層式分類法一個，例如文章分類、商品分類；只能選這篇已經掛的項目，0＝清除）。
+- `rankmath-term-seo-get`／`rankmath-term-seo-update` 多麵包屑標題（`breadcrumb_title`）。
+- 因為讀取多了欄位，升級前拿到的 `hash` 會失效，重新讀一次即可。
+- 欄位名稱與格式照 Rank Math 1.0.283 原始碼核對。
 ## 1.2.4（2026-12-08）
 
 ### 內附的外掛中心用戶端（YS Plugin Hub client）
