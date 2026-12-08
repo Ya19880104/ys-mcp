@@ -359,6 +359,7 @@ final class YSRankMathTools {
 		YSCachePurger::on_post( $post->ID );
 		if ( null !== $primary ) {
 			clean_post_cache( $post->ID );
+			self::forget_rank_math_cache( $post->ID );
 			$link_after = (string) get_permalink( $post->ID );
 			if ( '' !== $link_before && $link_after !== $link_before ) {
 				$warn[] = 'permalink_changed：主要分類換了，這篇的網址從 ' . $link_before . ' 變成 ' . $link_after . '；舊網址的連結與收錄要靠轉址處理。';
@@ -736,6 +737,29 @@ final class YSRankMathTools {
 			$out[] = $item;
 		}
 		return $out;
+	}
+
+	/**
+	 * 清掉 Rank Math 對這篇的 meta 暫存（RankMath\Metadata::$objects 在同一個請求內不會重讀，寫完主要分類後算網址會拿到舊值）。
+	 * 用 Reflection 讀 Rank Math 內部屬性；Rank Math 改了結構就略過（只影響這次回應的網址警告）。
+	 *
+	 * @param int $post_id 文章 ID。
+	 */
+	private static function forget_rank_math_cache( int $post_id ): void {
+		if ( ! class_exists( '\RankMath\Metadata' ) || ! property_exists( '\RankMath\Metadata', 'objects' ) ) {
+			return;
+		}
+		try {
+			$prop = new \ReflectionProperty( '\RankMath\Metadata', 'objects' );
+			$prop->setAccessible( true );
+			$objects = $prop->getValue();
+			if ( is_array( $objects ) && isset( $objects[ $post_id ] ) ) {
+				unset( $objects[ $post_id ] );
+				$prop->setValue( null, $objects );
+			}
+		} catch ( \Throwable $e ) {
+			return;
+		}
 	}
 
 	/**
