@@ -1408,8 +1408,9 @@ try {
 		'ys-mcp/woocommerce-products-import-file'    => 'auto',
 		'ys-mcp/woocommerce-import-job-get'          => 'auto',
 		'ys-mcp/woocommerce-import-job-cancel'       => 'auto',
-		'ys-mcp/woocommerce-products-bulk-status'    => 'auto',
+		'ys-mcp/woocommerce-products-bulk-status'    => YSAbilityPolicy::default_mode_for( wp_get_ability( 'ys-mcp/woocommerce-products-bulk-status' ) ),
 	];
+	$t_ok( '[13] 批次改狀態是破壞性：授權的預設模式是要核准', 'approval' === $t_grants['ys-mcp/woocommerce-products-bulk-status'] );
 	YSGrantRepository::replace( $t_agent, $t_grants, YSGrantRepository::SET_BY_ADMIN );
 	YSRequestContext::set( YSAgentRepository::find( $t_agent ), '127.0.0.1' );
 	$t_call = static function ( string $action, array $args ): array {
@@ -1552,7 +1553,7 @@ try {
 			'status'      => 'pending',
 		];
 		$e  = $t_call( 'products-bulk-status', $bs );
-		$t_ok( '[13] 批次改狀態：破壞性，授權自動也開核准單', 'approval_required' === $e['code'] && 'draft' === $t_prod( 'x1' )->get_status(), $e['code'] . ' ' . $e['text'] );
+		$t_ok( '[13] 批次改狀態（預設授權模式）：開核准單、狀態沒變','approval_required' === $e['code'] && 'draft' === $t_prod( 'x1' )->get_status(), $e['code'] . ' ' . $e['text'] );
 		if ( $e['approval_id'] > 0 ) {
 			YSApprovalRepository::approve( $e['approval_id'], $t_admin, 24 );
 			$e2 = $t_call( 'products-bulk-status', $bs + [ '_ys_approval_id' => $e['approval_id'] ] );
