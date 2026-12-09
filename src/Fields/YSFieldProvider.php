@@ -45,6 +45,8 @@ interface YSFieldProvider {
 
 	/**
 	 * 讀值（給 AI 看的格式；秘密一律遮蔽，個資照 $opts['include_pii']）。
+	 * 例外：$opts['raw_secrets']＝true 時秘密不遮（只有 YSFieldRegistry::hash() 這樣讀，拿去算 HMAC，值不回給 AI）；
+	 * 不認得這個選項照常遮蔽也可以，只是改秘密的值時 hash 不一定會變。
 	 *
 	 * @param int|string           $object_id
 	 * @param array<int, string>   $names 要讀的欄位名稱；空陣列＝全部。

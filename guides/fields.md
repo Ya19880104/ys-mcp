@@ -34,13 +34,14 @@
 3. `fields-update`：`values` 給 `{ 名稱: 新值 }`，**只送要改的**；`expected_hash` 帶第 2 步的 `hash`。
    - 讀取之後有人改過 → `content_changed`（`ys_mcp_fields_content_changed`），什麼都沒寫：重新 `fields-get`，確認現在的值再改。
    - 先全部驗證，有一個不過就整批不寫，錯誤逐欄列在 `data.errors`（`name`、`code`、`message`），照訊息改了重送。
+     ACF 欄位另外跑 ACF 自己的驗證（跟後台存檔一樣：必填、欄位設定、網站加的驗證規則），不過的 `code` 是 `ys_mcp_fields_invalid`，訊息照 ACF 或網站寫的。
    - 寫到一半失敗（其他外掛擋下、資料庫錯誤）會把已寫的還原，回 `ys_mcp_fields_write_failed`。
    - 成功時回 `before`、`after`（寫完讀回的值）、新的 `hash`；讀回跟送出的不同（外掛改寫）會附 `warnings`。
 
 ## 核准與風險
 
 - **已上線的物件一律要核准**：已發佈、私密、排程的文章（變體看上層商品）、已存在的分類項目與使用者、選項頁。草稿、待審的文章授權是自動就直接寫。
-- **清空欄位是破壞性操作**：把有值的欄位改成 `null`、`""` 或 `[]`，或 ACF repeater／flexible 的列變少，風險升成破壞性，只限網站管理員核准（草稿也一樣）。
+- **清空欄位是破壞性操作**：把有值的欄位改成 `null`、`""` 或 `[]`，或 ACF repeater／flexible 的列變少，或 `group` 裡送了的子欄位（含巢狀）從有值變成空（遮蔽中的個資子欄位也算有值），風險升成破壞性，只限網站管理員核准（草稿也一樣）。
 - 核准單的預覽列出每個欄位「前 → 後」，清空的列紅色，會改商品價格的另外列出。
 - 開了核准單就照核准流程：等管理員核准後，帶 `_ys_approval_id` 用同樣的參數重送。
 
@@ -48,7 +49,7 @@
 
 | `type` | 給什麼 | 備註 |
 |--------|--------|------|
-| `text`、`textarea`、`wysiwyg`、`email`、`url`、`color` | 字串 | `wysiwyg` 照「不安全 HTML」規則檢查（見指引 `core`）。`url` 要是 `http(s)://`、`/` 開頭、`mailto:` 或 `tel:`；`color` 是 `#RRGGBB` 或 `rgba(…)`。 |
+| `text`、`textarea`、`wysiwyg`、`email`、`url`、`color` | 字串 | `wysiwyg` 照「不安全 HTML」規則檢查（見指引 `core`）。`url` 要是 `http(s)://`、`/` 開頭、`mailto:` 或 `tel:`（ACF 的網址欄位照 ACF 規則，要有 `://`）；`color` 是 `#RRGGBB` 或 `rgba(…)`。 |
 | `number` | 數字 | 看 `schema` 的 `minimum`、`maximum`。 |
 | `boolean` | `true`／`false` | |
 | `select`、`radio` | 一個選項值（`options` 的鍵，不是標籤） | |
@@ -59,7 +60,7 @@
 | `image`、`file` | 媒體庫附件 ID | `image` 要是圖片；先用媒體工具上傳。 |
 | `gallery` | 圖片附件 ID 的陣列 | 整組換掉。 |
 | `post`、`posts` | 文章 ID／ID 陣列 | 要符合欄位限定的文章類型；不能連交易資料。 |
-| `term`、`terms` | 分類項目 ID／ID 陣列 | 要是欄位指定的分類法。 |
+| `term`、`terms` | 分類項目 ID／ID 陣列 | 要是欄位指定的分類法。描述寫「也會改文章的分類」的（ACF 的 save_terms），寫入時文章的分類也換成這個值；寫入失敗會連分類一起還原。 |
 | `user`、`users` | 使用者 ID／ID 陣列 | 要符合欄位限定的角色。 |
 | `group` | `{ 子欄位名稱: 值 }` | **只寫有送的子欄位**，其他不動。 |
 | `repeater` | 列的陣列，每列 `{ 子欄位名稱: 值 }` | **整組換掉**：沒送的列會被刪掉；每列沒送的子欄位寫成空值。要加一列請先 `fields-get` 拿全部的列再加。 |
