@@ -167,6 +167,7 @@ $t_form     = static function ( string $path, array $match ) {
 		}
 	);
 };
+// YSCartEnv::money() 一律回兩位小數的字串（DECIMAL 原樣），新台幣也是 100.00。
 $t_money = static fn( $v ): ?string => YSCartEnv::money( $v );
 $t_row   = static function ( array $r, int $index ): array {
 	foreach ( (array) ( $r['data']['results'] ?? $r['data']['rows'] ?? [] ) as $row ) {
@@ -391,7 +392,7 @@ try {
 				return '沒有商品';
 			}
 			$cats = \YangSheep\Ecommerce\Models\YSProduct::get_category_ids( (int) $p->id );
-			return 'draft' === (string) $p->status && '100' === $t_money( $p->price ) && '80' === $t_money( $p->sale_price ) && 5 === (int) $p->stock_qty
+			return 'draft' === (string) $p->status && '100.00' === $t_money( $p->price ) && '80.00' === $t_money( $p->sale_price ) && 5 === (int) $p->stock_qty
 				&& $t_s1 === (string) $p->sku && 'simple' === (string) $p->type && ( $t_cat <= 0 || in_array( $t_cat, array_map( 'intval', $cats ), true ) ) ? true : wp_json_encode( $p );
 		}
 	);
@@ -403,7 +404,7 @@ try {
 			foreach ( $v as $row ) {
 				$m[ (string) $row->sku ] = [ $t_money( $row->price ), $t_money( $row->sale_price ), (int) $row->stock_qty ];
 			}
-			return 2 === count( $v ) && [ '200', null, 3 ] === ( $m[ $t_s2 . '-r' ] ?? null ) && [ '220', '210', 4 ] === ( $m[ $t_s2 . '-b' ] ?? null ) ? true : wp_json_encode( $m );
+			return 2 === count( $v ) && [ '200.00', null, 3 ] === ( $m[ $t_s2 . '-r' ] ?? null ) && [ '220.00', '210.00', 4 ] === ( $m[ $t_s2 . '-b' ] ?? null ) ? true : wp_json_encode( $m );
 		}
 	);
 	$t_try(
@@ -529,8 +530,8 @@ try {
 			$p   = $t_prod( $id );
 			$txt = $t_prev_text( $x['preview'] );
 			return $x['ticket'] > 0 && YSApprovalRules::admin_only_row( (array) $x['row'] ) && '' !== YSApprovalPreview::escalation( (array) $x['row'] )
-				&& false !== mb_strpos( $txt, '100 → 120' ) && 'updated' === ( $res['result'] ?? '' ) && [ 'price' ] === ( $res['written'] ?? [] )
-				&& '120' === $t_money( $p->price ) && null === $t_money( $p->sale_price ) ? true : $txt . ' ' . $x['open']['text'];
+				&& false !== mb_strpos( $txt, '100.00 → 120.00' ) && 'updated' === ( $res['result'] ?? '' ) && [ 'price' ] === ( $res['written'] ?? [] )
+				&& '120.00' === $t_money( $p->price ) && null === $t_money( $p->sale_price ) ? true : $txt . ' ' . $x['open']['text'];
 		}
 	);
 	$t_try(
@@ -564,7 +565,7 @@ try {
 				$m[ (string) $v->sku ] = [ $t_money( $v->price ), (int) $v->stock_qty ];
 			}
 			return $x['ticket'] > 0 && YSApprovalRules::admin_only_row( (array) $x['row'] ) && 'updated' === ( $res['result'] ?? '' )
-				&& [ 'update' ] === ( $res['written'] ?? [] ) && [ '205', 3 ] === ( $m[ $t_s2 . '-r' ] ?? null ) && [ '230', 1 ] === ( $m[ $t_s2 . '-g' ] ?? null ) ? true : wp_json_encode( $m ) . ' ' . ( is_array( $x['result'] ) ? $x['result']['text'] : $x['open']['text'] );
+				&& [ 'update' ] === ( $res['written'] ?? [] ) && [ '205.00', 3 ] === ( $m[ $t_s2 . '-r' ] ?? null ) && [ '230.00', 1 ] === ( $m[ $t_s2 . '-g' ] ?? null ) ? true : wp_json_encode( $m ) . ' ' . ( is_array( $x['result'] ) ? $x['result']['text'] : $x['open']['text'] );
 		}
 	);
 

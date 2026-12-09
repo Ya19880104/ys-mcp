@@ -221,7 +221,9 @@ final class YSCartImportRunner {
 				);
 			}
 		);
-		$out['media'] = YSCartProductTools::media_report( $media );
+		if ( [] !== $media ) {
+			$out['media'] = YSCartProductTools::media_report( $media );
+		}
 		if ( is_wp_error( $res ) ) {
 			return self::maybe_created( $plan, $out, $res );
 		}
@@ -268,7 +270,9 @@ final class YSCartImportRunner {
 				return $r;
 			}
 		);
-		$out['media'] = YSCartProductTools::media_report( $media );
+		if ( [] !== $media ) {
+			$out['media'] = YSCartProductTools::media_report( $media );
+		}
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
