@@ -10,7 +10,7 @@
  * - 核准（ys_approval_when）：有列會上架、或更新到不是草稿的商品 → 要核准；只建草稿或改草稿 → 照授權。
  * - 依輸入升級（ys_risk_when）：改既有商品的價格或規格 → 破壞性、只限網站管理員核准。
  * - 預覽（ys_preview）：頁籤的 HTML 原文與連結去向排最前面（同樣內容只列一次），再逐列列出改前→改後。
- * - 執行：逐列寫入，一列失敗不影響其他列；結果逐列列出 result、written、failed_step。
+ * - 執行：整批拿具名鎖（同一個網站同時只跑一批）後逐列寫入，一列失敗不影響其他列；結果逐列列出 result、written、failed_step。
  *
  * 權限：manage_options＋YS CART 商品頁看得到；會更新既有商品時（on_existing=update）每件都要通過 YS CART 的逐商品判斷。
  *
@@ -19,6 +19,7 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Database\YSDbLock;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 
 defined( 'ABSPATH' ) || exit;
@@ -30,6 +31,9 @@ final class YSCartImportTools {
 
 	/** 整批新的或改過內容的頁籤，不同的內容最多幾段。 */
 	public const MAX_TAB_SOURCES = YSCartImportPlanner::MAX_TAB_SOURCES;
+
+	/** 另一批正在執行時最多等幾秒（算在這次的時間預算裡）。 */
+	public const LOCK_WAIT = 5;
 
 	/* ───────────── 權限 ───────────── */
 
@@ -244,21 +248,58 @@ final class YSCartImportTools {
 	}
 
 	/**
-	 * yscart-products-import：逐列寫入。全部列都沒有寫入（都失敗）時回錯誤；其他情況回逐列結果。
+	 * 整批的具名鎖（同一個網站同時只跑一批；逐列重新規劃與寫入都在鎖裡，兩批不會同時對同一個 SKU 各建一件）。
+	 */
+	public static function lock_name(): string {
+		global $wpdb;
+		return 'ys_mcp_ysc_import_' . substr( md5( DB_NAME . '|' . $wpdb->base_prefix ), 0, 12 ) . '_' . get_current_blog_id();
+	}
+
+	/**
+	 * yscart-products-import：拿整批的鎖後逐列寫入。
+	 * 全部列都沒有寫入（都失敗或沒執行）時回錯誤，逐列的 result、error、已處理的圖片放在錯誤的 details；其他情況回逐列結果。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function import( $input = null ) {
-		$res = YSCartImportRunner::run( is_array( $input ) ? $input : [] );
-		$c   = $res['counts'];
+		$start = microtime( true );
+		$lock  = self::lock_name();
+		$got   = YSDbLock::get( $lock, self::LOCK_WAIT );
+		if ( '1' !== $got ) {
+			return null === $got
+				? new \WP_Error( 'ys_mcp_yscart_import_lock_failed', '拿不到批次上架的鎖（資料庫錯誤），這批沒有執行、沒有寫入。請稍後再送。' )
+				: new \WP_Error( 'ys_mcp_yscart_import_busy', '另一批批次上架正在執行（等了 ' . self::LOCK_WAIT . ' 秒還沒結束），這批沒有執行、沒有寫入。請等一下，先用 yscart-products-import-preview 確認前一批寫了什麼，再重送。' );
+		}
+		try {
+			$res = YSCartImportRunner::run( is_array( $input ) ? $input : [], $start );
+		} finally {
+			YSDbLock::release( $lock );
+		}
+		$c = $res['counts'];
 		if ( 0 === $c['created'] + $c['updated'] + $c['skipped'] + $c['partial'] && $c['failed'] + $c['not_run'] > 0 ) {
-			$errs = [];
+			$errs    = [];
+			$details = [];
 			foreach ( $res['results'] as $r ) {
 				$e      = (string) ( $r['error'] ?? '' );
 				$errs[] = ( 0 === mb_strpos( $e, '第 ' ) ? '' : '第 ' . $r['index'] . ' 列：' ) . $e;
+				// 錯誤回應只留 details（每項最多 8 個純量值）：逐列的結果與已下載進媒體庫的圖片。
+				$details[] = [
+					'index'       => (int) $r['index'],
+					'result'      => (string) $r['result'],
+					'product_id'  => (int) ( $r['product_id'] ?? 0 ),
+					'sku'         => (string) $r['sku'],
+					'title'       => (string) $r['title'],
+					'failed_step' => (string) ( $r['failed_step'] ?? '' ),
+					'error'       => $e,
+					'media_ids'   => implode( ',', YSCartImportRunner::media_ids( (array) ( $r['media'] ?? [] ) ) ),
+				];
 			}
-			return new \WP_Error( 'ys_mcp_yscart_import_failed', '這批沒有寫入任何商品：' . implode( '；', array_slice( $errs, 0, 6 ) ), [ 'results' => $res['results'] ] );
+			return new \WP_Error(
+				'ys_mcp_yscart_import_failed',
+				'這批沒有寫入任何商品（逐列原因見 details；media_ids 是已經下載進媒體庫的圖片，重送時直接用）：' . implode( '；', array_slice( $errs, 0, 6 ) ),
+				[ 'details' => $details ]
+			);
 		}
 		return $res;
 	}

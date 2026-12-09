@@ -91,7 +91,8 @@
 - 新增：`title`（必填）、`type`（`simple`、`variable`）、價格、特價與期間、`stock_qty`、`attributes`＋`variants`（多規格）、分類、圖片、SEO、`fields`（同一份白名單）。新增的商品先存成草稿；`status: "publish"` 會在建立後上架。
 - 更新：欄位同 `product-update`（`fields` 白名單、`manage_stock`＋`initial_stock`），價格同 `product-price-update`（只限單一規格商品），規格放 `variant_changes`（`update`、`add`、`delete`，同 `product-variants-update`），庫存放 `stock`（`[{variant_id, mode, delta, quantity, expected_stock}]`，同 `product-stock-update`），`status` 上架或改回草稿。只有新增能用的（`type`、`attributes`、`variants`、`stock_qty`）和只有更新能用的（`expected_hash`、`manage_stock`、`initial_stock`、`variant_changes`、`stock`、`tabs.expected_baseline`）放錯會被拒絕。
 - `tabs`：`custom`、`globals`、`description_active`，和 `yscart-product-tabs-update` 一樣（`custom` 整組取代）。新增的商品頁籤跟商品在 YS CART 新增頁同一次送出；更新時跟其他欄位在編輯頁同一次送出。頁籤 HTML 照上面「商品頁籤」的規則檢查；整批新的或改過內容的頁籤，不同的內容最多 12 段（同樣內容套在很多件商品只算一段），超過請分批。
-- 同一批裡 SKU 或商品不能重複。
+- 同一批裡 SKU 或商品不能重複。`match_by: "id"` 的新增列，SKU 已經是別的商品的就不建（要更新那件請帶 `product_id`）。
+- 新增的列盡量給 SKU：有 SKU 的列重送時會對到已建立的商品（`on_existing` 決定略過或更新），不會多建一件。沒有 SKU 的列重送時對不到，會再建立一件；YS CART 的商品沒有地方存匯入用的鍵，所以這種列逾時或結果不明時，**先用 `yscart-products-import-preview` 確認**（沒有 SKU 的列會在 `notes` 列出站上同名的商品）再決定要不要重送。
 
 核准：
 
@@ -102,9 +103,15 @@
 結果：
 
 - 有任何一列不合格，整批不執行、不開核准單；錯誤訊息寫是第幾列。
-- 執行時逐列寫入，**一列失敗不影響其他列**，已寫好的列不會因為後面失敗而還原。每列的 `result`：`created`、`updated`、`skipped`、`partial`（前面的步驟寫好了、後面某一步失敗）、`failed`（這一列沒有寫入）、`not_run`（整批超過時間，這一列沒執行）。`written` 是已寫入的步驟（`create`、`update`、`price`、`stock`、`status`），`failed_step` 是失敗的那一步；`partially_written` 有值表示那一步本身寫了一部分（例：商品存了、規格沒存好）。
-- 每列回 `hash`、`status`，有頁籤的回 `tabs_baseline` 與 `tabs_verified`（讀回和送出的一致）。`partial`、`failed`、`not_run` 的列，重新預覽後只送那幾列，不要整批重送；已經 `created` 的列再送一次會變成「對到既有商品」。
-- 全部列都沒寫入時工具回錯誤。
+- 同一個網站同時只跑一批：另一批還在執行時，等幾秒後回 `ys_mcp_yscart_import_busy`、這批沒有寫入。等一下，先用預覽確認前一批寫了什麼再重送。
+- 執行時逐列寫入，**一列失敗不影響其他列**，已寫好的列不會因為後面失敗而還原。每列的 `result`：`created`、`updated`、`skipped`、`partial`（前面的步驟寫好了、後面某一步失敗）、`failed`（這一列沒有寫入）、`not_run`（時間預算用完，這一列沒有寫入）。`written` 是已寫入的步驟（`create`、`update`、`price`、`stock`、`status`），`failed_step` 是失敗的那一步；`partially_written` 有值表示那一步本身寫了一部分（例：商品存了、規格沒存好；`stock` 裡前幾項已調）。
+- 時間預算最多 60 秒（主機的 PHP 執行時間比較短時更短）：用完就不開始下一列，也不再下載這一列剩下的圖片；那一列與之後的列標 `not_run`。已經下載進媒體庫的圖片列在那一列的 `media`，重送時改用其中的 `attachment_id`，不用再下載。圖片多的商品分小批送。
+- 每列回 `hash`、`status`，有頁籤的回 `tabs_baseline` 與 `tabs_verified`（讀回和送出的一致）；有 `retry` 的列照它說的處理。`partial`、`failed`、`not_run` 的列，重新預覽後只送那幾列，不要整批重送。
+- 重送前注意：
+  - 已經 `created` 的列不要再送。有 SKU 的列重送會對到那件商品（`on_existing: "skip"` 略過、`"update"` 要帶新的 `expected_hash`）；沒有 SKU 的列（`match_by: "id"` 又沒帶 `product_id` 也一樣）重送會再建立一件。
+  - `stock` 用 `mode: "adjust"`（加減）的列，結果的 `stock_applied` 是已經套用的項目（規格、加減多少、前後數量）。後面的項目失敗時，重送前把 `stock_applied` 裡的項目拿掉，不然會再加減一次；`mode: "set"` 有 `expected_stock` 擋著，不會重複。
+  - 新增那一步回報失敗、但送出之後站上出現了同 SKU（沒有 SKU 時同名稱）的商品，結果會標 `partial`、`partially_written: "create"` 並帶 `product_id`：先用 `yscart-product-get` 核對，不要直接重送。
+- 全部列都沒寫入時工具回錯誤，逐列的 `result`、`error`、`media_ids`（已下載進媒體庫的圖片）放在錯誤的 `details`。
 
 ### 訂單、出貨、發票
 

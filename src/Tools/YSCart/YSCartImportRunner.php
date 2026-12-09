@@ -10,7 +10,9 @@
  * - stock：product-stock-update（結帳同一組原子條件）。
  * - status：product-status-update（商品列表的批次動作，YS CART 的上架檢查照常跑）。
  * 前面的步驟寫好、後面的失敗：標 partial，written 列出已寫的步驟、failed_step 是失敗的那一步（已寫的不還原，照實回報）。
- * 整批超過時間預算時，還沒開始的列不執行、標 not_run（請 AI 重送那幾列）。
+ * 時間預算（budget()）：用完就不開始下一列、也不再下載這一列剩下的圖片；那一列與之後的列不寫入、標 not_run（已下載的圖片列在 media）。
+ * 庫存用 mode=adjust 加減時，已套用的每一項列在 stock_applied（後面的項目失敗時重送前要拿掉，不然會再加減一次）。
+ * 整批的具名鎖在 YSCartImportTools::import()（逐列重新規劃與寫入都在鎖裡）。
  *
  * @package YangSheep\MCP\Tools\YSCart
  */
@@ -21,21 +23,28 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSCartImportRunner {
 
-	/** 整批的時間預算上限（秒）：超過就不開始下一列；PHP 的執行時間上限比較短時照它再留 15 秒（見 budget()）。 */
-	public const TIME_BUDGET = 100;
+	/**
+	 * 整批的時間預算上限（秒）：用完就不開始下一列、不再下載圖片。
+	 * 比反向代理常見的 100 秒逾時（例如 Cloudflare 524）短很多：最後一列開始後還要送表單、讀回、上架，最多再下載一張圖。
+	 */
+	public const TIME_BUDGET = 60;
+
+	/** PHP 執行時間上限很短時的最低預算（秒）。 */
+	public const MIN_BUDGET = 5;
 
 	/**
 	 * 執行整批。
 	 *
 	 * @param array<string, mixed> $input 工具輸入（已經過驗證）。
+	 * @param float|null           $start 這次執行開始的時間（microtime(true)；含等鎖的時間）；null＝現在。
 	 * @return array<string, mixed>
 	 */
-	public static function run( array $input ): array {
+	public static function run( array $input, ?float $start = null ): array {
 		$match_by    = 'id' === ( $input['match_by'] ?? 'sku' ) ? 'id' : 'sku';
 		$on_existing = 'update' === ( $input['on_existing'] ?? 'skip' ) ? 'update' : 'skip';
 		$rows        = array_values( (array) ( $input['rows'] ?? [] ) );
-		$start       = microtime( true );
-		$budget      = self::budget();
+		$deadline    = ( $start ?? microtime( true ) ) + self::budget();
+		$stopped     = false;
 		$results     = [];
 		$seen        = [
 			'sku' => [],
@@ -43,12 +52,15 @@ final class YSCartImportRunner {
 		];
 		foreach ( $rows as $i => $row ) {
 			$index = $i + 1;
-			if ( microtime( true ) - $start > $budget ) {
+			if ( $stopped || microtime( true ) > $deadline ) {
 				$results[] = self::blank( $index, [ 'result' => 'not_run', 'error' => '整批超過時間預算，這一列沒有執行（沒有寫入）。請重新預覽後重送這幾列。' ] );
 				continue;
 			}
-			$plan      = YSCartImportPlanner::plan_row( is_array( $row ) ? $row : [], $index, $match_by, $on_existing, true, $seen );
-			$results[] = self::run_row( $plan );
+			$plan = YSCartImportPlanner::plan_row( is_array( $row ) ? $row : [], $index, $match_by, $on_existing, true, $seen );
+			$out  = self::run_row( $plan, $deadline );
+			// 這一列下載圖片時預算用完：後面的列也不開始。
+			$stopped   = 'not_run' === $out['result'];
+			$results[] = $out;
 		}
 		$counts = [
 			'created' => 0,
@@ -58,31 +70,43 @@ final class YSCartImportRunner {
 			'failed'  => 0,
 			'not_run' => 0,
 		];
+		$retry  = [];
 		foreach ( $results as $r ) {
 			++$counts[ $r['result'] ];
+			if ( isset( $r['retry'] ) ) {
+				$retry[] = '第 ' . $r['index'] . ' 列：' . $r['retry'];
+			}
 		}
-		return [
+		$out = [
 			'results' => $results,
 			'counts'  => $counts,
 			'note'    => '逐列執行：一列失敗不影響其他列；partial 的列前面的步驟已寫入（written），從 failed_step 那一步起沒有寫入，不會自動還原。要補做請重新預覽後只送那幾列。',
 		];
+		if ( [] !== $retry ) {
+			$out['retry'] = implode( ' ', $retry );
+		}
+		return $out;
 	}
 
 	/**
-	 * 這次執行的時間預算（秒）：TIME_BUDGET 與 PHP 執行時間上限減 15 秒取小的，最少 10 秒。
+	 * 這次執行的時間預算（秒）：TIME_BUDGET 與 PHP 執行時間上限減 15 秒取小的（沒有上限時＝TIME_BUDGET），最少 MIN_BUDGET。
+	 * 篩選器 ys_mcp_yscart_import_budget 只能調短（主機前面的代理逾時更短時；也給測試用），調長不採用。
 	 */
 	public static function budget(): int {
-		$limit = (int) ini_get( 'max_execution_time' );
-		return $limit > 0 ? max( 10, min( self::TIME_BUDGET, $limit - 15 ) ) : self::TIME_BUDGET;
+		$limit  = (int) ini_get( 'max_execution_time' );
+		$budget = $limit > 0 ? max( self::MIN_BUDGET, min( self::TIME_BUDGET, $limit - 15 ) ) : self::TIME_BUDGET;
+		$short  = (int) apply_filters( 'ys_mcp_yscart_import_budget', $budget );
+		return max( 1, min( $budget, $short ) );
 	}
 
 	/**
 	 * 一列。
 	 *
-	 * @param array<string, mixed> $plan YSCartImportPlanner::plan_row()。
+	 * @param array<string, mixed> $plan     YSCartImportPlanner::plan_row()。
+	 * @param float                $deadline 截止時間（microtime(true)）。
 	 * @return array<string, mixed>
 	 */
-	private static function run_row( array $plan ): array {
+	private static function run_row( array $plan, float $deadline ): array {
 		$out = self::blank(
 			(int) $plan['index'],
 			[
@@ -103,8 +127,16 @@ final class YSCartImportRunner {
 		}
 		$creating = 'create' === $plan['action'];
 		foreach ( $plan['steps'] as $step ) {
-			$done = self::step( $step, $plan, $out );
+			$done = self::step( $step, $plan, $out, $deadline );
 			if ( true !== $done ) {
+				if ( 'ys_mcp_yscart_time_budget' === $done->get_error_code() && [] === $out['written'] && null === $out['partially_written'] ) {
+					// 下載圖片前預算用完：這一列沒有寫入商品（已處理好的圖片在 media）。
+					$out['result'] = 'not_run';
+					$out['error']  = $done->get_error_message() . '這一列沒有寫入商品，之後的列也沒有執行。請重新預覽後重送這幾列；'
+						. ( [] !== self::media_ids( $out['media'] ?? [] ) ? '已下載進媒體庫的圖片在 media，重送時改用其中的 attachment_id，不用再下載。' : '' );
+					$out['retry']  = '沒有寫入，可以重送' . ( [] !== self::media_ids( $out['media'] ?? [] ) ? '（圖片改用 media 裡的 attachment_id）' : '' ) . '。';
+					return $out;
+				}
 				$out['failed_step'] = $step;
 				$out['error']       = $done->get_error_message();
 				break;
@@ -112,10 +144,20 @@ final class YSCartImportRunner {
 			$out['written'][] = $step;
 		}
 		if ( null !== $out['failed_step'] ) {
-			// 這一步本身寫了一部分（商品本體已存、子項目沒存好）也算 partial。
+			// 這一步本身寫了一部分（商品本體已存、子項目沒存好、前幾項庫存已調）也算 partial。
 			$out['result'] = [] === $out['written'] && null === $out['partially_written'] ? 'failed' : 'partial';
 		} else {
 			$out['result'] = $creating ? 'created' : 'updated';
+		}
+		$retry = [];
+		if ( $creating && '' === (string) $plan['sku'] && null !== $out['product_id'] ) {
+			$retry[] = '這一列沒有 SKU，已建立商品 #' . (int) $out['product_id'] . '；不要再送這一列（沒有 SKU 對不到，重送會再建立一件）。';
+		}
+		if ( 'partial' === $out['result'] && [] !== ( $out['stock_applied'] ?? [] ) && 'stock' === $out['failed_step'] ) {
+			$retry[] = 'stock 裡已套用的項目（stock_applied）重送前要拿掉，不然 mode=adjust 會再加減一次。';
+		}
+		if ( [] !== $retry ) {
+			$out['retry'] = implode( ' ', $retry );
 		}
 		$id = (int) ( $out['product_id'] ?? 0 );
 		if ( $id > 0 ) {
@@ -144,18 +186,19 @@ final class YSCartImportRunner {
 	/**
 	 * 一個步驟。
 	 *
-	 * @param string               $step 步驟。
-	 * @param array<string, mixed> $plan 計畫。
-	 * @param array<string, mixed> $out  這一列的結果（就地補上）。
+	 * @param string               $step     步驟。
+	 * @param array<string, mixed> $plan     計畫。
+	 * @param array<string, mixed> $out      這一列的結果（就地補上）。
+	 * @param float                $deadline 截止時間（下載圖片前看）。
 	 * @return true|\WP_Error
 	 */
-	private static function step( string $step, array $plan, array &$out ) {
+	private static function step( string $step, array $plan, array &$out, float $deadline ) {
 		$id = (int) ( $out['product_id'] ?? 0 );
 		switch ( $step ) {
 			case 'create':
-				return self::create( $plan, $out );
+				return self::create( $plan, $out, $deadline );
 			case 'update':
-				return self::update( $plan, $out );
+				return self::update( $plan, $out, $deadline );
 			case 'price':
 				$p = YSCartProductTools::fresh_product( $id );
 				if ( ! $p ) {
@@ -176,12 +219,30 @@ final class YSCartImportRunner {
 				$out['warnings'] = array_merge( $out['warnings'], (array) ( $res['warnings'] ?? [] ) );
 				return true;
 			case 'stock':
+				// 已套用的每一項照實列出（mode=adjust 重送會再加減一次，AI 要知道哪些已經做了）。
+				$out['stock_applied'] = [];
 				foreach ( $plan['stock'] as $k => $item ) {
 					YSCartProductTools::fresh_product( $id );
 					$res = YSCartProductTools::update_stock( $item + [ 'product_id' => $id ] );
 					if ( is_wp_error( $res ) ) {
 						$n = $k + 1;
-						return new \WP_Error( $res->get_error_code(), "stock 第 {$n} 項：" . $res->get_error_message() . ( $k > 0 ? "（前 {$k} 項已寫入）" : '' ) );
+						if ( [] !== $out['stock_applied'] ) {
+							$out['partially_written'] = 'stock';
+						}
+						return new \WP_Error(
+							$res->get_error_code(),
+							"stock 第 {$n} 項：" . $res->get_error_message()
+								. ( [] !== $out['stock_applied'] ? '（前面 ' . count( $out['stock_applied'] ) . ' 項已寫入，列在 stock_applied；重送前把它們拿掉，不然 mode=adjust 會再加減一次）' : '' )
+						);
+					}
+					if ( ! empty( $res['changed'] ) ) {
+						$out['stock_applied'][] = [
+							'variant_id' => isset( $res['variant_id'] ) ? (int) $res['variant_id'] : null,
+							'mode'       => 'set' === ( $item['mode'] ?? 'adjust' ) ? 'set' : 'adjust',
+							'delta'      => (int) $res['delta'],
+							'before'     => (int) $res['before'],
+							'after'      => (int) $res['stock_qty'],
+						];
 					}
 				}
 				return true;
@@ -201,16 +262,19 @@ final class YSCartImportRunner {
 	/**
 	 * 新增：新增商品頁同一次送出（儲存草稿）。
 	 *
-	 * @param array<string, mixed> $plan 計畫。
-	 * @param array<string, mixed> $out  結果（就地補上 product_id、警告、頁籤核對）。
+	 * @param array<string, mixed> $plan     計畫。
+	 * @param array<string, mixed> $out      結果（就地補上 product_id、警告、頁籤核對）。
+	 * @param float                $deadline 截止時間（下載圖片前看）。
 	 * @return true|\WP_Error
 	 */
-	private static function create( array $plan, array &$out ) {
-		$media = YSCartProductTools::resolve_media( $plan['media'] );
+	private static function create( array $plan, array &$out, float $deadline ) {
+		$media = self::media( $plan, $out, $deadline );
 		if ( is_wp_error( $media ) ) {
 			return $media;
 		}
-		$res = YSCartAdminSession::with(
+		// 新增那一步回錯誤時用來找回（只認送出之後才出現的商品，見 find_created()）。
+		$since = [ self::max_product_id(), (string) current_time( 'mysql' ) ];
+		$res   = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $plan, $media ) {
 				return YSCartFormOps::submit_form(
 					$s,
@@ -225,12 +289,12 @@ final class YSCartImportRunner {
 			$out['media'] = YSCartProductTools::media_report( $media );
 		}
 		if ( is_wp_error( $res ) ) {
-			return self::maybe_created( $plan, $out, $res );
+			return self::maybe_created( $plan, $out, $res, $since );
 		}
 		$id = (int) ( $res['query']['id'] ?? 0 );
 		if ( ! YSCartProductTools::created_ok( $res['query'] ) || $id <= 0 ) {
 			$fail = YSCartFormOps::failure( $res['notices'], '新增商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立商品（沒有回到編輯頁）。' . self::hint( $res['notices'] ) );
-			return self::maybe_created( $plan, $out, $fail );
+			return self::maybe_created( $plan, $out, $fail, $since );
 		}
 		$out['product_id'] = $id;
 		return self::after_form( $plan, $out, $res['query'], 'create' );
@@ -239,13 +303,14 @@ final class YSCartImportRunner {
 	/**
 	 * 更新：編輯頁同一次送出；欄位讀回比對。
 	 *
-	 * @param array<string, mixed> $plan 計畫。
-	 * @param array<string, mixed> $out  結果。
+	 * @param array<string, mixed> $plan     計畫。
+	 * @param array<string, mixed> $out      結果。
+	 * @param float                $deadline 截止時間（下載圖片前看）。
 	 * @return true|\WP_Error
 	 */
-	private static function update( array $plan, array &$out ) {
+	private static function update( array $plan, array &$out, float $deadline ) {
 		$id    = (int) $out['product_id'];
-		$media = YSCartProductTools::resolve_media( $plan['media'] );
+		$media = self::media( $plan, $out, $deadline );
 		if ( is_wp_error( $media ) ) {
 			return $media;
 		}
@@ -354,23 +419,98 @@ final class YSCartImportRunner {
 	}
 
 	/**
-	 * 新增那一步回錯誤時，再用 SKU 查一次：商品其實建立了（例如送出後連線中斷）就照實回報。
+	 * 下載或對應這一列的圖片（看截止時間）；出錯時已處理好的圖片也記進 media（照實回報、重送可用 attachment_id）。
 	 *
-	 * @param array<string, mixed> $plan 計畫。
-	 * @param array<string, mixed> $out  結果。
-	 * @param \WP_Error            $err  錯誤。
+	 * @param array<string, mixed> $plan     計畫。
+	 * @param array<string, mixed> $out      結果。
+	 * @param float                $deadline 截止時間。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private static function media( array $plan, array &$out, float $deadline ) {
+		$media = YSCartProductTools::resolve_media( $plan['media'], $deadline );
+		if ( is_wp_error( $media ) ) {
+			$done = (array) ( $media->get_error_data()['done'] ?? [] );
+			if ( [] !== self::media_ids( $done ) ) {
+				$out['media'] = YSCartProductTools::media_report( $done );
+			}
+		}
+		return $media;
+	}
+
+	/**
+	 * media_report() 裡的媒體庫 ID。
+	 *
+	 * @param array<string, mixed> $media 圖片。
+	 * @return int[]
+	 */
+	public static function media_ids( array $media ): array {
+		$ids = [];
+		foreach ( array_merge( [ $media['image'] ?? null ], (array) ( $media['gallery'] ?? [] ) ) as $img ) {
+			if ( is_array( $img ) && (int) ( $img['attachment_id'] ?? 0 ) > 0 ) {
+				$ids[] = (int) $img['attachment_id'];
+			}
+		}
+		return $ids;
+	}
+
+	/**
+	 * 新增那一步回錯誤時，再查一次：商品其實建立了（例如送出後連線中斷）就照實回報（partial、partially_written=create）。
+	 *
+	 * @param array<string, mixed>     $plan  計畫。
+	 * @param array<string, mixed>     $out   結果。
+	 * @param \WP_Error                $err   錯誤。
+	 * @param array{0:int, 1:string}   $since 送出前的最大商品 ID 與時間（YS CART 的 created_at 同一個時區）。
 	 * @return true|\WP_Error
 	 */
-	private static function maybe_created( array $plan, array &$out, \WP_Error $err ) {
-		$sku = (string) $plan['sku'];
-		$ids = '' !== $sku ? YSCartImportPlanner::ids_by_sku( $sku ) : [];
-		if ( 1 === count( $ids ) ) {
-			$out['product_id'] = $ids[0];
-			$out['warnings'][] = '新增那一步回報失敗，但站上已經有這個 SKU 的商品 #' . $ids[0] . '（可能已建立），請用 yscart-product-get 核對。';
+	private static function maybe_created( array $plan, array &$out, \WP_Error $err, array $since ) {
+		$id = self::find_created( (string) $plan['sku'], (string) $plan['title'], $since[0], $since[1] );
+		if ( null !== $id ) {
+			$out['product_id']        = $id;
+			$out['warnings'][]        = '新增那一步回報失敗，但送出之後站上出現了同樣' . ( '' !== (string) $plan['sku'] ? ' SKU 與' : '' ) . '名稱的商品 #' . $id . '（可能已建立），請用 yscart-product-get 核對，不要直接重送這一列。';
 			$out['partially_written'] = 'create';
 			return new \WP_Error( 'ys_mcp_yscart_uncertain', $err->get_error_message() );
 		}
 		return $err;
+	}
+
+	/**
+	 * 找這次送出後才建立的商品：有 SKU 用 SKU、沒有就用名稱；只認 ID 大於送出前的最大 ID、建立時間不早於送出前、
+	 * 名稱相同、而且剛好一件。YS CART 的商品不記建立者（商品表沒有作者欄位、新增不寫修訂與日誌），
+	 * 所以用「送出前的最大 ID」代替：整批在具名鎖裡，別的批次上架不會同時建立；剩下的是同一時間有人在後台建立同 SKU 同名稱的商品。
+	 *
+	 * @param string $sku           SKU（空字串＝用名稱）。
+	 * @param string $title         名稱（這一列送出的）。
+	 * @param int    $max_id_before 送出前的最大商品 ID。
+	 * @param string $started_at    送出前的時間（current_time('mysql')）。
+	 */
+	public static function find_created( string $sku, string $title, int $max_id_before, string $started_at ): ?int {
+		global $wpdb;
+		$table = $wpdb->prefix . 'ys_ec_products';
+		if ( '' === $sku && '' === $title ) {
+			return null;
+		}
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名來自 YS CART
+		$rows = '' !== $sku
+			? $wpdb->get_results( $wpdb->prepare( "SELECT id, title, created_at FROM {$table} WHERE sku = %s AND status <> 'trash' AND id > %d ORDER BY id LIMIT 3", $sku, $max_id_before ) )
+			: $wpdb->get_results( $wpdb->prepare( "SELECT id, title, created_at FROM {$table} WHERE title = %s AND status <> 'trash' AND id > %d ORDER BY id LIMIT 3", $title, $max_id_before ) );
+		// phpcs:enable
+		if ( ! is_array( $rows ) || 1 !== count( $rows ) ) {
+			return null;
+		}
+		$got = (string) $rows[0]->title;
+		if ( ( $got !== $title && $got !== sanitize_text_field( $title ) ) || (string) $rows[0]->created_at < $started_at ) {
+			return null;
+		}
+		return (int) $rows[0]->id;
+	}
+
+	/**
+	 * 現在的最大商品 ID（含垃圾桶）。
+	 */
+	private static function max_product_id(): int {
+		global $wpdb;
+		$table = $wpdb->prefix . 'ys_ec_products';
+		return (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名來自 YS CART
 	}
 
 	/**

@@ -1195,16 +1195,28 @@ final class YSCartProductTools {
 	/**
 	 * 圖片輸入 → 網址（先下載進媒體庫；1.4.0 起公開給批次上架）。
 	 *
-	 * @param array<string, mixed> $input 輸入。
+	 * 1.4.0：給了截止時間（批次上架的時間預算）時，每張要從外部網址下載的圖片之前先看時間：已經過了就不下載這張與之後的，
+	 * 回 ys_mcp_yscart_time_budget。出錯時 WP_Error 的 data['done'] 是已經處理好的圖片（同 media_report() 的形狀），
+	 * 呼叫端照實回報（已下載進媒體庫的圖片重送時可以直接用 attachment_id）。
+	 *
+	 * @param array<string, mixed> $input    輸入。
+	 * @param float|null           $deadline 截止時間（microtime(true)）；null＝不檢查（單件工具）。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	public static function resolve_media( array $input ) {
-		$out = [];
+	public static function resolve_media( array $input, ?float $deadline = null ) {
+		$out  = [];
+		$one  = static function ( $item, string $label ) use ( &$out, $deadline ) {
+			if ( null !== $deadline && microtime( true ) >= $deadline && YSCartMedia::needs_download( $item ) ) {
+				return new \WP_Error( 'ys_mcp_yscart_time_budget', "{$label}：這次執行的時間預算用完了，這張與之後的圖片沒有下載。", [ 'done' => $out ] );
+			}
+			$img = YSCartMedia::resolve( $item, $label );
+			return is_wp_error( $img ) ? new \WP_Error( $img->get_error_code(), $img->get_error_message(), [ 'done' => $out ] ) : $img;
+		};
 		if ( array_key_exists( 'image', $input ) ) {
 			if ( null === $input['image'] || '' === $input['image'] ) {
 				$out['image'] = null;
 			} else {
-				$img = YSCartMedia::resolve( $input['image'], '主圖' );
+				$img = $one( $input['image'], '主圖' );
 				if ( is_wp_error( $img ) ) {
 					return $img;
 				}
@@ -1218,7 +1230,7 @@ final class YSCartProductTools {
 			}
 			$out['gallery'] = [];
 			foreach ( array_values( $list ) as $k => $item ) {
-				$img = YSCartMedia::resolve( $item, '圖庫第 ' . ( $k + 1 ) . ' 張' );
+				$img = $one( $item, '圖庫第 ' . ( $k + 1 ) . ' 張' );
 				if ( is_wp_error( $img ) ) {
 					return $img;
 				}
