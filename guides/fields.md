@@ -1,0 +1,90 @@
+# YS MCP：自訂欄位（欄位層）
+
+文章、頁面、自訂類型、商品與變體、分類項目、使用者、ACF PRO 選項頁上的自訂欄位，用同一組工具讀寫：
+`fields-schema`（有哪些欄位）、`fields-get`（讀值與 hash）、`fields-update`（改）。工具名稱一律是 `ys-mcp__<工具>`。
+
+欄位的來源（`provider`）：
+
+| 來源 | 什麼欄位 | 備註 |
+|------|----------|------|
+| `meta` | 用 `register_meta` 註冊、`show_in_rest` 開著的 meta | 照註冊的 schema 驗證；逐鍵權限照 WordPress（`auth_callback`）。 |
+| `module:<代稱>` | 自建模組在 `ys_mcp_register` 宣告的 `fields` | 模組可以宣告「輸入欄位」與計算（compute），見下面「模組的計算」。 |
+| `acf` | ACF 欄位群組裡、位置規則對得上這個物件的欄位 | 依欄位 key 寫入；格式見下面「值的格式」。 |
+| 其他 | 其他工具包加的（例 JetEngine） | 看各工具包的指引。 |
+
+同一個 meta 鍵被幾個來源認領時只列一個：模組宣告 > ACF（與其他外掛）> 已註冊 meta。名稱相同但存在不同地方時，先列的用原名，後面的加前綴（`acf:`、`jet:`、`<模組代稱>:`）；**寫入請照 `fields-schema` 回的 `name`**，前綴也要帶。
+
+## 物件
+
+| `object_type` | `subtype` | `object_id` |
+|---------------|-----------|-------------|
+| `post` | 文章類型（`post`、`page`、`product`、`product_variation`、開放的自訂類型）；有 `object_id` 可省略 | 文章 ID |
+| `term` | 分類法（例 `category`、`product_cat`）；有 `object_id` 可省略 | 分類項目 ID |
+| `user` | 留空 | 使用者 ID |
+| `option` | ACF PRO 選項頁的 post_id（通常是 `options`） | 不用 |
+
+- 交易資料（訂單、退款、優惠券、訂閱、YS CART 的類型）不開放。垃圾桶裡的文章先用 `post-restore` 還原。
+- 選項頁：先用 `fields-schema`（`object_type=option`、不帶 `subtype`）看有哪些（要 ACF PRO；綁定帳號要有那頁的權限）。
+
+## 流程
+
+1. `fields-schema`：看這個物件有哪些欄位、`type`、`options`、`schema`、`writable`（不能寫的附 `readonly_reason`）、`pii`、`secret`。
+   **ACF 依位置規則判斷，一定要給 `object_id`**（例：只套某個分類的文章的欄位群組，不給 ID 看不到）。
+2. `fields-get`：讀目前的值，拿 `hash`。`names` 可以只讀幾個（`hash` 一樣是整個物件的）。
+3. `fields-update`：`values` 給 `{ 名稱: 新值 }`，**只送要改的**；`expected_hash` 帶第 2 步的 `hash`。
+   - 讀取之後有人改過 → `content_changed`（`ys_mcp_fields_content_changed`），什麼都沒寫：重新 `fields-get`，確認現在的值再改。
+   - 先全部驗證，有一個不過就整批不寫，錯誤逐欄列在 `data.errors`（`name`、`code`、`message`），照訊息改了重送。
+   - 寫到一半失敗（其他外掛擋下、資料庫錯誤）會把已寫的還原，回 `ys_mcp_fields_write_failed`。
+   - 成功時回 `before`、`after`（寫完讀回的值）、新的 `hash`；讀回跟送出的不同（外掛改寫）會附 `warnings`。
+
+## 核准與風險
+
+- **已上線的物件一律要核准**：已發佈、私密、排程的文章（變體看上層商品）、已存在的分類項目與使用者、選項頁。草稿、待審的文章授權是自動就直接寫。
+- **清空欄位是破壞性操作**：把有值的欄位改成 `null`、`""` 或 `[]`，或 ACF repeater／flexible 的列變少，風險升成破壞性，只限網站管理員核准（草稿也一樣）。
+- 核准單的預覽列出每個欄位「前 → 後」，清空的列紅色，會改商品價格的另外列出。
+- 開了核准單就照核准流程：等管理員核准後，帶 `_ys_approval_id` 用同樣的參數重送。
+
+## 值的格式
+
+| `type` | 給什麼 | 備註 |
+|--------|--------|------|
+| `text`、`textarea`、`wysiwyg`、`email`、`url`、`color` | 字串 | `wysiwyg` 照「不安全 HTML」規則檢查（見指引 `core`）。`url` 要是 `http(s)://`、`/` 開頭、`mailto:` 或 `tel:`；`color` 是 `#RRGGBB` 或 `rgba(…)`。 |
+| `number` | 數字 | 看 `schema` 的 `minimum`、`maximum`。 |
+| `boolean` | `true`／`false` | |
+| `select`、`radio` | 一個選項值（`options` 的鍵，不是標籤） | |
+| `multiselect`、`checkbox` | 選項值的陣列 | 整組換掉。 |
+| `date` | `YYYY-MM-DD` | ACF 存的 `Ymd` 由工具轉換。 |
+| `datetime` | `YYYY-MM-DD HH:MM:SS`（網站時區） | 秒可省略。 |
+| `time` | `HH:MM:SS` | 秒可省略。 |
+| `image`、`file` | 媒體庫附件 ID | `image` 要是圖片；先用媒體工具上傳。 |
+| `gallery` | 圖片附件 ID 的陣列 | 整組換掉。 |
+| `post`、`posts` | 文章 ID／ID 陣列 | 要符合欄位限定的文章類型；不能連交易資料。 |
+| `term`、`terms` | 分類項目 ID／ID 陣列 | 要是欄位指定的分類法。 |
+| `user`、`users` | 使用者 ID／ID 陣列 | 要符合欄位限定的角色。 |
+| `group` | `{ 子欄位名稱: 值 }` | **只寫有送的子欄位**，其他不動。 |
+| `repeater` | 列的陣列，每列 `{ 子欄位名稱: 值 }` | **整組換掉**：沒送的列會被刪掉；每列沒送的子欄位寫成空值。要加一列請先 `fields-get` 拿全部的列再加。 |
+| `flexible` | 列的陣列，每列帶 `acf_fc_layout`（版型名稱，見 `options`） | 整組換掉。 |
+| `json` | 照 `schema`（例 ACF 的連結 `{ url, title?, target? }`、地圖 `{ lat, lng, address?, zoom? }`） | 還不支援寫入的類型也標 `json`、`writable: false`，看 `readonly_reason`。 |
+
+- `null`＝清空（刪掉這個欄位的值）；必填欄位（`required: true`）不能清空。
+- **秘密欄位一律遮蔽**（例 ACF 密碼欄位、名稱像金鑰或 token 的），值是 `[ys-mcp-masked: N chars]`。**個資欄位**（電話、地址、Email…，`pii: true`）沒有 `include_pii` 時也遮蔽；`include_pii` 要 manage_options。遮蔽字串不能寫回（`ys_mcp_masked_value`），要改就給真正的新值，不改就不要送。
+- ACF 的 clone、icon picker、message 這類欄位只能讀或不列。WordPress、WooCommerce、Rank Math、Elementor、YS MCP 自己的內部 meta（`_wp_*`、`_price`、`_sku`、`rank_math_*`、`_elementor_*`…）不能用欄位工具改：價格用 woocommerce 工具，SEO 用 rankmath 工具。
+
+## 模組的計算
+
+模組宣告的欄位群組可以有：
+
+- **輸入欄位**（`storage.kind` 是 `input`）：只給計算用、不存，`fields-get` 沒有值。例：給美金原價，模組算出台幣售價。
+- **計算欄位**（`writable: false`、`readonly_reason` 寫「由模組的計算產生」）：不能直接寫，改同組的其他欄位或輸入，模組會重算。
+- **compute**：同一組只要送了任何一個欄位或輸入就重算整組（描述會註明「送這組任何欄位都會重算」）。算出的值會蓋過你送的同名值；模組拒絕時回 `ys_mcp_fields_compute`，訊息是模組寫的原因。
+- **props**：模組可以順便改 WooCommerce 商品的 `regular_price`、`sale_price`、`date_on_sale_from`、`date_on_sale_to`、`weight`、`length`、`width`、`height`。預覽會列「商品 regular_price 前 → 後」；欄位寫完才改商品，商品存不進去時欄位也還原（`ys_mcp_fields_props_failed`）。props 只能用在商品與變體。
+
+## 新物件
+
+`fields-update` 要已經存在的物件。新文章請先用 `post-create`（或商品工具）建立，再用新 ID 寫欄位；商品價格由模組計算的，也是先建商品再寫欄位。
+
+## 和其他工具的分工
+
+- `post-meta-get`／`post-meta-update` 仍可用（只管已註冊的 meta）；ACF、模組宣告的欄位請用本指引的工具。
+- 有內容模型的類型（`content-models-list`）照內容模型的工具（`content-get`、`content-update`）寫；欄位層不取代它。
+- Rank Math 的 SEO 欄位、Elementor 的資料、WooCommerce 的價格庫存請用各自的工具包。
