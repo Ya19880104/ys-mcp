@@ -8,8 +8,9 @@
  * 流程：
  * 1. 規劃（YSPostImportPlan，只讀）：比對、驗證、權限、要不要核准；權限回呼、核准前驗證、核准條件、核准預覽、預覽工具共用。
  *    驗證錯誤（任何一列）→ 整批不執行、不開核准單；錯誤訊息逐列列出。
- * 2. 執行：拿匯入鎖（資料庫 GET_LOCK，同一個站同時只跑一批）→ 逐列：內文圖 → 主圖 → 文章（post-create／post-update 同一套寫入）→
- *    作者 → 分類 → 主圖設定 → 匯入鍵 → Rank Math → 自訂欄位 → 讀回核對。
+ * 2. 執行：拿匯入鎖（資料庫 GET_LOCK，同一個站同時只跑一批）→ 拿到鎖後重新規劃，跟權限、驗證、核准時看到的不一樣就整批中止 →
+ *    逐列：內文圖 → 主圖 → 文章（post-create／post-update 同一套寫入；新建先存草稿、匯入鍵一起寫，更新沿用原狀態）→
+ *    作者 → 分類 → 主圖設定 → 匯入鍵 → Rank Math → 自訂欄位 → 附加圖片 → 最後才改成最終狀態（發佈、排程、私密）→ 讀回核對。
  *    某一列執行時失敗（下載主圖失敗、寫入被擋…）：這一列還原（新建的刪掉、改的放回原值、這一列新下載的圖與新建的分類刪掉），
  *    標「失敗」，繼續下一列。
  * 3. 時間預算（time_budget_seconds，預設 20 秒）：每列開始前與每張圖下載前檢查，用完就停：
@@ -111,7 +112,7 @@ final class YSPostImportTools {
 				'excerpt'                 => [ 'type' => 'string', 'maxLength' => 10000, 'description' => '摘要。' ],
 				'status'                  => [ 'type' => 'string', 'enum' => YSPostImportPlan::STATUSES, 'description' => '狀態；新建預設 draft、更新預設不變。publish／future／private 要核准。' ],
 				'date'                    => [ 'type' => 'string', 'maxLength' => 25, 'description' => '發佈時間（網站時區 YYYY-MM-DD HH:MM:SS）；status=future 必填。' ],
-				'author'                  => [ 'type' => [ 'integer', 'string' ], 'maxLength' => 100, 'description' => '作者：使用者 ID、登入帳號或 Email（設成別人要有 edit_others_posts）；沒給＝新建用綁定帳號、更新不變。' ],
+				'author'                  => [ 'type' => [ 'integer', 'string' ], 'maxLength' => 100, 'description' => '作者：使用者 ID（有 list_users 的帳號也可以給登入帳號或 Email；設成別人要有 edit_others_posts）；沒給＝新建用綁定帳號、更新不變。' ],
 				'taxonomies'              => [
 					'type'                 => 'object',
 					'maxProperties'        => 10,
@@ -150,7 +151,7 @@ final class YSPostImportTools {
 				'items'       => $row,
 				'description' => '要匯入的列（1～' . YSPostImportPlan::MAX_ROWS . ' 列；整個請求最多 1 MB，內文很長時減少列數）。',
 			],
-			'match_by'             => [ 'type' => 'string', 'enum' => YSPostImportPlan::MATCH_BY, 'default' => 'import_key', 'description' => '怎麼找既有文章：import_key（預設，跨類型唯一）、slug（同類型的網址代稱）、id。' ],
+			'match_by'             => [ 'type' => 'string', 'enum' => YSPostImportPlan::MATCH_BY, 'default' => 'import_key', 'description' => '怎麼找既有文章：import_key（預設，同一個類型裡唯一、不含垃圾桶；沒給 post_type 當成 post）、slug（同類型的網址代稱）、id。' ],
 			'on_existing'          => [ 'type' => 'string', 'enum' => YSPostImportPlan::ON_EXISTING, 'default' => 'skip', 'description' => '找到既有文章時：skip 略過（預設）、update 只改這一列有給的欄位。' ],
 			'create_missing_terms' => [ 'type' => 'boolean', 'default' => false, 'description' => 'true＝找不到的分類、標籤自動新建（要有管理分類的權限）。' ],
 		];
@@ -410,7 +411,8 @@ final class YSPostImportTools {
 			$out[] = '摘要：' . mb_substr( (string) $fields['excerpt'], 0, 120 );
 		}
 		if ( $r['author'] > 0 ) {
-			$user  = get_userdata( (int) $r['author'] );
+			// 顯示名稱只給有 list_users 的帳號看（預覽工具的結果會回給 AI）。
+			$user  = current_user_can( 'list_users' ) ? get_userdata( (int) $r['author'] ) : null;
 			$out[] = '作者：' . ( $post instanceof \WP_Post ? '#' . (int) $post->post_author . ' → ' : '' ) . '#' . (int) $r['author'] . ( $user instanceof \WP_User ? '（' . $user->display_name . '）' : '' );
 		}
 		foreach ( $r['taxonomies'] as $tax => $tp ) {
@@ -433,20 +435,54 @@ final class YSPostImportTools {
 		if ( [] !== $r['rank_math'] || [] !== $r['primary'] ) {
 			$parts = [];
 			foreach ( $r['rank_math'] as $key => $value ) {
-				$parts[] = $key . '＝' . mb_substr( is_array( $value ) ? implode( ', ', array_map( 'strval', $value ) ) : ( is_bool( $value ) ? ( $value ? 'true' : 'false' ) : (string) $value ), 0, 120 );
+				$old     = $post instanceof \WP_Post ? self::show( YSRankMathImport::current( (int) $post->ID, (string) $key ) ) . ' → ' : '';
+				$parts[] = $key . '：' . $old . self::show( $value );
 			}
 			foreach ( $r['primary'] as $tax => $ref ) {
-				$parts[] = '主要分類 ' . $tax . '＝' . $ref['label'];
+				$old = '';
+				if ( $post instanceof \WP_Post ) {
+					$was  = YSRankMathImport::current_primary( (int) $post->ID, (string) $tax );
+					$term = $was > 0 ? get_term( $was, (string) $tax ) : null;
+					$old  = ( $term instanceof \WP_Term ? '「' . YSPostImportTerms::path_label( $term ) . '」' : '（無）' ) . ' → ';
+				}
+				$parts[] = '主要分類 ' . $tax . '：' . $old . '「' . $ref['label'] . '」';
 			}
 			$out[] = 'Rank Math：' . implode( '；', $parts );
 		}
 		if ( [] !== $r['fields'] ) {
-			$out[] = '自訂欄位：' . implode( '、', array_map( 'strval', array_keys( $r['fields'] ) ) );
+			$parts = [];
+			$after = [] !== $r['fields_after'] ? $r['fields_after'] : $r['fields'];
+			foreach ( $after as $name => $value ) {
+				$old     = $post instanceof \WP_Post ? self::show( $r['fields_before'][ $name ] ?? null ) . ' → ' : '';
+				$parts[] = $name . '：' . $old . self::show( $value );
+			}
+			$out[] = '自訂欄位：' . implode( '；', $parts );
 		}
 		if ( '' !== $r['import_key'] ) {
 			$out[] = 'import_key：' . mb_substr( $r['import_key'], 0, 120 );
 		}
 		return $out;
+	}
+
+	/**
+	 * 預覽裡顯示一個值（舊值、新值）：沒有值寫（無），字串加引號，陣列接成一行；最多 120 字。
+	 *
+	 * @param mixed $value 值。
+	 */
+	private static function show( $value ): string {
+		if ( null === $value || '' === $value || [] === $value ) {
+			return '（無）';
+		}
+		if ( is_bool( $value ) ) {
+			return $value ? 'true' : 'false';
+		}
+		if ( is_array( $value ) ) {
+			$list = array_is_list( $value ) && [] === array_filter( $value, static fn( $v ) => ! is_scalar( $v ) )
+				? implode( ', ', array_map( 'strval', $value ) )
+				: (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+			return '「' . mb_substr( $list, 0, 120 ) . '」';
+		}
+		return '「' . mb_substr( is_scalar( $value ) ? (string) $value : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE ), 0, 120 ) . '」';
 	}
 
 	/* ───────────── 執行 ───────────── */
@@ -459,24 +495,38 @@ final class YSPostImportTools {
 	 */
 	public static function import( $input = null ) {
 		$input = is_array( $input ) ? $input : [];
-		$plan  = YSPostImportPlan::build( $input, true );
-		$bad   = self::plan_errors( $plan, true );
+		// 權限、驗證、核准條件看到的那一份（同一個請求的規劃快取；沒有就現算）。
+		$seen = YSPostImportPlan::build( $input );
+		$bad  = self::plan_errors( $seen, true );
 		if ( is_wp_error( $bad ) ) {
 			return $bad;
 		}
-		$opt  = $plan['options'];
 		$lock = self::lock_name();
 		if ( '1' !== YSDbLock::get( $lock, self::LOCK_WAIT ) ) {
 			return new \WP_Error( 'ys_mcp_import_busy', '另一批 posts-import 正在執行（同一個網站一次只跑一批），這一批沒有執行。請等幾秒再呼叫。' );
 		}
-		$deadline = microtime( true ) + (int) $opt['time_budget'];
-		YSPostImportMedia::reset( $deadline );
-		YSPostImportTerms::reset();
-		wp_defer_term_counting( true );
 		$results = [];
 		$counts  = array_fill_keys( array_keys( self::STATUS_LABELS ), 0 );
 		$stopped = null;
+		$term_defer = false;
 		try {
+			// 拿到鎖之後重新規劃：等鎖的時候別的請求可能已經建了同一篇、改了狀態；動作、對象、要不要核准、內容 hash 有變就整批不做
+			// （防止重複建立，也防止核准時看到的跟實際做的不一樣）。
+			$plan = YSPostImportPlan::build( $input, true );
+			$bad  = self::plan_errors( $plan, true );
+			if ( is_wp_error( $bad ) ) {
+				return $bad;
+			}
+			$drift = self::plan_drift( $seen, $plan );
+			if ( is_wp_error( $drift ) ) {
+				return $drift;
+			}
+			$opt      = $plan['options'];
+			$deadline = microtime( true ) + (int) $opt['time_budget'];
+			YSPostImportMedia::reset( $deadline );
+			YSPostImportTerms::reset();
+			wp_defer_term_counting( true );
+			$term_defer = true;
 			foreach ( $plan['rows'] as $n => $r ) {
 				if ( null !== $stopped ) {
 					$one = self::result( $r, 'not_processed' );
@@ -494,7 +544,9 @@ final class YSPostImportTools {
 				$results[] = $one;
 			}
 		} finally {
-			wp_defer_term_counting( false );
+			if ( $term_defer ) {
+				wp_defer_term_counting( false );
+			}
 			YSDbLock::release( $lock );
 			YSPostImportPlan::flush();
 		}
@@ -533,6 +585,47 @@ final class YSPostImportTools {
 	private static function lock_name(): string {
 		global $wpdb;
 		return 'ys_mcp_pimport_' . substr( md5( DB_NAME . '|' . $wpdb->base_prefix ), 0, 6 ) . '_' . get_current_blog_id();
+	}
+
+	/**
+	 * 鎖前（權限、驗證、核准看到的）與鎖後的規劃比對：每一列的動作、對象文章、要不要核准、最後狀態、對象的內容 hash 都要一樣。
+	 *
+	 * @param array<string, mixed> $before 鎖前的規劃。
+	 * @param array<string, mixed> $after  鎖後重新規劃。
+	 * @return true|\WP_Error
+	 */
+	private static function plan_drift( array $before, array $after ) {
+		$lines = [];
+		if ( count( $before['rows'] ) !== count( $after['rows'] ) ) {
+			$lines[] = '列數不同。';
+		}
+		foreach ( $after['rows'] as $n => $r ) {
+			$old = $before['rows'][ $n ] ?? null;
+			if ( ! is_array( $old ) ) {
+				continue;
+			}
+			$what = [];
+			if ( $old['action'] !== $r['action'] ) {
+				$what[] = '動作（' . self::ACTION_LABELS[ $old['action'] ] . ' → ' . self::ACTION_LABELS[ $r['action'] ] . '）';
+			}
+			$old_id = $old['post'] instanceof \WP_Post ? (int) $old['post']->ID : 0;
+			$new_id = $r['post'] instanceof \WP_Post ? (int) $r['post']->ID : 0;
+			if ( $old_id !== $new_id ) {
+				$what[] = '對到的文章';
+			} elseif ( $old['post'] instanceof \WP_Post && $r['post'] instanceof \WP_Post && YSPostImportPlan::hash( $old['post'] ) !== YSPostImportPlan::hash( $r['post'] ) ) {
+				$what[] = '對到的文章內容（hash）';
+			}
+			if ( (bool) $old['needs_approval'] !== (bool) $r['needs_approval'] || $old['final_status'] !== $r['final_status'] ) {
+				$what[] = '最後狀態或要不要核准';
+			}
+			if ( [] !== $what ) {
+				$lines[] = '第 ' . ( (int) $r['index'] + 1 ) . ' 列的' . implode( '、', $what ) . '變了。';
+			}
+		}
+		if ( [] === $lines ) {
+			return true;
+		}
+		return new \WP_Error( 'ys_mcp_import_changed', '整批中止，沒有寫入：檢查與核准之後、開始執行之前，網站上的資料變了（可能有另一個請求剛匯入或改了同一篇）。' . self::join( $lines ) . '請先用 posts-import-preview 重新預覽，再送一次。' );
 	}
 
 	/**
@@ -624,8 +717,28 @@ final class YSPostImportTools {
 		}
 
 		// 3. 文章本身（post-create／post-update 同一套）。
+		// 上線狀態最後才改：新建先存成草稿（要發佈、排程、私密的），更新沿用原狀態；分類、主圖、Rank Math、欄位都寫完才改成最終狀態，
+		// 發佈時其他外掛（通知、社群自動貼文）看到的是完整的文章，中途失敗也不會有半套內容上線。
+		$late = [];
 		if ( $is_new ) {
-			$made = YSPostTools::create_post( [ 'post_type' => $r['post_type'] ] + $fields );
+			if ( in_array( $r['final_status'], YSPostImportPlan::LIVE, true ) ) {
+				$late['status']   = $r['final_status'];
+				$fields['status'] = 'draft';
+				if ( isset( $fields['date'] ) ) {
+					$late['date'] = $fields['date'];
+				}
+			}
+		} elseif ( isset( $fields['status'] ) ) {
+			$late['status'] = $fields['status'];
+			unset( $fields['status'] );
+			if ( isset( $fields['date'] ) ) {
+				$late['date'] = $fields['date'];
+				unset( $fields['date'] );
+			}
+		}
+		if ( $is_new ) {
+			// 匯入鍵跟文章同一次 wp_insert_post 寫入（meta_input）：程序在這之後被中斷，重送時也能用鍵找到這篇、不會重複建立。
+			$made = YSPostTools::create_post( [ 'post_type' => $r['post_type'] ] + $fields, '' !== $r['import_key'] ? [ YSPostImportPlan::KEY_META => $r['import_key'] ] : [] );
 			if ( is_wp_error( $made ) ) {
 				return $fail( $made );
 			}
@@ -690,8 +803,8 @@ final class YSPostImportTools {
 			}
 		}
 
-		// 7. 匯入鍵。
-		if ( '' !== $r['import_key'] ) {
+		// 7. 匯入鍵（新建的已經跟文章一起寫了；更新的不一樣才寫）。
+		if ( ! $is_new && '' !== $r['import_key'] && (string) get_post_meta( $post_id, YSPostImportPlan::KEY_META, true ) !== $r['import_key'] ) {
 			update_post_meta( $post_id, YSPostImportPlan::KEY_META, wp_slash( $r['import_key'] ) );
 		}
 
@@ -726,8 +839,18 @@ final class YSPostImportTools {
 			$warnings       = array_merge( $warnings, $written['warnings'] );
 		}
 
-		// 10. 新下載的圖附加到這篇；讀回核對。
+		// 10. 新下載的圖附加到這篇。
 		YSPostImportMedia::attach( $media, $post_id );
+
+		// 11. 最後才改成最終狀態（發佈、排程、私密；更新時的狀態變更）。
+		if ( [] !== $late ) {
+			$done = YSPostTools::update_post( [ 'post_id' => $post_id ] + $late );
+			if ( is_wp_error( $done ) ) {
+				return $fail( $done );
+			}
+		}
+
+		// 12. 讀回核對。
 		clean_post_cache( $post_id );
 		$fresh = get_post( $post_id );
 		if ( ! $fresh instanceof \WP_Post ) {

@@ -246,6 +246,31 @@ final class YSRankMathImport {
 	}
 
 	/**
+	 * 目前的值（給預覽與核准單的舊值；列格式的欄位名都對應 meta rank_math_<欄位>）。沒有回 null。
+	 *
+	 * @param int    $post_id 文章 ID。
+	 * @param string $field   列格式的欄位名（title、robots…）。
+	 * @return mixed
+	 */
+	public static function current( int $post_id, string $field ) {
+		if ( ! in_array( $field, array_merge( self::SEO_FIELDS, self::INDEXING_FIELDS, self::SOCIAL_FIELDS ), true ) || 'primary_terms' === $field ) {
+			return null;
+		}
+		$key = 'rank_math_' . $field;
+		return metadata_exists( 'post', $post_id, $key ) ? get_post_meta( $post_id, $key, true ) : null;
+	}
+
+	/**
+	 * 目前的主要分類（項目 ID；沒有回 0）。
+	 *
+	 * @param int    $post_id  文章 ID。
+	 * @param string $taxonomy 分類法。
+	 */
+	public static function current_primary( int $post_id, string $taxonomy ): int {
+		return (int) get_post_meta( $post_id, 'rank_math_primary_' . $taxonomy, true );
+	}
+
+	/**
 	 * 快照：這篇會被動到的 Rank Math meta（含各分類法的主要分類）。還沒有的記 null。
 	 *
 	 * @param int $post_id 文章 ID。
@@ -290,7 +315,8 @@ final class YSRankMathImport {
 	 * @return array{written: string[], warnings: string[]}|\WP_Error
 	 */
 	public static function apply( int $post_id, array $rm, array $primary = [] ) {
-		if ( [] === $rm || ! self::active() ) {
+		// 只給 primary_terms 時 $rm 是空的（主要分類另外傳進來），兩者都空才略過。
+		if ( ( [] === $rm && [] === $primary ) || ! self::active() ) {
 			return [ 'written' => [], 'warnings' => [] ];
 		}
 		$snap     = self::snapshot( $post_id );
@@ -325,7 +351,7 @@ final class YSRankMathImport {
 			}
 			$hash     = (string) ( $done['hash'] ?? '' );
 			$warnings = array_merge( $warnings, (array) ( $done['warnings'] ?? [] ) );
-			$written  = array_merge( $written, array_keys( array_intersect_key( $rm, array_flip( self::SEO_FIELDS ) ) ) );
+			$written  = array_merge( $written, array_keys( array_intersect_key( $rm, array_flip( self::SEO_FIELDS ) ) ), [] !== $primary ? [ 'primary_terms' ] : [] );
 		}
 
 		$idx = array_intersect_key( $rm, array_flip( self::INDEXING_FIELDS ) );

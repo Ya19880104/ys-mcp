@@ -26,7 +26,11 @@
  * 10 端到端（YSToolCaller）：草稿直接執行；發佈開核准單、沒有寫入、核准後同參數重送才執行；驗證失敗不開單；改已上線的文章要核准；
  *   預覽工具可呼叫；綁作者帳號的代理新建分類被拒。
  * 11 匯入鎖：另一條資料庫連線拿著鎖時回 ys_mcp_import_busy。
- * 12 單元：內文圖片找法、網址替換（&amp;、區塊屬性 JSON 兩種斜線寫法、srcset）、網址靜態檢查。
+ * 12 單元：內文圖片找法、網址替換（&amp;、&#038;、區塊屬性 JSON 的跳脫寫法、srcset；只換整個值，文字與較長的網址不動）、網址靜態檢查。
+ * 13 審查修正：時間預算夾到 PHP 執行時間上限減 15 秒；要發佈的列先存草稿（匯入鍵建立當下就寫入）、全部寫完才發佈；
+ *   Rank Math 只給 primary_terms；import_key 與來源網址大小寫有分；import_key 範圍＝同類型、不含垃圾桶；
+ *   拿鎖後重新規劃不一致就整批中止（重複建立、繞過核准）；核准單列出自訂欄位與 Rank Math 的舊值 → 新值。
+ * （9 另含：比對到不能編輯的文章一律回「找不到或沒有權限」、不透露 ID 與標題；沒有 list_users 時作者只收 ID。）
  *
  * 對外 HTTP 一律擋（pre_http_request）：只有測試用的公開位址（IP 字面值，不查 DNS）回假圖片，並模擬 cURL 的位址回報；不會真的連外網。
  * 執行期註冊的測試類型、分類法、meta 只在這個程序裡。自建資料一律 ysmcp03- 前綴，結束時讀回後刪除並確認沒有殘留。
@@ -235,9 +239,16 @@ $t_val   = static function ( array $in ) {
 	YSPostImportPlan::flush();
 	return YSPostImportTools::validate( $in );
 };
-$t_post  = static function ( string $k ): ?\WP_Post {
-	$found = YSPostImportPlan::find_by_key( $k );
-	return $found instanceof \WP_Post ? $found : null;
+// 用匯入鍵找測試文章（任何類型、不含垃圾桶；逐字比對）。
+$t_post  = static function ( string $k ) use ( $wpdb ): ?\WP_Post {
+	$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_status NOT IN ('trash','auto-draft') AND p.post_type NOT IN ('revision','attachment') ORDER BY p.ID ASC", YSPostImportPlan::KEY_META, $k ) ); // phpcs:ignore WordPress.DB
+	foreach ( $rows as $row ) {
+		if ( $k === (string) $row->meta_value ) {
+			$found = get_post( (int) $row->ID );
+			return $found instanceof \WP_Post ? $found : null;
+		}
+	}
+	return null;
 };
 $t_count = static function () use ( $wpdb, $t_tag ): int {
 	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_title LIKE %s AND post_type NOT IN ('revision','attachment')", $wpdb->esc_like( $t_tag ) . '%' ) ); // phpcs:ignore WordPress.DB
@@ -333,6 +344,7 @@ try {
 		'作者找不到'                          => [ [ $base + [ 'author' => $t_tag . '-nobody' ] ], [], '找不到作者' ],
 		'作者沒有編輯權限（訂閱者）'          => [ [ $base + [ 'author' => $t_subscriber ] ], [], '不能當作者' ],
 		'同批重複 import_key'                 => [ [ $base, $base ], [], '相同' ],
+		'match_by=slug 同批新建列 import_key 重複' => [ [ [ 'slug' => $t_tag . '-dup-a', 'import_key' => $t_key( 'dupk' ), 'title' => 'x' ], [ 'slug' => $t_tag . '-dup-b', 'import_key' => $t_key( 'dupk' ), 'title' => 'y' ] ], [ 'match_by' => 'slug' ], 'import_key 相同' ],
 		'欄位層不認得的欄位'                  => [ [ $base + [ 'fields' => [ 'ysmcp03_no_such_field' => 'x' ] ] ], [], 'ysmcp03_no_such_field' ],
 	];
 	if ( $t_rm ) {
@@ -684,10 +696,37 @@ try {
 	$t_ok( '[9] 作者：新建分類被擋（manage_categories）', 'ys_mcp_forbidden' === $t_code( $x ) && false !== strpos( $x->get_error_message(), 'manage_categories' ), $t_msg( $x ) );
 	$x = YSPostImportTools::can_import( [ 'rows' => [ [ 'import_key' => $t_key( 'au3' ), 'title' => 'x', 'author' => $t_editor ] ] ] );
 	$t_ok( '[9] 作者：把作者設成別人被擋（edit_others_posts）', 'ys_mcp_forbidden' === $t_code( $x ) && false !== strpos( $x->get_error_message(), 'edit_others_posts' ), $t_msg( $x ) );
-	$x = YSPostImportTools::can_import( [ 'rows' => [ [ 'import_key' => $t_key( 'k1' ), 'title' => 'x' ] ], 'on_existing' => 'update' ] );
-	$t_ok( '[9] 作者：改別人的文章被擋（edit_post）', 'ys_mcp_forbidden' === $t_code( $x ) && false !== strpos( $x->get_error_message(), '第 1 列' ), $t_msg( $x ) );
-	$x = YSPostImportTools::can_import( [ 'rows' => [ [ 'import_key' => $t_key( 'k1' ), 'title' => 'x' ] ], 'on_existing' => 'skip' ] );
-	$t_ok( '[9] 作者：別人的文章只是略過時不擋', true === $x, $t_msg( $x ) );
+	// 比對到別人的文章（作者不能編輯）：更新、略過都回統一訊息，不透露 ID、標題、狀態、hash、連結。
+	$p1_now = get_post( $p1->ID );
+	$no_leak = static function ( string $text ) use ( $p1_now ): bool {
+		return false === strpos( $text, '#' . $p1_now->ID ) && false === strpos( $text, '"post_id":' . $p1_now->ID ) && false === strpos( $text, $p1_now->post_title ) && false === strpos( $text, (string) get_permalink( $p1_now ) );
+	};
+	foreach ( [ 'update', 'skip' ] as $mode ) {
+		$x = $t_val( [ 'rows' => [ [ 'import_key' => $t_key( 'k1' ), 'title' => 'x' ] ], 'on_existing' => $mode ] );
+		$t_ok( '[9] 作者：比對到別人的文章（' . $mode . '）→ 統一「找不到或沒有權限」、不透露 ID 與標題', 'ys_mcp_import_invalid' === $t_code( $x ) && false !== strpos( $x->get_error_message(), YSPostImportPlan::NO_ACCESS ) && $no_leak( $x->get_error_message() ), $t_msg( $x ) );
+		YSPostImportPlan::flush();
+		$pvx = YSPostImportTools::preview_tool( [ 'rows' => [ [ 'import_key' => $t_key( 'k1' ), 'title' => 'x' ] ], 'on_existing' => $mode ] );
+		$rx  = (array) ( $pvx['rows'][0] ?? [] );
+		$t_ok(
+			'[9] 作者：預覽（' . $mode . '）不回 post_id、hash、link、狀態、原標題',
+			false === $pvx['valid'] && 0 === (int) ( $rx['post_id'] ?? -1 ) && ! isset( $rx['hash'] ) && ! isset( $rx['link'] ) && '' === (string) ( $rx['status_before'] ?? 'x' ) && 'x' === (string) ( $rx['title'] ?? '' ) && $no_leak( (string) wp_json_encode( $pvx, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ),
+			$t_msg( $pvx )
+		);
+	}
+	$by_id   = $t_bad( [ [ 'id' => $p1->ID, 'title' => 'x' ] ], [ 'match_by' => 'id', 'on_existing' => 'update' ] );
+	$no_id   = $t_bad( [ [ 'id' => 999999999, 'title' => 'x' ] ], [ 'match_by' => 'id', 'on_existing' => 'update' ] );
+	$t_ok( '[9] 作者：match_by=id 別人的文章與不存在的 ID 是同一句話', '' !== $by_id && str_replace( (string) $p1->ID, 'N', $by_id ) === str_replace( '999999999', 'N', $no_id ) && false === strpos( $by_id, $p1_now->post_title ), $by_id . ' / ' . $no_id );
+	// 作者欄位：沒有 list_users 只收 ID；找不到、不能當作者是同一句話，不回顯示名稱。
+	$ed_login = get_userdata( $t_editor )->user_login;
+	$by_login = $t_bad( [ [ 'import_key' => $t_key( 'au4' ), 'title' => 'x', 'author' => $ed_login ] ] );
+	$by_none  = $t_bad( [ [ 'import_key' => $t_key( 'au4' ), 'title' => 'x', 'author' => 999999999 ] ] );
+	$by_sub   = $t_bad( [ [ 'import_key' => $t_key( 'au4' ), 'title' => 'x', 'author' => $t_subscriber ] ] );
+	$t_ok(
+		'[9] 作者：沒有 list_users 時登入帳號不收、不存在的 ID、不能當作者的帳號都是同一句話、不帶 ID 與顯示名稱',
+		false !== strpos( $by_login, '找不到可以當作者的使用者' ) && false !== strpos( $by_none, '找不到可以當作者的使用者' ) && false !== strpos( $by_sub, '找不到可以當作者的使用者' )
+			&& false === strpos( $by_sub, '#' . $t_subscriber ) && false === strpos( $by_login, '#' . $t_editor ),
+		$by_login . ' / ' . $by_none . ' / ' . $by_sub
+	);
 	YSPostImportPlan::flush();
 	$ra = $t_imp( [ 'rows' => [ [ 'import_key' => $t_key( 'au1' ), 'title' => $t_tag . ' 作者的', 'taxonomies' => [ 'category' => [ $cid ] ] ] ] ] );
 	$pa = $t_post( $t_key( 'au1' ) );
@@ -695,6 +734,9 @@ try {
 	wp_set_current_user( $t_editor );
 	YSPostImportPlan::flush();
 	$t_ok( '[9] 編輯：新建分類、作者設成作者帳號都可以', true === YSPostImportTools::can_import( [ 'rows' => [ [ 'import_key' => $t_key( 'ed1' ), 'title' => 'x', 'author' => $t_author, 'taxonomies' => [ 'category' => [ $t_tag . '-編輯新類' ] ] ] ], 'create_missing_terms' => true ] ) );
+	YSPostImportPlan::flush();
+	$pve = YSPostImportTools::preview_tool( [ 'rows' => [ [ 'import_key' => $t_key( 'ed2' ), 'title' => 'x', 'author' => $t_author ] ] ] );
+	$t_ok( '[9] 編輯（沒有 list_users）：預覽的作者只寫 #ID、不帶顯示名稱', true === $pve['valid'] && false !== strpos( implode( ' ', $pve['rows'][0]['changes'] ), '#' . $t_author ) && false === strpos( implode( ' ', $pve['rows'][0]['changes'] ), get_userdata( $t_author )->display_name ), $t_msg( $pve ) );
 	wp_set_current_user( $t_subscriber );
 	YSPostImportPlan::flush();
 	$t_ok( '[9] 訂閱者：edit_posts 擋下（匯入與預覽都是）', 'ys_mcp_forbidden' === $t_code( YSPostImportTools::can_import( [ 'rows' => [ [ 'import_key' => 'x', 'title' => 'x' ] ] ] ) ) && 'ys_mcp_forbidden' === $t_code( YSPostImportTools::can_preview( [] ) ) );
@@ -828,6 +870,25 @@ try {
 		false === strpos( $out, $t_host . '/a.png' ) && false === strpos( $out, $es( $t_host . '/a.png' ) ) && false === strpos( $out, 'srcset' ) && 4 === substr_count( $out, 'uploads' ) && 2 === substr_count( $out, $es( $new ) ),
 		$out
 	);
+	// 只換「整個值」：內文文字、比它長的網址不動；&#038; 寫法、-- 的 Unicode 跳脫寫法、href、source srcset 都對得到。
+	$h2   = 'https://' . $t_host . '/b--c.png?x=1';
+	$old2 = $h2 . '&y=2';
+	$new2 = home_url( '/wp-content/uploads/b.png' );
+	$dd   = '\\' . 'u002d' . '\\' . 'u002d';
+	$txt  = '<p>原圖 ' . $h2 . '&amp;y=2 寫在文字裡</p>';
+	$long = '<p><a href="' . $h2 . '&amp;y=2&amp;z=3">較長的網址</a></p>';
+	$src2 = $txt
+		. '<p><a href="' . $h2 . '&#038;y=2"><img src="' . $h2 . '&#038;y=2" alt=""></a></p>'
+		. $long
+		. '<picture><source srcset="' . $h2 . '&amp;y=2 1x, https://' . $t_host . '/other.png 2x"><img src="https://' . $t_host . '/keep.png" alt=""></picture>'
+		. '<!-- wp:image {"url":"https://' . $t_host . '/b' . $dd . 'c.png?x=1' . $hx . 'y=2","note":"' . $old2 . '&z=3"} /-->';
+	$out2 = YSPostImportMedia::replace_urls( $src2, [ $old2 => $new2 ] );
+	$t_ok(
+		'[12] 網址替換只換整個值：文字裡的網址、較長的網址、區塊 JSON 裡較長的字串都不動；&#038; 的 href／src、source srcset、-- 跳脫的區塊 JSON 都換',
+		false !== strpos( $out2, $txt ) && false !== strpos( $out2, $long ) && false !== strpos( $out2, '"note":"' . $old2 . '&z=3"' ) && false !== strpos( $out2, 'https://' . $t_host . '/other.png 2x' )
+			&& false !== strpos( $out2, 'https://' . $t_host . '/keep.png' ) && 4 === substr_count( $out2, $new2 ) && false === strpos( $out2, '&#038;y=2' ) && false === strpos( $out2, 'b' . $dd . 'c.png' ),
+		$out2
+	);
 	$t_ok(
 		'[12] 網址靜態檢查',
 		'' === YSPostImportMedia::static_url_error( $t_u( 'ok' ) ) && '' !== YSPostImportMedia::static_url_error( 'http://192.168.1.5/a.png' ) && '' !== YSPostImportMedia::static_url_error( 'http://[::1]/a.png' )
@@ -835,6 +896,128 @@ try {
 			&& '' === YSPostImportMedia::static_url_error( home_url( '/x.png' ) )
 	);
 	$t_ok( '[12] 測具沒有放行任何外部連線（被擋的只有預期內的）', [] === array_filter( $t_net['blocked'], static fn( $u ) => false === strpos( (string) $u, $t_tag ) ), wp_json_encode( $t_net['blocked'] ) );
+
+	/* ───── 13 審查修正 ───── */
+	// 時間預算夾到 PHP 執行時間上限減 15 秒（暫改 max_execution_time，馬上放回）。
+	$met = (string) ini_get( 'max_execution_time' );
+	ini_set( 'max_execution_time', '20' ); // phpcs:ignore WordPress.PHP.IniSet
+	$b40 = YSPostImportPlan::budget( 40 );
+	$b3  = YSPostImportPlan::budget( 3 );
+	ini_set( 'max_execution_time', '12' ); // phpcs:ignore WordPress.PHP.IniSet
+	$b12 = YSPostImportPlan::budget( 20 );
+	ini_set( 'max_execution_time', $met ); // phpcs:ignore WordPress.PHP.IniSet
+	$b0 = YSPostImportPlan::budget( 40 );
+	$t_ok( '[13] 時間預算：上限 20 秒壓到 5、要求 3 照 3、上限 12 秒最少 2、不限時照要求', 5 === $b40 && 3 === $b3 && 2 === $b12 && ( (int) $met > 0 || 40 === $b0 ) && $met === (string) ini_get( 'max_execution_time' ), "{$b40}/{$b3}/{$b12}/{$b0} met={$met}" );
+
+	// 要發佈的列先存草稿、匯入鍵跟文章一起寫，全部寫完才改成最終狀態（記下每次狀態轉換當下的資料）。
+	$t_seen  = [];
+	$t_watch = static function ( $new, $old, $post ) use ( &$t_seen, $t_tag, $t_meta ) {
+		if ( ! $post instanceof \WP_Post || 0 !== strpos( (string) $post->post_title, $t_tag . ' 上線' ) ) {
+			return;
+		}
+		$t_seen[] = [
+			'id'    => (int) $post->ID,
+			'new'   => (string) $new,
+			'title' => (string) $post->post_title,
+			'key'   => (string) get_post_meta( $post->ID, YSPostImportPlan::KEY_META, true ),
+			'thumb' => (int) get_post_thumbnail_id( $post->ID ),
+			'cats'  => array_map( 'intval', (array) wp_get_object_terms( $post->ID, 'category', [ 'fields' => 'ids' ] ) ),
+			'rm'    => (string) get_post_meta( $post->ID, 'rank_math_title', true ),
+			'field' => (string) get_post_meta( $post->ID, $t_meta, true ),
+		];
+	};
+	$t_add( 'transition_post_status', $t_watch, 10, 3 );
+	$live_row = [
+		'import_key'     => $t_key( 'on1' ),
+		'title'          => $t_tag . ' 上線一',
+		'status'         => 'publish',
+		'taxonomies'     => [ 'category' => [ $cid ] ],
+		'featured_image' => [ 'attachment_id' => $thumb ],
+		'fields'         => [ $t_meta => $t_tag . ' 上線欄位' ],
+	] + ( $t_rm ? [ 'rank_math' => [ 'title' => $t_tag . ' 上線 SEO' ] ] : [] );
+	YSPostImportPlan::flush();
+	$r13  = $t_imp( [ 'rows' => [ $live_row ] ] );
+	$on1  = $t_post( $t_key( 'on1' ) );
+	$mine = array_values( array_filter( $t_seen, static fn( $s ) => $on1 && $s['id'] === $on1->ID ) );
+	$pub  = array_values( array_filter( $mine, static fn( $s ) => 'publish' === $s['new'] ) );
+	$t_ok(
+		'[13] 新建要發佈的列：先存草稿（建立當下 import_key 已經寫入）、最後一步才發佈',
+		$on1 && 'publish' === $on1->post_status && isset( $mine[0] ) && 'draft' === $mine[0]['new'] && $t_key( 'on1' ) === $mine[0]['key'] && 1 === count( $pub ) && 'publish' === $mine[ count( $mine ) - 1 ]['new'],
+		$t_msg( $r13 ) . ' ' . wp_json_encode( $mine, JSON_UNESCAPED_UNICODE )
+	);
+	$t_ok(
+		'[13] 發佈當下分類、主圖、自訂欄位、Rank Math 都已寫好',
+		isset( $pub[0] ) && [ $cid ] === $pub[0]['cats'] && $thumb === $pub[0]['thumb'] && $t_tag . ' 上線欄位' === $pub[0]['field'] && ( ! $t_rm || $t_tag . ' 上線 SEO' === $pub[0]['rm'] ),
+		wp_json_encode( $pub, JSON_UNESCAPED_UNICODE )
+	);
+	YSPostImportPlan::flush();
+	$t_imp( [ 'rows' => [ [ 'import_key' => $t_key( 'on2' ), 'title' => $t_tag . ' 上線二' ] ] ] );
+	$on2    = $t_post( $t_key( 'on2' ) );
+	$t_seen = [];
+	YSPostImportPlan::flush();
+	$r13b  = $t_imp( [ 'rows' => [ [ 'import_key' => $t_key( 'on2' ), 'title' => $t_tag . ' 上線二改', 'status' => 'publish' ] ], 'on_existing' => 'update' ] );
+	$mine2 = array_values( array_filter( $t_seen, static fn( $s ) => $on2 && $s['id'] === $on2->ID ) );
+	$pub2  = array_values( array_filter( $mine2, static fn( $s ) => 'publish' === $s['new'] ) );
+	$t_ok(
+		'[13] 更新草稿並發佈：先用原狀態寫標題、最後才發佈',
+		$on2 && 1 === count( $pub2 ) && $t_tag . ' 上線二改' === $pub2[0]['title'] && isset( $mine2[0] ) && 'draft' === $mine2[0]['new'] && 'publish' === get_post_status( $on2->ID ),
+		$t_msg( $r13b ) . ' ' . wp_json_encode( $mine2, JSON_UNESCAPED_UNICODE )
+	);
+	$t_remove( 'transition_post_status', $t_watch, 10 );
+
+	// Rank Math：只給 primary_terms 也要寫。
+	if ( $t_rm ) {
+		YSPostImportPlan::flush();
+		$r13c = $t_imp( [ 'rows' => [ [ 'import_key' => $t_key( 'pt' ), 'title' => $t_tag . ' 只給主要分類', 'taxonomies' => [ 'category' => [ $t_parent, $t_parent . ' > ' . $t_child ] ], 'rank_math' => [ 'primary_terms' => [ 'category' => $t_parent ] ] ] ] ] );
+		$ppt  = $t_post( $t_key( 'pt' ) );
+		$t_ok( '[13] Rank Math 只給 primary_terms 也會寫入', $ppt && (string) $pid === (string) get_post_meta( $ppt->ID, 'rank_math_primary_category', true ), $t_msg( $r13c ) );
+	} else {
+		$t_skipf( '[13] Rank Math 只給 primary_terms', '這個站沒有啟用 Rank Math' );
+	}
+
+	// import_key、來源網址大小寫有分；import_key 範圍＝同一個類型、不含垃圾桶。
+	$ck = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 大小寫', 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_tag . '-CaseKey' ] ] );
+	YSPostImportPlan::flush();
+	$pc = YSPostImportTools::preview_tool( [ 'rows' => [ [ 'import_key' => $t_tag . '-casekey', 'title' => 'x' ], [ 'import_key' => $t_tag . '-CaseKey', 'title' => 'y' ] ] ] );
+	$t_ok( '[13] import_key 大小寫有分：小寫的是新建、原樣的對到那篇', 'create' === ( $pc['rows'][0]['action'] ?? '' ) && 'skip' === ( $pc['rows'][1]['action'] ?? '' ) && $ck === (int) ( $pc['rows'][1]['post_id'] ?? 0 ), $t_msg( $pc ) );
+	$t_ok( '[13] 圖片來源網址大小寫有分', $thumb === YSPostImportMedia::find_by_source( $feat ) && 0 === YSPostImportMedia::find_by_source( str_replace( '-feat', '-FEAT', $feat ) ) );
+	$tr = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 垃圾桶', 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'trash' ) ] ] );
+	wp_trash_post( $tr );
+	$pg = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 頁面鍵', 'post_status' => 'draft', 'post_type' => 'page', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'pgkey' ) ] ] );
+	YSPostImportPlan::flush();
+	$ps = YSPostImportTools::preview_tool( [ 'rows' => [ [ 'import_key' => $t_key( 'trash' ), 'title' => 'x' ], [ 'import_key' => $t_key( 'pgkey' ), 'title' => 'y' ], [ 'import_key' => $t_key( 'pgkey' ), 'post_type' => 'page', 'title' => 'z' ] ] ] );
+	$t_ok(
+		'[13] import_key 範圍：垃圾桶裡的不算（新建）、別的類型不算（新建）、同類型對到（略過）',
+		true === $ps['valid'] && 'create' === $ps['rows'][0]['action'] && 'create' === $ps['rows'][1]['action'] && 'skip' === $ps['rows'][2]['action'] && $pg === (int) $ps['rows'][2]['post_id'],
+		$t_msg( $ps )
+	);
+
+	// 拿鎖後重新規劃：跟驗證、核准條件看到的不一樣就整批中止。
+	$in_d = [ 'rows' => [ [ 'import_key' => $t_key( 'drift' ), 'title' => $t_tag . ' 鎖後新建' ] ] ];
+	YSPostImportPlan::flush();
+	$v_d = YSPostImportTools::validate( $in_d );
+	wp_insert_post( [ 'post_title' => $t_tag . ' 搶先建立', 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'drift' ) ] ] );
+	$r_d = $t_imp( $in_d );
+	$n_d = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s", YSPostImportPlan::KEY_META, $t_key( 'drift' ) ) ); // phpcs:ignore WordPress.DB
+	$t_ok( '[13] 驗證之後、拿鎖之前同一個鍵被建了：整批中止（ys_mcp_import_changed）、沒有重複建立', true === $v_d && 'ys_mcp_import_changed' === $t_code( $r_d ) && 1 === $n_d, $t_msg( $r_d ) );
+	$dr2   = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 草稿變上線', 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'drift2' ) ] ] );
+	$in_d2 = [ 'rows' => [ [ 'import_key' => $t_key( 'drift2' ), 'excerpt' => $t_tag . ' 改摘要' ] ], 'on_existing' => 'update' ];
+	YSPostImportPlan::flush();
+	$aw_d2 = YSPostImportTools::approval_when( $in_d2 );
+	wp_update_post( [ 'ID' => $dr2, 'post_status' => 'publish' ] );
+	$r_d2 = $t_imp( $in_d2 );
+	$t_ok( '[13] 判斷不用核准之後文章被發佈：整批中止、摘要沒改（不能繞過核准）', false === $aw_d2 && 'ys_mcp_import_changed' === $t_code( $r_d2 ) && $t_tag . ' 改摘要' !== get_post( $dr2 )->post_excerpt, $t_msg( $r_d2 ) );
+
+	// 核准單：自訂欄位、Rank Math 列出舊值 → 新值。
+	YSPostImportPlan::flush();
+	$apv = YSPostImportTools::approval_preview( [ 'rows' => [ [ 'import_key' => $t_key( 'k1' ), 'fields' => [ $t_meta => $t_tag . ' 新欄位值' ] ] + ( $t_rm ? [ 'rank_math' => [ 'description' => $t_tag . ' 核准新描述' ] ] : [] ) ], 'on_existing' => 'update' ] );
+	$apv_v = is_array( $apv ) ? (string) ( $apv['rows'][0]['value'] ?? '' ) : '';
+	$t_ok(
+		'[13] 核准單：自訂欄位、Rank Math 列出舊值 → 新值',
+		false !== strpos( $apv_v, '「' . $t_tag . ' 欄位值」 → 「' . $t_tag . ' 新欄位值」' ) && ( ! $t_rm || false !== strpos( $apv_v, '「' . $t_tag . ' 新描述」 → 「' . $t_tag . ' 核准新描述」' ) ),
+		$t_msg( $apv )
+	);
+	YSPostImportPlan::flush();
 } catch ( \Throwable $e ) {
 	$t_ok( '[例外] ' . get_class( $e ), false, $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() );
 } finally {

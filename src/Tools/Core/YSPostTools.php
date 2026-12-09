@@ -615,10 +615,11 @@ final class YSPostTools {
 	/**
 	 * post-create。
 	 *
-	 * @param mixed $input 輸入。
+	 * @param mixed                $input      輸入。
+	 * @param array<string, mixed> $meta_input 1.4.0：程式內部用（不是工具參數），跟文章同一次 wp_insert_post 寫入的 meta（posts-import 的匯入鍵）。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	public static function create_post( $input = null ) {
+	public static function create_post( $input = null, array $meta_input = [] ) {
 		$input = is_array( $input ) ? $input : [];
 		$type  = self::type_object( self::str_arg( $input, 'post_type', 'post' ) );
 		if ( is_wp_error( $type ) ) {
@@ -638,6 +639,9 @@ final class YSPostTools {
 		$postarr['post_author'] = get_current_user_id();
 		$postarr['post_title']  = $postarr['post_title'] ?? '';
 		$postarr['post_content'] = $postarr['post_content'] ?? '';
+		if ( [] !== $meta_input ) {
+			$postarr['meta_input'] = $meta_input;
+		}
 
 		$post_id = wp_insert_post( wp_slash( $postarr ), true );
 		if ( is_wp_error( $post_id ) ) {
