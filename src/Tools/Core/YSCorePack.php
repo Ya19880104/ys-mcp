@@ -40,7 +40,7 @@ final class YSCorePack extends YSAbstractPack {
 	}
 
 	public function guides(): array {
-		return [ 'site-overview', 'core', 'rest', 'fields' ];
+		return [ 'site-overview', 'core', 'rest', 'fields', 'posts-import' ];
 	}
 
 	/**
@@ -50,7 +50,8 @@ final class YSCorePack extends YSAbstractPack {
 	 */
 	public function guide_meta(): array {
 		return [
-			'fields' => [ '自訂欄位（欄位層）', 'fields-schema、fields-get、fields-update 的用法：已註冊的 meta、ACF、模組宣告的欄位（含計算與商品價格）、JetEngine，名稱、值的格式、樂觀鎖、核准規則。' ],
+			'fields'       => [ '自訂欄位（欄位層）', 'fields-schema、fields-get、fields-update 的用法：已註冊的 meta、ACF、模組宣告的欄位（含計算與商品價格）、JetEngine，名稱、值的格式、樂觀鎖、核准規則。' ],
+			'posts-import' => [ '文章批次匯入', '用 posts-import 取代 WP All Import 匯文章：列的格式、比對與重送、分類路徑、圖片下載、Rank Math、自訂欄位、核准與時間預算，附 WP All Import 欄位對照。' ],
 		];
 	}
 
@@ -96,7 +97,8 @@ final class YSCorePack extends YSAbstractPack {
 			YSRestTools::definitions(),
 			YSSkillTools::definitions(), // 0.3.0-beta.1：SKILLS（skills-list、skill-get）
 			YSWidgetTools::definitions(), // 1.1.0：小工具（widgets-list、widgets-changeset-draft）
-			YSFieldTools::definitions() // 1.4.0：欄位層（fields-schema、fields-get、fields-update）
+			YSFieldTools::definitions(), // 1.4.0：欄位層（fields-schema、fields-get、fields-update）
+			YSPostImportTools::definitions() // 1.4.0：文章批次匯入（posts-import-preview、posts-import）
 		);
 	}
 
