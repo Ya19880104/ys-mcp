@@ -60,7 +60,10 @@ final class YSFieldRegistry {
 	 * @return array<string, YSFieldProvider>
 	 */
 	public static function providers(): array {
-		$list = [ new YSMetaFieldProvider() ];
+		$list = array_merge( [ new YSMetaFieldProvider() ], YSModuleFieldProvider::all() );
+		if ( YSAcfFieldProvider::available() ) {
+			$list[] = new YSAcfFieldProvider();
+		}
 		/**
 		 * 欄位層的提供者（1.4.0）。加在陣列後面；id 重複的只留第一個。
 		 *
@@ -114,7 +117,9 @@ final class YSFieldRegistry {
 
 	/**
 	 * 物件目前所有欄位的雜湊（樂觀鎖：fields-get 回給 AI，fields-update 帶 expected_hash 比對）。
-	 * 不管讀了哪些名稱，算的都是整個物件（個資照樣算進去；秘密用遮蔽後的長度）。
+	 * 不管讀了哪些名稱，算的都是整個物件，個資與秘密都用真值（秘密改成同樣長度的值也會變）。
+	 * 用 HMAC-SHA256（金鑰 wp_salt( 'auth' )）：拿到 hash 的人沒有金鑰，不能拿已知的其他欄位去猜秘密或個資。
+	 * 讀值時給提供者 opts.raw_secrets＝true（只在這裡用、值不離開這個方法）；不認得這個選項的提供者照樣回遮蔽後的值。
 	 *
 	 * @param int|string $object_id 物件 ID。
 	 */
@@ -123,13 +128,16 @@ final class YSFieldRegistry {
 		if ( is_wp_error( $obj ) ) {
 			return '';
 		}
-		$values = self::get( $obj['object_type'], $obj['subtype'], $obj['object_id'], [], [ 'include_pii' => true ] );
-		return YSCanonicalJson::hash(
+		$map    = self::map( $obj['object_type'], $obj['subtype'], $obj['object_id'] );
+		$values = self::read_map( $map, $obj['object_type'], $obj['subtype'], $obj['object_id'], [], [ 'include_pii' => true, 'raw_secrets' => true ] );
+		$text   = YSCanonicalJson::encode(
 			[
 				'object' => [ $obj['object_type'], $obj['subtype'], (string) $obj['object_id'] ],
 				'values' => $values,
 			]
 		);
+		unset( $values );
+		return hash_hmac( 'sha256', $text, wp_salt( 'auth' ) . '|ys_mcp_fields_hash' );
 	}
 
 	/**
@@ -233,8 +241,9 @@ final class YSFieldRegistry {
 		$raw_before    = self::read_map( $map, $object_type, $subtype, $object_id, array_keys( $after ), [ 'include_pii' => true ] );
 		$out['before'] = empty( $ctx['include_pii'] ) ? self::read_map( $map, $object_type, $subtype, $object_id, array_keys( $after ), [] ) : $raw_before;
 		$out['after']  = self::mask_for_ai( $map, $after, ! empty( $ctx['include_pii'] ) );
-		// 不安全 HTML：跟原值比，新的拒收、原本就有的只警告（佈景、外掛可能原樣輸出自訂欄位）。
-		$writes = array_filter( $after, static fn( $v ): bool => null !== $v );
+		// 不安全 HTML：跟原值比，新的拒收、原本就有的只警告（佈景、外掛可能原樣輸出自訂欄位）。已經驗證不過的欄位不再重複報。
+		$errored = array_flip( array_filter( array_map( static fn( array $e ): string => (string) $e['name'], $out['errors'] ), 'strlen' ) );
+		$writes  = array_filter( array_diff_key( $after, $errored ), static fn( $v ): bool => null !== $v );
 		if ( [] !== $writes ) {
 			$olds = array_intersect_key( $raw_before, $writes );
 			$html = YSHtmlGuard::check_value( $writes, $olds, 'fields', false, 1 );
@@ -405,7 +414,7 @@ final class YSFieldRegistry {
 				if ( ! is_array( $def ) || ! is_string( $def['name'] ?? null ) || '' === $def['name'] ) {
 					continue;
 				}
-				$def             = array_intersect_key( $def + self::DEF_DEFAULTS, self::DEF_DEFAULTS );
+				$def             = array_merge( self::DEF_DEFAULTS, array_intersect_key( $def, self::DEF_DEFAULTS ) ); // 鍵的順序固定（同 DEF_DEFAULTS）。
 				$def['provider'] = $pid;
 				$def['writable'] = ! empty( $def['writable'] );
 				$def['required'] = ! empty( $def['required'] );
@@ -484,7 +493,7 @@ final class YSFieldRegistry {
 				continue;
 			}
 			try {
-				$vals = $providers[ $pid ]->read( $object_type, $subtype, $object_id, $fields, [ 'include_pii' => ! empty( $opts['include_pii'] ) ] );
+				$vals = $providers[ $pid ]->read( $object_type, $subtype, $object_id, $fields, [ 'include_pii' => ! empty( $opts['include_pii'] ) ] + ( empty( $opts['raw_secrets'] ) ? [] : [ 'raw_secrets' => true ] ) );
 			} catch ( \Throwable $e ) {
 				unset( $e );
 				continue;
@@ -502,7 +511,8 @@ final class YSFieldRegistry {
 				$out[ $name ] = $raw[ $name ];
 			}
 		}
-		return self::mask_for_ai( $map, $out, ! empty( $opts['include_pii'] ) );
+		// raw_secrets：只有 hash() 用（值不會回給 AI），不遮。
+		return empty( $opts['raw_secrets'] ) ? self::mask_for_ai( $map, $out, ! empty( $opts['include_pii'] ) ) : $out;
 	}
 
 	/**

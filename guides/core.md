@@ -20,6 +20,7 @@
 | `post-delete` | 永久刪除 | 只收垃圾桶裡的；預設要核准。附加的媒體不會刪。 |
 | `post-featured-image-set` | 設定或移除精選圖片 | `media_id=0`＝移除。 |
 | `post-meta-get`／`post-meta-update` | 自訂欄位 | 只能寫「已註冊、show_in_rest」的 key，依 schema 驗證；沒註冊的只能讀（秘密遮蔽）。`null`＝刪除。 |
+| `fields-schema`／`fields-get`／`fields-update` | 自訂欄位（欄位層） | 已註冊 meta、ACF、模組宣告的欄位一起讀寫，文章、分類項目、使用者、ACF 選項頁都可以；要帶 `fields-get` 的 hash。用法見指引 `fields`。 |
 | `revisions-list`／`revision-compare`／`revision-restore` | 修訂版本 | compare 可用 `current` 和目前內容比；restore 前會先存目前內容。 |
 | `preview-link-create`／`preview-link-revoke` | 免登入預覽網址 | 草稿、待審、排程才需要；1～168 小時（預設 48），每篇最多 5 條，搜尋引擎不收錄。 |
 | `posts-import-preview`／`posts-import` | 批次匯入文章（取代 WP All Import） | 一次最多 20 列：分類路徑、主圖與內文圖片下載、自訂欄位、Rank Math 一起寫；用 import_key 比對，重送安全。先讀指引 `posts-import`。 |
