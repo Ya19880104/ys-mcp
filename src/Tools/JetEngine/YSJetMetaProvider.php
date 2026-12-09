@@ -16,6 +16,7 @@
  *   cx_{post|term|user}_meta/strtotime（JetEngine 照網站時區轉時間戳）、其他照欄位的 sanitize_callback（text 是 wp_kses_post、
  *   wysiwyg 是 wpautop＋wp_kses_post、media／gallery 的 both 存 {id, url}），沒有就 sanitize_text_field。
  * - 清空（null、''、空陣列）存空字串（同後台沒送值時 update_*_meta( false )）；checkbox 例外（存空陣列或全部 'false'）。
+ *   本來就沒有存值的欄位清空時不寫（讀到的 null 原樣送回不會多出空的 meta）。
  * - 時間欄位（time）在 meta box 不轉時間戳（Cherry 只轉 date、datetime-local），所以 time 的 is_timestamp 不算。
  * - 跟後台不同的地方：值照「沒有跳脫的原值」清理再寫入（後台是對加了反斜線的 $_POST 清理），反斜線、引號照原樣保留；
  *   不觸發 cx_post_meta/before_save_meta 這類儲存事件（例：地圖模組的地址預先轉座標要到後台存一次）。
@@ -150,6 +151,11 @@ final class YSJetMetaProvider implements YSFieldProvider {
 			$form = YSJetFields::prepare( $def['field'], $value, $name );
 			if ( is_wp_error( $form ) ) {
 				$out['errors'][] = self::error( $name, (string) $form->get_error_code(), $form->get_error_message() );
+				continue;
+			}
+			if ( YSJetFields::is_empty( $value ) && ( $id <= 0 || ! metadata_exists( $object_type, $id, $name ) ) ) {
+				// 清空一個本來就沒有存值的欄位：不寫（讀到的 null 原樣送回，不會多出一筆空的 meta、讀回也還是 null）。
+				$out['after'][ $name ] = null;
 				continue;
 			}
 			$stored = self::store_value( $object_type, $def, $form );

@@ -803,20 +803,33 @@ try {
 	// 讀到的值原樣送回：存的值不變。
 	$writable = array_keys( array_filter( $t_by_name( YSFieldRegistry::schema( 'post', 'post', $t_pa ) ), static fn( $d ) => $d['writable'] && 'jetengine' === $d['provider'] && 0 === strpos( (string) $d['name'], 'ysmcp03j_' ) ) );
 	$back     = array_intersect_key( $got, array_flip( $writable ) );
+	// 原始值（沒有這筆 meta 跟存了空字串要分得出來：讀到 null 原樣送回不能多出一筆空的 meta）。
+	$t_raw_of = static fn( int $id, string $k ) => metadata_exists( 'post', $id, $k ) ? get_post_meta( $id, $k, true ) : '__none__';
 	$raw0     = [];
 	foreach ( array_keys( $back ) as $k ) {
-		$raw0[ $k ] = get_post_meta( $t_pa, $k, true );
+		$raw0[ $k ] = $t_raw_of( $t_pa, $k );
 	}
+	$nulls = array_keys( array_filter( $back, static fn( $v ) => null === $v ) );
 	$prep2 = YSFieldRegistry::prepare( 'post', 'post', $t_pa, $back, [ 'include_pii' => true ] );
 	$com2  = [] === $prep2['errors'] ? YSFieldRegistry::commit( 'post', 'post', $t_pa, $prep2 ) : null;
 	$chg   = [];
 	foreach ( $raw0 as $k => $v ) {
-		$now = get_post_meta( $t_pa, $k, true );
+		$now = $t_raw_of( $t_pa, $k );
 		if ( maybe_serialize( $now ) !== maybe_serialize( $v ) ) {
 			$chg[] = $k . ' ' . $t_json( $v ) . ' → ' . $t_json( $now );
 		}
 	}
-	$t_ok( '[2] 讀到的值原樣送回（' . count( $back ) . ' 欄）：沒有錯誤、存的值完全不變', true === $com2 && [] === $chg, $t_fmsg( $prep2 ) . ' commit=' . $t_msg( $com2 ) . ' ' . implode( '；', array_slice( $chg, 0, 6 ) ) );
+	$t_ok( '[2] 讀到的值原樣送回（' . count( $back ) . ' 欄，含沒存過值的 ' . count( $nulls ) . ' 欄）：沒有錯誤、存的值完全不變、沒多出空的 meta', true === $com2 && [] === $chg && [] !== $nulls, $t_fmsg( $prep2 ) . ' commit=' . $t_msg( $com2 ) . ' ' . implode( '；', array_slice( $chg, 0, 6 ) ) );
+	$g_after = YSFieldRegistry::get( 'post', 'post', $t_pa, array_keys( $back ), [ 'include_pii' => true ] );
+	$g_diff  = [];
+	foreach ( $back as $k => $v ) {
+		if ( ! array_key_exists( $k, $g_after ) || $t_json( $v ) !== $t_json( $g_after[ $k ] ) ) {
+			$g_diff[] = $k . ' ' . $t_json( $v ) . ' → ' . $t_json( $g_after[ $k ] ?? '__missing__' );
+		}
+	}
+	$t_ok( '[2] 原樣送回後再讀：跟送回前讀到的一樣（沒存過值的照樣是 null）', [] === $g_diff, implode( '；', array_slice( $g_diff, 0, 5 ) ) );
+	$p_new = YSFieldRegistry::prepare( 'post', 'post', 0, [ $K . 'text' => null, $K . 'check_arr' => [] ], [] );
+	$t_ok( '[2] 新文章（ID 0）清空欄位：不排寫入、after 是 null', [] === $p_new['errors'] && [] === (array) ( $p_new['prepared']['jetengine'] ?? [] ) && null === ( $p_new['after'][ $K . 'text' ] ?? 'x' ), $t_json( $p_new ) );
 
 	// 個資、秘密。
 	update_post_meta( $t_pa, $K . 'api_key', 'tok-ysmcp03-hidden' );
