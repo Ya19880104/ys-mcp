@@ -38,6 +38,7 @@ final class YSPackRegistry {
 		\YangSheep\MCP\Tools\Blocksy\YSBlocksyPack::class, // 0.2.0-beta.3：Blocksy 主題（唯讀）。
 		\YangSheep\MCP\Tools\Content\YSContentPack::class, // 0.3.0-beta.1：結構化內容（有宣告內容模型時才註冊）。
 		\YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftPack::class, // 1.1.0：UpdraftPlus 備份（啟用時才註冊）。
+		\YangSheep\MCP\Tools\JetEngine\YSJetEnginePack::class, // 1.4.0：JetEngine（啟用時才註冊）。
 	];
 
 	/** 授權頁裡自建模組的第三方 ability 群組前綴（ys-module:<模組代稱>）。 */
@@ -195,13 +196,14 @@ final class YSPackRegistry {
 	 * - policy → ys_dynamic_policy：依輸入算出這次的風險與模式（例：REST 通道依路由授權）。
 	 * - approval_when → ys_approval_when：依輸入判斷這一次是不是一定要核准（例：商品上架、已付款訂單改收件資料）；
 	 *   回 true 時就算授權設自動也要開核准單，只會更嚴（YSToolCaller::conditional_approval）。
+	 * - risk_when → ys_risk_when（1.4.0）：依輸入升級風險（回 read／write／destructive 或 null；YSAbilityPolicy::risk_when，只升不降）。
 	 *
 	 * @param array<string, mixed> $def 工具定義。
 	 * @return array<string, callable>
 	 */
 	public static function optional_meta( array $def ): array {
 		$out = [];
-		foreach ( [ 'validate' => 'ys_validate', 'preview' => 'ys_preview', 'policy' => 'ys_dynamic_policy', 'approval_when' => 'ys_approval_when' ] as $key => $meta ) {
+		foreach ( [ 'validate' => 'ys_validate', 'preview' => 'ys_preview', 'policy' => 'ys_dynamic_policy', 'approval_when' => 'ys_approval_when', 'risk_when' => 'ys_risk_when' ] as $key => $meta ) {
 			if ( isset( $def[ $key ] ) && is_callable( $def[ $key ] ) ) {
 				$out[ $meta ] = $def[ $key ];
 			}
