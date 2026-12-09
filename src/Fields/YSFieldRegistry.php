@@ -60,7 +60,10 @@ final class YSFieldRegistry {
 	 * @return array<string, YSFieldProvider>
 	 */
 	public static function providers(): array {
-		$list = [ new YSMetaFieldProvider() ];
+		$list = array_merge( [ new YSMetaFieldProvider() ], YSModuleFieldProvider::all() );
+		if ( YSAcfFieldProvider::available() ) {
+			$list[] = new YSAcfFieldProvider();
+		}
 		/**
 		 * 欄位層的提供者（1.4.0）。加在陣列後面；id 重複的只留第一個。
 		 *
@@ -405,7 +408,7 @@ final class YSFieldRegistry {
 				if ( ! is_array( $def ) || ! is_string( $def['name'] ?? null ) || '' === $def['name'] ) {
 					continue;
 				}
-				$def             = array_intersect_key( $def + self::DEF_DEFAULTS, self::DEF_DEFAULTS );
+				$def             = array_merge( self::DEF_DEFAULTS, array_intersect_key( $def, self::DEF_DEFAULTS ) ); // 鍵的順序固定（同 DEF_DEFAULTS）。
 				$def['provider'] = $pid;
 				$def['writable'] = ! empty( $def['writable'] );
 				$def['required'] = ! empty( $def['required'] );
