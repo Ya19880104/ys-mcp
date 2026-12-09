@@ -471,7 +471,7 @@ final class YSImportImageJob {
 	 *
 	 * @param string $message 訊息。
 	 */
-	private static function log( string $message ): void {
+	public static function log( string $message ): void {
 		if ( function_exists( 'wc_get_logger' ) ) {
 			wc_get_logger()->info( $message, [ 'source' => 'ys-mcp-import' ] );
 		}

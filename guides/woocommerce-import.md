@@ -1,0 +1,115 @@
+# YS MCP：WooCommerce 批次上架與匯入
+
+> 取代 WooCommerce 內建 CSV 匯入、WebToffee、WP All Import。商品觀念（類型、變體、價格、庫存）先讀 `woocommerce-basics`；單一商品的小改用 `woocommerce` 的工具。
+
+## 選哪個工具
+
+| 情況 | 工具 |
+|------|------|
+| AI 手上有資料（對話、網頁、表格內容），一批 50 個以內 | `woocommerce-products-import-preview` → `woocommerce-products-import` |
+| 使用者有 CSV 檔（WooCommerce 匯出、WebToffee 匯出、自己的表格），可以到 5000 列 | `woocommerce-products-import-file`（先 `dry_run`）→ `woocommerce-import-job-get` |
+| 只改上下架或移到垃圾桶 | `woocommerce-products-bulk-status`（最多 200 個） |
+
+超過 50 個商品又沒有檔案：分批送，每批 50 列（可變商品的變體合計一批最多 300 個）。
+
+## 列格式（rows 的每一列＝一個商品）
+
+- 基本：`type`（simple、variable、external、grouped；新增時預設 simple，既有商品不能改類型）、`name`、`slug`、`status`（新增預設 draft）、`catalog_visibility`、`featured`、`description`、`short_description`、`purchase_note`、`menu_order`、`reviews_allowed`。
+- 識別：`sku`、`global_unique_id`（GTIN／EAN／UPC／ISBN）、`import_key`（自訂匯入鍵，例：來源網址）、`id`。
+- 價格：`regular_price`、`sale_price`（金額字串，例 `"1200"`）、`sale_from`、`sale_to`（`YYYY-MM-DD`；開始＝當天 00:00、結束＝當天 23:59:59）、`tax_status`、`tax_class`。
+- 庫存：`manage_stock`、`stock_quantity`（要 `manage_stock: true`）、`stock_status`、`backorders`、`low_stock_amount`、`sold_individually`。
+- 運送：`weight`、`dimensions { length, width, height }`、`shipping_class`（代稱或名稱，不會自動新增）、`virtual`、`downloadable`。
+- 分類：`categories`、`tags`、`brands`：term id 或名稱，分類可以寫路徑 `"服飾 > 上衣"`。找不到預設是錯誤（會列出名稱相近的）；`create_missing_terms: true` 才自動新增（路徑缺的層一起建）。整份取代。
+- 屬性：`attributes: [ { name, options, visible, variation, global } ]`。全域屬性用 `pa_` 開頭的代稱（例 `pa_color`）或給 `global: true`；全域屬性本身不會自動建立（請先在後台 商品 → 屬性 新增），選項可以用 `create_missing_terms` 新增。
+- 變體（可變商品）：`variations: [ { attributes: { 顏色: "紅" }, sku, regular_price, stock_quantity, image, enabled, fields… } ]`。既有變體依 id → sku → 屬性組合對應；對不到的新增；**沒列到的既有變體不動**（不會刪）。`default_attributes` 設預設選項。
+- 關聯：`upsell_skus`、`cross_sell_skus`、`grouped_skus`（組合商品的子商品）：SKU 或 `id:商品ID`；可以指到同一批後面才建的 SKU。
+- 外部商品：`external_url`、`button_text`。
+- 圖片：`images: [ { url | attachment_id, alt, title } ]`，第一張是主圖；變體用 `image`。網址在背景下載（同一個網址下載過就重用）；已上架商品的舊圖會留到新圖下載完才換。
+- 自訂欄位：`fields { 名稱: 值 }`（欄位層：已註冊的 meta、模組宣告、ACF、JetEngine）。名稱用 `fields-schema`（`object_type=post`、`subtype=product`；變體用 `product_variation`）查。模組宣告的 compute 算出的價格會一起套到商品上（跟這一列自己給的價格衝突時是錯誤）。
+- SEO：`rank_math { title, description, focus_keywords, robots, advanced_robots, canonical_url, primary_category, breadcrumb_title, pillar_content, facebook_*, twitter_* }`（規則同 `rankmath`；Rank Math 沒啟用時略過並警告）。
+
+## 比對與只更新部分欄位
+
+- `match_by`：`sku`（預設）、`id`、`global_unique_id`、`import_key`。比對值是空的列一律新增（重複匯入會建出重複商品，所以盡量給 SKU 或 import_key）。
+- `on_existing`：`update`（預設）或 `skip`（只新增、不動既有的）。`on_missing`：`create`（預設）或 `skip`（只更新既有的）。
+- `update_fields`：更新既有商品時只改這些欄位群（新增的商品不受影響）：`content`、`status`、`identifiers`、`price`、`inventory`、`shipping`、`taxonomies`、`attributes`、`variations`、`linked`、`external`、`images`、`fields`、`rank_math`。變體上的欄位照同一張表分群。
+- 選填樂觀鎖：列裡帶 `expected_modified`（`product-get` 的 `date_modified`），商品之後被改過就不寫那一列。
+
+## 核准
+
+- 任何一列會變成上架（publish、private）或改到已上架的商品 → 整批要網站管理員核准；只建或改草稿、待審 → 直接執行。
+- 要核准時（或管理員把授權設成要核准）**有任何一列不合格就不開單**：先用 preview 修到沒有錯誤。不用核准時，不合格的列回錯誤、其他列照寫。
+- 每列各自成敗：一列寫到一半失敗會整列退回（商品、變體、分類、欄位、SEO 回到原樣，新建的刪掉），不影響其他列。
+- CSV 檔匯入的正式執行一律要核准；`products-bulk-status` 一律要核准。
+
+## CSV 檔匯入
+
+1. 檔案放進媒體庫（`attachment_id`）或給網址（`url`，只收公開網址）。編碼預設自動判斷（UTF-8，不是就當 Big5）。
+2. `dry_run: true`：回 `total_rows`（變體併進父商品之後的商品數）、`file_hash`、認得與略過的欄、整個檔案的預估（建立／更新／略過）、前 20 列的解析結果與前 → 後。**先把略過的欄與錯誤告訴使用者。**
+3. 正式執行：同樣的參數拿掉 `dry_run`，加 `expected_rows` 與 `file_hash` → 核准 → 回 `job_id`，在背景分段執行。前 20 列以外的列在執行時才逐列驗證，不合格的略過並記在結果裡。
+4. `woocommerce-import-job-get`：`status`（queued、running、done、cancelled、failed）、`progress`、圖片下載進度與失敗原因、每列結果。結果用 `cursor` 分頁，預設只列有錯誤或警告的列（`only: all` 列全部）；`next_cursor` 是 null 就到底了。圖片全部下載完工作才是 done。
+5. 要停：`woocommerce-import-job-cancel`（已寫好的商品留著）。
+
+空白儲存格預設＝不改（`empty_cells: clear` 才清掉）。可下載檔案的欄不支援。
+
+### format: woocommerce（WooCommerce 內建匯出）
+
+欄名英文或網站語系的翻譯都認得。`Type`（`variation` 列用 `Parent` 掛到父商品：`id:123` 或父商品 SKU）、`Published`（1 上架、0 草稿、-1 私人）、`In stock?`、`Stock`（空白＝不管理庫存）、`Categories`（逗號分隔，`父 > 子`，名稱裡的逗號寫 `\,`）、`Images`（逗號分隔網址；本站媒體庫的網址直接用原附件）、`Attribute N name／value(s)／visible／global／default`、`Upsells`、`Cross-sells`、`Grouped products`、`Brands`、`Meta: 欄位`。
+
+### format: webtoffee（WebToffee 匯出）
+
+`post_title`、`post_status`、`post_content`、`post_excerpt`、`sku`、`regular_price`、`stock`…；`tax:product_cat`／`tax:product_tag`／`tax:product_brand`（`|` 分隔，`父 > 子`）、`tax:product_type`（`variation` 列用 `parent_sku` 或 `post_parent` 掛到父商品）、`tax:product_visibility`；`attribute:pa_color`（選項 `|` 分隔）、`attribute_data:pa_color`（`位置|顯示|用於變體`）、`attribute_default:`；變體的 `meta:attribute_pa_color`；`images`（`網址 ! alt : 文字 ! title : 文字 | 下一張`）；`meta:欄位`。
+
+### format: custom（自己的表格）
+
+`mapping: { "欄名": "列格式欄位" }`，例：
+
+```json
+{ "format": "custom", "list_separator": "|", "match_by": "sku",
+  "mapping": { "商品編號": "sku", "品名": "name", "售價": "regular_price", "分類": "categories",
+               "圖片": "images", "原幣價格": "fields.source_price", "SEO標題": "rank_math.title",
+               "顏色": "attribute.顏色", "父商品": "parent", "備註": "skip" } }
+```
+
+有 `parent`（父商品 SKU 或 `id:ID`）的列是變體，`attribute.名稱` 在變體列是值、在商品列是選項清單。
+
+### meta 欄的去向（woocommerce 與 webtoffee 格式）
+
+- `rank_math_*` → `rank_math`（Rank Math 自己算的分數、OG 圖等略過）。
+- 欄位層認得的（`fields-schema` 列得出來的）→ `fields`。
+- `_ys_mcp_import_key` → `import_key`。
+- 其他略過並警告：要匯入請先把它註冊成 `show_in_rest` 的 meta，或在模組、ACF、JetEngine 宣告。
+
+## 匯出 → 改價 → 匯回（價格更新範本）
+
+1. 使用者在後台用 WooCommerce 匯出（或 WebToffee）只勾 ID、SKU、價格欄，改好價格存成 CSV。
+2. `products-import-file`：`match_by: "sku"`（或 `id`）、`on_missing: "skip"`、`update_fields: ["price"]`、`dry_run: true` → 看前 → 後與預估。
+3. 正式執行（改到已上架的商品，要核准）→ `import-job-get` 查結果。
+
+不用檔案的話，AI 直接用 `products-import` 一次 50 列：`rows: [ { sku, regular_price, sale_price } ]` ＋ `update_fields: ["price"]`、`on_missing: "skip"`。
+
+## 對照 WebToffee／WP All Import
+
+| 那邊的設定 | 這裡 |
+|------------|------|
+| 用 ID／SKU 比對既有商品 | `match_by: id`／`sku` |
+| 找到就略過（只新增） | `on_existing: skip` |
+| 只更新、不新增 | `on_missing: skip` |
+| Choose which data to update | `update_fields` |
+| Unique identifier（WP All Import） | `import_key` ＋ `match_by: import_key` |
+| 自動建立分類 | `create_missing_terms: true` |
+| 下載圖片 | `images[].url`（背景下載） |
+| 自訂欄位／ACF | `fields` |
+| Rank Math 欄位 | `rank_math`（CSV 的 `meta:rank_math_*` 自動轉） |
+| 排程匯入、Cron | 不提供：每次由 AI 或使用者觸發 |
+
+## 常見回覆與處理
+
+| 回覆說 | 怎麼做 |
+|--------|--------|
+| 「有 N 列不合格，這批要核准，所以整批不開單」 | 照 `details.rows` 修正，或拿掉那幾列再送 |
+| 「找不到分類…（名稱相近：…）」 | 改成正確名稱，或加 `create_missing_terms: true`（先問使用者） |
+| 「站上沒有全域屬性…」 | 請使用者先在後台新增屬性，或拿掉 `global` 當自訂屬性 |
+| 「…已經被商品 #N 用了」 | SKU、GTIN、import_key 重複：換一個或改用比對更新 |
+| 「file_hash 對不上」／「expected_rows 是…」 | 檔案換過了：重新 `dry_run` |
+| 「找不到這個匯入工作」 | 工作過期（完成 7 天後清掉）或不是這個帳號建立的 |
