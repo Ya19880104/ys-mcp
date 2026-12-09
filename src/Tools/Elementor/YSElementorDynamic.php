@@ -8,10 +8,14 @@
  *
  * 受控開放：AI 改送結構化的 dynamic 參數 { 控制項: { tag, settings } | null }，這裡檢查後由伺服器組字串（格式同 Elementor 的 Manager::tag_to_text）：
  * - 標籤要在站上註冊、屬開放的群組（ALLOWED_GROUPS），不在拒絕清單（DENIED_TAGS、名稱規則 DENIED_PATTERN、filter 只能加不能減）；
+ *   不開放的標籤的子類別（類別 is_a，例：別的外掛繼承短碼標籤、換個名稱註冊在開放群組）一樣不開放（tag_denied_reason）；
  * - 控制項要在元素的內容分頁、支援動態（控制項型別預設的 dynamic 合併控制項自己的，active 為真），標籤分類跟控制項分類有交集
  *  （Elementor 編輯器也只讓分類相符的標籤套上去；前台渲染不檢查，所以這裡要檢查）；
  * - settings 只收標籤宣告的資料控制項，值照型別檢查（選單要在選項裡、媒體要是媒體庫附件、文字過 HTML 規則），拒絕的設定與選項另列；
- * - ACF、JetEngine、文章與分類 meta 欄位要真的存在（YSElementorDynamicFields）。
+ *   設定規則看「設定鍵」不看標籤名稱（KEY_DENIED、KEY_ALLOW：任何標籤有 custom_object_prop 一律拒收、object_context 一律套情境白名單…），
+ *   標籤名稱的規則（DENIED_SETTINGS、欄位設定）子類別沿用父類別的（rule_name）；jet-object-property 一族（類別 is_a）的 object_prop
+ *   跟 JetEngine 資料元件同一套（YSElementorDataSources::object_prop_ok）：JetEngine 找不到同名屬性時會直接呼叫物件上同名的方法；
+ * - ACF、JetEngine、文章與分類 meta 欄位要真的存在、不是使用者資料、選項頁要有權限（YSElementorDynamicFields、YSElementorFieldAccess）。
  * 移除給 null。頁面上原本就有的 __dynamic__ 照舊原樣保留（page-write 的指紋規則不變），AI 直接寫原始 __dynamic__ 照舊拒收。
  * 只支援傳統元件最上層的控制項：Elementor 4 原子元件的動態格式不同、repeater 裡的欄位沒有獨立的控制項名稱，都不支援。
  *
@@ -59,25 +63,43 @@ final class YSElementorDynamic {
 	 */
 	private const DENIED_PATTERN = '/(shortcode|php|eval|function|macro|request|query-?var|cookie|session|login|logout|password|menu|user|data-store|rest-api|gateway|form-builder)/i';
 
-	/** 標籤裡不開放的設定與原因。 */
+	/** 標籤裡不開放的設定與原因（照標籤名稱；子類別沿用，見 rule_name）。 */
 	public const DENIED_SETTINGS = [
 		'post-custom-field'   => [ 'custom_key' => '可以填任意 meta 鍵；請用 key 填文章 meta 鍵（伺服器會檢查鍵存在、不是私有鍵）。' ],
 		'jet-object-property' => [ 'custom_object_prop' => '可以讀物件的任意屬性（例如使用者物件的密碼雜湊、Email）；請用 object_prop 選。' ],
 	];
 
-	/** 選單只開放部分選項（原因見 OPTION_ALLOW_WHY）。 */
-	private const OPTION_ALLOW = [
-		'jet-object-property'   => [
-			'object_prop'    => [ 'post_id', 'post_title', 'post_name', 'post_type', 'post_date', 'post_modified', 'post_content', 'post_excerpt', 'post_status', 'term_id', 'name', 'slug', 'description', 'count', 'parent' ],
-			'object_context' => [ 'default_object', 'wp_object', 'parent_object' ],
-		],
-		'jet-post-custom-image' => [
-			'object_context' => [ 'default_object', 'wp_object', 'parent_object' ],
-		],
+	/** 任何標籤都不開放的設定（照設定鍵，不看標籤名稱）與原因。 */
+	private const KEY_DENIED = [
+		'custom_object_prop' => '自填物件屬性：JetEngine 找不到同名屬性時會直接呼叫物件上同名的方法（例：刪除商品、拿掉使用者權限），也能讀使用者物件的密碼雜湊、Email；請用 object_prop 選。',
+		'custom_key'         => '可以填任意 meta 鍵；請用 key 填文章 meta 鍵（伺服器會檢查鍵存在、不是私有鍵）。',
+		'rel_object_var'     => '關聯的物件 ID 從網址參數或物件變數拿：可以讀任何物件（含使用者）的關聯；只開放目前物件。',
+		'rel_parent_var'     => '關聯的上層物件 ID 從網址參數或物件變數拿：可以讀任何物件（含使用者）的關聯；只開放目前物件。',
+		'rel_child_var'      => '關聯的下層物件 ID 從網址參數或物件變數拿：可以讀任何物件（含使用者）的關聯；只開放目前物件。',
 	];
 
-	/** OPTION_ALLOW 的原因。 */
-	private const OPTION_ALLOW_WHY = '只開放文章與分類的欄位、目前物件的情境；使用者與留言的欄位（Email、IP…）和「目前登入者」這類情境會讀到個資。';
+	/** 任何標籤的這些設定都只開放部分選項（照設定鍵）=> [ 選項, 原因 ]。 */
+	private const KEY_ALLOW = [
+		'object_context'  => [ YSElementorDataSources::CONTEXTS, '只開放目前物件的情境；「目前登入者」「被查看的使用者」「文章作者」這類情境會讀到個資。' ],
+		'rel_object_from' => [ [ 'current_object', 'wp_object' ], '關聯只開放目前物件；目前登入者、被查看的使用者、網址參數、物件變數會讀到使用者或任意物件的關聯。' ],
+		'rel_parent_from' => [ [ 'current_object', 'wp_object' ], '關聯只開放目前物件；目前登入者、被查看的使用者、網址參數、物件變數會讀到使用者或任意物件的關聯。' ],
+		'rel_child_from'  => [ [ 'current_object', 'wp_object' ], '關聯只開放目前物件；目前登入者、被查看的使用者、網址參數、物件變數會讀到使用者或任意物件的關聯。' ],
+	];
+
+	/** jet-object-property 一族 object_prop 的原因。 */
+	private const OBJECT_PROP_WHY = '只開放文章與分類的欄位、WooCommerce 商品的讀值方法（get_ 開頭等）；使用者與留言的欄位（Email、IP…）是個資，JetEngine 找不到同名屬性時會直接呼叫物件上同名的方法。';
+
+	/** 名稱像秘密或個資就不開放的文字設定（照設定鍵）：Query Builder 計算的屬性、CCT 欄位。 */
+	private const KEY_NAMES = [ 'query_property', 'content_type_field' ];
+
+	/** JetEngine 物件屬性標籤的類別（子類別 jet-object-property-image 等一樣套 object_prop 規則）。 */
+	private const OBJECT_PROPERTY_CLASS = 'Jet_Engine_Object_Property_Tag';
+
+	/** @var array{key: string, list: array<string, array{class: string, why: string}>} 不開放的標籤類別（每個請求算一次）。 */
+	private static array $denied_cache = [
+		'key'  => '',
+		'list' => [],
+	];
 
 	/** 一次最多綁或移除幾個控制項。 */
 	public const MAX_BINDINGS = 20;
@@ -254,13 +276,111 @@ final class YSElementorDynamic {
 	}
 
 	/**
-	 * 標籤裡不開放的設定（設定名稱 => 原因）。
+	 * 這個標籤物件能不能用；能用回空字串，不能用回原因。名稱、群組之外，不開放的標籤的子類別（或同一個類別換名稱註冊）也不開放。
 	 *
-	 * @param string $tag_name 標籤名稱。
+	 * @param string $name 標籤名稱。
+	 * @param object $tag  標籤物件。
+	 */
+	public static function tag_denied_reason( string $name, $tag ): string {
+		$why = self::denied_reason( $name, self::group_of( $tag ) );
+		if ( '' !== $why || ! is_object( $tag ) ) {
+			return $why;
+		}
+		foreach ( self::denied_instances() as $other => $info ) {
+			if ( $other !== $name && is_a( $tag, $info['class'] ) ) {
+				return '繼承不開放的標籤「' . $other . '」（' . $info['why'] . '）：子類別一樣不開放。';
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 站上註冊、不開放的標籤（名稱 => { class, why }）；標籤清單與拒絕清單沒變就沿用上次算的。
+	 *
+	 * @return array<string, array{class: string, why: string}>
+	 */
+	private static function denied_instances(): array {
+		$tags   = self::tags();
+		$denied = self::denied_tags();
+		$key    = md5( implode( ',', array_keys( $tags ) ) . '|' . implode( ',', array_keys( $denied ) ) );
+		if ( self::$denied_cache['key'] !== $key ) {
+			$list = [];
+			foreach ( $tags as $name => $tag ) {
+				$why = self::denied_reason( (string) $name, self::group_of( $tag ) );
+				if ( '' !== $why ) {
+					$list[ (string) $name ] = [
+						'class' => get_class( $tag ),
+						'why'   => $why,
+					];
+				}
+			}
+			self::$denied_cache = [
+				'key'  => $key,
+				'list' => $list,
+			];
+		}
+		return self::$denied_cache['list'];
+	}
+
+	/**
+	 * 規則用的標籤名稱：自己有規則（DENIED_SETTINGS、欄位設定）用自己的；沒有的話用站上註冊、它是其子類別的標籤裡最接近的那個
+	 *（例：別的外掛繼承 jet-post-custom-field、換名稱註冊，一樣要檢查 meta_field）。
+	 *
+	 * @param string $name 標籤名稱。
+	 * @param object $tag  標籤物件。
+	 */
+	public static function rule_name( string $name, $tag ): string {
+		if ( self::has_rules( $name ) || ! is_object( $tag ) ) {
+			return $name;
+		}
+		$best       = $name;
+		$best_class = '';
+		foreach ( self::tags() as $other => $instance ) {
+			$other = (string) $other;
+			if ( $other === $name || ! self::has_rules( $other ) || ! is_a( $tag, get_class( $instance ) ) ) {
+				continue;
+			}
+			// 一條繼承鏈上有好幾個帶規則的祖先時，取最接近的（類別是其他候選的子類別）。
+			if ( '' === $best_class || is_subclass_of( $instance, $best_class ) ) {
+				$best       = $other;
+				$best_class = get_class( $instance );
+			}
+		}
+		return $best;
+	}
+
+	/**
+	 * 標籤名稱有沒有自己的規則。
+	 *
+	 * @param string $name 標籤名稱。
+	 */
+	private static function has_rules( string $name ): bool {
+		return isset( self::DENIED_SETTINGS[ $name ] ) || YSElementorDynamicFields::has_field_controls( $name );
+	}
+
+	/**
+	 * 是 JetEngine 物件屬性標籤一族（jet-object-property 與它的子類別）。
+	 *
+	 * @param string      $name 標籤名稱。
+	 * @param object|null $tag  標籤物件。
+	 */
+	private static function is_object_property( string $name, $tag ): bool {
+		if ( is_object( $tag ) && class_exists( self::OBJECT_PROPERTY_CLASS, false ) ) {
+			return is_a( $tag, self::OBJECT_PROPERTY_CLASS );
+		}
+		return in_array( $name, [ 'jet-object-property', 'jet-object-property-image' ], true );
+	}
+
+	/**
+	 * 標籤裡不開放的設定（設定名稱 => 原因）：設定鍵的規則（任何標籤）加上標籤名稱的規則（子類別沿用父類別）。
+	 *
+	 * @param string      $tag_name 標籤名稱。
+	 * @param object|null $tag      標籤物件（給了才看子類別）。
 	 * @return array<string, string>
 	 */
-	public static function denied_settings( string $tag_name ): array {
-		return self::DENIED_SETTINGS[ $tag_name ] ?? [];
+	public static function denied_settings( string $tag_name, $tag = null ): array {
+		$rule = null === $tag ? $tag_name : self::rule_name( $tag_name, $tag );
+		return ( self::DENIED_SETTINGS[ $rule ] ?? [] ) + ( self::DENIED_SETTINGS[ $tag_name ] ?? [] ) + self::KEY_DENIED;
 	}
 
 	/**
@@ -273,14 +393,38 @@ final class YSElementorDynamic {
 	}
 
 	/**
-	 * 選單只開放的選項（沒有限制回 null）。
+	 * 只開放的選項（沒有限制回 null）：設定鍵的規則（KEY_ALLOW），加上 jet-object-property 一族的 object_prop
+	 *（標籤自己選單裡通過 YSElementorDataSources::object_prop_ok 的）。
 	 *
-	 * @param string $tag_name 標籤名稱。
-	 * @param string $setting  設定名稱。
+	 * @param string      $tag_name 標籤名稱。
+	 * @param string      $setting  設定名稱。
+	 * @param object|null $tag      標籤物件。
 	 * @return string[]|null
 	 */
-	public static function option_allow( string $tag_name, string $setting ): ?array {
-		return self::OPTION_ALLOW[ $tag_name ][ $setting ] ?? null;
+	public static function option_allow( string $tag_name, string $setting, $tag = null ): ?array {
+		if ( isset( self::KEY_ALLOW[ $setting ] ) ) {
+			return self::KEY_ALLOW[ $setting ][0];
+		}
+		if ( 'object_prop' === $setting && self::is_object_property( $tag_name, $tag ) ) {
+			$control = is_object( $tag ) ? ( self::tag_controls( $tag )['object_prop'] ?? [] ) : [];
+			$out     = [];
+			foreach ( array_keys( YSElementorDynamicFields::flatten_options( is_array( $control ) ? $control : [] ) ) as $value ) {
+				if ( YSElementorDataSources::object_prop_ok( (string) $value, true ) ) {
+					$out[] = (string) $value;
+				}
+			}
+			return is_object( $tag ) ? $out : YSElementorDataSources::OBJECT_PROPS;
+		}
+		return null;
+	}
+
+	/**
+	 * 只開放部分選項的原因。
+	 *
+	 * @param string $setting 設定名稱。
+	 */
+	private static function allow_why( string $setting ): string {
+		return self::KEY_ALLOW[ $setting ][1] ?? self::OBJECT_PROP_WHY;
 	}
 
 	/* ───────────── 控制項 ───────────── */
@@ -407,9 +551,9 @@ final class YSElementorDynamic {
 			return new \WP_Error( 'dynamic_tag_unknown', $where . '：這個網站沒有動態標籤「' . $name . '」（提供它的外掛可能沒啟用）；用 elementor-dynamic-tags-list 查可用的標籤。' );
 		}
 		$group = self::group_of( $tag );
-		$why   = self::denied_reason( $name, $group );
+		$why   = self::tag_denied_reason( $name, $tag );
 		if ( '' !== $why ) {
-			$code = isset( self::denied_tags()[ $name ] ) || 1 === preg_match( self::DENIED_PATTERN, $name ) ? 'dynamic_tag_denied' : 'dynamic_group_denied';
+			$code = in_array( $group, self::ALLOWED_GROUPS, true ) || isset( self::denied_tags()[ $name ] ) || 1 === preg_match( self::DENIED_PATTERN, $name ) ? 'dynamic_tag_denied' : 'dynamic_group_denied';
 			return new \WP_Error( $code, $where . '：動態標籤「' . $name . '」不開放給 AI 使用：' . $why );
 		}
 		$accepts = self::control_categories( $control );
@@ -462,8 +606,9 @@ final class YSElementorDynamic {
 			return new \WP_Error( 'dynamic_setting_invalid', $where . '的 settings 要是物件。' );
 		}
 		$controls = self::tag_controls( $tag );
-		$denied   = self::denied_settings( $name );
-		$fields   = YSElementorDynamicFields::field_controls( $name, self::group_of( $tag ) );
+		$rule     = self::rule_name( $name, $tag );
+		$denied   = self::denied_settings( $name, $tag );
+		$fields   = YSElementorDynamicFields::field_controls( $rule, self::group_of( $tag ) );
 		$out      = [];
 		foreach ( $in as $key => $value ) {
 			$key = (string) $key;
@@ -481,7 +626,10 @@ final class YSElementorDynamic {
 			if ( isset( $fields[ $key ] ) ) {
 				$clean = YSElementorDynamicFields::validate( $fields[ $key ], $name, $key, $control, $value, $where );
 			} else {
-				$clean = self::setting_value( $name, $key, $control, $value, $where );
+				$clean = self::setting_value( $name, $key, $control, $value, $where, $tag );
+			}
+			if ( ! is_wp_error( $clean ) ) {
+				$clean = self::key_rule( $name, $tag, $key, $clean, $where );
 			}
 			if ( is_wp_error( $clean ) ) {
 				return $clean;
@@ -489,9 +637,13 @@ final class YSElementorDynamic {
 			$out[ $key ] = $clean;
 		}
 		foreach ( $fields as $key => $kind ) {
-			if ( ! isset( $out[ $key ] ) && YSElementorDynamicFields::required( $name, $key, $kind, $out ) ) {
+			if ( ! isset( $out[ $key ] ) && YSElementorDynamicFields::required( $rule, $key, $kind, $out ) ) {
 				return new \WP_Error( 'dynamic_field_required', $where . '：標籤「' . $name . '」要指定欄位（settings.' . $key . '）；可選的欄位用 elementor-dynamic-tags-list 帶 tag 查。' );
 			}
+		}
+		$cross = YSElementorDynamicFields::finish( $rule, $out, $name, $where );
+		if ( null !== $cross ) {
+			return $cross;
 		}
 		// 整份設定再跑一次 HTML 規則（任何深度、不分鍵名都看危險網址：before／after／fallback 會原樣印在頁面上）。
 		$unsafe = YSHtmlGuard::check_value( $out, null, 'dynamic.' . $control_name . '.settings', false, 1 );
@@ -509,9 +661,10 @@ final class YSElementorDynamic {
 	 * @param array<string, mixed> $control 設定的控制項定義。
 	 * @param mixed                $value   值。
 	 * @param string               $where   訊息開頭。
+	 * @param object|null          $tag     標籤物件。
 	 * @return mixed|\WP_Error
 	 */
-	private static function setting_value( string $name, string $key, array $control, $value, string $where ) {
+	private static function setting_value( string $name, string $key, array $control, $value, string $where, $tag = null ) {
 		$type = (string) ( $control['type'] ?? '' );
 		$at   = $where . '：標籤「' . $name . '」的設定「' . $key . '」';
 		if ( ! in_array( $type, self::SETTING_TYPES, true ) ) {
@@ -535,7 +688,7 @@ final class YSElementorDynamic {
 			case 'select':
 			case 'select2':
 			case 'choose':
-				return self::option_value( $name, $key, $control, $value, $at );
+				return self::option_value( $name, $key, $control, $value, $at, $tag );
 			case 'switcher':
 				if ( true === $value || 'yes' === $value ) {
 					return 'yes';
@@ -583,20 +736,21 @@ final class YSElementorDynamic {
 	}
 
 	/**
-	 * 選單的值：要在選項裡（multiple 的給陣列），OPTION_ALLOW 有限制時只能選開放的。
+	 * 選單的值：要在選項裡（multiple 的給陣列），option_allow 有限制時只能選開放的。
 	 *
 	 * @param string               $name    標籤名稱。
 	 * @param string               $key     設定名稱。
 	 * @param array<string, mixed> $control 控制項定義。
 	 * @param mixed                $value   值。
 	 * @param string               $at      訊息開頭。
+	 * @param object|null          $tag     標籤物件。
 	 * @return string|string[]|\WP_Error
 	 */
-	private static function option_value( string $name, string $key, array $control, $value, string $at ) {
+	private static function option_value( string $name, string $key, array $control, $value, string $at, $tag = null ) {
 		$options  = YSElementorDynamicFields::flatten_options( $control );
 		$multiple = ! empty( $control['multiple'] );
 		$values   = $multiple && is_array( $value ) ? array_values( $value ) : [ $value ];
-		$allow    = self::option_allow( $name, $key );
+		$allow    = self::option_allow( $name, $key, $tag );
 		$out      = [];
 		foreach ( $values as $one ) {
 			if ( ! is_string( $one ) && ! is_int( $one ) ) {
@@ -604,7 +758,7 @@ final class YSElementorDynamic {
 			}
 			$one = (string) $one;
 			if ( null !== $allow && ! in_array( $one, $allow, true ) ) {
-				return new \WP_Error( 'dynamic_setting_invalid', $at . '只能選 ' . implode( '、', $allow ) . '（' . self::OPTION_ALLOW_WHY . '）' );
+				return new \WP_Error( 'dynamic_setting_invalid', $at . ( [] !== $allow ? '只能選 ' . implode( '、', array_slice( $allow, 0, 40 ) ) : '沒有開放的選項' ) . '（' . self::allow_why( $key ) . '）' );
 			}
 			if ( ! array_key_exists( $one, $options ) ) {
 				return new \WP_Error( 'dynamic_setting_invalid', $at . '沒有選項「' . $one . '」。' . ( [] !== $options ? '可選：' . implode( '、', array_slice( array_map( 'strval', array_keys( $options ) ), 0, 30 ) ) . '。' : '目前沒有可選的值。' ) );
@@ -612,6 +766,41 @@ final class YSElementorDynamic {
 			$out[] = $one;
 		}
 		return $multiple ? $out : $out[0];
+	}
+
+	/**
+	 * 照設定鍵的規則（不管控制項型別、不管標籤名稱，選單之外的型別也套）：
+	 * - KEY_ALLOW 的鍵、jet-object-property 一族的 object_prop：值要在開放的選項裡；
+	 * - query_id：Query Builder 查詢跟 Listing Grid 同一套（YSElementorDataSources::query_problems）；
+	 * - KEY_NAMES 的鍵：名稱不像秘密或個資。
+	 *
+	 * @param string      $name  標籤名稱。
+	 * @param object|null $tag   標籤物件。
+	 * @param string      $key   設定名稱。
+	 * @param mixed       $value 檢查過的值。
+	 * @param string      $where 訊息開頭。
+	 * @return mixed|\WP_Error
+	 */
+	private static function key_rule( string $name, $tag, string $key, $value, string $where ) {
+		$at    = $where . '：標籤「' . $name . '」的設定「' . $key . '」';
+		$allow = self::option_allow( $name, $key, $tag );
+		if ( null !== $allow ) {
+			foreach ( is_array( $value ) ? $value : [ $value ] as $one ) {
+				if ( ! is_scalar( $one ) || ! in_array( (string) $one, $allow, true ) ) {
+					return new \WP_Error( 'dynamic_setting_invalid', $at . ( [] !== $allow ? '只能選 ' . implode( '、', array_slice( $allow, 0, 40 ) ) : '沒有開放的選項' ) . '（' . self::allow_why( $key ) . '）' );
+				}
+			}
+		}
+		if ( 'query_id' === $key && is_scalar( $value ) && '' !== (string) $value ) {
+			$bad = YSElementorDataSources::query_problems( (string) $value );
+			if ( [] !== $bad ) {
+				return new \WP_Error( 'datasource_denied' === $bad[0][0] ? 'dynamic_setting_denied' : 'dynamic_setting_invalid', $at . '：' . $bad[0][1] );
+			}
+		}
+		if ( in_array( $key, self::KEY_NAMES, true ) && is_string( $value ) && YSElementorDynamicFields::secret_or_pii( (string) preg_replace( '/^.*__/', '', $value ) ) ) {
+			return new \WP_Error( 'dynamic_field_denied', $at . '：「' . $value . '」看起來是秘密或個資，不開放顯示在頁面上。' );
+		}
+		return $value;
 	}
 
 	/**

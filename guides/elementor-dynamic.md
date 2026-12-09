@@ -50,11 +50,14 @@
 | `jet-term-field`、`jet-term-image` | `meta_field` | 分類的 meta 鍵 |
 | `post-custom-field`（Elementor Pro） | `key` | 文章的 meta 鍵（站上要真的有這個鍵） |
 | `jet-options-page`、`jet-options-image`、`jet-options-gallery` | `option_field` | JetEngine 選項頁的欄位，`"選項頁代稱::欄位名稱"`，從 `choices` 挑 |
+| `jet-repeater-field-data` | `context`、`repeater_field`、`repeater_subfield` | `context` 是 `repeater_item`（listing 目前這一項，不用填 `repeater_field`）、`repeater_field` 或 `nth_repeater_item`（要填 `repeater_field`，從 `choices` 挑，巢狀的寫 `外層.內層`）；`repeater_subfield` 填子欄位名稱 |
 
 - 欄位一定要存在，不存在回 `dynamic_field_not_found`；欄位類型不合（例：圖片標籤選了文字欄位）回 `dynamic_setting_invalid`。
-- 名稱看起來是密碼、金鑰、token 的欄位一律不開放（回 `dynamic_field_denied`）。
-- 自己填的 meta 鍵（`post-custom-field` 的 `key`、分類標籤的 `meta_field`）：底線開頭的私有鍵、看起來是個資（Email、電話、地址…）的鍵也不開放。
-- JetEngine 只開放文章類型與分類的 meta box 欄位；使用者 meta box 的欄位是個資，不開放。
+- 名稱看起來是密碼、金鑰、token 或個資（Email、電話、地址…）的欄位一律不開放（回 `dynamic_field_denied`）；ACF、JetEngine、meta 鍵、repeater 子欄位都是同一個標準。
+- 自己填的 meta 鍵（`post-custom-field` 的 `key`、分類標籤的 `meta_field`）：底線開頭的私有鍵也不開放。
+- JetEngine 只開放文章類型與分類的 meta box 欄位與 repeater；使用者 meta box 的欄位是個資，不開放。ACF 欄位群組的位置規則是使用者（使用者表單、角色）的也不開放。
+- repeater 子欄位要真的存在：指定了 `repeater_field` 的，要是那個 repeater 的子欄位；`repeater_item` 的，要是站上某個開放的 repeater 的子欄位（或 `_index`、`_item_ID`）。
+- 選項頁的欄位（JetEngine 選項頁、ACF 的 `options:`）：綁定的帳號要有那個選項頁要求的權限（跟 `jetengine-options-get` 一樣），沒有回 `dynamic_field_denied`，`choices` 也不列。
 - 其他設定（`before`、`after`、`fallback`、日期格式、選單）照 `dynamic-tags-list` 的型別給：選單要在 `options` 裡、開關給 `"yes"` 或 `""`、圖片給媒體庫附件 `{ "id": 附件ID }`、連結照一般連結的規則。
 - 用搜尋選單選文章的設定（例 WooCommerce 標籤的 `product_id`）不支援，不給就用目前的文章或商品。
 
@@ -82,11 +85,13 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 | `object_context` | `default_object`、`wp_object`、`parent_object` | 目前登入者、被查看的使用者、文章作者這類情境 |
 | `filter_callback` | 日期、數字、ID 轉標題或連結、選項值轉標籤這類 JetEngine 內建轉換（錯誤訊息會列出全部） | `do_shortcode`、`wp_oembed_get`、`jet_engine_icon_html`、讀使用者資料的、外掛或主題加的自訂函式 |
 | 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`…） | 一般文字、`%s`；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定 |
-| Listing Grid 的 `lisitng_id`、`custom_query_id` | 來源是文章、分類（或它們的 repeater）的 listing；文章、分類類型的 Query Builder 查詢 | 使用者、留言、SQL、CCT 的 listing 或查詢 |
+| Listing Grid 的 `lisitng_id`、`custom_query_id` | 來源是文章、分類（或它們的 repeater）的 listing，列的文章類型、分類法要公開；文章、分類類型的 Query Builder 查詢 | 使用者、留言、SQL、CCT 的 listing 或查詢；列不公開類型或分類法的 listing；列選項頁 repeater 但帳號沒有選項頁權限的 listing |
 | Listing Grid 的文章狀態、文章類型 | `publish`（附件 `inherit`）；公開的文章類型 | 草稿、私密、`any`；不公開的類型 |
 | Listing Grid 的其他 | `hide_widget_if` 空白或 `empty_query` | 使用者查詢（`users_…`）、`jet_cct_query`、`meta_query_request_val`（網址參數當查詢值）、其他 `hide_widget_if` |
 | Dynamic Terms 的 `from_tax`、Post Info 的分類項目 | 公開的分類法 | 不公開的分類法 |
 
+- 型別要對：選單、文字、開關類的設定給文字（或數字、`"yes"`），不能給陣列或物件；`post_status`、`custom_post_types` 這類多選給文字陣列；`posts_query` 這類 repeater 給物件陣列。型別不對回 `datasource_invalid`。
+- 選項頁的欄位、`repeater_field` 來源的子欄位、ACF 欄位，跟動態標籤同一套（權限、使用者群組、子欄位存在）。
 - 頁面上原本就有的設定照原樣帶回會保留：元件的資料來源設定整組跟頁面上同一種元件的某一組一模一樣就放行。只要改了其中一個（含開關），整組重新檢查，不合規的舊設定要一起改掉或清空。
 - `element-insert` 插入的是新元素，沒有「原本就有的」可以比，整組都照規則檢查。
 - 需要的資料來源不在開放範圍時，請使用者在 Elementor 編輯器自己設定。
@@ -98,8 +103,15 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 - 執行程式或短碼：`shortcode`、`jet-dynamic-function`、`jet-macros`。
 - 把網址參數或送出的資料印在頁面上：`request-arg`。
 - 登入者或作者的個資：`user-info`、`user-profile-picture`、`author-info`、`author-meta`、`jet-user-custom-field`…；作者、留言群組整個不開放。
-- 可以填任意 meta 鍵的設定：`archive-meta`、`post-custom-field` 的 `custom_key`、`jet-object-property` 的 `custom_object_prop`（`jet-object-property` 只能選文章與分類的欄位）。
 - 名稱含 shortcode、php、function、macro、request、user、login、menu 這類字的標籤，以及其他外掛自己群組的標籤。
+- 上面這些標籤的子類別（別的外掛繼承它、換個名稱註冊）一樣不開放，原因會寫「繼承不開放的標籤」。
+
+有些設定不管在哪個標籤都不開放或只開放部分選項（`dynamic-tags-list` 帶 `tag` 會標 `denied` 或只列開放的選項）：
+
+- `custom_object_prop`（自填物件屬性：JetEngine 找不到同名屬性時會直接呼叫物件上同名的方法）、`custom_key`（任意 meta 鍵）：不開放。`jet-object-property`、`jet-object-property-image` 這一族的 `object_prop` 只能選文章與分類的欄位、選單裡 WooCommerce 的 `get_` 讀值方法。
+- `object_context`：只收 `default_object`、`wp_object`、`parent_object`。
+- JetEngine 關聯標籤的 `rel_object_from`、`rel_parent_from`、`rel_child_from` 只收目前物件（`current_object`、`wp_object`）；`rel_*_var`（網址參數、物件變數）不開放。
+- `query_id`（Query Builder 查詢）跟 Listing Grid 同一套；`query_property`、CCT 的 `content_type_field` 名稱像秘密或個資的不開放。
 
 需要的資料不在開放範圍時，請使用者在 Elementor 編輯器自己設定，不要想辦法繞過。
 

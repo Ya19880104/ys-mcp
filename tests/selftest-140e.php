@@ -1,6 +1,6 @@
 <?php
 /**
- * YS MCP 1.4.0 自我測試（E 線）：Elementor 動態標籤受控開放（ACF、JetEngine），JetEngine listing 範本。
+ * YS MCP 1.4.0 自我測試：Elementor 動態標籤受控開放（ACF、JetEngine），JetEngine listing 範本。
  *
  * 用法（DEV）：wp eval-file <外掛目錄>/tests/selftest-140e.php --user=<管理員>
  * 需要 Elementor、Elementor Pro（文章、ACF 標籤）、ACF、JetEngine；少了哪個，那幾項記 SKIP。
@@ -22,8 +22,13 @@
  *   每一條拒絕（代碼與設定路徑）、開放的寫法通過；頁面上原本就有的照指紋原樣保留（set-content 改別的設定、page-write 原樣帶回），
  *   改了資料來源就整組重新檢查、沒有寫入；insert 新元件照檢查；管理員允許寫死樣式時，原始 __dynamic__ 與資料來源照樣拒收；
  *   驗證階段（開核准單前）就擋；widgets-list、dynamic-tags-list 的 per_page 預設值跟 schema 一樣。
+ * 14 子類別與設定鍵：jet-object-property-image 的 custom_object_prop、object_context、object_prop；不開放的標籤的子類別換名稱註冊也擋；
+ *   關聯標籤的 rel_*_from／rel_*_var、Query Builder 計算的屬性；jet-repeater-field-data（使用者 repeater、子欄位存在、秘密與個資）；
+ *   ACF 使用者群組與個資欄位；JetEngine 選項頁要綁定帳號有它的能力；資料來源設定的型別（該是純量的給陣列）；listing 範本列的類型與分類法要公開。
+ *   每條拒絕都用 MCP 工具送、確認沒有寫入（舊版會寫進去）。
  * 自建的東西一律帶 ysmcp03-140e／ysmcp03_140e 前綴：頁面、listing 範本、附件、投稿者帳號、代理（含核准單與稽核）、
- * 只在這個程序註冊的 ACF 本機欄位群組、JetEngine meta box 欄位、短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。外部 HTTP 一律擋。
+ * 只在這個程序註冊的 ACF 本機欄位群組、JetEngine meta box 欄位與選項頁、Elementor 標籤、短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。外部 HTTP 一律擋。
+ * WP-CLI 下 Elementor 會省略控制項的選項（前台最佳化）；測具在開頭關掉，跟 MCP 端點（REST 請求）一樣看得到選項，結尾還原。
  * 結束時讀回比對：文章總數、使用者總數、wp_options 名稱跟測前一樣，沒有留下 ysmcp03-140e 的文章、帳號、代理、meta。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。紅的那輪（還沒實作）新類別不存在時，該項以例外記 FAIL，不會中斷整個檔。
  *
@@ -97,6 +102,7 @@ $e_users = [];
 $e_page  = 0;
 $e_list  = 0;
 $e_att   = 0;
+$e_sub_tag = null; // [14] 只在這個程序註冊的子類別標籤（結尾拿掉）。
 
 // 測前：上次沒清乾淨就停。
 foreach ( YSAgentRepository::all() as $e_row ) {
@@ -125,6 +131,22 @@ $e_has_tag  = static fn( string $name ): bool => class_exists( YSElementorDynami
 $e_has_acf  = function_exists( 'acf_add_local_field_group' ) && function_exists( 'acf_get_field' );
 $e_has_jet  = function_exists( 'jet_engine' ) && isset( jet_engine()->meta_boxes ) && is_object( jet_engine()->meta_boxes );
 $e_jet_keep = null;
+
+// 模擬 MCP 端點（REST 請求）：WP-CLI 下 Elementor 會省略控制項的 options（Performance::should_optimize_controls），
+// REST 請求不會。在任何控制項初始化之前關掉（只在這個程序；結尾還原）。
+$e_perf_keep = null;
+$e_perf_prop = null;
+if ( class_exists( '\Elementor\Core\Frontend\Performance' ) ) {
+	try {
+		$e_perf_prop = new \ReflectionProperty( '\Elementor\Core\Frontend\Performance', 'is_frontend' );
+		$e_perf_prop->setAccessible( true );
+		$e_perf_keep = [ $e_perf_prop->getValue() ];
+		$e_perf_prop->setValue( null, false );
+	} catch ( \Throwable $e ) {
+		$e_perf_prop = null;
+		unset( $e );
+	}
+}
 
 // ACF 本機欄位群組、JetEngine meta box 欄位：在任何標籤的控制項初始化之前註冊（標籤的選項在第一次讀控制項時算好）。只在這個程序、不寫資料庫。
 if ( $e_has_acf ) {
@@ -174,6 +196,136 @@ if ( $e_has_jet ) {
 		],
 		'post_type'
 	);
+	// 14 用：文章的 repeater（含巢狀、像個資的子欄位）、使用者 meta box 的 repeater（不開放）。
+	$e_mb->store_fields(
+		'page',
+		[
+			[
+				'name'            => 'ysmcp03_140e_rep',
+				'title'           => 'ysmcp03 Jet repeater',
+				'type'            => 'repeater',
+				'object_type'     => 'field',
+				'repeater-fields' => [
+					[
+						'name'  => 'ysmcp03_140e_sub',
+						'title' => 'ysmcp03 子欄位',
+						'type'  => 'text',
+					],
+					[
+						'name'  => 'ysmcp03_140e_remail',
+						'title' => 'ysmcp03 子欄位信箱',
+						'type'  => 'text',
+					],
+					[
+						'name'            => 'ysmcp03_140e_inner',
+						'title'           => 'ysmcp03 內層 repeater',
+						'type'            => 'repeater',
+						'repeater-fields' => [
+							[
+								'name'  => 'ysmcp03_140e_deep',
+								'title' => 'ysmcp03 內層子欄位',
+								'type'  => 'text',
+							],
+						],
+					],
+				],
+			],
+		],
+		'post_type'
+	);
+	$e_mb->store_fields(
+		'user',
+		[
+			[
+				'name'            => 'ysmcp03_140e_urep',
+				'title'           => 'ysmcp03 使用者 repeater',
+				'type'            => 'repeater',
+				'object_type'     => 'field',
+				'repeater-fields' => [
+					[
+						'name'  => 'ysmcp03_140e_usub',
+						'title' => 'ysmcp03 使用者子欄位',
+						'type'  => 'text',
+					],
+				],
+			],
+		],
+		'user'
+	);
+}
+// 14 用：ACF 使用者群組的欄位、像個資的欄位（本機欄位群組，不寫資料庫；結尾拿掉）。
+if ( $e_has_acf ) {
+	acf_add_local_field_group(
+		[
+			'key'      => 'group_ysmcp03_140e_user',
+			'title'    => 'ysmcp03-140e 使用者群組',
+			'fields'   => [
+				[
+					'key'   => 'field_ysmcp03_140e_ubio',
+					'label' => 'ysmcp03 使用者簡介',
+					'name'  => 'ysmcp03_140e_ubio',
+					'type'  => 'text',
+				],
+			],
+			'location' => [ [ [ 'param' => 'user_form', 'operator' => '==', 'value' => 'all' ] ] ],
+		]
+	);
+	acf_add_local_field_group(
+		[
+			'key'      => 'group_ysmcp03_140e_more',
+			'title'    => 'ysmcp03-140e 群組二',
+			'fields'   => [
+				[
+					'key'   => 'field_ysmcp03_140e_phone',
+					'label' => 'ysmcp03 電話',
+					'name'  => 'ysmcp03_140e_phone',
+					'type'  => 'text',
+				],
+			],
+			'location' => [ [ [ 'param' => 'post_type', 'operator' => '==', 'value' => 'page' ] ] ],
+		]
+	);
+}
+// 14 用：JetEngine 選項頁（綁定帳號沒有它要的能力 ysmcp03_140e_cap）：只放進這個程序的選項頁清單（不寫資料庫；結尾還原清單）。
+$e_op_keep = null;
+$e_op_mgr  = function_exists( 'jet_engine' ) && isset( jet_engine()->options_pages ) && is_object( jet_engine()->options_pages ) && is_array( jet_engine()->options_pages->registered_pages ?? null ) ? jet_engine()->options_pages : null;
+if ( null !== $e_op_mgr ) {
+	$e_op_keep = [ $e_op_mgr->registered_pages, $e_op_mgr->options_list ];
+	try {
+		if ( ! class_exists( 'Jet_Engine_Options_Page_Factory' ) && method_exists( $e_op_mgr, 'component_path' ) ) {
+			require_once $e_op_mgr->component_path( 'options-page.php' );
+		}
+		$e_op_mgr->register_new_options_page(
+			[
+				'slug'       => 'ysmcp03-140e-op',
+				'capability' => 'ysmcp03_140e_cap',
+				'labels'     => [
+					'name'      => 'ysmcp03-140e 選項頁',
+					'menu_name' => 'ysmcp03-140e 選項頁',
+				],
+				'parent'     => '',
+				'position'   => null,
+				'icon'       => '',
+				'fields'     => [
+					[
+						'name'        => 'ysmcp03_140e_opt',
+						'title'       => 'ysmcp03 選項',
+						'type'        => 'text',
+						'object_type' => 'field',
+					],
+				],
+			]
+		);
+		$e_op_obj = $e_op_mgr->registered_pages['ysmcp03-140e-op'] ?? null;
+		if ( is_object( $e_op_obj ) ) {
+			remove_action( 'admin_menu', [ $e_op_obj, 'register_menu_page' ], 99 );
+		}
+	} catch ( \Throwable $e ) {
+		$e_op_mgr->registered_pages = $e_op_keep[0];
+		$e_op_mgr->options_list     = $e_op_keep[1];
+		$e_op_mgr                   = null;
+		unset( $e );
+	}
 }
 // 13 用：只在這個程序註冊的短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。
 add_shortcode( 'ysmcp03_140e_sc', static fn(): string => 'ysmcp03 短代碼輸出' );
@@ -618,7 +770,9 @@ try {
 			if ( YSElementorDynamic::tag( 'jet-object-property' ) ) {
 				$j          = $e_call( 'dynamic-tags-list', [ 'tag' => 'jet-object-property' ] );
 				$out['jop'] = [ $find( $j['data'], 'custom_object_prop' ), array_keys( (array) ( $find( $j['data'], 'object_prop' )['options'] ?? [] ) ) ];
-				$ok         = $ok && '' !== (string) ( $out['jop'][0]['denied'] ?? '' ) && [] === array_diff( $out['jop'][1], [ 'post_id', 'post_title', 'post_name', 'post_type', 'post_date', 'post_modified', 'post_content', 'post_excerpt', 'post_status', 'term_id', 'name', 'slug', 'description', 'count', 'parent' ] );
+				// 1.4.0 定案：跟 JetEngine 資料元件同一套（YSElementorDataSources::object_prop_ok）：文章與分類欄位，加上選單裡的 WooCommerce 商品讀值方法。
+				$ok         = $ok && '' !== (string) ( $out['jop'][0]['denied'] ?? '' ) && [] === array_filter( $out['jop'][1], static fn( $p ): bool => ! YSElementorDataSources::object_prop_ok( (string) $p, true ) )
+					&& [] === array_diff( $out['jop'][1], array_merge( YSElementorDataSources::OBJECT_PROPS, array_filter( $out['jop'][1], static fn( $p ): bool => 1 === preg_match( '/^(get_[a-z0-9_]+|wc_get_product_(category|tag)_list|wc_attr::[a-z0-9_\-]+)$/', (string) $p ) ) ) );
 			}
 			if ( YSElementorDynamic::tag( 'shortcode' ) ) {
 				$s         = $e_call( 'dynamic-tags-list', [ 'tag' => 'shortcode' ] );
@@ -1609,6 +1763,403 @@ try {
 			}
 		);
 	}
+
+	// ═══════════════ 14. 子類別與設定鍵、型別、repeater、ACF 使用者群組、選項頁權限、listing 範本公開 ═══════════════
+	$e_use( $e_all( 'auto' ) );
+	$e14p    = $e_new_post( [ 'post_title' => 'ysmcp03-140e 規則頁' ] );
+	$e14kids = [
+		[ 'id' => 'e14h1', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => [ 'title' => 'ysmcp03 十四' ], 'elements' => [] ],
+		[ 'id' => 'e14i1', 'elType' => 'widget', 'widgetType' => 'image', 'settings' => [], 'elements' => [] ],
+	];
+	update_post_meta( $e14p, '_elementor_edit_mode', 'builder' );
+	update_post_meta( $e14p, '_elementor_template_type', 'wp-page' );
+	update_post_meta(
+		$e14p,
+		'_elementor_data',
+		wp_slash(
+			(string) wp_json_encode(
+				'container' === $e_container
+					? [ [ 'id' => 'e14c0', 'elType' => 'container', 'settings' => [], 'elements' => $e14kids ] ]
+					: [ [ 'id' => 'e14c0', 'elType' => 'section', 'settings' => [], 'elements' => [ [ 'id' => 'e14ck', 'elType' => 'column', 'settings' => [ '_column_size' => 100 ], 'elements' => $e14kids ] ] ] ]
+			)
+		)
+	);
+	clean_post_cache( $e14p );
+	$e14parent = 'container' === $e_container ? 'e14c0' : 'e14ck';
+	$e14bind   = static fn( string $eid, string $control, string $tag, array $settings ): array => $e_call( 'element-set-content', [ 'post_id' => $e14p, 'element_id' => $eid, 'dynamic' => [ $control => [ 'tag' => $tag, 'settings' => $settings ] ] ] + $e_lock( $e14p ) );
+	// 拒絕：回指定代碼、頁面一個位元組都沒動；失敗時印出存進去的 __dynamic__（舊版會寫進去的證據）。
+	$e14reject = static function ( string $eid, string $control, string $tag, array $settings, array $codes ) use ( $e14bind, $e_raw, $e_dyn, $e_json, $e14p ) {
+		$before = $e_raw( $e14p );
+		$r      = $e14bind( $eid, $control, $tag, $settings );
+		$same   = $before === $e_raw( $e14p );
+		return $r['error'] && in_array( $r['code'], $codes, true ) && $same ? true : $e_json(
+			[
+				'written' => ! $same,
+				'code'    => $r['code'],
+				'text'    => mb_substr( $r['text'], 0, 300 ),
+				'stored'  => $e_dyn( $e14p, $eid ),
+			]
+		);
+	};
+	$e14accept = static function ( string $eid, string $control, string $tag, array $settings ) use ( $e14bind, $e_dyn, $e_json, $e14p ) {
+		$r    = $e14bind( $eid, $control, $tag, $settings );
+		$back = YSElementorDynamic::parse( $e_dyn( $e14p, $eid )[ $control ] ?? null );
+		return ! $r['error'] && null !== $back && $tag === $back['name'] ? true : $e_json( [ $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
+	};
+	$e14opt = static function ( string $tag, string $key ): array {
+		$t = YSElementorDynamic::tag( $tag );
+		$c = $t ? ( YSElementorDynamic::tag_controls( $t )[ $key ] ?? [] ) : [];
+		return array_map( 'strval', array_keys( YSElementorDynamicFields::flatten_options( is_array( $c ) ? $c : [] ) ) );
+	};
+
+	// 子類別：jet-object-property-image 繼承 jet-object-property（JetEngine data.php 找不到屬性時會直接呼叫同名方法）。
+	$e_try(
+		'[14] 子類別 jet-object-property-image 的 custom_object_prop=delete（會呼叫物件的 delete 方法）→ dynamic_setting_denied、沒有寫入',
+		static function () use ( $e14reject, $e_has_tag ) {
+			if ( ! $e_has_tag( 'jet-object-property-image' ) ) {
+				return [ 'skip' => '站上沒有 jet-object-property-image' ];
+			}
+			return $e14reject( 'e14i1', 'image', 'jet-object-property-image', [ 'custom_object_prop' => 'delete' ], [ 'dynamic_setting_denied' ] );
+		}
+	);
+	$e_try(
+		'[14] 子類別 jet-object-property-image 的 object_context=current_user（目前登入者）→ dynamic_setting_invalid、沒有寫入',
+		static function () use ( $e14reject, $e_has_tag ) {
+			if ( ! $e_has_tag( 'jet-object-property-image' ) ) {
+				return [ 'skip' => '站上沒有 jet-object-property-image' ];
+			}
+			return $e14reject( 'e14i1', 'image', 'jet-object-property-image', [ 'object_context' => 'current_user' ], [ 'dynamic_setting_invalid' ] );
+		}
+	);
+	$e_try(
+		'[14] 子類別 jet-object-property-image 的 object_prop 選單裡不在白名單的（不是文章、分類欄位或 get_ 開頭的商品讀值方法）→ dynamic_setting_invalid、沒有寫入',
+		static function () use ( $e14reject, $e_has_tag, $e14opt ) {
+			if ( ! $e_has_tag( 'jet-object-property-image' ) ) {
+				return [ 'skip' => '站上沒有 jet-object-property-image' ];
+			}
+			$pick = '';
+			foreach ( $e14opt( 'jet-object-property-image', 'object_prop' ) as $p ) {
+				if ( '' !== $p && ! YSElementorDataSources::object_prop_ok( $p, true ) ) {
+					$pick = $p;
+					break;
+				}
+			}
+			if ( '' === $pick ) {
+				return [ 'skip' => '這個站 jet-object-property-image 的選單裡沒有白名單外的屬性' ];
+			}
+			return $e14reject( 'e14i1', 'image', 'jet-object-property-image', [ 'object_prop' => $pick ], [ 'dynamic_setting_invalid' ] );
+		}
+	);
+	$e_try(
+		'[14] 標籤明細 jet-object-property-image：custom_object_prop 標 denied、object_context 只列目前物件情境、object_prop 只列白名單',
+		static function () use ( $e_call, $e_json, $e_has_tag ) {
+			if ( ! $e_has_tag( 'jet-object-property-image' ) ) {
+				return [ 'skip' => '站上沒有 jet-object-property-image' ];
+			}
+			$d   = $e_call( 'dynamic-tags-list', [ 'tag' => 'jet-object-property-image' ] );
+			$get = [];
+			foreach ( (array) ( $d['data']['settings'] ?? [] ) as $s ) {
+				$get[ (string) ( $s['name'] ?? '' ) ] = $s;
+			}
+			$ctx  = array_keys( (array) ( $get['object_context']['options'] ?? [] ) );
+			$prop = array_keys( (array) ( $get['object_prop']['options'] ?? [] ) );
+			$ok   = ! $d['error'] && '' !== (string) ( $get['custom_object_prop']['denied'] ?? '' ) && [] === array_diff( $ctx, YSElementorDataSources::CONTEXTS )
+				&& [] === array_filter( $prop, static fn( $p ): bool => ! YSElementorDataSources::object_prop_ok( (string) $p, true ) );
+			return $ok ? true : $e_json( [ $d['code'], $get['custom_object_prop'] ?? null, $ctx, $prop ] );
+		}
+	);
+	$e_try(
+		'[14] 設定鍵規則不看標籤名稱：任何標籤的 custom_object_prop、custom_key、rel_*_var 都不開放；object_context 只收目前物件情境、rel_*_from 只收目前物件',
+		static function () use ( $e_json ) {
+			$denied = YSElementorDynamic::denied_settings( 'ysmcp03-any' );
+			$got    = [
+				'denied' => array_values( array_intersect( [ 'custom_object_prop', 'custom_key', 'rel_object_var', 'rel_parent_var', 'rel_child_var' ], array_keys( $denied ) ) ),
+				'ctx'    => YSElementorDynamic::option_allow( 'ysmcp03-any', 'object_context' ),
+				'from'   => YSElementorDynamic::option_allow( 'ysmcp03-any', 'rel_object_from' ),
+			];
+			return 5 === count( $got['denied'] ) && YSElementorDataSources::CONTEXTS === $got['ctx'] && [ 'current_object', 'wp_object' ] === $got['from'] ? true : $e_json( $got );
+		}
+	);
+	$e_try(
+		'[14] 不開放的標籤的子類別（繼承 Pro 短碼標籤、換名稱註冊在開放群組）→ dynamic_tag_denied、沒有寫入；dynamic-tags-list 列為不開放、原因寫繼承',
+		static function () use ( $e14reject, $e_call, $e_json, &$e_sub_tag ) {
+			if ( ! class_exists( '\ElementorPro\Modules\DynamicTags\Tags\Shortcode' ) ) {
+				return [ 'skip' => '沒有 Elementor Pro 的短碼標籤可以繼承' ];
+			}
+			// 只在這個程序存在的匿名子類別（換名稱，群組沿用 Pro 短碼標籤的開放群組）。
+			$e_sub_tag = new class() extends \ElementorPro\Modules\DynamicTags\Tags\Shortcode {
+				/** 標籤名稱。 */
+				public function get_name() {
+					return 'ysmcp03-140e-sub';
+				}
+			};
+			\Elementor\Plugin::$instance->dynamic_tags->register( $e_sub_tag );
+			$r    = $e14reject( 'e14h1', 'title', 'ysmcp03-140e-sub', [ 'shortcode' => 'ysmcp03' ], [ 'dynamic_tag_denied' ] );
+			$list = $e_call( 'dynamic-tags-list', [ 'tag' => 'ysmcp03-140e-sub' ] );
+			$why  = (string) ( $list['data']['reason'] ?? '' );
+			return true === $r && false === ( $list['data']['allowed'] ?? null ) && false !== strpos( $why, 'shortcode' ) ? true : $e_json( [ $r, $list['data']['allowed'] ?? null, $why ] );
+		}
+	);
+	$e_try(
+		'[14] 站上原本開放的標籤不會因為繼承規則變成不開放（只有測具註冊的子類別被擋）',
+		static function () use ( $e_json ) {
+			$newly = [];
+			foreach ( YSElementorDynamic::tags() as $name => $tag ) {
+				if ( '' === YSElementorDynamic::denied_reason( (string) $name, YSElementorDynamic::group_of( $tag ) ) && '' !== YSElementorDynamic::tag_denied_reason( (string) $name, $tag ) ) {
+					$newly[] = (string) $name;
+				}
+			}
+			return [] === array_diff( $newly, [ 'ysmcp03-140e-sub' ] ) ? true : $e_json( $newly );
+		}
+	);
+	$e_try(
+		'[14] Query Builder 計算標籤的屬性像秘密（post_password）→ dynamic_field_denied、沒有寫入',
+		static function () use ( $e14reject, $e_has_tag ) {
+			if ( ! $e_has_tag( 'jet-query-calculations' ) ) {
+				return [ 'skip' => '站上沒有 jet-query-calculations' ];
+			}
+			return $e14reject( 'e14h1', 'title', 'jet-query-calculations', [ 'query_property' => 'post_password' ], [ 'dynamic_field_denied' ] );
+		}
+	);
+	$e_try(
+		'[14] JetEngine 關聯標籤：rel_object_from=current_user（目前登入者的關聯）→ dynamic_setting_invalid；rel_object_var（網址參數、物件變數）→ dynamic_setting_denied；都沒有寫入',
+		static function () use ( $e14reject, $e_has_tag, $e_json ) {
+			$name = $e_has_tag( 'jet-engine-related-items-count' ) ? 'jet-engine-related-items-count' : ( $e_has_tag( 'jet-engine-related-items' ) ? 'jet-engine-related-items' : '' );
+			if ( '' === $name ) {
+				return [ 'skip' => '站上沒有 JetEngine 關聯標籤（沒有啟用關聯）' ];
+			}
+			$a = $e14reject( 'e14h1', 'title', $name, [ 'rel_object_from' => 'current_user' ], [ 'dynamic_setting_invalid' ] );
+			$b = $e14reject( 'e14h1', 'title', $name, [ 'rel_object_var' => 'ysmcp03_id' ], [ 'dynamic_setting_denied' ] );
+			return true === $a && true === $b ? true : $e_json( [ $name, $a, $b ] );
+		}
+	);
+
+	// jet-repeater-field-data：repeater 不能是使用者 meta box 的、子欄位要存在、不像個資。
+	$e_rep = $e_has_jet && $e_has_tag( 'jet-repeater-field-data' );
+	foreach (
+		[
+			[ '使用者 meta box 的 repeater', [ 'context' => 'repeater_field', 'repeater_field' => 'ysmcp03_140e_urep', 'repeater_subfield' => 'ysmcp03_140e_usub' ], [ 'dynamic_field_not_found', 'dynamic_field_denied' ] ],
+			[ '子欄位像個資（信箱）', [ 'context' => 'repeater_field', 'repeater_field' => 'ysmcp03_140e_rep', 'repeater_subfield' => 'ysmcp03_140e_remail' ], [ 'dynamic_field_denied' ] ],
+			[ 'repeater 沒有這個子欄位', [ 'context' => 'repeater_field', 'repeater_field' => 'ysmcp03_140e_rep', 'repeater_subfield' => 'ysmcp03_140e_nope' ], [ 'dynamic_field_not_found' ] ],
+			[ '目前 repeater 項目、子欄位像秘密', [ 'context' => 'repeater_item', 'repeater_subfield' => 'ysmcp03_api_key' ], [ 'dynamic_field_denied' ] ],
+			[ '目前 repeater 項目、站上開放的 repeater 都沒有這個子欄位', [ 'context' => 'repeater_item', 'repeater_subfield' => 'ysmcp03_140e_nope' ], [ 'dynamic_field_not_found' ] ],
+			[ '目前 repeater 項目、子欄位只在使用者 repeater 裡', [ 'context' => 'repeater_item', 'repeater_subfield' => 'ysmcp03_140e_usub' ], [ 'dynamic_field_not_found' ] ],
+			[ 'context 是 repeater_field 卻沒給 repeater_field', [ 'context' => 'repeater_field', 'repeater_subfield' => 'ysmcp03_140e_sub' ], [ 'dynamic_field_required' ] ],
+		] as [ $e_l, $e_s, $e_codes ]
+	) {
+		$e_try(
+			'[14] jet-repeater-field-data 拒絕：' . $e_l . ' → ' . implode( '／', $e_codes ) . '、沒有寫入',
+			static function () use ( $e14reject, $e_rep, $e_s, $e_codes ) {
+				return $e_rep ? $e14reject( 'e14h1', 'title', 'jet-repeater-field-data', $e_s, $e_codes ) : [ 'skip' => '沒有 JetEngine 或 jet-repeater-field-data' ];
+			}
+		);
+	}
+	$e_try(
+		'[14] jet-repeater-field-data 開放：文章 repeater 的子欄位、目前 repeater 項目的已知子欄位（含巢狀的）與 _index；巢狀路徑（選單有時）',
+		static function () use ( $e14accept, $e_rep, $e14opt, $e_json ) {
+			if ( ! $e_rep ) {
+				return [ 'skip' => '沒有 JetEngine 或 jet-repeater-field-data' ];
+			}
+			$out = [
+				'field' => $e14accept( 'e14h1', 'title', 'jet-repeater-field-data', [ 'context' => 'repeater_field', 'repeater_field' => 'ysmcp03_140e_rep', 'repeater_subfield' => 'ysmcp03_140e_sub' ] ),
+				'item'  => $e14accept( 'e14h1', 'title', 'jet-repeater-field-data', [ 'context' => 'repeater_item', 'repeater_subfield' => 'ysmcp03_140e_deep' ] ),
+				'index' => $e14accept( 'e14h1', 'title', 'jet-repeater-field-data', [ 'context' => 'repeater_item', 'repeater_subfield' => '_index' ] ),
+			];
+			if ( in_array( 'ysmcp03_140e_rep.ysmcp03_140e_inner', $e14opt( 'jet-repeater-field-data', 'repeater_field' ), true ) ) {
+				$out['nested'] = $e14accept( 'e14h1', 'title', 'jet-repeater-field-data', [ 'context' => 'nth_repeater_item', 'repeater_field' => 'ysmcp03_140e_rep.ysmcp03_140e_inner', 'repeater_subfield' => 'ysmcp03_140e_deep' ] );
+			}
+			return [] === array_filter( $out, static fn( $v ): bool => true !== $v ) ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[14] Dynamic Field 的「目前 repeater 項目」來源：子欄位要存在（跟標籤同一套）；已知的子欄位通過',
+		static function () use ( $e_json, $e_has_jet ) {
+			if ( ! $e_has_jet || ! YSElementorRules::widget_type( 'jet-listing-dynamic-field' ) ) {
+				return [ 'skip' => '沒有 JetEngine Dynamic Field' ];
+			}
+			$bad = YSElementorDataSources::check( 'jet-listing-dynamic-field', [ 'dynamic_field_source' => 'repeater_field', 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_nope' ], 'r1' );
+			$ok  = YSElementorDataSources::check( 'jet-listing-dynamic-field', [ 'dynamic_field_source' => 'repeater_field', 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_sub' ], 'r2' );
+			return 'datasource_field_not_found' === ( $bad[0]['code'] ?? '' ) && [] === $ok ? true : $e_json( [ $bad, $ok ] );
+		}
+	);
+
+	// ACF：使用者群組的欄位、像個資的欄位，標籤與 JetEngine 元件同一套。
+	$e_try(
+		'[14] ACF 使用者群組（位置規則 user_form）的欄位綁 acf-text → dynamic_field_denied、沒有寫入',
+		static function () use ( $e14reject, $e_has_acf, $e_has_tag ) {
+			if ( ! $e_has_acf || ! $e_has_tag( 'acf-text' ) ) {
+				return [ 'skip' => '沒有 ACF 或 Elementor Pro 的 ACF 標籤' ];
+			}
+			return $e14reject( 'e14h1', 'title', 'acf-text', [ 'key' => 'field_ysmcp03_140e_ubio:ysmcp03_140e_ubio' ], [ 'dynamic_field_denied' ] );
+		}
+	);
+	$e_try(
+		'[14] ACF 欄位名稱像個資（phone）綁 acf-text → dynamic_field_denied、沒有寫入（跟 meta 鍵同一個標準）',
+		static function () use ( $e14reject, $e_has_acf, $e_has_tag ) {
+			if ( ! $e_has_acf || ! $e_has_tag( 'acf-text' ) ) {
+				return [ 'skip' => '沒有 ACF 或 Elementor Pro 的 ACF 標籤' ];
+			}
+			return $e14reject( 'e14h1', 'title', 'acf-text', [ 'key' => 'field_ysmcp03_140e_phone:ysmcp03_140e_phone' ], [ 'dynamic_field_denied' ] );
+		}
+	);
+	$e_try(
+		'[14] 標籤明細 acf-text 的 choices 不列使用者群組與像個資的欄位；JetEngine Dynamic Field 選使用者群組的 ACF 欄位 → datasource_field_denied（選單沒有時 not_found）',
+		static function () use ( $e_call, $e_json, $e_has_acf, $e_has_tag ) {
+			if ( ! $e_has_acf || ! $e_has_tag( 'acf-text' ) ) {
+				return [ 'skip' => '沒有 ACF 或 Elementor Pro 的 ACF 標籤' ];
+			}
+			$d  = $e_call( 'dynamic-tags-list', [ 'tag' => 'acf-text' ] );
+			$cv = [];
+			foreach ( (array) ( $d['data']['settings'] ?? [] ) as $s ) {
+				if ( 'key' === ( $s['name'] ?? '' ) ) {
+					$cv = array_column( (array) ( $s['choices'] ?? [] ), 'value' );
+				}
+			}
+			$list_ok = ! in_array( 'field_ysmcp03_140e_ubio:ysmcp03_140e_ubio', $cv, true ) && ! in_array( 'field_ysmcp03_140e_phone:ysmcp03_140e_phone', $cv, true ) && in_array( 'field_ysmcp03_140e_text:ysmcp03_140e_text', $cv, true );
+			$jet     = [];
+			if ( YSElementorRules::widget_type( 'jet-listing-dynamic-field' ) ) {
+				$jet = YSElementorDataSources::check( 'jet-listing-dynamic-field', [ 'dynamic_field_source' => 'acf_field_groups', 'acf_field_key' => 'field_ysmcp03_140e_ubio::ysmcp03_140e_ubio' ], 'a1' );
+			}
+			$jet_ok = ! YSElementorRules::widget_type( 'jet-listing-dynamic-field' ) || in_array( $jet[0]['code'] ?? '', [ 'datasource_field_denied', 'datasource_field_not_found' ], true );
+			return $list_ok && $jet_ok ? true : $e_json( [ $cv, $jet ] );
+		}
+	);
+
+	// 選項頁：綁定帳號沒有選項頁要的能力（ysmcp03_140e_cap）就不能綁。
+	$e_jop = null !== $e_op_mgr && $e_has_tag( 'jet-options-page' ) && in_array( 'ysmcp03-140e-op::ysmcp03_140e_opt', $e14opt( 'jet-options-page', 'option_field' ), true );
+	$e_try(
+		'[14] JetEngine 選項頁欄位：綁定帳號沒有選項頁的能力 → jet-options-page dynamic_field_denied、沒有寫入；給了能力就寫得進去',
+		static function () use ( $e14reject, $e14accept, $e_jop, $e_json ) {
+			if ( ! $e_jop ) {
+				return [ 'skip' => '沒有 JetEngine 選項頁或 jet-options-page 標籤' ];
+			}
+			$no    = $e14reject( 'e14h1', 'title', 'jet-options-page', [ 'option_field' => 'ysmcp03-140e-op::ysmcp03_140e_opt' ], [ 'dynamic_field_denied' ] );
+			$grant = static function ( array $all ): array {
+				$all['ysmcp03_140e_cap'] = true;
+				return $all;
+			};
+			add_filter( 'user_has_cap', $grant );
+			try {
+				$yes = $e14accept( 'e14h1', 'title', 'jet-options-page', [ 'option_field' => 'ysmcp03-140e-op::ysmcp03_140e_opt' ] );
+			} finally {
+				remove_filter( 'user_has_cap', $grant );
+			}
+			return true === $no && true === $yes ? true : $e_json( [ $no, $yes ] );
+		}
+	);
+	$e_try(
+		'[14] JetEngine 選項頁欄位：Dynamic Field 的 dynamic_field_option 沒權限 → datasource_field_denied；dynamic-tags-list 不列沒權限的選項頁欄位',
+		static function () use ( $e_call, $e_json, $e_jop ) {
+			if ( ! $e_jop || ! YSElementorRules::widget_type( 'jet-listing-dynamic-field' ) ) {
+				return [ 'skip' => '沒有 JetEngine 選項頁或 Dynamic Field' ];
+			}
+			$e  = YSElementorDataSources::check( 'jet-listing-dynamic-field', [ 'dynamic_field_source' => 'options_page', 'dynamic_field_option' => 'ysmcp03-140e-op::ysmcp03_140e_opt' ], 'o1' );
+			$d  = $e_call( 'dynamic-tags-list', [ 'tag' => 'jet-options-page' ] );
+			$cv = [];
+			foreach ( (array) ( $d['data']['settings'] ?? [] ) as $s ) {
+				if ( 'option_field' === ( $s['name'] ?? '' ) ) {
+					$cv = array_column( (array) ( $s['choices'] ?? [] ), 'value' );
+				}
+			}
+			return 'datasource_field_denied' === ( $e[0]['code'] ?? '' ) && ! in_array( 'ysmcp03-140e-op::ysmcp03_140e_opt', $cv, true ) ? true : $e_json( [ $e, $cv ] );
+		}
+	);
+	$e_try(
+		'[14] ACF 選項頁欄位（options:）沒權限 → 拒收',
+		static function () {
+			return [ 'skip' => function_exists( 'acf_add_options_page' ) ? '這個測具沒有註冊 ACF 選項頁（測試站是 ACF PRO 時再補）' : '測試站的 ACF 沒有選項頁（要 ACF PRO）；規則由 YSElementorFieldAccess::acf_options 檢查' ];
+		}
+	);
+
+	// 型別：該是純量的資料來源設定給陣列（檢查拿到空字串，JetEngine 照原值用）。
+	if ( YSElementorRules::widget_type( 'jet-listing-grid' ) && YSElementorRules::widget_type( 'jet-listing-dynamic-field' ) ) {
+		foreach (
+			[
+				[ 'Listing Grid hide_widget_if 給陣列（JetEngine 會 call_user_func）', 'jet-listing-grid', [ 'hide_widget_if' => [ 'ysmcp03_140e_cls', 'run' ] ], 'hide_widget_if' ],
+				[ 'Listing Grid custom_query_id 給陣列', 'jet-listing-grid', [ 'custom_query' => 'yes', 'custom_query_id' => [ '1' ] ], 'custom_query_id' ],
+				[ 'Listing Grid lisitng_id 給陣列', 'jet-listing-grid', [ 'lisitng_id' => [ '1' ] ], 'lisitng_id' ],
+				[ 'Listing Grid posts_query 給字串', 'jet-listing-grid', [ 'posts_query' => 'ysmcp03' ], 'posts_query' ],
+				[ 'Listing Grid posts_query 項目不是物件', 'jet-listing-grid', [ 'posts_query' => [ 'ysmcp03' ] ], 'posts_query[0]' ],
+				[ 'Listing Grid posts_query 網址參數值給陣列', 'jet-listing-grid', [ 'posts_query' => [ [ '_id' => 'q1', 'type' => 'meta_query', 'meta_query_request_val' => [ 'ysmcp03_r' ] ] ] ], 'posts_query[0].meta_query_request_val' ],
+				[ 'Dynamic Field dynamic_field_post_object 給陣列', 'jet-listing-dynamic-field', [ 'dynamic_field_post_object' => [ 'user_email' ] ], 'dynamic_field_post_object' ],
+				[ 'Dynamic Field dynamic_field_post_meta_custom 給陣列', 'jet-listing-dynamic-field', [ 'dynamic_field_source' => 'object', 'dynamic_field_post_meta_custom' => [ 'delete' ] ], 'dynamic_field_post_meta_custom' ],
+				[ 'Dynamic Field filter_callback 給陣列', 'jet-listing-dynamic-field', [ 'dynamic_field_filter' => 'yes', 'filter_callback' => [ 'do_shortcode' ] ], 'filter_callback' ],
+				[ 'Dynamic Link dynamic_link_source 給陣列', 'jet-listing-dynamic-link', [ 'dynamic_link_source' => [ 'delete_post_link' ] ], 'dynamic_link_source' ],
+			] as [ $e_l, $e_w, $e_s, $e_path ]
+		) {
+			$e_try(
+				'[14] 型別：' . $e_l . ' → datasource_invalid（' . $e_path . '）',
+				static function () use ( $e_json, $e_w, $e_s, $e_path ) {
+					$errors = YSElementorDataSources::check( $e_w, $e_s, 't1' );
+					$hit    = array_values( array_filter( $errors, static fn( array $x ): bool => 'datasource_invalid' === ( $x['code'] ?? '' ) && $e_path === ( $x['path'] ?? '' ) ) );
+					return [] !== $hit ? true : $e_json( $errors );
+				}
+			);
+		}
+		$e_try(
+			'[14] 型別：清單型（post_status、custom_post_types、Post Info 分類法）給字串陣列照樣通過',
+			static function () use ( $e_json ) {
+				$a = YSElementorDataSources::check( 'jet-listing-grid', [ 'post_status' => [ 'publish' ], 'use_custom_post_types' => 'yes', 'custom_post_types' => [ 'page', 'post' ] ], 't2' );
+				$b = YSElementorRules::widget_type( 'post-info' ) ? YSElementorDataSources::check( 'post-info', [ 'icon_list' => [ [ '_id' => 'p1', 'type' => 'terms', 'taxonomy' => [ 'category' ] ] ] ], 't3' ) : [];
+				return [] === $a && [] === $b ? true : $e_json( [ $a, $b ] );
+			}
+		);
+		$e_try(
+			'[14] insert Listing Grid、hide_widget_if 給陣列 → datasource_invalid、頁面沒動（舊版會寫進去，前台 JetEngine 會 call_user_func）',
+			static function () use ( $e_call, $e_lock, $e_raw, $e_json, $e14p, $e14parent, $e_list ) {
+				$before = $e_raw( $e14p );
+				$s      = [ 'hide_widget_if' => [ 'ysmcp03_140e_cls', 'run' ] ] + ( $e_list > 0 ? [ 'lisitng_id' => (string) $e_list ] : [] );
+				$r      = $e_call( 'element-insert', [ 'post_id' => $e14p, 'parent_id' => $e14parent, 'element' => [ 'elType' => 'widget', 'widgetType' => 'jet-listing-grid', 'settings' => $s ] ] + $e_lock( $e14p ) );
+				$same   = $before === $e_raw( $e14p );
+				return $r['error'] && 'datasource_invalid' === $r['code'] && $same ? true : $e_json( [ 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
+			}
+		);
+	} else {
+		$e_skipped( '[14] 型別檢查', '站上沒有 JetEngine 的 Listing Grid／Dynamic Field' );
+	}
+
+	// listing 範本列的文章類型、分類法要公開（跟 custom_post_types 同一套）；選項頁 repeater 要有權限。
+	if ( YSElementorRules::widget_type( 'jet-listing-grid' ) && post_type_exists( 'jet-engine' ) ) {
+		$e_lhid = $e_new_post( [ 'post_title' => 'ysmcp03-140e listing 不公開類型', 'post_type' => 'jet-engine', 'post_status' => 'publish' ] );
+		update_post_meta( $e_lhid, '_elementor_page_settings', [ 'listing_source' => 'posts', 'listing_post_type' => 'ysmcp03_140e_hidden' ] );
+		$e_ltax = $e_new_post( [ 'post_title' => 'ysmcp03-140e listing 不公開分類法', 'post_type' => 'jet-engine', 'post_status' => 'publish' ] );
+		update_post_meta( $e_ltax, '_elementor_page_settings', [ 'listing_source' => 'terms', 'listing_tax' => 'ysmcp03_140e_tax' ] );
+		$e_ldat = $e_new_post( [ 'post_title' => 'ysmcp03-140e listing 舊格式不公開類型', 'post_type' => 'jet-engine', 'post_status' => 'publish' ] );
+		update_post_meta( $e_ldat, '_listing_data', [ 'source' => 'posts', 'post_type' => 'ysmcp03_140e_hidden', 'tax' => '' ] );
+		$e_lops = $e_new_post( [ 'post_title' => 'ysmcp03-140e listing 選項頁 repeater', 'post_type' => 'jet-engine', 'post_status' => 'publish' ] );
+		update_post_meta( $e_lops, '_elementor_page_settings', [ 'listing_source' => 'repeater', 'listing_post_type' => 'page', 'repeater_source' => 'jet_engine_options', 'repeater_option' => 'ysmcp03-140e-op::ysmcp03_140e_opt' ] );
+		foreach (
+			[
+				[ '列不公開的文章類型', $e_lhid, 'datasource_denied' ],
+				[ '列不公開的分類法', $e_ltax, 'datasource_denied' ],
+				[ '列不公開的文章類型（舊格式 _listing_data）', $e_ldat, 'datasource_denied' ],
+				[ '列沒權限的選項頁 repeater', $e_lops, 'datasource_field_denied' ],
+			] as [ $e_l, $e_lid, $e_code ]
+		) {
+			$e_try(
+				'[14] Listing Grid 的 listing 範本' . $e_l . ' → ' . $e_code . '（lisitng_id）',
+				static function () use ( $e_json, $e_lid, $e_code, $e_op_mgr ) {
+					if ( 'datasource_field_denied' === $e_code && null === $e_op_mgr ) {
+						return [ 'skip' => '沒有 JetEngine 選項頁' ];
+					}
+					$errors = YSElementorDataSources::check( 'jet-listing-grid', [ 'lisitng_id' => (string) $e_lid ], 'l1' );
+					return $e_code === ( $errors[0]['code'] ?? '' ) && 'lisitng_id' === ( $errors[0]['path'] ?? '' ) ? true : $e_json( $errors );
+				}
+			);
+		}
+		$e_try(
+			'[14] insert Listing Grid 用列不公開文章類型的 listing 範本 → datasource_denied、頁面沒動（舊版會寫進去）；列公開類型的範本照樣通過',
+			static function () use ( $e_call, $e_lock, $e_raw, $e_json, $e14p, $e14parent, $e_lhid, $e_list ) {
+				$before = $e_raw( $e14p );
+				$r      = $e_call( 'element-insert', [ 'post_id' => $e14p, 'parent_id' => $e14parent, 'element' => [ 'elType' => 'widget', 'widgetType' => 'jet-listing-grid', 'settings' => [ 'lisitng_id' => (string) $e_lhid ] ] ] + $e_lock( $e14p ) );
+				$same   = $before === $e_raw( $e14p );
+				$open   = $e_list > 0 ? YSElementorDataSources::check( 'jet-listing-grid', [ 'lisitng_id' => (string) $e_list ], 'l2' ) : [];
+				return $r['error'] && 'datasource_denied' === $r['code'] && $same && [] === $open ? true : $e_json( [ 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 300 ), $open ] );
+			}
+		);
+	} else {
+		$e_skipped( '[14] listing 範本公開', '站上沒有 JetEngine 的 Listing Grid' );
+	}
 } catch ( \Throwable $e ) {
 	$e_check( '執行中斷（例外 ' . get_class( $e ) . '：' . mb_substr( $e->getMessage(), 0, 300 ) . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() . '）', false );
 } finally {
@@ -1653,10 +2204,22 @@ try {
 	}
 	if ( $e_has_acf && function_exists( 'acf_remove_local_field_group' ) ) {
 		acf_remove_local_field_group( 'group_ysmcp03_140e' );
+		acf_remove_local_field_group( 'group_ysmcp03_140e_user' );
+		acf_remove_local_field_group( 'group_ysmcp03_140e_more' );
 	}
 	if ( $e_has_jet && is_array( $e_jet_keep ) ) {
 		jet_engine()->meta_boxes->meta_fields = $e_jet_keep[0];
 		$e_ctx_prop->setValue( jet_engine()->meta_boxes, $e_jet_keep[1] );
+	}
+	if ( null !== $e_op_mgr && is_array( $e_op_keep ) ) {
+		$e_op_mgr->registered_pages = $e_op_keep[0];
+		$e_op_mgr->options_list     = $e_op_keep[1];
+	}
+	if ( null !== $e_sub_tag && $e_has_el ) {
+		\Elementor\Plugin::$instance->dynamic_tags->unregister( 'ysmcp03-140e-sub' );
+	}
+	if ( null !== $e_perf_prop && is_array( $e_perf_keep ) ) {
+		$e_perf_prop->setValue( null, $e_perf_keep[0] );
 	}
 	remove_shortcode( 'ysmcp03_140e_sc' );
 	unregister_taxonomy( 'ysmcp03_140e_tax' );
