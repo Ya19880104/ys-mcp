@@ -299,9 +299,11 @@ final class YSPostImportMedia {
 				$pairs[ $amp_old ] = str_replace( '&', '&amp;', $new );
 			}
 			foreach ( [ false, true ] as $escape_slash ) {
-				$json_old = self::json_form( $old, $escape_slash );
-				if ( $json_old !== $old ) {
-					$pairs[ $json_old ] = self::json_form( $new, $escape_slash );
+				foreach ( [ false, true ] as $hex_amp ) {
+					$json_old = self::json_form( $old, $escape_slash, $hex_amp );
+					if ( $json_old !== $old ) {
+						$pairs[ $json_old ] = self::json_form( $new, $escape_slash, $hex_amp );
+					}
 				}
 			}
 		}
@@ -326,15 +328,19 @@ final class YSPostImportMedia {
 	}
 
 	/**
-	 * 網址在區塊屬性 JSON 裡的寫法：& 寫成 Unicode 跳脫（serialize_block_attributes 的寫法）。
+	 * 網址在區塊屬性 JSON 裡的寫法。
 	 *
-	 * 斜線：serialize_block_attributes 不跳脫，手寫或其他工具產生的 JSON 可能寫成 \/，兩種都換。
+	 * serialize_block_attributes 把 & 寫成 Unicode 跳脫、斜線不跳脫；手寫或其他工具產生的 JSON
+	 * 可能斜線寫成反斜線加斜線、& 保留原樣，四種組合都換。
 	 *
 	 * @param string $url          網址。
-	 * @param bool   $escape_slash 斜線寫成 \/。
+	 * @param bool   $escape_slash 斜線前面加反斜線。
+	 * @param bool   $hex_amp      & 寫成 Unicode 跳脫。
 	 */
-	private static function json_form( string $url, bool $escape_slash ): string {
-		$url = str_replace( '&', '\\u0026', $url );
+	private static function json_form( string $url, bool $escape_slash, bool $hex_amp ): string {
+		if ( $hex_amp ) {
+			$url = str_replace( '&', '\\u0026', $url );
+		}
 		return $escape_slash ? str_replace( '/', '\\/', $url ) : $url;
 	}
 

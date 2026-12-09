@@ -30,6 +30,7 @@
  *
  * 對外 HTTP 一律擋（pre_http_request）：只有測試用的公開位址（IP 字面值，不查 DNS）回假圖片，並模擬 cURL 的位址回報；不會真的連外網。
  * 執行期註冊的測試類型、分類法、meta 只在這個程序裡。自建資料一律 ysmcp03- 前綴，結束時讀回後刪除並確認沒有殘留。
+ * 設定表 access_policy（[10] 讓作者帳號的代理通過政策）先存原始列，結束時照原樣放回並讀回。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
  * @package YangSheep\MCP
@@ -42,7 +43,9 @@ use YangSheep\MCP\Agents\YSGrantRepository;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Approvals\YSApprovalRepository;
 use YangSheep\MCP\Auth\YSRequestContext;
+use YangSheep\MCP\Database\YSSettings;
 use YangSheep\MCP\Database\YSTableMaker;
+use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Security\YSReadOnlyGuard;
 use YangSheep\MCP\Server\YSToolCaller;
 use YangSheep\MCP\Tools\Core\YSCorePack;
@@ -255,6 +258,10 @@ $t_bad   = static function ( array $rows, array $opts = [] ) use ( $t_val ): str
 	$r = $t_val( array_merge( [ 'rows' => $rows ], $opts ) );
 	return is_wp_error( $r ) ? $r->get_error_message() : '';
 };
+
+// 存取政策：[10] 要讓作者帳號的代理通過政策（才測得到工具自己的權限檢查），先存原始列，結束時照原樣放回。
+$t_settings   = YSTableMaker::table( 'settings' );
+$t_policy_row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t_settings} WHERE setting_key = %s", 'access_policy' ), ARRAY_A ); // phpcs:ignore WordPress.DB
 
 try {
 	$t_editor     = $t_mkuser( 'editor' );
@@ -753,6 +760,7 @@ try {
 		$e6 = $t_call( 'ys-mcp/posts-import-preview', [ 'rows' => [ [ 'import_key' => $t_key( 'e1' ), 'title' => 'x' ] ] ] );
 		$t_ok( '[10] 預覽工具經 YSToolCaller 可呼叫', false === $e6['error'] && 'skip' === ( $e6['sc']['rows'][0]['action'] ?? '' ), $e6['code'] . ' ' . $e6['text'] );
 		YSRequestContext::clear();
+		YSAccessPolicy::add_user_scope( $t_author, [ 'presets' => [ 'all' ], 'tools' => [] ] );
 		$made_b = YSAgentRepository::create( [ 'name' => $t_tag . '-agent-author', 'user_id' => $t_author ], $t_admin );
 		if ( ! is_wp_error( $made_b ) ) {
 			$ag_b       = (int) $made_b[0];
@@ -808,9 +816,17 @@ try {
 	$t_ok( '[12] 內文圖片：每列最多 10 張、其餘列在 extra、相對網址與本站不算', 10 === count( $ci['urls'] ) && 3 === count( $ci['extra'] ) && ! in_array( '/rel.png', array_merge( $ci['urls'], $ci['extra'] ), true ) );
 	$old = 'https://' . $t_host . '/a.png?x=1&y=2';
 	$new = home_url( '/wp-content/uploads/a.png' );
-	$src = '<!-- wp:cover {"url":"https://' . $t_host . '/a.png?x=1&y=2"} --><div><img src="https://' . $t_host . '/a.png?x=1&amp;y=2" srcset="https://' . $t_host . '/a-300.png 300w"></div><!-- /wp:cover --><!-- wp:x {"u":"https:\/\/' . $t_host . '\/a.png?x=1&y=2"} /-->';
+	$hx  = '\\' . 'u' . '0026'; // 區塊屬性 JSON 裡 & 的 Unicode 跳脫寫法。
+	$es  = static fn( string $s ): string => str_replace( '/', '\\/', $s );
+	$src = '<!-- wp:cover {"url":"https://' . $t_host . '/a.png?x=1' . $hx . 'y=2"} --><div><img src="https://' . $t_host . '/a.png?x=1&amp;y=2" srcset="https://' . $t_host . '/a-300.png 300w"></div><!-- /wp:cover -->'
+		. '<!-- wp:x {"u":"' . $es( 'https://' . $t_host . '/a.png?x=1' ) . $hx . 'y=2"} /-->'
+		. '<!-- wp:y {"v":"' . $es( 'https://' . $t_host . '/a.png?x=1&y=2' ) . '"} /-->';
 	$out = YSPostImportMedia::replace_urls( $src, [ $old => $new ] );
-	$t_ok( '[12] 網址替換：&amp; 寫法、區塊 JSON（&、\/ 兩種）都換、srcset 拿掉', false === strpos( $out, $t_host . '/a.png' ) && false === strpos( $out, $t_host . '\/a.png' ) && false === strpos( $out, 'srcset' ) && 3 === substr_count( $out, 'uploads' ), $out );
+	$t_ok(
+		'[12] 網址替換：&amp; 寫法、區塊 JSON（& 跳脫與否 × 斜線跳脫與否）都換、斜線跳脫的換成跳脫寫法、srcset 拿掉',
+		false === strpos( $out, $t_host . '/a.png' ) && false === strpos( $out, $es( $t_host . '/a.png' ) ) && false === strpos( $out, 'srcset' ) && 4 === substr_count( $out, 'uploads' ) && 2 === substr_count( $out, $es( $new ) ),
+		$out
+	);
 	$t_ok(
 		'[12] 網址靜態檢查',
 		'' === YSPostImportMedia::static_url_error( $t_u( 'ok' ) ) && '' !== YSPostImportMedia::static_url_error( 'http://192.168.1.5/a.png' ) && '' !== YSPostImportMedia::static_url_error( 'http://[::1]/a.png' )
@@ -880,6 +896,16 @@ try {
 			wp_delete_user( $uid );
 		}
 	}
+	// 存取政策：照原始列放回（刪帳號時外掛也會拿掉他的個人設定，這裡再整列放回）。
+	if ( is_array( $t_policy_row ) ) {
+		$wpdb->replace( $t_settings, $t_policy_row ); // phpcs:ignore WordPress.DB
+	} else {
+		$wpdb->delete( $t_settings, [ 'setting_key' => 'access_policy' ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+	}
+	YSSettings::flush_cache();
+	YSAccessPolicy::flush();
+	$t_policy_back = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t_settings} WHERE setting_key = %s", 'access_policy' ), ARRAY_A ); // phpcs:ignore WordPress.DB
+	$t_ok( '[清理] 存取政策照原始列放回', $t_policy_back === $t_policy_row, wp_json_encode( [ $t_policy_row, $t_policy_back ] ) );
 	// 讀回：沒有殘留。
 	$left_posts = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_title LIKE %s OR post_name LIKE %s", $like, $wpdb->esc_like( $t_tag ) . '%' ) ) // phpcs:ignore WordPress.DB
 		+ (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE ( meta_key = %s AND meta_value LIKE %s ) OR ( meta_key = %s AND meta_value LIKE %s )", YSPostImportPlan::KEY_META, $like, YSPostImportMedia::SOURCE_META, '%' . $wpdb->esc_like( $t_tag ) . '%' ) ); // phpcs:ignore WordPress.DB
