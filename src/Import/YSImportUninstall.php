@@ -32,7 +32,7 @@ final class YSImportUninstall {
 	public const RUNTIME_META = [ '_ys_mcp_import_image_plan' ];
 
 	/** 設定打開時才清的 post meta。 */
-	public const CONTENT_META = [ '_ys_mcp_import_key', '_ys_mcp_image_source_url', '_ys_mcp_image_source_hash' ];
+	public const CONTENT_META = [ '_ys_mcp_import_key', '_ys_mcp_image_source_url', '_ys_mcp_image_source_hash', '_ys_mcp_source_url' ];
 
 	/**
 	 * 清排程、工作紀錄、鎖、圖片計畫。

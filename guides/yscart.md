@@ -41,7 +41,7 @@
 | `yscart-product-price-update` | 單一規格商品的原價、特價與期間 | 預設 |
 | `yscart-product-variants-update` | 多規格商品：改既有規格（價格、特價、SKU…，可帶 `expected_price`）、新增規格、刪除規格 | 永遠 |
 | `yscart-product-stock-update` | `mode: adjust` 加減、`mode: set`＋`expected_stock` 設成某數量；多規格要給 `variant_id`。不夠減就拒絕 | — |
-| `yscart-product-status-update` | 上架（publish）或改回草稿（draft） | — |
+| `yscart-product-status-update` | 上架（publish）或改回草稿（draft） | 上架永遠 |
 | `yscart-product-duplicate` | 複製（新商品是草稿） | — |
 | `yscart-product-trash`、`yscart-product-restore`、`yscart-product-delete` | 移到垃圾桶（永遠核准）、還原、永久刪除（只能刪垃圾桶裡的，永遠核准） | 見左 |
 | `yscart-categories-list`、`yscart-category-save`、`yscart-category-delete` | 分類列表、新增或修改（修改要帶 `expected`）、刪除（永遠核准）。YS CART 的分類刪除是**停用保留**：分類改成停用、商品移出這個分類（商品不刪）、子分類改掛上一層，工具回 `deactivated` | 見左 |
