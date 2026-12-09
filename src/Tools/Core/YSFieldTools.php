@@ -452,8 +452,9 @@ final class YSFieldTools {
 	 * @return string[]
 	 */
 	private static function destructive( array $plan ): array {
-		$types = array_column( $plan['schema'], 'type', 'name' );
-		$out   = [];
+		$types   = array_column( $plan['schema'], 'type', 'name' );
+		$schemas = array_column( $plan['schema'], 'schema', 'name' );
+		$out     = [];
 		foreach ( $plan['prep']['after'] as $name => $after ) {
 			$before = $plan['prep']['before'][ $name ] ?? null;
 			if ( self::is_empty( $after ) && ! self::is_empty( $before ) ) {
@@ -461,6 +462,11 @@ final class YSFieldTools {
 				continue;
 			}
 			if ( in_array( $types[ $name ] ?? '', [ 'repeater', 'flexible' ], true ) && is_array( $after ) && is_array( $before ) && count( $after ) < count( $before ) ) {
+				$out[] = (string) $name;
+				continue;
+			}
+			// group 只寫有送的子欄位：任何子欄位（含巢狀）從有值變成空、或子欄位裡的列變少，也算。
+			if ( 'group' === ( $types[ $name ] ?? '' ) && is_array( $after ) && is_array( $before ) && self::clears_part( is_array( $schemas[ $name ] ?? null ) ? $schemas[ $name ] : [], $after, $before, 0 ) ) {
 				$out[] = (string) $name;
 			}
 		}
@@ -470,6 +476,42 @@ final class YSFieldTools {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * 部分寫入的物件值（group）有沒有清掉東西：送了的子欄位從有值變成空（遮蔽後的個資也算有值），
+	 * 子物件往下比，列的陣列（repeater、flexible）變短。
+	 *
+	 * @param array<string, mixed> $schema 這一層的 JSON schema（看 properties）。
+	 * @param array<string, mixed> $after  送來的值。
+	 * @param array<string, mixed> $before 目前的值。
+	 */
+	private static function clears_part( array $schema, array $after, array $before, int $depth ): bool {
+		if ( $depth > 8 ) {
+			return false;
+		}
+		$props = is_array( $schema['properties'] ?? null ) ? $schema['properties'] : [];
+		foreach ( $after as $key => $sub_after ) {
+			$sub_before = $before[ $key ] ?? null;
+			if ( self::is_empty( $sub_after ) ) {
+				if ( ! self::is_empty( $sub_before ) ) {
+					return true;
+				}
+				continue;
+			}
+			if ( ! is_array( $sub_after ) || ! is_array( $sub_before ) ) {
+				continue;
+			}
+			$sub_schema = is_array( $props[ $key ] ?? null ) ? $props[ $key ] : [];
+			$kind       = $sub_schema['type'] ?? '';
+			if ( 'object' === $kind && self::clears_part( $sub_schema, $sub_after, $sub_before, $depth + 1 ) ) {
+				return true;
+			}
+			if ( 'array' === $kind && 'object' === ( $sub_schema['items']['type'] ?? '' ) && count( $sub_after ) < count( $sub_before ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

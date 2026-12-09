@@ -141,7 +141,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 				continue;
 			}
 			$raw          = acf_get_value( $pid, $fields[ $name ] );
-			$out[ $name ] = $this->to_ai( $fields[ $name ], $raw, ! empty( $opts['include_pii'] ), 0 );
+			$out[ $name ] = $this->to_ai( $fields[ $name ], $raw, ! empty( $opts['include_pii'] ), 0, ! empty( $opts['raw_secrets'] ) );
 		}
 		return $out;
 	}
@@ -167,16 +167,18 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 				$errors[] = self::error( $name, 'ys_mcp_fields_required', '欄位 ' . $name . ' 是必填，不能清空。' );
 				continue;
 			}
-			if ( null === $value ) {
-				$prepared[ $name ] = [
-					'key'   => (string) $field['key'],
-					'value' => null,
-				];
-				continue;
+			$conv = null;
+			if ( null !== $value ) {
+				$conv = $this->to_acf( $field, $value, $name, 0 );
+				if ( is_wp_error( $conv ) ) {
+					$errors[] = self::error( $name, $conv->get_error_code(), $conv->get_error_message() );
+					continue;
+				}
 			}
-			$conv = $this->to_acf( $field, $value, $name, 0 );
-			if ( is_wp_error( $conv ) ) {
-				$errors[] = self::error( $name, $conv->get_error_code(), $conv->get_error_message() );
+			// ACF 自己的驗證（必填規則、欄位類型的檢查、站上加的 acf/validate_value filter），跟後台存檔一樣；清空時用空值驗。
+			$why = self::acf_validate( $field, null === $conv ? self::empty_value( $field ) : $conv );
+			if ( '' !== $why ) {
+				$errors[] = self::error( $name, 'ys_mcp_fields_invalid', '欄位 ' . $name . '：' . $why );
 				continue;
 			}
 			$prepared[ $name ] = [
@@ -189,6 +191,95 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 			'errors'   => $errors,
 			'warnings' => [],
 		];
+	}
+
+	/**
+	 * 跑 ACF 的驗證（acf_validate_value：必填、欄位類型的 validate_value、acf/validate_value filter；group、repeater 會往下驗子欄位）。
+	 * ACF 的驗證錯誤清單是全域的：驗完把這次加的拿掉，還原成原本的。
+	 *
+	 * @param array<string, mixed> $field ACF 欄位。
+	 * @param mixed                $value ACF 格式的值（同後台表單送出的格式）。
+	 * @return string 錯誤訊息（空字串＝通過）。
+	 */
+	private static function acf_validate( array $field, $value ): string {
+		if ( ! function_exists( 'acf_validate_value' ) || ! function_exists( 'acf_get_validation_errors' ) || ! function_exists( 'acf_reset_validation_errors' ) || ! function_exists( 'acf_add_validation_error' ) ) {
+			return '';
+		}
+		$field += [
+			'_name'    => (string) ( $field['name'] ?? '' ),
+			'label'    => (string) ( $field['name'] ?? '' ),
+			'required' => 0,
+		];
+		// acf_get_validation_errors() 沒有錯誤時回 false。
+		$list = static function (): array {
+			$errors = acf_get_validation_errors();
+			return is_array( $errors ) ? array_values( $errors ) : [];
+		};
+		$before = $list();
+		$ok     = false;
+		$thrown = '';
+		try {
+			$ok = acf_validate_value( $value, $field, 'acf[' . $field['key'] . ']' );
+		} catch ( \Throwable $e ) {
+			$thrown = 'ACF 驗證時出錯：' . mb_substr( wp_strip_all_tags( $e->getMessage() ), 0, 200 );
+		}
+		$after = $list();
+		$added = array_slice( $after, count( $before ) );
+		if ( [] !== $added || count( $after ) !== count( $before ) ) {
+			acf_reset_validation_errors();
+			foreach ( $before as $error ) {
+				acf_add_validation_error( (string) ( $error['input'] ?? '' ), (string) ( $error['message'] ?? '' ) );
+			}
+		}
+		if ( '' !== $thrown ) {
+			return $thrown;
+		}
+		if ( $ok && [] === $added ) {
+			return '';
+		}
+		$messages = [];
+		foreach ( $added as $error ) {
+			$messages[] = mb_substr( trim( wp_strip_all_tags( (string) ( is_array( $error ) ? ( $error['message'] ?? '' ) : $error ) ) ), 0, 300 );
+		}
+		$messages = array_values( array_unique( array_filter( $messages ) ) );
+		return [] !== $messages ? implode( ' ', $messages ) : 'ACF 驗證不通過。';
+	}
+
+	/**
+	 * 清空時給 ACF 驗證的空值（同後台表單清空後送出的值）。
+	 *
+	 * @param array<string, mixed> $field ACF 欄位。
+	 * @return string|array<int, mixed>
+	 */
+	private static function empty_value( array $field ) {
+		$type = (string) ( $field['type'] ?? '' );
+		return in_array( $type, [ 'checkbox', 'gallery', 'relationship', 'repeater', 'flexible_content' ], true ) || ( ! empty( $field['multiple'] ) && in_array( $type, [ 'select', 'post_object', 'page_link', 'user' ], true ) ) ? [] : '';
+	}
+
+	/**
+	 * 欄位（含 group、repeater、flexible 的子欄位）裡開了 save_terms 的 taxonomy 欄位的分類法。
+	 *
+	 * @param array<string, mixed> $field ACF 欄位。
+	 * @return string[]
+	 */
+	private static function term_taxonomies( array $field, int $depth = 0 ): array {
+		if ( $depth > self::MAX_DEPTH ) {
+			return [];
+		}
+		$out = [];
+		if ( 'taxonomy' === (string) ( $field['type'] ?? '' ) && ! empty( $field['save_terms'] ) && '' !== (string) ( $field['taxonomy'] ?? '' ) ) {
+			$out[] = (string) $field['taxonomy'];
+		}
+		$subs = (array) ( $field['sub_fields'] ?? [] );
+		foreach ( (array) ( $field['layouts'] ?? [] ) as $layout ) {
+			$subs = array_merge( $subs, is_array( $layout ) ? (array) ( $layout['sub_fields'] ?? [] ) : [] );
+		}
+		foreach ( $subs as $sub ) {
+			if ( is_array( $sub ) ) {
+				$out = array_merge( $out, self::term_taxonomies( $sub, $depth + 1 ) );
+			}
+		}
+		return array_values( array_unique( $out ) );
 	}
 
 	/** {@inheritDoc} */
@@ -221,7 +312,44 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		return [
 			'names' => $names,
 			'rows'  => self::raw_rows( $object_type, $subtype, $object_id, $names ),
+			'terms' => $this->object_terms( $object_type, $subtype, $object_id, $names ),
 		];
+	}
+
+	/**
+	 * 開了 save_terms 的 taxonomy 欄位（含子欄位）寫入時，ACF 也會改物件的分類（wp_set_object_terms）。
+	 * 快照記下這些分類法目前的分類項目 ID，還原時一併放回去。
+	 *
+	 * @param int|string $object_id 物件 ID。
+	 * @param string[]   $names     欄位名稱。
+	 * @return array<string, int[]> 分類法 => 排序後的分類項目 ID。
+	 */
+	private function object_terms( string $object_type, string $subtype, $object_id, array $names ): array {
+		$id = is_numeric( $object_id ) ? (int) $object_id : 0;
+		if ( 'option' === $object_type || $id <= 0 ) {
+			return [];
+		}
+		$fields = $this->visible( $object_type, $subtype, $object_id );
+		$taxes  = [];
+		foreach ( $names as $name ) {
+			if ( isset( $fields[ $name ] ) ) {
+				$taxes = array_merge( $taxes, self::term_taxonomies( $fields[ $name ] ) );
+			}
+		}
+		$out = [];
+		foreach ( array_unique( $taxes ) as $tax ) {
+			if ( ! taxonomy_exists( $tax ) ) {
+				continue;
+			}
+			$ids = wp_get_object_terms( $id, $tax, [ 'fields' => 'ids', 'update_term_meta_cache' => false ] );
+			if ( is_wp_error( $ids ) ) {
+				continue;
+			}
+			$ids = array_map( 'intval', $ids );
+			sort( $ids );
+			$out[ $tax ] = $ids;
+		}
+		return $out;
 	}
 
 	/** {@inheritDoc} */
@@ -249,7 +377,27 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		}
 		self::flush();
 		$after = self::raw_rows( $object_type, $subtype, $object_id, $names );
-		return self::rows_same( $after, $rows ) ? true : new \WP_Error( 'ys_mcp_fields_restore_failed', 'ACF 欄位沒能完整還原：' . implode( '、', $names ) . '。' );
+		$ok    = self::rows_same( $after, $rows );
+		// save_terms 改過的分類放回原本的（快照沒有 terms＝不用還原）。
+		$bad_taxes = [];
+		foreach ( (array) ( $snapshot['terms'] ?? [] ) as $tax => $ids ) {
+			$tax = (string) $tax;
+			$ids = array_map( 'intval', (array) $ids );
+			$set = wp_set_object_terms( $id, $ids, $tax, false );
+			$now = is_wp_error( $set ) ? $set : wp_get_object_terms( $id, $tax, [ 'fields' => 'ids', 'update_term_meta_cache' => false ] );
+			$now = is_wp_error( $now ) ? null : array_map( 'intval', $now );
+			if ( null !== $now ) {
+				sort( $now );
+				sort( $ids );
+			}
+			if ( $now !== $ids ) {
+				$bad_taxes[] = $tax;
+			}
+		}
+		if ( $ok && [] === $bad_taxes ) {
+			return true;
+		}
+		return new \WP_Error( 'ys_mcp_fields_restore_failed', 'ACF 欄位沒能完整還原：' . implode( '、', $names ) . ( [] !== $bad_taxes ? '（分類：' . implode( '、', $bad_taxes ) . '）' : '' ) . '。' );
 	}
 
 	/**
@@ -569,13 +717,14 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 	 * ACF 存的值轉成給 AI 看的值。
 	 *
 	 * @param array<string, mixed> $field ACF 欄位。
-	 * @param mixed                $raw   acf_get_value() 的值。
+	 * @param mixed                $raw         acf_get_value() 的值。
+	 * @param bool                 $raw_secrets true＝秘密不遮（只給 YSFieldRegistry::hash() 算 HMAC，不回給 AI）。
 	 * @return mixed
 	 */
-	private function to_ai( array $field, $raw, bool $include_pii, int $depth ) {
+	private function to_ai( array $field, $raw, bool $include_pii, int $depth, bool $raw_secrets = false ) {
 		$type = (string) ( $field['type'] ?? '' );
 		$name = (string) ( $field['name'] ?? '' );
-		if ( 'password' === $type || ( $depth > 0 && YSSecretMasker::is_secret_name( $name ) ) ) {
+		if ( ! $raw_secrets && ( 'password' === $type || ( $depth > 0 && YSSecretMasker::is_secret_name( $name ) ) ) ) {
 			return YSFieldAccess::masked( is_scalar( $raw ) ? (string) $raw : $raw );
 		}
 		if ( $depth > 0 && ! $include_pii && YSModulePii::is_pii_name( $name ) && ! in_array( $type, [ 'group', 'repeater', 'flexible_content' ], true ) ) {
@@ -625,7 +774,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 				$out = [];
 				foreach ( (array) ( $field['sub_fields'] ?? [] ) as $sub ) {
 					if ( is_array( $sub ) && '' !== (string) ( $sub['name'] ?? '' ) && ! in_array( (string) ( $sub['type'] ?? '' ), self::NO_VALUE, true ) ) {
-						$out[ (string) $sub['name'] ] = $this->to_ai( $sub, is_array( $raw ) ? ( $raw[ $sub['key'] ] ?? $raw[ $sub['name'] ] ?? null ) : null, $include_pii, $depth + 1 );
+						$out[ (string) $sub['name'] ] = $this->to_ai( $sub, is_array( $raw ) ? ( $raw[ $sub['key'] ] ?? $raw[ $sub['name'] ] ?? null ) : null, $include_pii, $depth + 1, $raw_secrets );
 					}
 				}
 				return $out;
@@ -635,7 +784,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 					$item = [];
 					foreach ( (array) ( $field['sub_fields'] ?? [] ) as $sub ) {
 						if ( is_array( $sub ) && '' !== (string) ( $sub['name'] ?? '' ) && ! in_array( (string) ( $sub['type'] ?? '' ), self::NO_VALUE, true ) ) {
-							$item[ (string) $sub['name'] ] = $this->to_ai( $sub, is_array( $row ) ? ( $row[ $sub['key'] ] ?? $row[ $sub['name'] ] ?? null ) : null, $include_pii, $depth + 1 );
+							$item[ (string) $sub['name'] ] = $this->to_ai( $sub, is_array( $row ) ? ( $row[ $sub['key'] ] ?? $row[ $sub['name'] ] ?? null ) : null, $include_pii, $depth + 1, $raw_secrets );
 						}
 					}
 					$rows[] = $item;
@@ -654,7 +803,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 					$item   = [ 'acf_fc_layout' => $layout ];
 					foreach ( $layouts[ $layout ] ?? [] as $sub ) {
 						if ( is_array( $sub ) && '' !== (string) ( $sub['name'] ?? '' ) && ! in_array( (string) ( $sub['type'] ?? '' ), self::NO_VALUE, true ) ) {
-							$item[ (string) $sub['name'] ] = $this->to_ai( $sub, $row[ $sub['key'] ] ?? $row[ $sub['name'] ] ?? null, $include_pii, $depth + 1 );
+							$item[ (string) $sub['name'] ] = $this->to_ai( $sub, $row[ $sub['key'] ] ?? $row[ $sub['name'] ] ?? null, $include_pii, $depth + 1, $raw_secrets );
 						}
 					}
 					$rows[] = $item;

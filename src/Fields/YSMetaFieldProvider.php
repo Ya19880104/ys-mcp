@@ -78,6 +78,11 @@ final class YSMetaFieldProvider implements YSFieldProvider {
 				continue;
 			}
 			$value = metadata_exists( $object_type, $id, $name ) ? get_metadata( $object_type, $id, $name, $single ) : ( $single ? null : [] );
+			if ( ! empty( $opts['raw_secrets'] ) ) {
+				// 只給 YSFieldRegistry::hash() 算 HMAC 用，不回給 AI。
+				$out[ $name ] = $value;
+				continue;
+			}
 			if ( YSSecretMasker::is_secret_name( $name ) ) {
 				$value = YSFieldAccess::masked( $value );
 			} elseif ( empty( $opts['include_pii'] ) && YSModulePii::is_pii_name( $name ) ) {

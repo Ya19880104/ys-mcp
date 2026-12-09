@@ -410,6 +410,16 @@ try {
 	}
 	$t_terms[]  = (int) $cat['term_id'];
 	$t_cat      = (int) $cat['term_id'];
+	// 標籤兩個（save_terms 的 taxonomy 欄位用）。
+	$t_tags = [];
+	foreach ( [ 'tag-a', 'tag-b' ] as $suffix ) {
+		$tg = wp_insert_term( $t_tag . '-' . $suffix, 'post_tag', [ 'slug' => $t_tag . '-' . $suffix ] );
+		if ( is_wp_error( $tg ) ) {
+			throw new \RuntimeException( '建標籤失敗：' . $tg->get_error_message() );
+		}
+		$t_terms[] = (int) $tg['term_id'];
+		$t_tags[]  = (int) $tg['term_id'];
+	}
 	$author     = wp_insert_user( [ 'user_login' => $t_tag . '-author', 'user_pass' => wp_generate_password( 24 ), 'user_email' => $t_tag . '-author@example.com', 'role' => 'author', 'display_name' => $t_tag . '-author' ] );
 	if ( is_wp_error( $author ) ) {
 		throw new \RuntimeException( '建帳號失敗：' . $author->get_error_message() );
@@ -506,6 +516,8 @@ try {
 					]
 				),
 				[ 'key' => 'field_ysmcp03_dupmeta', 'name' => 'ysmcp03_dup_meta_acf', 'label' => 'ysmcp03 dup', 'type' => 'text' ],
+				$f( 'taxst', 'taxonomy', [ 'taxonomy' => 'post_tag', 'field_type' => 'checkbox', 'save_terms' => 1, 'load_terms' => 0 ] ),
+				$f( 'reqbool', 'true_false', [ 'required' => 1 ] ),
 			],
 			'location' => [ [ [ 'param' => 'post_type', 'operator' => '==', 'value' => 'post' ] ] ],
 		],
@@ -777,6 +789,23 @@ if ( empty( $t_prepare_failed ) ) {
 		$t_ok( '[4] 不安全 HTML（新加的 script）拒收', [] !== $p['errors'], $t_json( $p['errors'] ) );
 		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_note' => '<a href="javascript:alert(1)">x</a>' ] );
 		$t_ok( '[4] 不安全 HTML 也檢查模組欄位（javascript: 連結拒收、commit 不寫）', [] !== $p['errors'] && 'ys_mcp_fields_has_errors' === $t_code( YSFieldRegistry::commit( 'post', 'post', $t_draft, $p ) ) && ! metadata_exists( 'post', $t_draft, 'ysmcp03_fm_note' ), $t_json( $p['errors'] ) );
+		// ACF 自己的驗證（acf_validate_value）：站上加的 acf/validate_value filter、ACF 的必填規則。
+		$acf_rule = static function ( $valid, $value ) {
+			return is_string( $value ) && false !== strpos( $value, 'ysmcp03-bad' ) ? '站上規則：不能含 ysmcp03-bad' : $valid;
+		};
+		$t_add( 'acf/validate_value/name=ysmcp03_acf_text', $acf_rule, 10, 2 );
+		$acf_errs0 = acf_get_validation_errors();
+		$p         = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_text' => 'ysmcp03-bad-1', 'ysmcp03_fm_note' => '不該寫' ] );
+		$cv        = YSFieldRegistry::commit( 'post', 'post', $t_draft, $p );
+		$t_ok( '[4] ACF 驗證：站上 acf/validate_value filter 回的錯進 errors、整批不寫、ACF 的錯誤清單不留下', [ 'ys_mcp_fields_invalid' ] === $t_codes( $p ) && false !== strpos( YSFieldRegistry::errors_text( $p['errors'] ), '站上規則' ) && 'ys_mcp_fields_has_errors' === $t_code( $cv ) && 'ysmcp03 文字' === get_post_meta( $t_draft, 'ysmcp03_acf_text', true ) && ! metadata_exists( 'post', $t_draft, 'ysmcp03_fm_note' ) && $acf_errs0 === acf_get_validation_errors(), $t_json( [ $p['errors'], acf_get_validation_errors() ] ) );
+		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_text' => 'ysmcp03 好的' ] );
+		$t_ok( '[4] ACF 驗證：filter 放行的值照常通過', [] === $p['errors'], $t_json( $p['errors'] ) );
+		$u_bad = YSFieldTools::update( [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_acf_text' => 'ysmcp03-bad-2' ], 'expected_hash' => YSFieldRegistry::hash( 'post', 'post', $t_draft ) ] );
+		$t_ok( '[4] ACF 驗證：fields-update 也擋（data.errors 有站上規則）', 'ys_mcp_fields_invalid' === $t_code( $u_bad ) && false !== strpos( $t_json( is_wp_error( $u_bad ) ? $u_bad->get_error_data() : null ), '站上規則' ) && 'ysmcp03 文字' === get_post_meta( $t_draft, 'ysmcp03_acf_text', true ), $t_msg( $u_bad ) );
+		$t_remove( 'acf/validate_value/name=ysmcp03_acf_text', $acf_rule );
+		$p  = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_reqbool' => false ] );
+		$p2 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_reqbool' => true ] );
+		$t_ok( '[4] ACF 驗證：必填照 ACF 規則（必填的是非欄位送 false 不收、true 收）', [ 'ys_mcp_fields_invalid' ] === $t_codes( $p ) && [] === $p2['errors'], $t_json( [ $p['errors'], $p2['errors'] ] ) );
 		$p = YSFieldRegistry::prepare( 'post', 'post', $t_plain, [ 'ysmcp03_acf_catonly' => 'x' ] );
 		$t_ok( '[4] 位置規則對不上的 ACF 欄位不能寫（不在這篇的欄位裡）', [ 'ys_mcp_fields_unknown' ] === $t_codes( $p ), $t_json( $p['errors'] ) );
 		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_group' => [ 'g_phone' => '0900000000' ] ] );
@@ -828,6 +857,24 @@ if ( empty( $t_prepare_failed ) ) {
 		$data = is_wp_error( $c ) ? (array) $c->get_error_data() : [];
 		$t_ok( '[5] 最後一個提供者寫失敗：meta、模組、ACF（含 group）與失敗那個寫了一半的都還原', 'ys_mcp_fields_write_failed' === $t_code( $c ) && $b1 === $a1 && $h1 === YSFieldRegistry::hash( 'post', 'post', $t_draft ) && [] === ( $data['not_restored'] ?? [ 'x' ] ) && in_array( 'acf', (array) ( $data['restored'] ?? [] ), true ), $t_json( [ $t_msg( $c ), $b1, $a1 ] ) );
 		$t_ok( '[5] prepare 回 warnings（提供者的）與 names', in_array( 'ysmcp03x 警告', $p['warnings'], true ) && [ 'ysmcp03x_fail' ] === ( $p['names']['ysmcp03x'] ?? null ), $t_json( [ $p['warnings'], $p['names'] ] ) );
+		// save_terms 的 taxonomy 欄位：ACF 寫入時也改文章的標籤；後面的提供者失敗時，標籤要回到原本的。
+		wp_set_object_terms( $t_draft, [ $t_tags[0] ], 'post_tag', false );
+		$tag_ids = static fn(): array => array_map( 'intval', (array) wp_get_object_terms( $t_draft, 'post_tag', [ 'fields' => 'ids' ] ) );
+		$GLOBALS['ysmcp03x_fail'] = true;
+		$p  = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_taxst' => [ $t_tags[1] ], 'ysmcp03x_fail' => 'x-terms' ] );
+		$c  = YSFieldRegistry::commit( 'post', 'post', $t_draft, $p );
+		$GLOBALS['ysmcp03x_fail'] = false;
+		$data = is_wp_error( $c ) ? (array) $c->get_error_data() : [];
+		$t_ok( '[5] save_terms 的 taxonomy 欄位：後面的提供者寫失敗，文章的標籤也還原、欄位沒留值', [] === $p['errors'] && 'ys_mcp_fields_write_failed' === $t_code( $c ) && [ $t_tags[0] ] === $tag_ids() && ! metadata_exists( 'post', $t_draft, 'ysmcp03_acf_taxst' ) && [] === ( $data['not_restored'] ?? [ 'x' ] ), $t_json( [ $t_msg( $c ), $tag_ids(), $p['errors'] ] ) );
+		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_taxst' => [ $t_tags[1] ] ] );
+		$c = YSFieldRegistry::commit( 'post', 'post', $t_draft, $p );
+		$t_ok( '[5] save_terms 的 taxonomy 欄位：成功寫入時標籤換成欄位的值（證明上一項真的有改到再還原）', true === $c && [ $t_tags[1] ] === $tag_ids(), $t_json( [ $t_msg( $c ), $tag_ids() ] ) );
+		$snap = YSFieldRegistry::snapshot( 'post', 'post', $t_draft, YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_taxst' => [ $t_tags[0], $t_tags[1] ] ] ) );
+		YSFieldRegistry::commit( 'post', 'post', $t_draft, YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_taxst' => [ $t_tags[0], $t_tags[1] ] ] ) );
+		$mid_tags = $tag_ids();
+		sort( $mid_tags );
+		$back = YSFieldRegistry::restore( 'post', 'post', $t_draft, $snap );
+		$t_ok( '[5] save_terms：snapshot／restore 也把標籤放回去', [ min( $t_tags ), max( $t_tags ) ] === $mid_tags && true === $back && [ $t_tags[1] ] === $tag_ids(), $t_json( [ $mid_tags, $t_msg( $back ), $tag_ids() ] ) );
 		$p    = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_note' => '快照', 'ysmcp03_acf_text' => '快照' ] );
 		$snap = YSFieldRegistry::snapshot( 'post', 'post', $t_draft, $p );
 		$h2   = YSFieldRegistry::hash( 'post', 'post', $t_draft );
@@ -835,6 +882,17 @@ if ( empty( $t_prepare_failed ) ) {
 		$mid  = YSFieldRegistry::hash( 'post', 'post', $t_draft );
 		$back = YSFieldRegistry::restore( 'post', 'post', $t_draft, $snap );
 		$t_ok( '[5] snapshot／restore：commit 之後整個退回', $mid !== $h2 && true === $back && $h2 === YSFieldRegistry::hash( 'post', 'post', $t_draft ), $t_msg( $back ) );
+		// 秘密欄位進 hash 用真值（HMAC）：改成同樣長度的另一個值，遮蔽後一樣，但 hash 要變；輸出不含真值。
+		$hs1 = YSFieldRegistry::hash( 'post', 'post', $t_draft );
+		$ms1 = YSFieldRegistry::get( 'post', 'post', $t_draft, [ 'ysmcp03_acf_pass' ], [ 'include_pii' => true ] );
+		$p   = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_pass' => 'ysmcp03-pass-VALUE' ] );
+		$c   = YSFieldRegistry::commit( 'post', 'post', $t_draft, $p );
+		$hs2 = YSFieldRegistry::hash( 'post', 'post', $t_draft );
+		$ms2 = YSFieldRegistry::get( 'post', 'post', $t_draft, [ 'ysmcp03_acf_pass' ], [ 'include_pii' => true ] );
+		$t_ok( '[5] 秘密改成同樣長度的另一個值：遮蔽後的值一樣，hash 變了', true === $c && 'ysmcp03-pass-VALUE' === get_post_meta( $t_draft, 'ysmcp03_acf_pass', true ) && $ms1 === $ms2 && 0 === strpos( (string) ( $ms2['ysmcp03_acf_pass'] ?? '' ), '[ys-mcp-masked' ) && 64 === strlen( $hs2 ) && $hs1 !== $hs2, $t_json( [ $t_msg( $c ), $ms1, $ms2, $hs1, $hs2 ] ) );
+		$gs  = YSFieldTools::get( [ 'object_type' => 'post', 'object_id' => $t_draft, 'include_pii' => true ] );
+		$gsj = $t_json( $gs );
+		$t_ok( '[5] fields-get（含 include_pii）的輸出不含秘密的真值、hash 就是 HMAC 那個', is_array( $gs ) && false === strpos( $gsj, 'ysmcp03-pass-VALUE' ) && false === strpos( $gsj, 'raw-secret-value' ) && $hs2 === ( $gs['hash'] ?? '' ) && $hs2 !== hash( 'sha256', \YangSheep\MCP\Security\YSCanonicalJson::encode( [ 'object' => [ 'post', 'post', (string) $t_draft ], 'values' => (array) ( $gs['values'] ?? [] ) ] ) ), $gsj );
 		$p0  = YSFieldRegistry::prepare( 'post', 'post', 0, [ 'ysmcp03_meta_num' => 7, 'ysmcp03_acf_text' => '新文章', 'ysmcp03_fm_note' => '新文章' ] );
 		$c0  = YSFieldRegistry::commit( 'post', 'post', 0, $p0 );
 		$new = $mk_post( 'new', 'draft' );
@@ -861,6 +919,21 @@ if ( empty( $t_prepare_failed ) ) {
 		$rowtxt = $t_json( $pv['rows'] ?? [] );
 		$t_ok( '[6] 預覽：每個欄位 前 → 後、清空的列紅色、警示寫清空', false !== strpos( $rowtxt, '工具寫入 → 預覽後' ) && false !== strpos( $rowtxt, '5 → （空）' ) && false !== strpos( $rowtxt, 'danger' ) && false !== strpos( $t_json( $pv['warnings'] ?? [] ), 'ysmcp03_meta_num' ), $t_json( $pv ) );
 		$t_ok( '[6] risk_when：清空有值的欄位→破壞性；一般修改→不升級', YSAbilityPolicy::RISK_DESTRUCTIVE === YSFieldTools::risk_when_update( [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_meta_num' => null ], 'expected_hash' => $h ] ) && null === YSFieldTools::risk_when_update( [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_meta_num' => 6 ], 'expected_hash' => $h ] ) );
+		$gq = static fn( array $group ): array => [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_acf_group' => $group ], 'expected_hash' => $h ];
+		$t_ok( '[6] risk_when：group 子欄位清空（null、空字串、遮蔽中的個資子欄位）→破壞性；只改子欄位→不升級', YSAbilityPolicy::RISK_DESTRUCTIVE === YSFieldTools::risk_when_update( $gq( [ 'g_text' => null ] ) ) && YSAbilityPolicy::RISK_DESTRUCTIVE === YSFieldTools::risk_when_update( $gq( [ 'g_text' => '' ] ) ) && YSAbilityPolicy::RISK_DESTRUCTIVE === YSFieldTools::risk_when_update( $gq( [ 'g_phone' => null ] ) ) && null === YSFieldTools::risk_when_update( $gq( [ 'g_text' => '群組新文字' ] ) ) && '群組文字' === get_post_meta( $t_draft, 'ysmcp03_acf_group_g_text', true ) );
+		$gpv = YSFieldTools::preview_update( $gq( [ 'g_text' => null ] ) );
+		$gpr = array_values( array_filter( (array) ( $gpv['rows'] ?? [] ), static fn( $r ) => false !== strpos( $t_json( $r ), 'ysmcp03_acf_group' ) ) );
+		$t_ok( '[6] 預覽：group 子欄位清空的列紅色、警示寫清空', 1 === count( $gpr ) && 'danger' === ( $gpr[0]['tone'] ?? '' ) && false !== strpos( $t_json( $gpv['warnings'] ?? [] ), 'ysmcp03_acf_group' ), $t_json( $gpv ) );
+		$cp  = new \ReflectionMethod( YSFieldTools::class, 'clears_part' );
+		$sch = [
+			'type'       => 'object',
+			'properties' => [
+				'inner' => [ 'type' => 'object', 'properties' => [ 'x' => [ 'type' => 'string' ] ] ],
+				'rows'  => [ 'type' => 'array', 'items' => [ 'type' => 'object' ] ],
+				'ids'   => [ 'type' => 'array', 'items' => [ 'type' => 'integer' ] ],
+			],
+		];
+		$t_ok( '[6] group 巢狀：內層子欄位清空、子欄位裡的列變少都算；改值、原本就空、ID 清單變短不算', true === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => null ] ], [ 'inner' => [ 'x' => 'v', 'y' => 'w' ] ], 0 ) && true === $cp->invoke( null, $sch, [ 'rows' => [ [ 'a' => 1 ] ] ], [ 'rows' => [ [ 'a' => 1 ], [ 'a' => 2 ] ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => 'new' ] ], [ 'inner' => [ 'x' => 'v' ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => null ] ], [ 'inner' => [ 'x' => '' ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'ids' => [ 1 ] ], [ 'ids' => [ 1, 2 ] ], 0 ) );
 		$t_ok( '[6] approval_when：已發佈要核准、草稿不用、分類項目與使用者要', true === YSFieldTools::approval_when_update( [ 'object_type' => 'post', 'object_id' => $t_pub ] ) && false === YSFieldTools::approval_when_update( [ 'object_type' => 'post', 'object_id' => $t_draft ] ) && true === YSFieldTools::approval_when_update( [ 'object_type' => 'term', 'object_id' => $t_cat ] ) && true === YSFieldTools::approval_when_update( [ 'object_type' => 'user', 'object_id' => $t_author ] ) );
 		$u4 = YSFieldTools::update( [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_meta_phone' => YSFieldRegistry::get( 'post', 'post', $t_draft, [ 'ysmcp03_meta_phone' ] )['ysmcp03_meta_phone'] ], 'expected_hash' => YSFieldRegistry::hash( 'post', 'post', $t_draft ) ] );
 		$t_ok( '[6] 遮蔽字串不能寫回（工具層）', 'ys_mcp_fields_invalid' === $t_code( $u4 ) && false !== strpos( $u4->get_error_message(), '遮蔽' ), $t_msg( $u4 ) );
@@ -939,6 +1012,9 @@ if ( empty( $t_prepare_failed ) ) {
 		$e4  = $t_call( 'fields-update', [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_fm_note' => null ], 'expected_hash' => $hd2 ] );
 		$row4 = $e4['approval_id'] > 0 ? YSApprovalRepository::find( $e4['approval_id'] ) : null;
 		$t_ok( '[7] 草稿清空欄位：升成破壞性、開只限網站管理員核准的單、沒有執行', 'approval_required' === $e4['code'] && $e4['approval_id'] > 0 && false !== strpos( (string) ( $row4['human_preview'] ?? '' ), '"ys_admin_only":true' ) && '端到端草稿' === get_post_meta( $t_draft, 'ysmcp03_fm_note', true ), $e4['code'] . ' ' . $e4['text'] );
+		$e7   = $t_call( 'fields-update', [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_acf_group' => [ 'g_text' => null ] ], 'expected_hash' => $hd2 ] );
+		$row7 = $e7['approval_id'] > 0 ? YSApprovalRepository::find( $e7['approval_id'] ) : null;
+		$t_ok( '[7] 草稿清空 group 的子欄位：也升成破壞性、開只限網站管理員核准的單、沒有執行', 'approval_required' === $e7['code'] && $e7['approval_id'] > 0 && false !== strpos( (string) ( $row7['human_preview'] ?? '' ), '"ys_admin_only":true' ) && '群組文字' === get_post_meta( $t_draft, 'ysmcp03_acf_group_g_text', true ), $e7['code'] . ' ' . $e7['text'] );
 		$before_n = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'approvals' ) . ' WHERE agent_id = %d', $t_agent ) ); // phpcs:ignore WordPress.DB
 		$e5 = $t_call( 'fields-update', [ 'object_type' => 'post', 'object_id' => $t_pub, 'values' => [ 'ysmcp03_acf_text' => '舊 hash' ], 'expected_hash' => $hp ] );
 		$after_n = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'approvals' ) . ' WHERE agent_id = %d', $t_agent ) ); // phpcs:ignore WordPress.DB
@@ -946,6 +1022,7 @@ if ( empty( $t_prepare_failed ) ) {
 		$e6 = $t_call( 'fields-get', [ 'object_type' => 'post', 'object_id' => $t_draft, 'include_pii' => true ] );
 		$e6v = (array) ( $e6['sc']['values'] ?? [] );
 		$t_ok( '[7] 綁定管理員：include_pii 顯示個資', false === $e6['error'] && '0912345678' === ( $e6v['ysmcp03_meta_phone'] ?? '' ), $e6['code'] . ' ' . $e6['text'] );
+		$t_ok( '[7] fields-get 回給 AI 的內容（文字與 structuredContent）不含秘密的真值', false === strpos( $e6['text'] . $t_json( $e6['sc'] ), 'ysmcp03-pass-VALUE' ) && 0 === strpos( (string) ( $e6v['ysmcp03_acf_pass'] ?? '' ), '[ys-mcp-masked' ), (string) ( $e6v['ysmcp03_acf_pass'] ?? '' ) );
 		YSRequestContext::clear();
 	} catch ( \Throwable $e ) {
 		$t_ok( '[例外] ' . get_class( $e ), false, $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() );
