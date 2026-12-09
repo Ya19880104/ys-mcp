@@ -8,8 +8,10 @@
  * - 同一個網址只下載一次：這一批的快取，加上附件的 _ys_mcp_source_url（之前的批次下載過就沿用，續跑不會重複下載）；
  * - 時間預算：每張圖下載前看剩多少時間，用完就回 ys_mcp_import_time_budget（呼叫端把這一列還原、標成未處理）；
  *   下載期間用 http_request_args 把逾時壓在剩下的時間內（最少 3 秒）；
- * - 內文：找出 ‹img src› 的外部網址（不是本站），每列最多 MAX_CONTENT_IMAGES 張，下載後把內文裡同一個網址
- *  （含 &amp; 寫法與區塊屬性 JSON 的寫法，例 core/cover 的 url）換成本站網址，換過的 ‹img› 拿掉 srcset、sizes（指向外站的其他尺寸）。
+ * - 內文：找出 ‹img src› 的外部網址（不是本站），每列最多 MAX_CONTENT_IMAGES 張，下載後只換「值整個等於這個網址」的地方：
+ *   HTML 屬性 src、href、srcset 裡的候選網址（屬性值先解碼，&amp;、&#038; 寫法都對得到），以及區塊屬性 JSON 裡的字串值
+ *  （逐個字串 JSON 解碼後比對，&、-- 寫成 Unicode 跳脫、斜線前加反斜線的寫法都對得到；例 core/cover 的 url）。不做整篇的子字串替換（內文文字、
+ *   較長網址的前段不會被換）。換過 src 的 ‹img› 拿掉 srcset、sizes（指向外站的其他尺寸）。
  *   內文圖下載失敗或被擋：保留原網址、回警告（文章照樣寫入）；主圖失敗由呼叫端當成這一列失敗。
  * - 某一列失敗還原：刪掉這一列新下載的附件（forget）；成功：附加到文章（attach，只動沒有上層的附件）。
  *
@@ -228,14 +230,21 @@ final class YSPostImportMedia {
 	 */
 	public static function find_by_source( string $url ): int {
 		global $wpdb;
-		$id = (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT m.post_id FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_type = 'attachment' ORDER BY m.post_id DESC LIMIT 1",
+				"SELECT m.post_id, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_type = 'attachment' ORDER BY m.post_id DESC LIMIT 50",
 				self::SOURCE_META,
 				$url
 			)
 		);
-		return $id > 0 && wp_attachment_is_image( $id ) ? $id : 0;
+		// 資料庫的定序不分大小寫（網址路徑分大小寫）：逐字核對，新的優先。
+		foreach ( (array) $rows as $row ) {
+			$id = isset( $row->post_id ) ? (int) $row->post_id : 0;
+			if ( $id > 0 && $url === (string) ( $row->meta_value ?? '' ) && wp_attachment_is_image( $id ) ) {
+				return $id;
+			}
+		}
+		return 0;
 	}
 
 	/**
@@ -284,43 +293,67 @@ final class YSPostImportMedia {
 		return $out;
 	}
 
+	/** 區塊開頭註解（同 WP_Block_Parser 的寫法）：第 1 組＝屬性 JSON（含結尾空白）。 */
+	private const BLOCK_OPENER = '#<!--\s+wp:(?:[a-z][a-z0-9_-]*/)?[a-z][a-z0-9_-]*\s+({(?:(?:[^}]+|}+(?=})|(?!}\s+/?-->).)*+)?}\s+)/?-->#s';
+
+	/** JSON 字串字面值。 */
+	private const JSON_STRING = '/"(?:[^"\\\\]|\\\\.)*"/s';
+
 	/**
-	 * 把內文裡的舊網址換成新網址（原樣、&amp; 寫法、區塊屬性 JSON 寫法），換過的 ‹img› 拿掉 srcset、sizes。
+	 * 把內文裡的舊網址換成新網址：只換「值整個等於舊網址」的 HTML 屬性（src、href、srcset 的候選網址）與區塊屬性 JSON 字串值；
+	 * 換過 src 的 ‹img› 拿掉 srcset、sizes。
 	 *
 	 * @param string                $content 內文。
-	 * @param array<string, string> $map     舊網址 => 新網址。
+	 * @param array<string, string> $map     舊網址（解碼後的原樣）=> 新網址。
 	 */
 	public static function replace_urls( string $content, array $map ): string {
-		$pairs = [];
-		foreach ( $map as $old => $new ) {
-			$pairs[ $old ] = $new;
-			$amp_old       = str_replace( '&', '&amp;', $old );
-			if ( $amp_old !== $old ) {
-				$pairs[ $amp_old ] = str_replace( '&', '&amp;', $new );
-			}
-			foreach ( [ false, true ] as $escape_slash ) {
-				foreach ( [ false, true ] as $hex_amp ) {
-					$json_old = self::json_form( $old, $escape_slash, $hex_amp );
-					if ( $json_old !== $old ) {
-						$pairs[ $json_old ] = self::json_form( $new, $escape_slash, $hex_amp );
-					}
-				}
-			}
+		$map = array_filter(
+			$map,
+			static fn( $new, $old ): bool => '' !== (string) $old && is_string( $new ) && '' !== $new,
+			ARRAY_FILTER_USE_BOTH
+		);
+		if ( [] === $map || '' === $content ) {
+			return $content;
 		}
-		// 長的先換（避免短網址是長網址的前段時換壞）。
-		uksort( $pairs, static fn( $a, $b ) => strlen( (string) $b ) <=> strlen( (string) $a ) );
-		$content = strtr( $content, $pairs );
-		$local   = array_flip( array_values( $map ) );
+		return self::replace_in_tags( self::replace_in_block_attrs( $content, $map ), $map );
+	}
+
+	/**
+	 * HTML 屬性：src、href 整個值相等才換；srcset 逐個候選網址比；換過 src 的 ‹img› 拿掉 srcset、sizes。
+	 *
+	 * @param string                $content 內文。
+	 * @param array<string, string> $map     舊 => 新。
+	 */
+	private static function replace_in_tags( string $content, array $map ): string {
+		if ( ! class_exists( '\WP_HTML_Tag_Processor' ) || false === strpos( $content, '<' ) ) {
+			return $content;
+		}
 		$p       = new \WP_HTML_Tag_Processor( $content );
 		$changed = false;
-		while ( $p->next_tag( 'img' ) ) {
-			$src = $p->get_attribute( 'src' );
-			if ( is_string( $src ) && isset( $local[ trim( $src ) ] ) ) {
+		while ( $p->next_tag() ) {
+			$src_done = false;
+			foreach ( [ 'src', 'href' ] as $attr ) {
+				$value = $p->get_attribute( $attr );
+				if ( is_string( $value ) && isset( $map[ trim( $value ) ] ) ) {
+					$p->set_attribute( $attr, $map[ trim( $value ) ] );
+					$changed  = true;
+					$src_done = $src_done || 'src' === $attr;
+				}
+			}
+			if ( $src_done && 'IMG' === $p->get_tag() ) {
 				foreach ( [ 'srcset', 'sizes' ] as $attr ) {
 					if ( null !== $p->get_attribute( $attr ) ) {
 						$p->remove_attribute( $attr );
-						$changed = true;
 					}
+				}
+				continue;
+			}
+			$srcset = $p->get_attribute( 'srcset' );
+			if ( is_string( $srcset ) && '' !== trim( $srcset ) ) {
+				$new = self::replace_in_srcset( $srcset, $map );
+				if ( $new !== $srcset ) {
+					$p->set_attribute( 'srcset', $new );
+					$changed = true;
 				}
 			}
 		}
@@ -328,20 +361,79 @@ final class YSPostImportMedia {
 	}
 
 	/**
-	 * 網址在區塊屬性 JSON 裡的寫法。
+	 * srcset 的候選網址（「網址 描述」以逗號分隔）整個相等才換；沒有換到就原樣回傳。
 	 *
-	 * serialize_block_attributes 把 & 寫成 Unicode 跳脫、斜線不跳脫；手寫或其他工具產生的 JSON
-	 * 可能斜線寫成反斜線加斜線、& 保留原樣，四種組合都換。
-	 *
-	 * @param string $url          網址。
-	 * @param bool   $escape_slash 斜線前面加反斜線。
-	 * @param bool   $hex_amp      & 寫成 Unicode 跳脫。
+	 * @param string                $srcset 屬性值（已解碼）。
+	 * @param array<string, string> $map    舊 => 新。
 	 */
-	private static function json_form( string $url, bool $escape_slash, bool $hex_amp ): string {
-		if ( $hex_amp ) {
-			$url = str_replace( '&', '\\u0026', $url );
+	private static function replace_in_srcset( string $srcset, array $map ): string {
+		$items = explode( ',', $srcset );
+		$hit   = false;
+		foreach ( $items as $n => $item ) {
+			$parts = preg_split( '/\s+/', trim( $item ), 2 );
+			$url   = is_array( $parts ) ? (string) ( $parts[0] ?? '' ) : '';
+			if ( '' !== $url && isset( $map[ $url ] ) ) {
+				$items[ $n ] = $map[ $url ] . ( isset( $parts[1] ) && '' !== $parts[1] ? ' ' . $parts[1] : '' );
+				$hit         = true;
+			} else {
+				$items[ $n ] = trim( $item );
+			}
 		}
-		return $escape_slash ? str_replace( '/', '\\/', $url ) : $url;
+		return $hit ? implode( ', ', $items ) : $srcset;
+	}
+
+	/**
+	 * 區塊屬性 JSON：逐個字串字面值 JSON 解碼，整個等於舊網址才換；新值照 serialize_block_attributes 的跳脫寫法，
+	 * 原本斜線有跳脫的照樣跳脫。
+	 *
+	 * @param string                $content 內文。
+	 * @param array<string, string> $map     舊 => 新。
+	 */
+	private static function replace_in_block_attrs( string $content, array $map ): string {
+		if ( false === strpos( $content, '<!-- wp:' ) ) {
+			return $content;
+		}
+		$out = preg_replace_callback(
+			self::BLOCK_OPENER,
+			static function ( array $m ) use ( $map ): string {
+				$attrs = $m[1];
+				$fixed = preg_replace_callback(
+					self::JSON_STRING,
+					static function ( array $s ) use ( $map ): string {
+						$value = json_decode( $s[0] );
+						if ( ! is_string( $value ) || ! isset( $map[ $value ] ) ) {
+							return $s[0];
+						}
+						return self::json_string( $map[ $value ], false !== strpos( $s[0], '\\/' ) );
+					},
+					$attrs
+				);
+				return is_string( $fixed ) && $fixed !== $attrs ? str_replace( $attrs, $fixed, $m[0] ) : $m[0];
+			},
+			$content
+		);
+		return is_string( $out ) ? $out : $content;
+	}
+
+	/**
+	 * 一個字串在區塊屬性 JSON 裡的寫法（同 serialize_block_attributes：斜線不跳脫，-- < > & 寫成 Unicode 跳脫）。
+	 *
+	 * @param string $value        字串。
+	 * @param bool   $escape_slash 斜線前面加反斜線（原本的寫法有跳脫時）。
+	 */
+	private static function json_string( string $value, bool $escape_slash ): string {
+		$bs   = '\\';
+		$json = (string) wp_json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		$json = strtr(
+			$json,
+			[
+				'--' => $bs . 'u002d' . $bs . 'u002d',
+				'<'  => $bs . 'u003c',
+				'>'  => $bs . 'u003e',
+				'&'  => $bs . 'u0026',
+			]
+		);
+		return $escape_slash ? str_replace( '/', $bs . '/', $json ) : $json;
 	}
 
 	/**

@@ -3,7 +3,9 @@
  * posts-import：逐列規劃（1.4.0；只讀）
  *
  * 權限、核准前驗證、核准條件、核准預覽、posts-import-preview、執行都用同一份規劃（build），判斷不會各寫一套：
- * - 比對：match_by=import_key（meta _ys_mcp_import_key，跨類型唯一）／slug（同類型的代稱）／id；同一批裡同一個比對值只能出現一次；
+ * - 比對：match_by=import_key（meta _ys_mcp_import_key，同一個類型裡唯一、不含垃圾桶，大小寫有分）／slug（同類型的代稱）／id；
+ *   同一批裡同一個比對值、同一個類型的 import_key 都只能出現一次；
+ * - 比對到的文章目前帳號不能編輯（edit_post）：一律回「找不到或沒有權限」，不回 ID、標題、狀態、hash、連結（略過的列也一樣）；
  * - 動作：找到 → on_existing=update 改、skip 略過；找不到 → 新建（match_by=id 找不到是錯誤）；
  * - 內文、標題、摘要的不安全 HTML 與區塊檢查：直接用 post-create／post-update 的驗證（YSPostTools::validate_create／validate_update）；
  * - 分類：YSPostImportTerms（ID、名稱、「父 > 子」路徑；create_missing_terms 才新建）；
@@ -49,6 +51,12 @@ final class YSPostImportPlan {
 	public const BUDGET_MIN     = 2;
 	public const BUDGET_MAX     = 40;
 
+	/** PHP 執行時間上限要留的秒數（時間預算不超過上限減這個數；同 YS CART 匯入）。 */
+	public const BUDGET_RESERVE = 15;
+
+	/** 比對到但不能編輯、或找不到時的統一訊息（不透露文章存不存在、是哪一篇）。 */
+	public const NO_ACCESS = '比對到的文章找不到或沒有權限';
+
 	/**
 	 * 同一個請求裡的規劃快取（權限、驗證、核准條件、預覽連續呼叫；執行一律重算）。
 	 *
@@ -70,8 +78,20 @@ final class YSPostImportPlan {
 			'match_by'             => $match,
 			'on_existing'          => $exists,
 			'create_missing_terms' => ! empty( $input['create_missing_terms'] ),
-			'time_budget'          => max( self::BUDGET_MIN, min( self::BUDGET_MAX, $budget ) ),
+			'time_budget'          => self::budget( $budget ),
 		];
+	}
+
+	/**
+	 * 這次的時間預算（秒）：要求的值夾在 BUDGET_MIN～BUDGET_MAX，再不超過 PHP 執行時間上限減 BUDGET_RESERVE
+	 * （同 YSCartImportRunner::budget；上限 0＝不限制，例如 WP-CLI）。
+	 *
+	 * @param int $requested 要求的秒數。
+	 */
+	public static function budget( int $requested ): int {
+		$budget = max( self::BUDGET_MIN, min( self::BUDGET_MAX, $requested ) );
+		$limit  = (int) ini_get( 'max_execution_time' );
+		return $limit > 0 ? max( self::BUDGET_MIN, min( $budget, $limit - self::BUDGET_RESERVE ) ) : $budget;
 	}
 
 	/**
@@ -99,6 +119,7 @@ final class YSPostImportPlan {
 		$plans   = [];
 		$seen    = [];
 		$targets = [];
+		$keys    = [];
 		foreach ( $rows as $i => $row ) {
 			$plan = self::row( is_array( $row ) ? $row : [], (int) $i, $opt );
 			if ( '' !== $plan['match_value'] ) {
@@ -107,6 +128,15 @@ final class YSPostImportPlan {
 					$plan['errors'][] = '跟第 ' . ( $seen[ $dup ] + 1 ) . ' 列的 ' . $opt['match_by'] . ' 相同（同一批同一個比對值只能出現一次）。';
 				} else {
 					$seen[ $dup ] = (int) $i;
+				}
+			}
+			// 比對方式不是 import_key 時，要寫入的 import_key 在同一批同一個類型裡也不能重複（不然兩篇會拿到同一個鍵）。
+			if ( 'import_key' !== $opt['match_by'] && '' !== $plan['import_key'] && in_array( $plan['action'], [ 'create', 'update' ], true ) ) {
+				$k = $plan['post_type'] . '|' . $plan['import_key'];
+				if ( isset( $keys[ $k ] ) ) {
+					$plan['errors'][] = '跟第 ' . ( $keys[ $k ] + 1 ) . ' 列的 import_key 相同（同一批同一個類型的 import_key 只能出現一次）。';
+				} else {
+					$keys[ $k ] = (int) $i;
 				}
 			}
 			if ( $plan['post'] instanceof \WP_Post && 'skip' !== $plan['action'] ) {
@@ -165,6 +195,8 @@ final class YSPostImportPlan {
 			'rank_math'      => [],
 			'primary'        => [],
 			'fields'         => [],
+			'fields_before'  => [],
+			'fields_after'   => [],
 			'errors'         => [],
 			'forbidden'      => [],
 			'warnings'       => [],
@@ -206,7 +238,7 @@ final class YSPostImportPlan {
 				$p['title'] = $post->post_title;
 			}
 		} elseif ( 'id' === $opt['match_by'] ) {
-			$p['errors'][] = '找不到 #' . (int) ( $row['id'] ?? 0 ) . '（match_by=id 只能改既有的；要新建請用 import_key 或 slug 比對）。';
+			$p['errors'][] = self::no_access( 'id #' . (int) ( $row['id'] ?? 0 ) ) . 'match_by=id 只能改既有的；要新建請用 import_key 或 slug 比對。';
 			return $p;
 		} else {
 			$p['action'] = 'create';
@@ -215,13 +247,13 @@ final class YSPostImportPlan {
 			return $p;
 		}
 
-		// 匯入鍵不能被別篇用掉（比對方式不是 import_key 時）。
+		// 匯入鍵不能被同類型的別篇用掉（比對方式不是 import_key 時）；那一篇不能編輯時不說是哪一篇。
 		if ( '' !== $p['import_key'] && 'import_key' !== $opt['match_by'] ) {
-			$owner = self::find_by_key( $p['import_key'] );
+			$owner = self::find_by_key( $p['import_key'], $type->name );
 			if ( is_string( $owner ) ) {
 				$p['errors'][] = $owner;
 			} elseif ( $owner instanceof \WP_Post && ( ! $post instanceof \WP_Post || $owner->ID !== $post->ID ) ) {
-				$p['errors'][] = 'import_key 已經用在 #' . $owner->ID . '（' . $owner->post_type . '），不能再給另一篇。';
+				$p['errors'][] = 'import_key 已經用在' . ( current_user_can( 'edit_post', $owner->ID ) ? ' #' . $owner->ID : '同類型的另一篇' ) . '，不能再給另一篇。';
 			}
 		}
 
@@ -259,19 +291,22 @@ final class YSPostImportPlan {
 	 * @return array{post: \WP_Post|null, match: string, value: string}|string
 	 */
 	private static function match( array $row, array $opt, string $type_name ) {
+		$type = '' !== $type_name ? $type_name : 'post';
 		switch ( $opt['match_by'] ) {
 			case 'id':
 				$id = isset( $row['id'] ) && is_numeric( $row['id'] ) ? (int) $row['id'] : 0;
 				if ( $id <= 0 ) {
 					return 'match_by=id 時每一列都要有 id。';
 				}
-				$post = get_post( $id );
-				if ( ! $post instanceof \WP_Post || 'auto-draft' === $post->post_status || ! in_array( $post->post_type, YSPostTools::allowed_post_types(), true ) ) {
-					return '找不到 #' . $id . '，或它的類型不開放給 YS MCP（match_by=id 只能改既有的）。';
+				$label = 'id #' . $id;
+				$post  = get_post( $id );
+				// 找不到、類型不開放、不能編輯：同一句話（match_by=id 只能改既有的）。
+				if ( ! $post instanceof \WP_Post || 'auto-draft' === $post->post_status || ! in_array( $post->post_type, YSPostTools::allowed_post_types(), true ) || ! current_user_can( 'edit_post', $post->ID ) ) {
+					return self::no_access( $label ) . 'match_by=id 只能改既有的；要新建請用 import_key 或 slug 比對。';
 				}
 				return [
 					'post'  => $post,
-					'match' => 'id #' . $id,
+					'match' => $label,
 					'value' => 'id:' . $id,
 				];
 			case 'slug':
@@ -280,7 +315,7 @@ final class YSPostImportPlan {
 				if ( '' === $slug ) {
 					return 'match_by=slug 時每一列都要有 slug（網址代稱）。';
 				}
-				$type  = '' !== $type_name ? $type_name : 'post';
+				$label = 'slug「' . $slug . '」';
 				$posts = get_posts(
 					[
 						'name'             => $slug,
@@ -294,11 +329,15 @@ final class YSPostImportPlan {
 					]
 				);
 				if ( count( $posts ) > 1 ) {
-					return 'slug「' . $slug . '」在 ' . $type . ' 有不只一篇（' . implode( '、', array_map( static fn( $x ) => '#' . $x->ID, $posts ) ) . '），請改用 id 或 import_key 比對。';
+					return $label . '在 ' . $type . ' 有不只一篇' . self::editable_ids( $posts ) . '，請改用 id 或 import_key 比對。';
+				}
+				$post = $posts[0] ?? null;
+				if ( $post instanceof \WP_Post && ! current_user_can( 'edit_post', $post->ID ) ) {
+					return self::no_access( $label );
 				}
 				return [
-					'post'  => $posts[0] ?? null,
-					'match' => 'slug「' . $slug . '」',
+					'post'  => $post,
+					'match' => $label,
 					'value' => 'slug:' . $type . ':' . $slug,
 				];
 			default:
@@ -306,36 +345,74 @@ final class YSPostImportPlan {
 				if ( '' === $key ) {
 					return 'match_by=import_key 時每一列都要有 import_key（來源資料的唯一編號，例：原站文章 ID 或網址）。';
 				}
-				$post = self::find_by_key( $key );
+				$label = 'import_key「' . mb_substr( $key, 0, 60 ) . '」';
+				$post  = self::find_by_key( $key, $type );
 				if ( is_string( $post ) ) {
 					return $post;
 				}
+				if ( $post instanceof \WP_Post && ! current_user_can( 'edit_post', $post->ID ) ) {
+					return self::no_access( $label );
+				}
 				return [
 					'post'  => $post,
-					'match' => 'import_key「' . mb_substr( $key, 0, 60 ) . '」',
-					'value' => 'key:' . $key,
+					'match' => $label,
+					'value' => 'key:' . $type . ':' . $key,
 				];
 		}
 	}
 
 	/**
-	 * 用匯入鍵找文章（任何類型；不含自動草稿、修訂）。回字串＝錯誤（不只一篇）。
+	 * 統一的「找不到或沒有權限」訊息（只帶這一列自己給的比對值）。
 	 *
-	 * @param string $key 匯入鍵。
+	 * @param string $label 比對值的說明。
+	 */
+	private static function no_access( string $label ): string {
+		return self::NO_ACCESS . '（' . $label . '）。';
+	}
+
+	/**
+	 * 不只一篇時列出目前帳號能編輯的那幾篇（不能編輯的不列 ID）。
+	 *
+	 * @param \WP_Post[] $posts 文章。
+	 */
+	private static function editable_ids( array $posts ): string {
+		$ids = [];
+		foreach ( $posts as $post ) {
+			if ( $post instanceof \WP_Post && current_user_can( 'edit_post', $post->ID ) ) {
+				$ids[] = '#' . $post->ID;
+			}
+		}
+		return [] === $ids ? '' : '（你能編輯的：' . implode( '、', $ids ) . '）';
+	}
+
+	/**
+	 * 用匯入鍵找文章：同一個類型、不含垃圾桶與自動草稿，大小寫有分（資料庫比對後再用 PHP 嚴格核對）。回字串＝錯誤（不只一篇）。
+	 *
+	 * @param string $key       匯入鍵。
+	 * @param string $post_type 類型。
 	 * @return \WP_Post|null|string
 	 */
-	public static function find_by_key( string $key ) {
+	public static function find_by_key( string $key, string $post_type ) {
 		global $wpdb;
-		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT p.ID FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_status <> 'auto-draft' AND p.post_type NOT IN ( 'revision', 'attachment' ) ORDER BY p.ID ASC LIMIT 3",
+				"SELECT p.ID, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_type = %s AND p.post_status NOT IN ( 'trash', 'auto-draft' ) ORDER BY p.ID ASC LIMIT 50",
 				self::KEY_META,
-				$key
+				$key,
+				$post_type
 			)
 		);
-		$ids = array_map( 'intval', (array) $ids );
+		$ids = [];
+		foreach ( (array) $rows as $row ) {
+			// 資料庫的定序不分大小寫、尾端空白也算相等：這裡逐字核對。
+			if ( isset( $row->meta_value ) && $key === (string) $row->meta_value ) {
+				$ids[ (int) $row->ID ] = (int) $row->ID;
+			}
+		}
+		$ids = array_values( $ids );
 		if ( count( $ids ) > 1 ) {
-			return 'import_key「' . mb_substr( $key, 0, 60 ) . '」對到不只一篇（#' . implode( '、#', $ids ) . '），請改用 id 比對，或先用 post-meta 工具整理。';
+			$posts = array_filter( array_map( 'get_post', $ids ) );
+			return 'import_key「' . mb_substr( $key, 0, 60 ) . '」在 ' . $post_type . ' 對到不只一篇' . self::editable_ids( $posts ) . '，請改用 id 比對，或先用 post-meta 工具整理。';
 		}
 		$post = [] !== $ids ? get_post( $ids[0] ) : null;
 		return $post instanceof \WP_Post ? $post : null;
@@ -425,13 +502,16 @@ final class YSPostImportPlan {
 		if ( ! isset( $row['author'] ) || '' === $row['author'] || ( ! is_int( $row['author'] ) && ! is_string( $row['author'] ) ) ) {
 			return;
 		}
-		$user = self::find_user( $row['author'] );
+		$user  = self::find_user( $row['author'] );
+		$lists = current_user_can( 'list_users' );
+		// 沒有 list_users 的帳號：找不到與不能當作者同一句話，不透露帳號存不存在、有什麼權限。
+		$vague = '找不到可以當作者的使用者「' . mb_substr( (string) $row['author'], 0, 60 ) . '」（沒有 list_users 權限時只能給使用者 ID，而且他要能編輯' . $type->labels->name . '）。';
 		if ( ! $user instanceof \WP_User ) {
-			$p['errors'][] = '找不到作者「' . mb_substr( (string) $row['author'], 0, 60 ) . '」（給使用者 ID、登入帳號或 Email）。';
+			$p['errors'][] = $lists ? '找不到作者「' . mb_substr( (string) $row['author'], 0, 60 ) . '」（給使用者 ID、登入帳號或 Email）。' : $vague;
 			return;
 		}
 		if ( ! user_can( $user, $type->cap->edit_posts ) ) {
-			$p['errors'][] = '作者 #' . $user->ID . ' 沒有編輯' . $type->labels->name . '的權限，不能當作者。';
+			$p['errors'][] = $lists ? '作者 #' . $user->ID . ' 沒有編輯' . $type->labels->name . '的權限，不能當作者。' : $vague;
 			return;
 		}
 		$current = $post instanceof \WP_Post ? (int) $post->post_author : get_current_user_id();
@@ -448,7 +528,7 @@ final class YSPostImportPlan {
 	}
 
 	/**
-	 * 找使用者。
+	 * 找使用者：ID 一律可以；登入帳號、Email、代稱只給有 list_users 的帳號（不然可以拿來試出誰有帳號）。
 	 *
 	 * @param int|string $who ID、登入帳號、Email、代稱。
 	 */
@@ -456,6 +536,9 @@ final class YSPostImportPlan {
 		if ( is_int( $who ) || ctype_digit( trim( (string) $who ) ) ) {
 			$user = get_userdata( (int) $who );
 			return $user instanceof \WP_User ? $user : null;
+		}
+		if ( ! current_user_can( 'list_users' ) ) {
+			return null;
 		}
 		$who = trim( (string) $who );
 		foreach ( false !== strpos( $who, '@' ) ? [ 'email', 'login' ] : [ 'login', 'slug' ] as $field ) {
@@ -718,6 +801,10 @@ final class YSPostImportPlan {
 		}
 		$p['warnings'] = array_merge( $p['warnings'], $prep['warnings'] );
 		$p['fields']   = $row['fields'];
+		// 給預覽與核准單的舊值 → 新值（欄位層已照 AI 可見的規則遮蔽）。
+		$full                 = is_array( $prep['prepared'] ) ? $prep['prepared'] : [];
+		$p['fields_before']   = (array) ( $full['before'] ?? [] );
+		$p['fields_after']    = (array) ( $full['after'] ?? [] );
 	}
 
 	/**
