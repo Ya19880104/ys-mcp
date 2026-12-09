@@ -9,6 +9,10 @@
  * （filter ys_mcp_elementor_allow_literal 為 true 且輸入 allow_literal=true 時才照寫並警告）。
  * 間距可直接寫值（單位限 px／em／rem／%／vw／vh）。
  *
+ * 動態標籤（1.4.0）：set-content 的 dynamic 參數、insert 與 page-write 元素上的 dynamic 鍵，由 YSElementorDynamic 檢查後組成
+ * settings.__dynamic__；寫死樣式的守門看「套 dynamic 之前」的元素（原本的 __dynamic__ 指紋規則不變），元素規則看套用之後的；
+ * 存檔後每個綁定都要讀回得到，對不上就還原。
+ *
  * @package YangSheep\MCP\Tools\Elementor
  */
 
@@ -100,7 +104,8 @@ final class YSElementorWriteTools {
 	}
 
 	/**
-	 * 寫死樣式的檢查：允許時轉成警告，不允許時回 WP_Error。
+	 * 新寫入內容的守門（原本就有的照指紋放行）：寫死的顏色與字型（管理員允許時轉成警告）、原始 __dynamic__、
+	 * 1.4.0 起會自己取資料的元件的資料來源設定（YSElementorDataSources）。後兩種不管管理員允不允許寫死樣式都拒收。
 	 *
 	 * @param array<int, mixed>                             $nodes    要寫的元素。
 	 * @param array<string, array{id: string, key: string}> $allowed  原本就有的指紋。
@@ -108,17 +113,24 @@ final class YSElementorWriteTools {
 	 * @return true|\WP_Error
 	 */
 	private static function literal_gate( array $nodes, array $allowed, array &$warnings ) {
-		$errors = YSElementorRules::new_literals( $nodes, $allowed );
-		if ( [] === $errors ) {
-			return true;
+		$literal = YSElementorRules::new_literals( $nodes, $allowed );
+		$hard    = YSElementorDataSources::violations( $nodes, $allowed );
+		$soft    = [];
+		foreach ( $literal as $e ) {
+			if ( in_array( $e['code'], [ 'literal_color_rejected', 'literal_font_rejected' ], true ) ) {
+				$soft[] = $e;
+			} else {
+				$hard[] = $e;
+			}
 		}
-		if ( YSElementorRules::literal_allowed() ) {
-			foreach ( $errors as $e ) {
+		if ( [] !== $soft && YSElementorRules::literal_allowed() ) {
+			foreach ( $soft as $e ) {
 				$warnings[] = '（管理員已允許，照寫）' . $e['message'];
 			}
-			return true;
+			$soft = [];
 		}
-		return YSElementorRules::to_error( $errors );
+		$errors = array_merge( $hard, $soft );
+		return [] === $errors ? true : YSElementorRules::to_error( $errors );
 	}
 
 	/**
@@ -154,12 +166,12 @@ final class YSElementorWriteTools {
 	/* ───────────── 6. element-set-content ───────────── */
 
 	/**
-	 * 這個元素可以用 set-content 改的鍵（name => 控制項或屬性定義）。
+	 * 這個元素可以用 set-content 改的鍵（name => 控制項或屬性定義）；1.4.0 起也是可以綁動態標籤的範圍（YSElementorDynamic）。
 	 *
 	 * @param object|null $type 類型物件。
 	 * @return array<string, array<string, mixed>>
 	 */
-	private static function content_keys( $type ): array {
+	public static function content_keys( $type ): array {
 		if ( YSElementorRules::is_atomic( $type ) ) {
 			$out = [];
 			foreach ( array_keys( (array) $type::get_props_schema() ) as $key ) {
@@ -186,7 +198,7 @@ final class YSElementorWriteTools {
 	 * @param string $key   控制項名稱。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function media_value( $value, string $key ) {
+	public static function media_value( $value, string $key ) {
 		$id = is_array( $value ) && isset( $value['id'] ) && is_numeric( $value['id'] ) ? (int) $value['id'] : 0;
 		if ( $id <= 0 || 'attachment' !== get_post_type( $id ) || ! current_user_can( 'read_post', $id ) ) {
 			return new \WP_Error( 'bad_media', '「' . $key . '」要給媒體庫附件 { "id": 附件ID }（先用 core 的 media-list 找）；不收外部網址。' );
@@ -206,7 +218,7 @@ final class YSElementorWriteTools {
 	 * @param string $key   控制項名稱。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function url_value( $value, string $key ) {
+	public static function url_value( $value, string $key ) {
 		$url = is_array( $value ) && is_string( $value['url'] ?? null ) ? trim( $value['url'] ) : ( is_string( $value ) ? trim( $value ) : '' );
 		if ( '' !== $url ) {
 			$scheme = (string) wp_parse_url( $url, PHP_URL_SCHEME );
@@ -232,7 +244,125 @@ final class YSElementorWriteTools {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function set_content( $input = null ) {
-		$doc = YSElementorDocument::prepare_write( $input );
+		$plan = self::plan_set_content( $input, true );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$doc      = $plan['doc'];
+		$tree     = $doc['tree'];
+		$node     = $plan['node'];
+		$settings = $plan['new']['settings'];
+		$warnings = $plan['warnings'];
+		YSElementorTree::apply_at(
+			$tree,
+			$plan['path'],
+			static function ( array &$target ) use ( $settings ) {
+				$target['settings'] = $settings;
+				return true;
+			}
+		);
+		$expect = YSElementorDynamic::expect_all( [ $plan['new'] ], [] !== $plan['dynamic'] ? [ (string) $node['id'] => $plan['dynamic'] ] : [] );
+		$saved  = YSElementorDocument::save( $doc['post'], $tree, $doc['raw'], [ (string) $node['id'] ] );
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
+		}
+		$bad = YSElementorDynamic::mismatches( $saved['tree'], $expect );
+		if ( [] !== $bad ) {
+			YSElementorDocument::restore( (int) $doc['post']->ID, $doc['raw'] );
+			return new \WP_Error( 'verify_failed', '動態標籤存檔後讀回對不上（' . implode( '、', $bad ) . '；Elementor 或其他外掛在存檔時改掉了），已還原成改之前的版本。請重新 page-read 確認。' );
+		}
+		$fresh_path = YSElementorTree::resolve_one( $saved['tree'], (string) $node['id'] );
+		$fresh      = is_array( $fresh_path ) ? (array) YSElementorTree::node_at( $saved['tree'], $fresh_path ) : [];
+		foreach ( $plan['keys'] as $key ) {
+			if ( wp_json_encode( $fresh['settings'][ $key ] ?? null ) !== wp_json_encode( $settings[ $key ] ) ) {
+				$warnings[] = '「' . $key . '」存檔後的值跟送出的不完全一樣（WordPress 或 Elementor 調整過，例如過濾 HTML）；請用 element-get 確認。';
+			}
+		}
+		$extra = [
+			'element_id' => (string) $node['id'],
+			'changed'    => $plan['keys'],
+			'warnings'   => $warnings,
+		];
+		if ( [] !== $plan['dynamic'] ) {
+			$extra['dynamic'] = $plan['dynamic'];
+		}
+		return YSElementorDocument::result( $doc['post'], $saved, $extra );
+	}
+
+	/**
+	 * element-set-content 的核准前驗證（不看暫時的編輯器鎖）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function validate_set_content( $input = null ) {
+		$plan = self::plan_set_content( $input, false );
+		return is_wp_error( $plan ) ? $plan : true;
+	}
+
+	/**
+	 * element-set-content 的核准單預覽：每個設定改之前→改之後、每個動態標籤綁什麼或移除（唯讀）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function preview_set_content( $input = null ) {
+		$plan = self::plan_set_content( $input, false );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$post  = $plan['doc']['post'];
+		$node  = $plan['node'];
+		$old   = isset( $node['settings'] ) && is_array( $node['settings'] ) ? $node['settings'] : [];
+		$short = static function ( $value ): string {
+			$text = is_string( $value ) ? $value : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+			return mb_strlen( $text ) > 300 ? mb_substr( $text, 0, 300 ) . '…' : $text;
+		};
+		$rows = [
+			[ 'label' => '頁面', 'value' => '#' . $post->ID . '「' . get_the_title( $post ) . '」（' . $post->post_status . '）' ],
+			[ 'label' => '元素', 'value' => (string) $node['id'] . '（' . (string) ( $node['widgetType'] ?? $node['elType'] ?? '' ) . '）' ],
+		];
+		foreach ( $plan['keys'] as $key ) {
+			$rows[] = [
+				'label' => $key,
+				'value' => ( array_key_exists( $key, $old ) ? $short( $old[ $key ] ) : '（沒設定）' ) . ' → ' . $short( $plan['new']['settings'][ $key ] ),
+			];
+		}
+		$bound = YSElementorDynamic::describe( $old[ YSElementorDynamic::KEY ] ?? [] );
+		foreach ( $plan['dynamic'] as $control => $one ) {
+			$before = isset( $bound[ $control ]['tag'] ) ? '原本綁 ' . $bound[ $control ]['tag'] . '；' : '';
+			$rows[] = [
+				'label' => '動態：' . $control,
+				'value' => $before . YSElementorDynamic::preview_line( (string) $control, $one ),
+			];
+		}
+		$warnings = $plan['warnings'];
+		if ( 'publish' === $post->post_status ) {
+			$warnings[] = '這頁已發佈，核准後前台立即生效（寫前會存修訂版，可還原）。';
+		}
+		$parts = [];
+		if ( [] !== $plan['keys'] ) {
+			$parts[] = '改 ' . count( $plan['keys'] ) . ' 個設定';
+		}
+		if ( [] !== $plan['dynamic'] ) {
+			$parts[] = '動態標籤 ' . count( $plan['dynamic'] ) . ' 個';
+		}
+		return [
+			'summary'  => '頁面 #' . $post->ID . ' 元素 ' . (string) $node['id'] . '：' . implode( '、', $parts ),
+			'rows'     => $rows,
+			'warnings' => $warnings,
+		];
+	}
+
+	/**
+	 * element-set-content 的檢查與要寫的元素（驗證、預覽、執行共用；只讀）。
+	 *
+	 * @param mixed $input       輸入。
+	 * @param bool  $check_locks 是否檢查編輯器鎖（執行時才檢查）。
+	 * @return array{doc: array<string, mixed>, path: int[], node: array<string, mixed>, new: array<string, mixed>, keys: string[], dynamic: array<string, mixed>, warnings: string[]}|\WP_Error
+	 */
+	private static function plan_set_content( $input, bool $check_locks ) {
+		$doc = YSElementorDocument::prepare_write( $input, $check_locks );
 		if ( is_wp_error( $doc ) ) {
 			return $doc;
 		}
@@ -241,10 +371,11 @@ final class YSElementorWriteTools {
 		if ( is_wp_error( $path ) ) {
 			return $path;
 		}
-		$node = (array) YSElementorTree::node_at( $tree, $path );
-		$in   = is_array( $input ) && is_array( $input['settings'] ?? null ) ? $input['settings'] : [];
-		if ( [] === $in ) {
-			return new \WP_Error( 'ys_mcp_nothing_to_update', 'settings 至少要有一個欄位。' );
+		$node    = (array) YSElementorTree::node_at( $tree, $path );
+		$in      = is_array( $input ) && is_array( $input['settings'] ?? null ) ? $input['settings'] : [];
+		$dynamic = is_array( $input ) && is_array( $input['dynamic'] ?? null ) ? $input['dynamic'] : [];
+		if ( [] === $in && [] === $dynamic ) {
+			return new \WP_Error( 'ys_mcp_nothing_to_update', 'settings 或 dynamic 至少要有一個欄位。' );
 		}
 		$type    = YSElementorRules::type_of( $node );
 		$allowed = self::content_keys( $type );
@@ -254,8 +385,14 @@ final class YSElementorWriteTools {
 		$settings = isset( $node['settings'] ) && is_array( $node['settings'] ) ? $node['settings'] : [];
 		foreach ( $in as $key => $value ) {
 			$key = (string) $key;
+			if ( YSElementorDynamic::KEY === $key ) {
+				return new \WP_Error( 'unknown_control', '「__dynamic__」不能直接寫。要綁動態標籤請用 dynamic 參數：{ "控制項": { "tag": 標籤名稱, "settings": { … } } }（可用的標籤用 elementor-dynamic-tags-list 查），移除給 null。' );
+			}
 			if ( in_array( $key, self::RESERVED_KEYS, true ) || ! isset( $allowed[ $key ] ) ) {
 				return new \WP_Error( 'unknown_control', '「' . $key . '」不是這個元素內容分頁的控制項。可以改的：' . implode( '、', array_slice( array_keys( $allowed ), 0, 40 ) ) . '。樣式請用 element-set-style。' );
+			}
+			if ( array_key_exists( $key, $dynamic ) ) {
+				return new \WP_Error( 'dynamic_conflict', '「' . $key . '」同時在 settings 與 dynamic：綁動態標籤時前台顯示標籤的值，固定值不會顯示。請只送其中一個。' );
 			}
 			$ctl_type = (string) ( $allowed[ $key ]['type'] ?? '' );
 			if ( 'media' === $ctl_type ) {
@@ -283,44 +420,42 @@ final class YSElementorWriteTools {
 		}
 		$new             = $node;
 		$new['settings'] = $settings;
+		// 寫死樣式的守門看套 dynamic 之前的元素：__dynamic__ 還是原本的值，原本就有的照指紋放行（規則不變）。
+		$gate_node = $new;
+		$summary   = [];
+		if ( [] !== $dynamic ) {
+			$done = YSElementorDynamic::apply( $new, $dynamic, $allowed );
+			if ( is_wp_error( $done ) ) {
+				return $done;
+			}
+			$new     = $done['node'];
+			$summary = $done['summary'];
+		}
 
 		$errors = YSElementorRules::validate_nodes( [ $new ], self::kind_at( $tree, array_slice( $path, 0, -1 ) ), count( $path ) - 1, self::ids_except( $tree, $node ) );
 		if ( [] !== $errors ) {
 			return YSElementorRules::to_error( $errors );
 		}
 		$warnings = [];
-		$gate     = self::literal_gate( [ $new ], YSElementorRules::literal_fingerprints( $tree ), $warnings );
+		$gate     = self::literal_gate( [ $gate_node ], YSElementorRules::literal_fingerprints( $tree ), $warnings );
 		if ( true !== $gate ) {
 			return $gate;
 		}
-		YSElementorTree::apply_at(
-			$tree,
-			$path,
-			static function ( array &$target ) use ( $settings ) {
-				$target['settings'] = $settings;
-				return true;
-			}
-		);
-		$saved = YSElementorDocument::save( $doc['post'], $tree, $doc['raw'], [ (string) $node['id'] ] );
-		if ( is_wp_error( $saved ) ) {
-			return $saved;
-		}
-		$fresh_path = YSElementorTree::resolve_one( $saved['tree'], (string) $node['id'] );
-		$fresh      = is_array( $fresh_path ) ? (array) YSElementorTree::node_at( $saved['tree'], $fresh_path ) : [];
+		$bound = is_array( $new['settings'][ YSElementorDynamic::KEY ] ?? null ) ? $new['settings'][ YSElementorDynamic::KEY ] : [];
 		foreach ( array_keys( $in ) as $key ) {
-			if ( wp_json_encode( $fresh['settings'][ $key ] ?? null ) !== wp_json_encode( $settings[ $key ] ) ) {
-				$warnings[] = '「' . $key . '」存檔後的值跟送出的不完全一樣（WordPress 或 Elementor 調整過，例如過濾 HTML）；請用 element-get 確認。';
+			if ( isset( $bound[ (string) $key ] ) ) {
+				$warnings[] = '「' . $key . '」綁著動態標籤，前台顯示的是標籤的值；剛改的固定值要拿掉動態標籤（dynamic: { "' . $key . '": null }）才看得到。';
 			}
 		}
-		return YSElementorDocument::result(
-			$doc['post'],
-			$saved,
-			[
-				'element_id' => (string) $node['id'],
-				'changed'    => array_map( 'strval', array_keys( $in ) ),
-				'warnings'   => $warnings,
-			]
-		);
+		return [
+			'doc'      => $doc,
+			'path'     => $path,
+			'node'     => $node,
+			'new'      => $new,
+			'keys'     => array_map( 'strval', array_keys( $in ) ),
+			'dynamic'  => $summary,
+			'warnings' => $warnings,
+		];
 	}
 
 	/* ───────────── 7. element-set-style ───────────── */
@@ -551,12 +686,19 @@ final class YSElementorWriteTools {
 		if ( $count > self::MAX_INSERT_NODES ) {
 			return new \WP_Error( 'too_many_elements', '一次最多插入 ' . self::MAX_INSERT_NODES . ' 個元素（這次 ' . $count . ' 個），請分批。' );
 		}
-		$errors = YSElementorRules::validate_nodes( [ $element ], self::kind_at( $tree, $parent_path ), count( $parent_path ), $existing );
+		// 1.4.0：元素上的 dynamic 鍵展開成 settings.__dynamic__（伺服器組字串）；寫死樣式的守門看展開前的（AI 直接寫的 __dynamic__ 照舊拒收）。
+		$gate_src = $element;
+		$expanded = YSElementorDynamic::expand( [ $element ] );
+		if ( is_wp_error( $expanded ) ) {
+			return $expanded;
+		}
+		$element = (array) $expanded['nodes'][0];
+		$errors  = YSElementorRules::validate_nodes( [ $element ], self::kind_at( $tree, $parent_path ), count( $parent_path ), $existing );
 		if ( [] !== $errors ) {
 			return YSElementorRules::to_error( $errors );
 		}
 		$warnings = [];
-		$gate     = self::literal_gate( [ $element ], [], $warnings );
+		$gate     = self::literal_gate( [ $gate_src ], [], $warnings );
 		if ( true !== $gate ) {
 			return $gate;
 		}
@@ -566,22 +708,28 @@ final class YSElementorWriteTools {
 		if ( true !== $ok ) {
 			return $ok;
 		}
+		$expect  = YSElementorDynamic::expect_all( [ $element ], $expanded['summary'] );
 		$new_ids = array_keys( YSElementorTree::collect_ids( [ $element ] ) );
 		$saved   = YSElementorDocument::save( $doc['post'], $tree, $doc['raw'], $new_ids );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
-		return YSElementorDocument::result(
-			$doc['post'],
-			$saved,
-			[
-				'element_id' => (string) $element['id'],
-				'new_ids'    => $new_ids,
-				'parent_id'  => '' !== $parent_id ? $parent_id : null,
-				'position'   => max( 0, min( $position, count( $children ) ) ),
-				'warnings'   => $warnings,
-			]
-		);
+		$bad = YSElementorDynamic::mismatches( $saved['tree'], $expect );
+		if ( [] !== $bad ) {
+			YSElementorDocument::restore( (int) $doc['post']->ID, $doc['raw'] );
+			return new \WP_Error( 'verify_failed', '動態標籤存檔後讀回對不上（' . implode( '、', $bad ) . '），已還原成改之前的版本。請重新 page-read 確認。' );
+		}
+		$extra = [
+			'element_id' => (string) $element['id'],
+			'new_ids'    => $new_ids,
+			'parent_id'  => '' !== $parent_id ? $parent_id : null,
+			'position'   => max( 0, min( $position, count( $children ) ) ),
+			'warnings'   => $warnings,
+		];
+		if ( [] !== $expanded['summary'] ) {
+			$extra['dynamic'] = $expanded['summary'];
+		}
+		return YSElementorDocument::result( $doc['post'], $saved, $extra );
 	}
 
 	/* ───────────── 9. element-move ───────────── */
@@ -876,19 +1024,25 @@ final class YSElementorWriteTools {
 		$elements = $plan['elements'];
 		$old      = $plan['old'];
 		$warnings = $plan['warnings'];
+		$expect   = YSElementorDynamic::expect_all( $elements, $plan['dynamic'] );
 		$saved    = YSElementorDocument::save( $doc['post'], $elements, $doc['raw'], array_keys( YSElementorTree::collect_ids( $elements ) ) );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
-		return YSElementorDocument::result(
-			$doc['post'],
-			$saved,
-			[
-				'elements_before' => $old,
-				'elements_after'  => YSElementorTree::count_nodes( $saved['tree'] ),
-				'warnings'        => $warnings,
-			]
-		);
+		$bad = YSElementorDynamic::mismatches( $saved['tree'], $expect );
+		if ( [] !== $bad ) {
+			YSElementorDocument::restore( (int) $doc['post']->ID, $doc['raw'] );
+			return new \WP_Error( 'verify_failed', '動態標籤存檔後讀回對不上（' . implode( '、', $bad ) . '），已還原成改之前的版本。請重新 page-read 確認。' );
+		}
+		$extra = [
+			'elements_before' => $old,
+			'elements_after'  => YSElementorTree::count_nodes( $saved['tree'] ),
+			'warnings'        => $warnings,
+		];
+		if ( [] !== $plan['dynamic'] ) {
+			$extra['dynamic'] = $plan['dynamic'];
+		}
+		return YSElementorDocument::result( $doc['post'], $saved, $extra );
 	}
 
 	/**
@@ -926,6 +1080,15 @@ final class YSElementorWriteTools {
 			[ 'label' => '改之前的類型', 'value' => self::kind_counts( $plan['doc']['tree'] ) ],
 			[ 'label' => '改之後的類型', 'value' => self::kind_counts( $plan['elements'] ) ],
 		];
+		$lines = [];
+		foreach ( $plan['dynamic'] as $element_id => $controls ) {
+			foreach ( (array) $controls as $control => $one ) {
+				$lines[] = $element_id . '.' . YSElementorDynamic::preview_line( (string) $control, $one );
+			}
+		}
+		if ( [] !== $lines ) {
+			$rows[] = [ 'label' => '動態標籤', 'value' => implode( "\n", array_slice( $lines, 0, 40 ) ) . ( count( $lines ) > 40 ? "\n…共 " . count( $lines ) . ' 個' : '' ) ];
+		}
 		$warnings = $plan['warnings'];
 		if ( $plan['new'] * 2 < $plan['old'] ) {
 			$warnings[] = '新的樹比原本少一半以上（allow_shrink=true）：大部分內容會被換掉。';
@@ -945,7 +1108,7 @@ final class YSElementorWriteTools {
 	 *
 	 * @param mixed $input       輸入。
 	 * @param bool  $check_locks 是否檢查編輯器鎖（執行時才檢查）。
-	 * @return array{doc: array<string, mixed>, elements: array<int, mixed>, old: int, new: int, warnings: string[]}|\WP_Error
+	 * @return array{doc: array<string, mixed>, elements: array<int, mixed>, old: int, new: int, warnings: string[], dynamic: array<string, mixed>}|\WP_Error
 	 */
 	private static function plan_page_write( $input, bool $check_locks ) {
 		$doc = YSElementorDocument::prepare_write( $input, $check_locks );
@@ -966,12 +1129,19 @@ final class YSElementorWriteTools {
 		if ( $old >= 4 && $new * 2 < $old && ! YSElementorArgs::bool( $input, 'allow_shrink' ) ) {
 			return new \WP_Error( 'shrink_rejected', '新的樹只有 ' . $new . ' 個元素，原本有 ' . $old . ' 個（少了一半以上）。如果真的要大幅刪減，請跟使用者確認後加 allow_shrink=true。' );
 		}
-		$errors = YSElementorRules::validate_nodes( $elements, null, 0, [] );
+		// 1.4.0：元素上的 dynamic 鍵展開成 settings.__dynamic__；寫死樣式的守門看展開前的（原本就有的 __dynamic__ 照指紋保留）。
+		$gate_src = $elements;
+		$expanded = YSElementorDynamic::expand( $elements );
+		if ( is_wp_error( $expanded ) ) {
+			return $expanded;
+		}
+		$elements = $expanded['nodes'];
+		$errors   = YSElementorRules::validate_nodes( $elements, null, 0, [] );
 		if ( [] !== $errors ) {
 			return YSElementorRules::to_error( $errors );
 		}
 		$warnings = [];
-		$gate     = self::literal_gate( $elements, YSElementorRules::literal_fingerprints( $doc['tree'] ), $warnings );
+		$gate     = self::literal_gate( $gate_src, YSElementorRules::literal_fingerprints( $doc['tree'] ), $warnings );
 		if ( true !== $gate ) {
 			return $gate;
 		}
@@ -981,6 +1151,7 @@ final class YSElementorWriteTools {
 			'old'      => $old,
 			'new'      => $new,
 			'warnings' => $warnings,
+			'dynamic'  => $expanded['summary'],
 		];
 	}
 }

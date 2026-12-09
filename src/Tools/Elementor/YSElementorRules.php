@@ -501,7 +501,8 @@ final class YSElementorRules {
 				}
 			}
 		);
-		return $out;
+		// 1.4.0：會自己取資料的元件（JetEngine Dynamic Field…、Listing Grid）的資料來源設定，同一份指紋（YSElementorDataSources 檢查）。
+		return $out + YSElementorDataSources::fingerprints( $nodes );
 	}
 
 	/**
@@ -549,8 +550,8 @@ final class YSElementorRules {
 	public static function new_literals( array $nodes, array $allowed ): array {
 		$errors = [];
 		foreach ( self::literal_fingerprints( $nodes ) as $fp => $where ) {
-			if ( isset( $allowed[ $fp ] ) ) {
-				continue;
+			if ( isset( $allowed[ $fp ] ) || 0 === strpos( $fp, YSElementorDataSources::FP ) ) {
+				continue; // 資料來源設定由 YSElementorDataSources::violations 檢查（不是寫死的樣式）。
 			}
 			[ $kind, $value ] = explode( ':', $fp, 2 );
 			$code     = 'color' === $kind ? 'literal_color_rejected' : ( 'font' === $kind ? 'literal_font_rejected' : 'dynamic_tag_rejected' );
@@ -558,7 +559,7 @@ final class YSElementorRules {
 				? '寫死的顏色 ' . $value . '（設定 ' . $where['key'] . '）。顏色請用 Kit 全站色：用 element-set-style 的 colors，或在設定的 __globals__ 寫 globals/colors?id=…（kit-get 查 ID）。'
 				: ( 'font' === $kind
 					? '寫死的字型 ' . $value . '（設定 ' . $where['key'] . '）。字型請用 Kit 全站字型（element-set-style 的 typography）。'
-					: '新的動態標籤（__dynamic__）不開放由 AI 新增。' );
+					: '不能直接寫新的 __dynamic__（原始標籤字串）。要綁動態標籤請在元素上用 dynamic：{ "控制項": { "tag": 標籤名稱, "settings": { … } } }（element-set-content 的 dynamic 參數，或 insert／page-write 元素物件裡的 dynamic 鍵），由伺服器檢查後組成；可用的標籤用 elementor-dynamic-tags-list 查。' );
 			$errors[] = [
 				'id'      => $where['id'],
 				'path'    => $where['key'],
