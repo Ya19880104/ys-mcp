@@ -121,6 +121,7 @@ final class YSMcpModule {
 | `abilities` | ability 名稱 => `{ approval }` | 認領自己用 `wp_register_ability` 註冊的工具（最多 100 個）；`approval`：`always`、`approval`、`auto`。 |
 | `style_classes` | 類別名 => `{ description, group, parent, modifiers, example }` | 0.3.0-beta.4。模組前台 CSS 裡的設計類別（最多 300 個），GreenShift 工具當成可用類別：`classes-list` 列成 `source: module`（唯讀、不附 CSS 值）、`markup-validate` 與寫入工具不報 `unknown_class`、`class-upsert` 不准建同名的全域類別。類別名格式 `^[a-z][a-z0-9_-]{0,80}$`（BEM 的 `--`、`__` 可以用）。`description` 必填（純文字 500 字）；`group` 選填（純文字分組名，例 `card`、`title`、`卡片`，40 字）；`parent` 選填（要搭配的外層類別名）；`modifiers` 選填（修飾類別名的陣列，每個類別最多 20 個）；`example` 選填（一段區塊標記範例，2000 字）。其他欄位不收（樣式寫在模組自己的 CSS）。類別名、`parent`、`modifiers` 可以用自己的樣式前綴或通過核對的 `class_prefixes` 開頭（0.3.0-beta.5）。宣告了（非空陣列）就保留自己的前綴（0.3.0-beta.6，見 0.3「保留前綴」）。 |
 | `class_prefixes` | 字串陣列 | 0.3.0-beta.5。前台類別不是身分前綴開頭的模組（例 `acme-hero`、`bk-badge`）宣告自己的類別前綴，最多 5 個，格式 `^[a-z][a-z0-9]{1,30}-$`（小寫英數、字母開頭、2～31 字，最後接一個連字號，中間不能再有連字號；例 `acme-`）。要過 0.3「類別前綴」的四項核對才採用；採用後 `style_classes` 的類別名與 `modifiers` 可以用這個開頭。宣告了（非空陣列）就保留自己的前綴，不帶 `style_classes` 也一樣（0.3.0-beta.6，見 0.3「保留前綴」）。 |
+| `fields` | 群組代稱 => 宣告 | 1.4.0。開放給欄位層工具（`fields-schema`／`fields-get`／`fields-update`）的自訂欄位，可附「輸入欄位」與計算（`compute`），最多 20 組。格式與規則見 0.6。 |
 | `summary`、`docs`、`option_docs`、`table_docs` | 字串 | 給 AI 的說明，同 `ys_mcp_module_profile`（上限 2000、20000、4000、4000 字）。 |
 | `block_docs`、`examples`、`operations` | 陣列 | 同 `ys_mcp_module_profile` 的格式（`block_docs` 最多 100 個、每個 8000 字；`examples` 最多 20 個，`title` 200、`description` 1000、`markup` 20000 字；`operations` 最多 40 個，`ability`／`route` 191、`description` 2000 字）。 |
 
@@ -184,6 +185,7 @@ mu-plugin 或佈景（不管有沒有外掛標頭）時分不清是誰，整筆�
 | `style_classes` | 類別名、`modifiers`、`parent` 都要用自己的前綴開頭：身分前綴與宣告的前綴，底線換成連字號、後面接 `-`（例 `ys_bk` → `ys-bk-`、`acme` → `acme-`），而且別人的識別字沒有更長的符合；或用通過核對的 `class_prefixes` 開頭（0.3.0-beta.5；這種名稱不再比識別字，類別前綴核對時已經看過站上別的外掛與佈景的 `.css`）；不能用保留開頭 `gs-`、`gs_`、`gspb`、`gsbp-`（GreenShift）、`wp-`、`has-`、`is-`、`align`（WordPress）、`ct-`（Blocksy）；不能是先註冊的模組宣告過的類別或修飾類別（先註冊的優先）。不通過的類別整個拒收；`group`、`parent`、`modifiers` 裡錯的、`example` 型別錯的只拒收那一欄或那一個。另外看模組資料夾裡的 `.css` 檔（略過 `vendor`、`node_modules`、`tests`、隱藏資料夾與符號連結；最多 200 檔、6 層、單檔 2 MB、合計 8 MB）有沒有出現 `.類別名`：找不到的在「收件錯誤」記一筆提醒 `css_missing`（不算錯誤、照收；樣式寫在 PHP 輸出或主題裡可以不管）。檢查結果存在快取表 12 小時，模組版本、主檔修改時間或宣告的類別變了就重看，不是每個請求都掃。 |
 | `class_prefixes` | 0.3.0-beta.5。每個前綴依序核對，有一項不過就拒收那一個（原因寫在後台「模組註冊」明細），其他照收：<br>1 **本身**：格式（見 0.2）；不能用保留開頭（同 `style_classes`：`gs-`、`gs_`、`gspb`、`gsbp-`、`wp-`、`has-`、`is-`、`align`、`ct-`）；不能是工具類或框架前綴（下面「工具類前綴排除清單」）；跟自己的樣式前綴相同（例 `ys-bk-`）不用宣告、拒收。<br>2 **別的模組沒用**：先註冊的模組已經採用的類別前綴（先註冊的優先；只算通過核對的）、其他註冊的樣式前綴（代稱與 Text Domain 推出來的，例 `ys-booking-`；0.3.0-beta.6 起也算它宣告的 `prefixes` 推出來的，例宣告 `acme` → `acme-`），兩邊互為開頭就算重疊（例 `ys-` 是 `ys-booking-` 的開頭）。<br>3 **自己的 `.css` 有**：模組資料夾的 `.css` 檔至少有一個 `.前綴xxx` 類別選擇器（前綴後面至少一個名稱字元）。註解、字串、`url(…)` 與屬性值（`{…}` 裡的宣告）不算；略過 `vendor`、`node_modules`、`tests`、`test`、`languages`、`dist-tests`、隱藏資料夾與符號連結；最多 200 檔、6 層、單檔 2 MB、合計 8 MB。單檔模組沒有自己的資料夾，不收。<br>4 **站上別人的 `.css` 沒有**：其他啟用中的資料夾型外掛（含網路啟用；單檔外掛沒有資料夾，不看）、mu-plugins 根目錄（只看那一層）與每個子資料夾、目前佈景與父佈景的 `.css`，有用到 `.前綴xxx` 就拒收，原因寫明是誰、哪個檔、哪個類別（例「外掛 foo（assets/app.css 的 .acme-hero）」，最多列 3 個，多的補總數）。略過的資料夾同 3；別人合計最多 1500 檔、32 MB，單檔 2 MB、6 層；每個外掛或佈景最多走 3000 個檔。沒看完（超過上限）時照收，後台明細註明「有些檔案太多或太大，沒有全部看完」。<br>**快取**：3、4 的掃描結果存在快取表 `ys_mcp_cache` 的 `module_class_prefix:<代稱>:<雜湊>` 12 小時（`YSCacheStore`，不新增 `wp_options` 列），同一請求內另外記在記憶體。鍵（簽章）含模組身分、資料夾、版本、主檔修改時間、要掃的前綴，以及每個掃描根的戳記（啟用中外掛的 basename、版本、主檔修改時間；mu-plugins 與子資料夾的修改時間；佈景 `style.css` 的修改時間）：一般請求只比這些（stat 幾十個檔，不走資料夾），外掛啟用、停用、更新或佈景換了就重掃。值另外存檔案指紋（每個 `.css` 的相對路徑、修改時間、大小）：後台「模組註冊」分頁載入時重算指紋（只 stat、不讀內容），不一樣就重掃——只改了 `.css`、版本沒變時，打開這一頁就會更新。 |
 | 說明類 | 型別要對（字串或陣列），再照 `ys_mcp_module_profile` 的規則截長度（超過記提醒 `truncated`，見 0.2「文字上限」）、去私用區字元。 |
+| `fields` | 1.4.0。`compute` 回呼要定義在這個模組自己的資料夾裡（跟 `abilities` 的 `execute_callback` 同一套身分核對），不是的整組拒收；meta 鍵不能是受保護的鍵、不能像秘密；兩個模組宣告同一個鍵兩邊都拒收。完整規則見 0.6。 |
 
 **工具類前綴排除清單**（`class_prefixes`，0.3.0-beta.5，`YSModuleRegistrations::CLASS_PREFIX_UTILITY`）：前綴去掉結尾的 `-` 後**完全等於**下面任何一個就拒收
 （`mtx-`、`cols2-` 不算；一個字母的 `m-`、`p-`、`d-` 格式本來就不收）。這些是 CSS 框架、圖示字型、WordPress 與佈景大量使用的開頭，
@@ -272,6 +274,7 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
 | 後台「模組註冊」明細 | 0.3.0-beta.5。「類別前綴」列出採用的前綴（模組 `.css` 裡有幾個這個開頭的類別、前幾個例子、別人的 `.css` 有沒有全部看完），被拒收的列在「被拒收的項目」並寫原因（撞用時寫明是誰、哪個檔、哪個類別）。0.3.0-beta.7：「保留前綴」一列列出這個模組保留的前綴（`reserved_prefixes()`，見 0.3「保留前綴」）；鍵說明表註明「宣告 class_prefixes 或 style_classes 即保留前綴」。 |
 | GreenShift 舊式全域類別 | 0.3.0-beta.7。`gspb_global_settings['global_classes']` 裡不是 `class-upsert` 管的條目（名稱不是 upsert 前綴 `ys-` 開頭，或沒有 `value`、只有 CSS），`classes-list` 列成 `source: global_legacy`（唯讀，附 `names`：`value` 加 CSS 裡每條規則的主類別）；名稱是模組宣告的類別（`reason: module_class`）或用模組的保留前綴開頭（`reason: reserved_prefix`）時標 `conflicts_with_module: true`、`conflicts` 與 `warning`。`site-info` 加 `legacy_class_count`、`legacy_conflict_count`、`legacy_conflicts`、`legacy_note`（「有舊式全域類別，會在含 GreenShift 區塊的頁面輸出」）。工具不改也不刪這些條目。 |
 | 說明 | 註冊的 `summary`、`docs`… 跟 `ys_mcp_module_profile` 同鍵時以註冊為準，註冊沒給的鍵照收 filter 的；`readonly_options` 照收 filter 的（只會更嚴）。 |
+| 欄位層工具 | 1.4.0。`fields` 宣告的欄位出現在 `fields-schema`（`provider: module:<代稱>`），用 `fields-get`／`fields-update` 讀寫；模組不在模組清單（黑名單或被 `ys_mcp_modules` 排除）時不列。見 0.6。 |
 
 沒註冊的模組一切照舊（自動偵測、前綴推斷 option 與資料表、命名空間推斷 ability）。
 
@@ -305,6 +308,132 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
   （`.foo .acme-card` 不算撞 `acme-`）；沒有類別的規則（`body{…}`、`p{…}`）照樣會輸出、會影響全站，但不標撞名。
 - **重疊核對看別人宣告的 `prefixes`、不看核對結果**（0.3.0-beta.6）：別的模組宣告、但自己核對沒過的 `prefixes`（格式像前綴的：
   4～64 字、小寫英數與底線、字母開頭），一樣會讓重疊的 `class_prefixes` 被拒收；要核對別人的 `prefixes` 得先驗證別人的註冊，互相問會遞迴。
+- **`fields` 的計算會跑好幾次**（1.4.0）：核准前驗證、核准單預覽、風險判斷、真正寫入前各算一次，前三次在唯讀防護裡跑（寫資料庫會被擋）。
+  `compute` 要是純計算：不寫資料、不打外部 API、不依賴時間或亂數，同樣的輸入給同樣的結果。
+- **`fields` 只支援單一值的 meta**（1.4.0）：宣告的型別不含 `repeater`、`group`、`flexible`；要存結構化資料請用 `json` 型別配 `schema`。
+  後台「模組註冊」明細目前只列 `fields` 被拒收的項目，採用的欄位請用 `fields-schema` 看。
+
+### 0.6 自訂欄位 `fields`（1.4.0）
+
+宣告格式（群組代稱 `^[a-z0-9_-]{1,60}$`，最多 20 組）：
+
+```php
+'fields' => [
+	'<群組代稱>' => [
+		'label'       => '後台與 AI 看到的群組名稱',
+		'object_type' => 'post',                 // post、term、user
+		'subtypes'    => [ 'product' ],          // post：文章類型；term：分類法；user：不要給
+		'fields'      => [                       // meta 鍵 => 欄位（最多 100 個）
+			'<meta 鍵>' => [
+				'type'        => 'number',       // 見下面「型別」
+				'label'       => '名稱',
+				'description' => '給 AI 的說明（500 字）',
+				'schema'      => [ 'type' => 'number', 'minimum' => 0 ], // 選填，沒給照型別產生
+				'options'     => [ '值' => '標籤' ], // select、multiselect、checkbox、radio 必填
+				'required'    => false,          // true＝不能清空
+				'writable'    => true,           // false＝只由 compute 寫（計算欄位）
+				'pii'         => false,          // true＝個資，沒有 include_pii 時遮蔽（名稱像電話、地址、Email 的也會自動判斷）
+			],
+		],
+		'input'       => [                       // 選填：只給 compute 用、不存（最多 50 個；要有 compute）
+			'<名稱>' => [ 'type' => 'number', 'label' => '…', 'schema' => [ … ] ],
+		],
+		'compute'     => 'my_module_compute',    // 選填：callable
+	],
+],
+```
+
+**型別**：`text`、`textarea`、`wysiwyg`、`number`、`boolean`、`select`、`multiselect`、`checkbox`、`radio`、`date`、`datetime`、`time`、`color`、`url`、`email`、`image`、`gallery`、`file`、`post`、`posts`、`term`、`terms`、`user`、`users`、`json`。
+`schema` 要是有 `type` 的 JSON schema（不超過 5000 字）；寫入時照它用 `rest_validate_value_from_schema` 驗證、`rest_sanitize_value_from_schema` 清理。
+值存在物件的 meta（`update_metadata`，單一值；`null`＝刪除）。`input` 的名稱是 `^[a-z][a-z0-9_]{0,59}$`，不能跟同組的 meta 鍵同名。
+
+**核對**（不通過的那一項拒收，原因在後台「模組註冊」的被拒收項目，`section` 是 `fields`、`item` 是 `群組`、`群組.鍵`、`群組.input.名稱`、`群組.compute` 或 `群組.subtypes`）：
+
+| 項目 | 條件 |
+|---|---|
+| `object_type`、`subtypes` | `object_type` 只能是 `post`、`term`、`user`。`subtypes` 要存在；文章類型不能是交易類型（訂單、退款、優惠券、訂閱、YS CART 類型），不合的逐一拒收，一個都不剩整組拒收；`user` 不能給 `subtypes`。 |
+| 歸屬 | `compute` 回呼定義的檔案要在這個模組的資料夾裡（身分 id 跟註冊的模組相同，見 0.3「身分」）；不是的整組拒收（`compute 回呼不在這個模組的資料夾裡`），不會只收欄位不收計算。 |
+| meta 鍵 | 格式 `^[A-Za-z_][A-Za-z0-9_-]{0,99}$`；**不能是受保護的鍵**：`_wp_`、`_edit_`、`_ys_mcp_`、`ys_mcp_`、`_rank_math_`、`rank_math_`、`_elementor_`、`_wc_`、`_woocommerce_`、`_transient_`、`_site_transient_`、`_oembed_`、`_menu_item_` 開頭，WooCommerce 的 `_price`、`_regular_price`、`_sale_price`、`_sku`、`_stock`、`_stock_status`、`_manage_stock`、`total_sales` 等內部鍵，使用者的 `*_capabilities`、`*_user_level`（價格請用 `compute` 回 `props`）；**不能像秘密**（名稱含 password、secret、token、api_key…）。meta 鍵不用是模組自己的前綴：模組常常是把站上既有的欄位開放給 AI。 |
+| 撞鍵 | **兩個模組宣告同一個鍵**（同一種物件、`subtypes` 有重疊；`user` 一律算重疊）：兩邊都拒收，請協調由一個模組宣告。同一個模組的兩個群組宣告同一個鍵：後面的拒收。 |
+| 欄位宣告 | `type` 要在上面的清單；`select`、`multiselect`、`checkbox`、`radio` 要給 `options`；`schema` 格式不對拒收。群組裡一個可用的欄位都沒有就整組拒收。 |
+| `input` | 沒有 `compute` 時拒收（欄位照收）；名稱格式不對、跟 meta 鍵同名拒收。 |
+
+**優先順序**：同一個 meta 鍵也是 ACF 欄位或已註冊 meta 時，欄位層只列模組宣告的那個（模組 > ACF 與其他外掛 > 已註冊 meta）。
+名稱相同但存在不同地方時，先列的用原名、後面的加前綴（模組的前綴是 `<代稱>:`）。
+
+**權限**：宣告就是「這些鍵可以給 AI 寫」，不再看 `edit_post_meta` 這類逐鍵權限；物件層照常（`edit_post`、`edit_term`、`edit_user`），寫入照
+`fields-update` 的核准規則（已上線的物件要核准、清空欄位算破壞性）。代理一樣要被授權 `fields-update`。
+
+**compute**：
+
+```php
+/**
+ * @param array $values 這組這次送來的值（欄位與輸入，照 schema 清理過；null＝要清空）。沒送的不在裡面。
+ * @param array $ctx    object_id（int）、object_type、subtype、group（群組代稱）、
+ *                      existing（這組每個 meta 鍵目前的值，沒有的是 null）。
+ * @return array|WP_Error { meta?: { 鍵: 值 }, props?: { 屬性: 值 } }；WP_Error＝拒絕這次修改（訊息原樣給 AI）。
+ */
+function my_module_compute( array $values, array $ctx );
+```
+
+- 同一組只要送了任何一個欄位或輸入就呼叫一次；沒送到這組就不呼叫。
+- 回傳只能有 `meta`、`props` 兩個鍵，其他鍵或不是陣列 → 整筆拒收（`ys_mcp_fields_compute`）。
+- `meta`：只能是這組宣告的鍵（沒宣告的 → 拒收），照該鍵的 `schema` 驗證；蓋過 AI 送的同名值。`writable: false` 的鍵只能由這裡寫。
+- `props`：只能用在 WooCommerce 商品與變體（`subtypes` 是 `product`、`product_variation`），只開放 `regular_price`、`sale_price`、
+  `date_on_sale_from`、`date_on_sale_to`、`weight`、`length`、`width`、`height`；數字要 0 以上（字串或數字），日期 `YYYY-MM-DD`，空字串＝清空。
+  欄位寫完才用 `WC_Product::set_props()`＋`save()` 套到商品，讀回不一致或存不進去時商品改回原值、欄位也還原。
+- 拋出例外或回 `WP_Error` → 整筆不寫，錯誤碼 `ys_mcp_fields_compute`。
+- 計算會跑好幾次（見 0.5），要是純計算。
+
+**範例：代購定價**（模組 `acme-proxy-pricing`，放在 `plugins/acme-proxy-pricing/`）：AI 給美金原價，模組依匯率算台幣售價，順便改商品原價。
+
+```php
+add_action(
+	'ys_mcp_register',
+	static function ( $registrar ) {
+		$registrar->module(
+			'acme-proxy-pricing',
+			[
+				'contract' => 1,
+				'name'     => '代購定價',
+				'fields'   => [
+					'pricing' => [
+						'label'       => '代購定價',
+						'object_type' => 'post',
+						'subtypes'    => [ 'product' ],
+						'fields'      => [
+							'pp_usd_amount' => [ 'type' => 'number', 'label' => '美金原價', 'schema' => [ 'type' => 'number', 'minimum' => 0 ] ],
+							'pp_rate'       => [ 'type' => 'number', 'label' => '匯率', 'schema' => [ 'type' => 'number', 'minimum' => 1, 'maximum' => 100 ] ],
+							'pp_twd_price'  => [ 'type' => 'number', 'label' => '台幣售價', 'writable' => false, 'description' => '由美金原價 × 匯率算出（無條件進位）' ],
+						],
+						'input'       => [
+							'usd' => [ 'type' => 'number', 'label' => '美金（只算、不另外存）', 'schema' => [ 'type' => 'number', 'minimum' => 0 ] ],
+						],
+						'compute'     => 'acme_pp_compute',
+					],
+				],
+			]
+		);
+	}
+);
+
+function acme_pp_compute( array $values, array $ctx ) {
+	$usd  = $values['usd'] ?? $values['pp_usd_amount'] ?? $ctx['existing']['pp_usd_amount'] ?? null;
+	$rate = $values['pp_rate'] ?? $ctx['existing']['pp_rate'] ?? 32;
+	if ( null === $usd || '' === $usd ) {
+		return new WP_Error( 'acme_pp_no_usd', '請先給美金原價（usd 或 pp_usd_amount）。' );
+	}
+	$twd = (int) ceil( (float) $usd * (float) $rate );
+	return [
+		'meta'  => [ 'pp_usd_amount' => (float) $usd, 'pp_twd_price' => $twd ],
+		'props' => [ 'regular_price' => (string) $twd ],
+	];
+}
+```
+
+AI 的流程：`fields-get`（`object_type=post`、`object_id=<商品 ID>`）拿 `hash` → `fields-update` 送 `{ "usd": 25 }` 與 `expected_hash`。
+預覽列出 `pp_usd_amount`、`pp_twd_price` 的「前 → 後」與「商品 regular_price 前 → 後」；已發佈的商品要管理員核准，草稿直接寫。
+送 `{ "pp_twd_price": 900 }` 會被拒（計算欄位只能讀）。
 
 ## 1. Ability 怎麼被歸到模組
 
