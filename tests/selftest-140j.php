@@ -1,6 +1,6 @@
 <?php
 /**
- * YS MCP 1.4.0 J 線自我測試：JetEngine 工具包（jetengine）與 meta box 欄位提供者。
+ * YS MCP 1.4.0 自我測試：JetEngine 工具包（jetengine）與 meta box 欄位提供者。
  *
  * 用法（測試站，JetEngine 啟用、CCT 模組開著）：
  * wp eval-file selftest-140j.php --user=<管理員>

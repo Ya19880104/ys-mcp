@@ -62,7 +62,7 @@ final class YSJetEnginePack extends YSAbstractPack {
 	];
 
 	public function __construct() {
-		// 欄位層（F）用 filter 收集提供者；JetEngine 沒載入時回呼自己不加。
+		// 欄位層用 filter 收集提供者；JetEngine 沒載入時回呼自己不加。
 		// priority 5：內建工具包的提供者排在第三方（預設 priority 10）前面，撞名時先來的留原名。
 		add_filter( 'ys_mcp_field_providers', [ self::class, 'field_providers' ], 5 );
 	}
