@@ -40,7 +40,18 @@ final class YSCorePack extends YSAbstractPack {
 	}
 
 	public function guides(): array {
-		return [ 'site-overview', 'core', 'rest' ];
+		return [ 'site-overview', 'core', 'rest', 'posts-import' ];
+	}
+
+	/**
+	 * 指引的標題與說明（內建指引 site-overview、core、rest 的在 YSGuideRepository）。
+	 *
+	 * @return array<string, array{0: string, 1: string}>
+	 */
+	public function guide_meta(): array {
+		return [
+			'posts-import' => [ '文章批次匯入', '用 posts-import 取代 WP All Import 匯文章：列的格式、比對與重送、分類路徑、圖片下載、Rank Math、自訂欄位、核准與時間預算，附 WP All Import 欄位對照。' ],
+		];
 	}
 
 	/**
@@ -84,7 +95,8 @@ final class YSCorePack extends YSAbstractPack {
 			YSMaintenanceTools::definitions(),
 			YSRestTools::definitions(),
 			YSSkillTools::definitions(), // 0.3.0-beta.1：SKILLS（skills-list、skill-get）
-			YSWidgetTools::definitions() // 1.1.0：小工具（widgets-list、widgets-changeset-draft）
+			YSWidgetTools::definitions(), // 1.1.0：小工具（widgets-list、widgets-changeset-draft）
+			YSPostImportTools::definitions() // 1.4.0：文章批次匯入（posts-import-preview、posts-import）
 		);
 	}
 

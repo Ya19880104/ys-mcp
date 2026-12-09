@@ -22,6 +22,7 @@
 | `post-meta-get`／`post-meta-update` | 自訂欄位 | 只能寫「已註冊、show_in_rest」的 key，依 schema 驗證；沒註冊的只能讀（秘密遮蔽）。`null`＝刪除。 |
 | `revisions-list`／`revision-compare`／`revision-restore` | 修訂版本 | compare 可用 `current` 和目前內容比；restore 前會先存目前內容。 |
 | `preview-link-create`／`preview-link-revoke` | 免登入預覽網址 | 草稿、待審、排程才需要；1～168 小時（預設 48），每篇最多 5 條，搜尋引擎不收錄。 |
+| `posts-import-preview`／`posts-import` | 批次匯入文章（取代 WP All Import） | 一次最多 20 列：分類路徑、主圖與內文圖片下載、自訂欄位、Rank Math 一起寫；用 import_key 比對，重送安全。先讀指引 `posts-import`。 |
 
 文章工具不開放交易資料：WooCommerce 的訂單、退款、優惠券、商品、變體、訂閱，以及 YS CART 的資料類型。商品、訂單請用 woocommerce 或 yscart 工具包。
 
