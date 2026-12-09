@@ -771,10 +771,12 @@ if ( empty( $t_prepare_failed ) ) {
 		];
 		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, $bad );
 		$errs = array_column( $p['errors'], 'code', 'name' );
-		$t_ok( '[4] 每種類型的不合法值都回錯（' . count( $bad ) . ' 個欄位各一筆）、什麼都不寫', count( $bad ) === count( $errs ) && [] === array_diff( array_keys( $bad ), array_keys( $errs ) ) && [] === ( $p['prepared']['acf'] ?? [] ), $t_json( [ array_diff( array_keys( $bad ), array_keys( $errs ) ), $p['errors'] ] ) );
+		$t_ok( '[4] 每種類型的不合法值都回錯（' . count( $bad ) . ' 個欄位各一筆，不重複報）、什麼都不寫', count( $bad ) === count( $p['errors'] ) && [] === array_diff( array_keys( $bad ), array_keys( $errs ) ) && [] === ( $p['prepared']['acf'] ?? [] ), $t_json( [ count( $p['errors'] ), array_diff( array_keys( $bad ), array_keys( $errs ) ), array_diff_key( $errs, $bad ), array_filter( $p['errors'], static fn( $e ) => '' === $e['name'] ) ] ) );
 		$t_ok( '[4] 文章欄位限定類型、分類欄位限定分類法、附件要是圖片的錯誤訊息寫明', false !== strpos( YSFieldRegistry::errors_text( $p['errors'] ), '只收 page' ) && false !== strpos( YSFieldRegistry::errors_text( $p['errors'] ), '不是圖片' ) );
 		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_html' => '<p>ok</p><script>alert(1)</script>' ] );
 		$t_ok( '[4] 不安全 HTML（新加的 script）拒收', [] !== $p['errors'], $t_json( $p['errors'] ) );
+		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_note' => '<a href="javascript:alert(1)">x</a>' ] );
+		$t_ok( '[4] 不安全 HTML 也檢查模組欄位（javascript: 連結拒收、commit 不寫）', [] !== $p['errors'] && 'ys_mcp_fields_has_errors' === $t_code( YSFieldRegistry::commit( 'post', 'post', $t_draft, $p ) ) && ! metadata_exists( 'post', $t_draft, 'ysmcp03_fm_note' ), $t_json( $p['errors'] ) );
 		$p = YSFieldRegistry::prepare( 'post', 'post', $t_plain, [ 'ysmcp03_acf_catonly' => 'x' ] );
 		$t_ok( '[4] 位置規則對不上的 ACF 欄位不能寫（不在這篇的欄位裡）', [ 'ys_mcp_fields_unknown' ] === $t_codes( $p ), $t_json( $p['errors'] ) );
 		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_group' => [ 'g_phone' => '0900000000' ] ] );
@@ -956,6 +958,15 @@ try {
 		YSRequestContext::clear();
 	}
 	wp_set_current_user( $t_admin );
+	// ACF：資料庫的欄位群組刪掉（還關著 acf-json 時刪）；本機群組移除（只在這個程序）。
+	if ( $t_db_group > 0 && 'acf-field-group' === get_post_type( $t_db_group ) && 0 === strpos( (string) get_the_title( $t_db_group ), 'ysmcp03-140f-' ) ) {
+		acf_delete_field_group( $t_db_group );
+	}
+	foreach ( $t_local_keys as $key ) {
+		acf_remove_local_field_group( $key );
+	}
+	$left_acf = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type IN ('acf-field-group','acf-field') AND ( post_title LIKE %s OR post_excerpt LIKE %s OR post_name LIKE %s )", $wpdb->esc_like( $t_tag ) . '%', 'ysmcp03_acf_dbtext', $wpdb->esc_like( 'field_ysmcp03_db_' ) . '%' ) ); // phpcs:ignore WordPress.DB
+	$t_ok( '[清理] ACF 存在資料庫的欄位群組與欄位刪掉', 0 === $left_acf, 'left=' . $left_acf );
 	foreach ( $t_filters as $row ) {
 		remove_filter( $row[0], $row[1], $row[2] );
 	}
@@ -995,15 +1006,6 @@ try {
 	$left_u = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->users} WHERE user_login LIKE %s", $wpdb->esc_like( $t_tag ) . '%' ) ); // phpcs:ignore WordPress.DB
 	$left_m = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->termmeta} WHERE term_id = %d", $t_terms[0] ?? 0 ) ) + (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->usermeta} WHERE user_id = %d", $t_users[0] ?? 0 ) ); // phpcs:ignore WordPress.DB
 	$t_ok( '[清理] 測試分類、帳號與它們的 meta 刪掉', 0 === $left_t && 0 === $left_u && 0 === $left_m, "terms={$left_t} users={$left_u} meta={$left_m}" );
-	// ACF：資料庫的欄位群組刪掉；本機群組移除（只在這個程序）。
-	if ( $t_db_group > 0 && 'acf-field-group' === get_post_type( $t_db_group ) && 0 === strpos( (string) get_the_title( $t_db_group ), 'ysmcp03-140f-' ) ) {
-		acf_delete_field_group( $t_db_group );
-	}
-	foreach ( $t_local_keys as $key ) {
-		acf_remove_local_field_group( $key );
-	}
-	$left_acf = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type IN ('acf-field-group','acf-field') AND ( post_title LIKE %s OR post_excerpt LIKE %s OR post_name LIKE %s )", $wpdb->esc_like( $t_tag ) . '%', 'ysmcp03_acf_dbtext', $wpdb->esc_like( 'field_ysmcp03_db_' ) . '%' ) ); // phpcs:ignore WordPress.DB
-	$t_ok( '[清理] ACF 存在資料庫的欄位群組與欄位刪掉', 0 === $left_acf, 'left=' . $left_acf );
 	// 代理、核准單、稽核。
 	if ( $t_agent > 0 ) {
 		$ag = YSAgentRepository::find( $t_agent );
