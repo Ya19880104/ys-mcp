@@ -1,0 +1,265 @@
+<?php
+/**
+ * YS CART 批次上架工具（1.4.0）：yscart-products-import-preview（讀）、yscart-products-import（寫，最多 20 列）。
+ *
+ * 一列＝一件商品：新增（product-create 的欄位、規格、庫存）或更新既有商品（product-update 的欄位、價格、規格、庫存），
+ * 每列可以一起帶 tabs（這件商品自己的頁籤、全域頁籤在這件的狀態、要不要顯示描述），也可以設 status（draft｜publish）。
+ * 檢查與寫入都用單件工具同一套（YSCartImportPlanner、YSCartImportRunner）。
+ *
+ * - 驗證（ys_validate，核准前只讀）：有任何一列不合格整批不執行、不開核准單；預覽工具逐列列出哪裡不合格。
+ * - 核准（ys_approval_when）：有列會上架、或更新到不是草稿的商品 → 要核准；只建草稿或改草稿 → 照授權。
+ * - 依輸入升級（ys_risk_when）：改既有商品的價格或規格 → 破壞性、只限網站管理員核准。
+ * - 預覽（ys_preview）：頁籤的 HTML 原文與連結去向排最前面（同樣內容只列一次），再逐列列出改前→改後。
+ * - 執行：逐列寫入，一列失敗不影響其他列；結果逐列列出 result、written、failed_step。
+ *
+ * 權限：manage_options＋YS CART 商品頁看得到；會更新既有商品時（on_existing=update）每件都要通過 YS CART 的逐商品判斷。
+ *
+ * @package YangSheep\MCP\Tools\YSCart
+ */
+
+namespace YangSheep\MCP\Tools\YSCart;
+
+use YangSheep\MCP\Tools\YSAbilityPolicy;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSCartImportTools {
+
+	/** 一次最多幾列。 */
+	public const MAX_ROWS = YSCartImportPlanner::MAX_ROWS;
+
+	/** 整批新的或改過內容的頁籤，不同的內容最多幾段。 */
+	public const MAX_TAB_SOURCES = YSCartImportPlanner::MAX_TAB_SOURCES;
+
+	/* ───────────── 權限 ───────────── */
+
+	/**
+	 * 預覽：商品頁看得到（各列對到的商品能不能改，在預覽結果逐列標出）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function can_preview( $input = null ) {
+		unset( $input );
+		return YSCartEnv::can( YSCartEnv::PAGE_PRODUCTS, '預覽批次上架' );
+	}
+
+	/**
+	 * 執行：商品頁看得到；on_existing=update 時，每一列對到的既有商品都要通過 YS CART 的逐商品判斷。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function can_import( $input = null ) {
+		$base = YSCartEnv::can( YSCartEnv::PAGE_PRODUCTS, '批次上架商品' );
+		if ( true !== $base ) {
+			return $base;
+		}
+		$input = is_array( $input ) ? $input : [];
+		if ( 'update' !== ( $input['on_existing'] ?? 'skip' ) ) {
+			return true;
+		}
+		foreach ( self::target_ids( $input ) as $id ) {
+			$ok = YSCartEnv::can_product( $id, '修改這個商品' );
+			if ( true !== $ok ) {
+				return $ok;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * 各列對到的既有商品 ID。
+	 *
+	 * @param array<string, mixed> $input 輸入。
+	 * @return int[]
+	 */
+	private static function target_ids( array $input ): array {
+		$by_id = 'id' === ( $input['match_by'] ?? 'sku' );
+		$out   = [];
+		foreach ( array_slice( (array) ( $input['rows'] ?? [] ), 0, YSCartImportPlanner::MAX_ROWS ) as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			if ( $by_id ) {
+				$id = (int) ( $row['product_id'] ?? 0 );
+				if ( $id > 0 ) {
+					$out[] = $id;
+				}
+				continue;
+			}
+			$sku = trim( (string) ( $row['sku'] ?? '' ) );
+			if ( '' !== $sku ) {
+				$out = array_merge( $out, YSCartImportPlanner::ids_by_sku( $sku ) );
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/* ───────────── 預覽工具 ───────────── */
+
+	/**
+	 * yscart-products-import-preview：逐列判斷新增／更新／略過，列出會改什麼、錯誤，以及執行要帶的 hash 與頁籤 baseline。不寫入。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>
+	 */
+	public static function preview( $input = null ): array {
+		$plan   = YSCartImportPlanner::plan( $input, false );
+		$rows   = [];
+		$counts = [
+			'create' => 0,
+			'update' => 0,
+			'skip'   => 0,
+			'error'  => 0,
+		];
+		foreach ( $plan['rows'] as $r ) {
+			++$counts[ $r['action'] ];
+			$rows[] = [
+				'index'         => $r['index'],
+				'action'        => $r['action'],
+				'product_id'    => $r['product_id'] > 0 ? $r['product_id'] : null,
+				'sku'           => $r['sku'],
+				'title'         => $r['title'],
+				'status'        => $r['status'],
+				'hash'          => $r['hash'],
+				'tabs_baseline' => $r['tabs_baseline'],
+				'steps'         => $r['steps'],
+				'changes'       => $r['changes'],
+				'errors'        => $r['errors'],
+				'notes'         => $r['notes'],
+			];
+		}
+		return [
+			'match_by'           => $plan['match_by'],
+			'on_existing'        => $plan['on_existing'],
+			'rows'               => $rows,
+			'batch_errors'       => $plan['batch_errors'],
+			'counts'             => $counts,
+			'needs_approval'     => $plan['needs_approval'],
+			'approval_reasons'   => $plan['approval_reasons'],
+			'admin_only'         => $plan['admin_only'],
+			'admin_only_reasons' => $plan['admin_only_reasons'],
+			'next'               => [] === $plan['batch_errors'] && 0 === $plan['errors']
+				? '可以用 yscart-products-import 送出同樣的 rows：更新的列帶上這裡的 hash（expected_hash），有 tabs 的更新列帶上 tabs_baseline（tabs.expected_baseline）。'
+				: '先修正 errors 與 batch_errors 再送；yscart-products-import 只要有一列不合格就整批不執行。',
+		];
+	}
+
+	/* ───────────── 寫入工具的回呼 ───────────── */
+
+	/**
+	 * 核准前驗證（只讀）：有任何一列不合格，整批不執行、不開核准單。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function validate( $input = null ) {
+		$plan = YSCartImportPlanner::plan( $input, true );
+		$msgs = $plan['batch_errors'];
+		foreach ( $plan['rows'] as $r ) {
+			$msgs = array_merge( $msgs, $r['errors'] );
+		}
+		if ( [] === $msgs ) {
+			return true;
+		}
+		$n = (int) $plan['errors'];
+		return new \WP_Error(
+			'ys_mcp_invalid_input',
+			( $n > 0 ? "有 {$n} 列不合格，" : '' ) . '整批沒有執行：' . implode( '；', array_slice( $msgs, 0, 6 ) )
+				. ( count( $msgs ) > 6 ? '…（共 ' . count( $msgs ) . ' 項，用 yscart-products-import-preview 看每一列）' : '' )
+		);
+	}
+
+	/**
+	 * 這一次要不要核准：有列會上架、或更新到不是草稿的商品。
+	 *
+	 * @param mixed $input 輸入。
+	 */
+	public static function approval_when( $input = null ): bool {
+		$plan = YSCartImportPlanner::plan( $input, true );
+		return [] !== $plan['batch_errors'] || $plan['errors'] > 0 || $plan['needs_approval'];
+	}
+
+	/**
+	 * 依輸入升級：改既有商品的價格或規格 → 破壞性（只限網站管理員核准）。
+	 *
+	 * @param mixed $input 輸入。
+	 */
+	public static function risk_when( $input = null ): ?string {
+		$plan = YSCartImportPlanner::plan( $input, true );
+		return [] === $plan['batch_errors'] && 0 === $plan['errors'] && $plan['admin_only'] ? YSAbilityPolicy::RISK_DESTRUCTIVE : null;
+	}
+
+	/**
+	 * 核准單預覽：頁籤 HTML 原文與去向在最前面（同樣內容只列一次），再逐列列出改前→改後。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function approval_preview( $input = null ) {
+		$ok = self::validate( $input );
+		if ( is_wp_error( $ok ) ) {
+			return $ok;
+		}
+		$plan = YSCartImportPlanner::plan( $input, true );
+		$src  = [];
+		foreach ( $plan['sources'] as $s ) {
+			$src = array_merge( $src, YSCartTabTools::source_rows( '第 ' . implode( '、', $s['rows'] ) . ' 列 ' . $s['label'], (string) $s['html'] ) );
+		}
+		$rows    = [];
+		$counts  = [
+			'create' => 0,
+			'update' => 0,
+			'skip'   => 0,
+		];
+		$publish = 0;
+		$notes   = [];
+		foreach ( $plan['rows'] as $r ) {
+			++$counts[ $r['action'] ];
+			$publish += 'publish' === $r['target_status'] ? 1 : 0;
+			$head     = 'create' === $r['action'] ? '新增' : ( 'update' === $r['action'] ? '更新 #' . $r['product_id'] : '略過 #' . $r['product_id'] );
+			$value    = 'skip' === $r['action'] ? '對到既有商品，on_existing=skip，不寫入。' : implode( "\n", $r['changes'] );
+			$rows[]   = [
+				'label' => '第 ' . $r['index'] . ' 列：' . $head . '「' . $r['title'] . '」',
+				'value' => mb_strlen( $value ) > 3800 ? mb_substr( $value, 0, 3800 ) . '…（其餘見完整參數）' : $value,
+				'tone'  => 'skip' === $r['action'] ? 'normal' : ( 'publish' === $r['target_status'] || [] !== $r['escalate'] ? 'danger' : 'warning' ),
+			];
+			foreach ( $r['notes'] as $note ) {
+				$notes[] = '第 ' . $r['index'] . ' 列：' . $note;
+			}
+		}
+		$warnings = [ '逐列執行：一列失敗不影響其他列；已寫入的列不會因為後面的列失敗而還原（結果逐列列出 written、failed_step）。' ];
+		if ( $plan['admin_only'] ) {
+			$warnings[] = '價格與規格影響顧客付的錢，這張單只限網站管理員核准：' . implode( '、', $plan['admin_only_reasons'] ) . '。';
+		}
+		if ( $publish > 0 ) {
+			$warnings[] = '上架後顧客立刻看得到、買得到，會用上面的價格結帳。請確認價格正確再核准。';
+		}
+		return [
+			'summary'  => '批次上架 ' . count( $plan['rows'] ) . ' 列：新增 ' . $counts['create'] . '、更新 ' . $counts['update'] . '、略過 ' . $counts['skip'] . ( $publish > 0 ? '；上架 ' . $publish . ' 件' : '' ),
+			'rows'     => YSCartTabTools::preview_rows( $src, $rows ),
+			'warnings' => array_merge( $warnings, array_slice( $notes, 0, 15 ) ),
+		];
+	}
+
+	/**
+	 * yscart-products-import：逐列寫入。全部列都沒有寫入（都失敗）時回錯誤；其他情況回逐列結果。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function import( $input = null ) {
+		$res = YSCartImportRunner::run( is_array( $input ) ? $input : [] );
+		$c   = $res['counts'];
+		if ( 0 === $c['created'] + $c['updated'] + $c['skipped'] + $c['partial'] && $c['failed'] + $c['not_run'] > 0 ) {
+			$errs = [];
+			foreach ( $res['results'] as $r ) {
+				$e      = (string) ( $r['error'] ?? '' );
+				$errs[] = ( 0 === mb_strpos( $e, '第 ' ) ? '' : '第 ' . $r['index'] . ' 列：' ) . $e;
+			}
+			return new \WP_Error( 'ys_mcp_yscart_import_failed', '這批沒有寫入任何商品：' . implode( '；', array_slice( $errs, 0, 6 ) ), [ 'results' => $res['results'] ] );
+		}
+		return $res;
+	}
+}
