@@ -31,6 +31,7 @@
  * 對外 HTTP 一律擋（pre_http_request）：只有測試用的公開位址（IP 字面值，不查 DNS）回假圖片，並模擬 cURL 的位址回報；不會真的連外網。
  * 執行期註冊的測試類型、分類法、meta 只在這個程序裡。自建資料一律 ysmcp03- 前綴，結束時讀回後刪除並確認沒有殘留。
  * 設定表 access_policy（[10] 讓作者帳號的代理通過政策）先存原始列，結束時照原樣放回並讀回。
+ * 測試分類法的子項快取 option（ysmcp03_140p_tax_children）結束時刪掉；殘留檢查也掃 ysmcp03 開頭的 options。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
  * @package YangSheep\MCP
@@ -878,6 +879,8 @@ try {
 			}
 		}
 	}
+	// 階層式分類法的子項快取（WordPress 刪分類時會馬上重建這個 option，所以分類刪完再刪）。
+	delete_option( $t_tax . '_children' );
 	// 代理、核准單、稽核。
 	foreach ( $t_agents as $ag ) {
 		$row = YSAgentRepository::find( $ag );
@@ -917,6 +920,9 @@ try {
 		$left_agent += (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'approvals' ) . ' WHERE agent_id = %d', $ag ) ); // phpcs:ignore WordPress.DB
 		$left_agent += (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE agent_id = %d', $ag ) ); // phpcs:ignore WordPress.DB
 	}
+	// options：ysmcp03 開頭的都算（含分類法子項快取 ysmcp03_140p_tax_children）。
+	$left_opts = (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'ysmcp03' ) . '%' ) ); // phpcs:ignore WordPress.DB
+	$t_ok( '[清理] options 沒有 ysmcp03 開頭的殘留', [] === $left_opts, wp_json_encode( $left_opts ) );
 	$t_ok( '[清理] 測試文章、附件、分類、帳號、代理、核准單、稽核都刪掉，沒有殘留', 0 === $left_posts && 0 === $left_terms && 0 === $left_users && 0 === $left_agent, "posts={$left_posts} terms={$left_terms} users={$left_users} agents={$left_agent}" );
 	echo "小計：PASS {$t_pass}／FAIL {$t_fail}／SKIP {$t_skip}\n";
 	if ( $t_fail > 0 ) {
