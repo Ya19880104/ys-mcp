@@ -375,6 +375,39 @@ final class YSCartPack extends YSAbstractPack {
 			],
 			'required'   => [ 'attributes' ],
 		];
+		// 1.4.0：新增商品的屬性、改規格的 update 項目，product-create／product-variants-update 與批次上架共用。
+		$attrs    = [
+			'type'     => 'array',
+			'maxItems' => 5,
+			'items'    => [
+				'type'       => 'object',
+				'properties' => [
+					'name'         => [ 'type' => 'string', 'maxLength' => 100 ],
+					'values'       => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'maxLength' => 100 ], 'minItems' => 1, 'maxItems' => 50 ],
+					'display_type' => [ 'type' => 'string', 'enum' => [ 'pill', 'select', 'color', 'image' ], 'default' => 'pill' ],
+				],
+				'required'   => [ 'name', 'values' ],
+			],
+		];
+		$v_update = [
+			'type'     => 'array',
+			'maxItems' => 100,
+			'items'    => [
+				'type'       => 'object',
+				'properties' => [
+					'variant_id'      => [ 'type' => 'integer', 'minimum' => 1 ],
+					'price'           => [ 'type' => [ 'number', 'string' ] ],
+					'sale_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
+					'cost_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
+					'sku'             => [ 'type' => 'string', 'maxLength' => 100 ],
+					'sale_price_from' => [ 'type' => [ 'string', 'null' ] ],
+					'sale_price_to'   => [ 'type' => [ 'string', 'null' ] ],
+					'weight'          => [ 'type' => [ 'number', 'string', 'null' ] ],
+					'expected_price'  => [ 'type' => [ 'number', 'string' ] ],
+				],
+				'required'   => [ 'variant_id' ],
+			],
+		];
 
 		$t = [];
 
@@ -454,19 +487,7 @@ final class YSCartPack extends YSAbstractPack {
 					'sale_price_from' => [ 'type' => [ 'string', 'null' ] ],
 					'sale_price_to'   => [ 'type' => [ 'string', 'null' ] ],
 					'stock_qty'       => [ 'type' => 'integer', 'minimum' => -1 ],
-					'attributes'      => [
-						'type'     => 'array',
-						'maxItems' => 5,
-						'items'    => [
-							'type'       => 'object',
-							'properties' => [
-								'name'         => [ 'type' => 'string', 'maxLength' => 100 ],
-								'values'       => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'maxLength' => 100 ], 'minItems' => 1, 'maxItems' => 50 ],
-								'display_type' => [ 'type' => 'string', 'enum' => [ 'pill', 'select', 'color', 'image' ], 'default' => 'pill' ],
-							],
-							'required'   => [ 'name', 'values' ],
-						],
-					],
+					'attributes'      => $attrs,
 					'variants'        => [ 'type' => 'array', 'maxItems' => 100, 'items' => $variant ],
 				] + $typed,
 				[ 'title' ]
@@ -502,25 +523,7 @@ final class YSCartPack extends YSAbstractPack {
 				[
 					'product_id'    => $pid,
 					'expected_hash' => $hash,
-					'update'        => [
-						'type'     => 'array',
-						'maxItems' => 100,
-						'items'    => [
-							'type'       => 'object',
-							'properties' => [
-								'variant_id'      => [ 'type' => 'integer', 'minimum' => 1 ],
-								'price'           => [ 'type' => [ 'number', 'string' ] ],
-								'sale_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
-								'cost_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
-								'sku'             => [ 'type' => 'string', 'maxLength' => 100 ],
-								'sale_price_from' => [ 'type' => [ 'string', 'null' ] ],
-								'sale_price_to'   => [ 'type' => [ 'string', 'null' ] ],
-								'weight'          => [ 'type' => [ 'number', 'string', 'null' ] ],
-								'expected_price'  => [ 'type' => [ 'number', 'string' ] ],
-							],
-							'required'   => [ 'variant_id' ],
-						],
-					],
+					'update'        => $v_update,
 					'add'           => [ 'type' => 'array', 'maxItems' => 50, 'items' => $variant ],
 					'delete'        => [ 'type' => 'array', 'maxItems' => 50, 'items' => [ 'type' => 'integer', 'minimum' => 1 ] ],
 				],
@@ -856,6 +859,39 @@ final class YSCartPack extends YSAbstractPack {
 		if ( YSCartTabTools::available() ) {
 			$content = [ 'type' => 'string', 'maxLength' => YSCartTabTools::MAX_CONTENT, 'description' => '頁籤內容（HTML；不收 script、style 標籤、iframe 等嵌入、事件屬性、javascript: 網址；其他照 WordPress 的 wp_kses_post 過濾）。' ];
 			$title   = [ 'type' => 'string', 'minLength' => 1, 'maxLength' => YSCartTabTools::MAX_TITLE, 'description' => '頁籤名稱（1～255 字，純文字）。' ];
+			// 1.4.0：單件商品頁籤的參數，product-tabs-update 與批次上架（每列的 tabs）共用。
+			$tab_custom  = [
+				'type'        => 'array',
+				'maxItems'    => YSCartTabTools::MAX_CUSTOM,
+				'items'       => [
+					'type'                 => 'object',
+					'properties'           => [
+						'title'   => $title,
+						'content' => $content,
+						'active'  => [ 'type' => 'boolean', 'default' => true ],
+					],
+					'required'             => [ 'title' ],
+					'additionalProperties' => false,
+				],
+				'description' => '這件商品自己的頁籤（整組取代）。',
+			];
+			$tab_globals = [
+				'type'                 => 'object',
+				'additionalProperties' => [
+					'type'                 => 'object',
+					'properties'           => [
+						'mode'    => [ 'type' => 'string', 'enum' => [ 'show', 'hide', 'override' ] ],
+						'title'   => $title,
+						'content' => $content,
+						'active'  => [ 'type' => 'boolean' ],
+					],
+					'required'             => [ 'mode' ],
+					'additionalProperties' => false,
+				],
+				'description'          => '全域頁籤 id → 這件商品的狀態（只放要改的）。',
+			];
+			$tab_desc    = [ 'type' => 'boolean', 'description' => '這件商品要不要顯示「商品描述」。' ];
+			$tab_base    = [ 'type' => 'string', 'pattern' => '^ystb1:[0-9a-f]{64}$', 'description' => 'yscart-product-tabs-get 回傳的 baseline（樂觀鎖）。' ];
 			$t['global-tabs-get']    = [
 				'label'        => '讀取全站商品頁籤',
 				'description'  => '讀商店設定「商品頁籤」分頁：商品頁的頁籤順序（商品描述 d、每件商品自己的頁籤 p、全域頁籤 g{id}）、每個全域頁籤的名稱、內容、套用範圍（全部商品或指定分類）、開關，以及寫入工具要用的 hash。',
@@ -919,38 +955,10 @@ final class YSCartPack extends YSAbstractPack {
 				'input_schema' => $obj(
 					[
 						'product_id'         => $pid,
-						'custom'             => [
-							'type'     => 'array',
-							'maxItems' => YSCartTabTools::MAX_CUSTOM,
-							'items'    => [
-								'type'                 => 'object',
-								'properties'           => [
-									'title'   => $title,
-									'content' => $content,
-									'active'  => [ 'type' => 'boolean', 'default' => true ],
-								],
-								'required'             => [ 'title' ],
-								'additionalProperties' => false,
-							],
-							'description' => '這件商品自己的頁籤（整組取代）。',
-						],
-						'globals'            => [
-							'type'                 => 'object',
-							'additionalProperties' => [
-								'type'                 => 'object',
-								'properties'           => [
-									'mode'    => [ 'type' => 'string', 'enum' => [ 'show', 'hide', 'override' ] ],
-									'title'   => $title,
-									'content' => $content,
-									'active'  => [ 'type' => 'boolean' ],
-								],
-								'required'             => [ 'mode' ],
-								'additionalProperties' => false,
-							],
-							'description' => '全域頁籤 id → 這件商品的狀態（只放要改的）。',
-						],
-						'description_active' => [ 'type' => 'boolean', 'description' => '這件商品要不要顯示「商品描述」。' ],
-						'expected_baseline'  => [ 'type' => 'string', 'pattern' => '^ystb1:[0-9a-f]{64}$', 'description' => 'yscart-product-tabs-get 回傳的 baseline（樂觀鎖）。' ],
+						'custom'             => $tab_custom,
+						'globals'            => $tab_globals,
+						'description_active' => $tab_desc,
+						'expected_baseline'  => $tab_base,
 					],
 					[ 'product_id', 'expected_baseline' ]
 				),
@@ -960,6 +968,103 @@ final class YSCartPack extends YSAbstractPack {
 				'preview'      => [ YSCartTabTools::class, 'preview_product_update' ],
 			];
 		}
+
+		/* ── 批次上架（1.4.0） ── */
+		$row = [
+			'product_id'      => array_merge( $pid, [ 'description' => 'match_by=id 時：要更新的商品 ID；不給＝新增。match_by=sku 時不收。' ] ),
+			'type'            => [ 'type' => 'string', 'enum' => [ 'simple', 'variable' ], 'description' => '新增時：simple（一般，預設）或 variable（多規格）。更新時不收。' ],
+			'price'           => [ 'type' => [ 'number', 'string' ], 'description' => '原價（新台幣整數元；美元可到分）。改既有商品的價格會讓這批只限網站管理員核准。' ],
+			'sale_price'      => [ 'type' => [ 'number', 'string', 'null' ], 'description' => '特價；null＝取消特價（更新時）。' ],
+			'sale_price_from' => [ 'type' => [ 'string', 'null' ], 'description' => '特價開始 YYYY-MM-DD；null＝清除。' ],
+			'sale_price_to'   => [ 'type' => [ 'string', 'null' ], 'description' => '特價結束 YYYY-MM-DD；null＝清除。' ],
+			'stock_qty'       => [ 'type' => 'integer', 'minimum' => -1, 'description' => '新增時的庫存（-1＝不管理）。更新時用 stock。' ],
+			'attributes'      => $attrs + [ 'description' => '新增多規格商品時：[{name, values[]}]。' ],
+			'variants'        => [ 'type' => 'array', 'maxItems' => 100, 'items' => $variant, 'description' => '新增多規格商品時：[{attributes:{屬性名:值}, price, sale_price, sku, stock_qty}]。' ],
+			'status'          => [ 'type' => 'string', 'enum' => [ 'draft', 'publish' ], 'description' => 'draft＝草稿（新增預設）；publish＝上架（一律要核准）。更新時不給＝狀態不變。' ],
+			'expected_hash'   => array_merge( $hash, [ 'description' => '更新既有商品時必帶：yscart-products-import-preview 或 yscart-product-get 回的 hash。' ] ),
+			'manage_stock'    => [ 'type' => 'boolean', 'description' => '更新時：true＝開始管理庫存（要給 initial_stock）；false＝不管理（-1）。' ],
+			'initial_stock'   => [ 'type' => 'integer', 'minimum' => 0 ],
+			'variant_changes' => [
+				'type'                 => 'object',
+				'properties'           => [
+					'update' => $v_update,
+					'add'    => [ 'type' => 'array', 'maxItems' => 50, 'items' => $variant ],
+					'delete' => [ 'type' => 'array', 'maxItems' => 50, 'items' => [ 'type' => 'integer', 'minimum' => 1 ] ],
+				],
+				'additionalProperties' => false,
+				'description'          => '更新多規格商品的規格（和 yscart-product-variants-update 相同）；會讓這批只限網站管理員核准。',
+			],
+			'stock'           => [
+				'type'        => 'array',
+				'maxItems'    => 100,
+				'items'       => [
+					'type'                 => 'object',
+					'properties'           => [
+						'variant_id'     => [ 'type' => 'integer', 'minimum' => 1 ],
+						'mode'           => [ 'type' => 'string', 'enum' => [ 'adjust', 'set' ], 'default' => 'adjust' ],
+						'delta'          => [ 'type' => 'integer', 'minimum' => -100000, 'maximum' => 100000 ],
+						'quantity'       => [ 'type' => 'integer', 'minimum' => 0, 'maximum' => 10000000 ],
+						'expected_stock' => [ 'type' => 'integer', 'minimum' => 0 ],
+					],
+					'additionalProperties' => false,
+				],
+				'description' => '更新時調庫存（和 yscart-product-stock-update 相同；多規格給 variant_id，每個商品或規格一列只能一項）。',
+			],
+		] + $typed;
+		if ( YSCartTabTools::available() ) {
+			$row['tabs'] = [
+				'type'                 => 'object',
+				'properties'           => [
+					'custom'             => $tab_custom,
+					'globals'            => $tab_globals,
+					'description_active' => $tab_desc,
+					'expected_baseline'  => array_merge( $tab_base, [ 'description' => '更新既有商品的頁籤時必帶：預覽或 yscart-product-tabs-get 回的 baseline。新增時不給。' ] ),
+				],
+				'additionalProperties' => false,
+				'description'          => '這件商品的頁籤（和 yscart-product-tabs-update 相同的規則；新增商品時和商品一起送出）。',
+			];
+		}
+		$import = [
+			'type'                 => 'object',
+			'properties'           => [
+				'match_by'    => [ 'type' => 'string', 'enum' => [ 'sku', 'id' ], 'default' => 'sku', 'description' => 'sku（預設）＝用每列的 sku 找既有商品；id＝用每列的 product_id。找不到就新增。' ],
+				'on_existing' => [ 'type' => 'string', 'enum' => [ 'skip', 'update' ], 'default' => 'skip', 'description' => '對到既有商品時：skip（預設）＝略過不寫；update＝更新。' ],
+				'rows'        => [
+					'type'     => 'array',
+					'minItems' => 1,
+					'maxItems' => YSCartImportPlanner::MAX_ROWS,
+					'items'    => [
+						'type'                 => 'object',
+						'properties'           => $row,
+						'additionalProperties' => false,
+					],
+				],
+			],
+			'required'             => [ 'rows' ],
+			'additionalProperties' => false,
+		];
+		$t['products-import-preview'] = [
+			'label'        => '預覽批次上架',
+			'description'  => '批次上架前先預覽（不寫入）：每一列會新增、更新或略過，會改什麼（改前→改後），哪一列不合格與原因，以及執行要帶的 hash（更新列的 expected_hash）與頁籤 baseline（tabs.expected_baseline）、這批要不要核准。參數和 yscart-products-import 相同。',
+			'risk'         => YSAbilityPolicy::RISK_READ,
+			'capability'   => 'manage_options',
+			'input_schema' => $import,
+			'execute'      => [ YSCartImportTools::class, 'preview' ],
+			'permission'   => [ YSCartImportTools::class, 'can_preview' ],
+		];
+		$t['products-import']         = [
+			'label'         => '批次上架商品',
+			'description'   => '一次新增或更新最多 ' . YSCartImportPlanner::MAX_ROWS . ' 件 YS CART 商品，每列一件：欄位、價格、庫存、規格、圖片、分類、商品頁籤（tabs），status=publish 建立後上架。match_by 用 sku（預設）或 id 對既有商品，on_existing 決定對到時略過（預設）或更新；更新的列要帶 expected_hash（有 tabs 再帶 tabs.expected_baseline）。先用 yscart-products-import-preview 看結果。規則和單件工具相同：fields 白名單、描述與頁籤 HTML 檢查；有列會上架或更新到不是草稿的商品就要核准，改既有商品的價格或規格只限網站管理員核准。有任何一列不合格整批不執行；執行時逐列寫入，一列失敗不影響其他列，結果逐列列出 result（created、updated、skipped、partial、failed、not_run）、written（已寫入的步驟）與 failed_step。',
+			'risk'          => YSAbilityPolicy::RISK_WRITE,
+			'capability'    => 'manage_options',
+			'input_schema'  => $import,
+			'execute'       => [ YSCartImportTools::class, 'import' ],
+			'permission'    => [ YSCartImportTools::class, 'can_import' ],
+			'validate'      => [ YSCartImportTools::class, 'validate' ],
+			'preview'       => [ YSCartImportTools::class, 'approval_preview' ],
+			'approval_when' => [ YSCartImportTools::class, 'approval_when' ],
+			'risk_when'     => [ YSCartImportTools::class, 'risk_when' ],
+		];
 
 		/* ── 自訂物流 ── */
 		if ( YSCartShippingTools::available() ) {

@@ -412,6 +412,25 @@ final class YSCartTabTools {
 		if ( is_wp_error( $prep ) ) {
 			return $prep;
 		}
+		$parts = self::product_preview_parts( $prep );
+		return [
+			'summary'  => '修改商品 #' . $prep['product_id'] . ' 的頁籤',
+			'rows'     => self::preview_rows( $parts['source'], $parts['rows'] ),
+			'warnings' => array_merge(
+				$parts['warnings'],
+				[ '用 YS CART 後台的商品編輯表單送出（商品其他欄位原樣送回）；執行時表單上的頁籤基準值和 expected_baseline 不同就不送出。' ]
+			),
+		];
+	}
+
+	/**
+	 * 單件商品頁籤的預覽內容（只讀；product-tabs-update 與 1.4.0 批次上架共用）：
+	 * source＝新的或改過內容的頁籤的 HTML 原文與去向列（每段內容一組，key＝內容），rows＝其他變動列，warnings＝計畫的警告。
+	 *
+	 * @param array<string, mixed> $prep product_plan_input() 或 plan_new_product() 的結果。
+	 * @return array{source: array<int, array<string, string>>, rows: array<int, array<string, string>>, warnings: string[], contents: array<int, array{label: string, html: string}>}
+	 */
+	public static function product_preview_parts( array $prep ): array {
 		$state  = $prep['state'];
 		$plan   = $prep['plan'];
 		$titles = [];
@@ -420,6 +439,7 @@ final class YSCartTabTools {
 		}
 		$rows   = [];
 		$src    = [];
+		$html   = [];
 		$old    = implode( '、', array_map( [ self::class, 'custom_text' ], $state['custom'] ) );
 		$new    = implode( '、', array_map( [ self::class, 'custom_text' ], $plan['custom'] ) );
 		$same_c = self::custom_list( $state['custom'] ) === self::custom_list( $plan['custom'] );
@@ -430,7 +450,11 @@ final class YSCartTabTools {
 		];
 		// 新的或內容改過的自訂頁籤，列出會存進去的 HTML 原文與連結去向（排在預覽最前面）。
 		foreach ( self::product_new_custom( $state, $plan ) as $tab ) {
-			$src = array_merge( $src, self::source_rows( '自訂頁籤「' . (string) $tab['title'] . '」', (string) $tab['content'] ) );
+			$src    = array_merge( $src, self::source_rows( '自訂頁籤「' . (string) $tab['title'] . '」', (string) $tab['content'] ) );
+			$html[] = [
+				'label' => '自訂頁籤「' . (string) $tab['title'] . '」',
+				'html'  => (string) $tab['content'],
+			];
 		}
 		$gids = array_unique( array_merge( array_keys( $state['globals'] ), array_keys( $plan['globals'] ) ) );
 		sort( $gids, SORT_NUMERIC );
@@ -446,7 +470,11 @@ final class YSCartTabTools {
 				'tone'  => 'warning',
 			];
 			if ( in_array( (int) $gid, self::product_changed_overrides( $state, $plan ), true ) ) {
-				$src = array_merge( $src, self::source_rows( '全域頁籤 #' . $gid . ' 這件商品的覆寫內容', (string) $plan['globals'][ $gid ]['content'] ) );
+				$src    = array_merge( $src, self::source_rows( '全域頁籤 #' . $gid . ' 這件商品的覆寫內容', (string) $plan['globals'][ $gid ]['content'] ) );
+				$html[] = [
+					'label' => '全域頁籤 #' . $gid . ' 這件商品的覆寫內容',
+					'html'  => (string) $plan['globals'][ $gid ]['content'],
+				];
 			}
 		}
 		if ( (int) $state['desc'] !== (int) $plan['desc'] ) {
@@ -457,12 +485,10 @@ final class YSCartTabTools {
 			];
 		}
 		return [
-			'summary'  => '修改商品 #' . $prep['product_id'] . ' 的頁籤',
-			'rows'     => self::preview_rows( $src, $rows ),
-			'warnings' => array_merge(
-				$plan['warnings'],
-				[ '用 YS CART 後台的商品編輯表單送出（商品其他欄位原樣送回）；執行時表單上的頁籤基準值和 expected_baseline 不同就不送出。' ]
-			),
+			'source'   => $src,
+			'rows'     => $rows,
+			'warnings' => (array) $plan['warnings'],
+			'contents' => $html,
 		];
 	}
 
@@ -1217,7 +1243,7 @@ final class YSCartTabTools {
 	 * @param YSCartForm           $form 表單。
 	 * @param array<string, mixed> $plan 計畫。
 	 */
-	private static function apply_product( YSCartForm $form, array $plan ): void {
+	public static function apply_product( YSCartForm $form, array $plan ): void {
 		$form->remove( 'ys_ec_tabs[', true );
 		$form->remove( 'ys_ec_tabs_globals[', true );
 		$form->remove( 'ys_ec_tabs_description_active' );
@@ -1345,17 +1371,39 @@ final class YSCartTabTools {
 		if ( 'trash' === (string) ( $product->status ?? '' ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_trashed', '這個商品在垃圾桶裡，不能修改；先用 yscart-product-restore 還原。' );
 		}
+		$repo = self::REPOSITORY;
+		$ctx  = self::global_context();
+		try {
+			$product_rows = null === $ctx ? null : $repo::product_rows( $id );
+		} catch ( \Throwable $e ) {
+			$product_rows = null;
+		}
+		if ( null === $ctx || null === $product_rows ) {
+			return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 暫時讀不到這件商品的頁籤資料（後台編輯頁也不能編輯頁籤）。請網站管理員重新整理頁面；一直出現時檢查資料庫。' );
+		}
+		$state = self::STATE;
+		return [
+			'state'      => $state::admin_state( $product_rows, $ctx['global_rows'] ),
+			'globals'    => $ctx['globals'],
+			'global_ids' => $ctx['global_ids'],
+		];
+	}
+
+	/**
+	 * 全域頁籤表（讀不到回 null）：全部列、一般全域頁籤列（含未知 apply_to）與它們的 id，照位置順序。
+	 *
+	 * @return array{global_rows: array<int, array<string, mixed>>, globals: array<int, array<string, mixed>>, global_ids: int[]}|null
+	 */
+	private static function global_context(): ?array {
 		$repo  = self::REPOSITORY;
 		$state = self::STATE;
 		try {
-			$global_rows  = $repo::global_rows();
-			$product_rows = null === $global_rows ? null : $repo::product_rows( $id );
+			$global_rows = $repo::global_rows();
 		} catch ( \Throwable $e ) {
-			$global_rows  = null;
-			$product_rows = null;
+			$global_rows = null;
 		}
-		if ( null === $global_rows || null === $product_rows ) {
-			return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 暫時讀不到這件商品的頁籤資料（後台編輯頁也不能編輯頁籤）。請網站管理員重新整理頁面；一直出現時檢查資料庫。' );
+		if ( null === $global_rows ) {
+			return null;
 		}
 		$globals = [];
 		$ids     = [];
@@ -1371,19 +1419,68 @@ final class YSCartTabTools {
 			$globals[] = $position['row'];
 		}
 		return [
-			'state'      => $state::admin_state( $product_rows, $global_rows ),
-			'globals'    => $globals,
-			'global_ids' => $ids,
+			'global_rows' => $global_rows,
+			'globals'     => $globals,
+			'global_ids'  => $ids,
 		];
 	}
 
 	/**
-	 * 單件商品：讀狀態、核 expected_baseline、算計畫。
+	 * 1.4.0：新商品的頁籤狀態（還沒有自己的頁籤、全域頁籤照全站設定、顯示描述），和 YS CART 新增商品頁上的 baseline 相同。
+	 * 批次上架建立新商品時，頁籤和商品欄位在新增頁同一次送出。
+	 *
+	 * @return array{state: array<string, mixed>, globals: array<int, array<string, mixed>>, global_ids: int[]}|\WP_Error
+	 */
+	public static function new_product_context() {
+		if ( ! self::available() ) {
+			return new \WP_Error( 'ys_mcp_yscart_unavailable', '這個站的 YS CART 沒有商品頁籤（3.0.2 起才有）。' );
+		}
+		$ctx = self::global_context();
+		if ( null === $ctx ) {
+			return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 暫時讀不到全域頁籤資料（後台新增商品頁也不能編輯頁籤）。請網站管理員重新整理頁面；一直出現時檢查資料庫。' );
+		}
+		$state = self::STATE;
+		return [
+			'state'      => $state::admin_state( [], $ctx['global_rows'] ),
+			'globals'    => $ctx['globals'],
+			'global_ids' => $ctx['global_ids'],
+		];
+	}
+
+	/**
+	 * 1.4.0：新商品的頁籤計畫（只讀；規則和 product_plan_input() 相同，舊值是新商品的空狀態）。
+	 *
+	 * @param array<string, mixed> $input custom、globals、description_active。
+	 * @return array{product_id: int, state: array<string, mixed>, globals: array<int, array<string, mixed>>, plan: array<string, mixed>}|\WP_Error
+	 */
+	public static function plan_new_product( array $input ) {
+		$ctx = self::new_product_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$plan = self::plan_product( $ctx['state'], $input, $ctx['global_ids'] );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$many = self::content_changes_error( count( self::product_new_custom( $ctx['state'], $plan ) ) + count( self::product_changed_overrides( $ctx['state'], $plan ) ) );
+		if ( null !== $many ) {
+			return $many;
+		}
+		return [
+			'product_id' => 0,
+			'state'      => $ctx['state'],
+			'globals'    => $ctx['globals'],
+			'plan'       => $plan,
+		];
+	}
+
+	/**
+	 * 單件商品：讀狀態、核 expected_baseline、算計畫（1.4.0 起公開給批次上架）。
 	 *
 	 * @param array<string, mixed> $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function product_plan_input( array $input ) {
+	public static function product_plan_input( array $input ) {
 		$id   = YSPermission::int_arg( $input, 'product_id' );
 		$read = self::product_read( $id );
 		if ( is_wp_error( $read ) ) {

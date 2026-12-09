@@ -70,8 +70,8 @@ final class YSCartProductTools {
 	 */
 	private const VARIANT_TEXT_PATHS = [ [ 'attributes', '*', 'name' ], [ 'attributes', '*', 'values', '*' ], [ 'variants', '*', 'attributes', '*' ] ];
 
-	/** 商品表單上可以填值的 hidden 欄位。 */
-	private const HIDDEN_OK = [ '/^image_url$/', '/^gallery_urls\[\]$/', '/^attributes\[[A-Za-z0-9_-]+\]\[values\]$/', '/^variants\[[A-Za-z0-9_-]+\]\[(attributes|image_url)\]$/', '/^ys_mt_layer_present$/' ];
+	/** 商品表單上可以填值的 hidden 欄位（1.4.0：批次上架共用）。 */
+	public const HIDDEN_OK = ['/^image_url$/', '/^gallery_urls\[\]$/', '/^attributes\[[A-Za-z0-9_-]+\]\[values\]$/', '/^variants\[[A-Za-z0-9_-]+\]\[(attributes|image_url)\]$/', '/^ys_mt_layer_present$/' ];
 
 	/** 具名參數 → 表單欄位。 */
 	private const TYPED = [
@@ -133,43 +133,12 @@ final class YSCartProductTools {
 	 */
 	public static function create( $input = null ) {
 		$input = is_array( $input ) ? $input : [];
-		$type  = (string) ( $input['type'] ?? 'simple' );
-		// 只建立一般與多規格商品；訂閱、數位等類型的週期、試用、下載設定不經 MCP 填（fix3 補：新增與修改同一份 fields 白名單）。
-		if ( ! in_array( $type, [ 'simple', 'variable' ], true ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_field_not_allowed', 'product-create 只建立 simple（一般）或 variable（多規格）商品；訂閱、數位等類型請到 YS CART 後台建立。' );
-		}
-		$plan  = self::plan_common( $input, false );
+		$plan  = self::plan_create( $input );
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
 		$changes = $plan['changes'];
-		$changes['type'] = $type;
-		foreach ( [ 'price' => '原價', 'sale_price' => '特價' ] as $key => $label ) {
-			$bad = self::money_input_error( $input[ $key ] ?? null, $label, YSCartEnv::money_decimals() );
-			if ( null !== $bad ) {
-				return $bad;
-			}
-		}
-		foreach ( [ 'price', 'sale_price', 'sale_price_from', 'sale_price_to', 'stock_qty' ] as $key ) {
-			if ( array_key_exists( $key, $input ) && null !== $input[ $key ] ) {
-				// 金額送正規化後的值（上面已檢查過位數），不送原始字串。
-				$changes[ $key ] = in_array( $key, [ 'price', 'sale_price' ], true ) ? self::money_form_value( $input[ $key ], YSCartEnv::money_decimals() ) : $input[ $key ];
-			}
-		}
-		$rows = [];
-		if ( 'variable' === $type ) {
-			$rows = self::new_variant_rows( (array) ( $input['attributes'] ?? [] ), (array) ( $input['variants'] ?? [] ), [], 0, 0 );
-			if ( is_wp_error( $rows ) ) {
-				return $rows;
-			}
-			if ( [] === $rows['variants'] ) {
-				return new \WP_Error( 'ys_mcp_invalid_input', '多規格商品要給 attributes 與 variants（至少一個規格）。' );
-			}
-			$changes = array_merge( $changes, $rows['fields'] );
-		} elseif ( ! empty( $input['attributes'] ) || ! empty( $input['variants'] ) ) {
-			return new \WP_Error( 'ys_mcp_invalid_input', 'attributes／variants 只用在 type=variable（多規格）商品。' );
-		}
-		$media = self::resolve_media( $input );
+		$media   = self::resolve_media( $input );
 		if ( is_wp_error( $media ) ) {
 			return $media;
 		}
@@ -203,6 +172,58 @@ final class YSCartProductTools {
 		return $payload;
 	}
 
+	/**
+	 * 新增商品要填的表單欄位（只讀；product-create 與 1.4.0 批次上架共用）：類型只收一般與多規格、fields 白名單、
+	 * 描述與文字欄位檢查、金額位數、規格列。圖片另外處理（resolve_media 會下載，不在這裡）。
+	 *
+	 * @param array<string, mixed> $input 輸入。
+	 * @return array{changes: array<string, mixed>, type: string, variants: int}|\WP_Error
+	 */
+	public static function plan_create( array $input ) {
+		$type = (string) ( $input['type'] ?? 'simple' );
+		// 只建立一般與多規格商品；訂閱、數位等類型的週期、試用、下載設定不經 MCP 填（fix3 補：新增與修改同一份 fields 白名單）。
+		if ( ! in_array( $type, [ 'simple', 'variable' ], true ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_field_not_allowed', 'product-create 只建立 simple（一般）或 variable（多規格）商品；訂閱、數位等類型請到 YS CART 後台建立。' );
+		}
+		$plan = self::plan_common( $input, false );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$changes         = $plan['changes'];
+		$changes['type'] = $type;
+		foreach ( [ 'price' => '原價', 'sale_price' => '特價' ] as $key => $label ) {
+			$bad = self::money_input_error( $input[ $key ] ?? null, $label, YSCartEnv::money_decimals() );
+			if ( null !== $bad ) {
+				return $bad;
+			}
+		}
+		foreach ( [ 'price', 'sale_price', 'sale_price_from', 'sale_price_to', 'stock_qty' ] as $key ) {
+			if ( array_key_exists( $key, $input ) && null !== $input[ $key ] ) {
+				// 金額送正規化後的值（上面已檢查過位數），不送原始字串。
+				$changes[ $key ] = in_array( $key, [ 'price', 'sale_price' ], true ) ? self::money_form_value( $input[ $key ], YSCartEnv::money_decimals() ) : $input[ $key ];
+			}
+		}
+		$count = 0;
+		if ( 'variable' === $type ) {
+			$rows = self::new_variant_rows( (array) ( $input['attributes'] ?? [] ), (array) ( $input['variants'] ?? [] ), [], 0, 0 );
+			if ( is_wp_error( $rows ) ) {
+				return $rows;
+			}
+			if ( [] === $rows['variants'] ) {
+				return new \WP_Error( 'ys_mcp_invalid_input', '多規格商品要給 attributes 與 variants（至少一個規格）。' );
+			}
+			$changes = array_merge( $changes, $rows['fields'] );
+			$count   = count( $rows['variants'] );
+		} elseif ( ! empty( $input['attributes'] ) || ! empty( $input['variants'] ) ) {
+			return new \WP_Error( 'ys_mcp_invalid_input', 'attributes／variants 只用在 type=variable（多規格）商品。' );
+		}
+		return [
+			'changes'  => $changes,
+			'type'     => $type,
+			'variants' => $count,
+		];
+	}
+
 	/* ───────────── 修改 ───────────── */
 
 	/**
@@ -228,12 +249,9 @@ final class YSCartProductTools {
 		if ( is_wp_error( $product ) ) {
 			return $product;
 		}
-		$plan = self::plan_common( $input, true );
+		$plan = self::plan_update( $input );
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
-		}
-		if ( array_key_exists( 'manage_stock', $input ) && false === $input['manage_stock'] ) {
-			$plan['changes']['stock_qty'] = -1;
 		}
 		$media = self::resolve_media( $input );
 		if ( is_wp_error( $media ) ) {
@@ -279,6 +297,23 @@ final class YSCartProductTools {
 		$payload['media']    = self::media_report( $media );
 		self::log( $id, '修改商品', [ 'fields' => array_keys( $changes ) ] );
 		return $payload;
+	}
+
+	/**
+	 * 修改商品要改的表單欄位（只讀；product-update 與 1.4.0 批次上架共用）：白名單、檢查、庫存開關（manage_stock）。
+	 *
+	 * @param array<string, mixed> $input 輸入。
+	 * @return array{changes: array<string, mixed>}|\WP_Error
+	 */
+	public static function plan_update( array $input ) {
+		$plan = self::plan_common( $input, true );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		if ( array_key_exists( 'manage_stock', $input ) && false === $input['manage_stock'] ) {
+			$plan['changes']['stock_qty'] = -1;
+		}
+		return $plan;
 	}
 
 	/* ───────────── 規格 ───────────── */
@@ -396,7 +431,51 @@ final class YSCartProductTools {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function update_stock( $input = null ) {
-		$input   = is_array( $input ) ? $input : [];
+		$plan = self::plan_stock( is_array( $input ) ? $input : [] );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$id      = $plan['product_id'];
+		$vid     = $plan['variant_id'];
+		$current = $plan['current'];
+		$delta   = $plan['delta'];
+		if ( 0 === $delta ) {
+			return [
+				'product_id' => $id,
+				'variant_id' => $vid ?: null,
+				'stock_qty'  => $current,
+				'changed'    => false,
+			];
+		}
+		if ( $delta < 0 ) {
+			$ok = $vid > 0 ? YSProduct::reduce_variant_stock( $vid, abs( $delta ) ) : YSProduct::reduce_stock( $id, abs( $delta ) );
+		} else {
+			$ok = $vid > 0 ? YSProduct::restore_variant_stock( $vid, $delta ) : YSProduct::restore_stock( $id, $delta );
+		}
+		$after = $vid > 0 ? self::variant_stock( $id, $vid ) : (int) ( self::fresh_product( $id )->stock_qty ?? -1 );
+		if ( ! $ok ) {
+			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有更新庫存（可能剛好被買到不夠減，或庫存不在管理中）。現在的庫存是 ' . (int) $after . '。' );
+		}
+		self::log( $id, '調整庫存', [ 'variant_id' => $vid, 'delta' => $delta, 'before' => $current, 'after' => $after ] );
+		return [
+			'product_id' => $id,
+			'variant_id' => $vid ?: null,
+			'before'     => $current,
+			'delta'      => $delta,
+			'stock_qty'  => $after,
+			'changed'    => true,
+			'note'       => '用結帳同一組原子條件加減（不會覆蓋同時間顧客下單扣掉的數量）。',
+		];
+	}
+
+	/**
+	 * 庫存調整的檢查與要加減的數量（只讀；product-stock-update 與 1.4.0 批次上架共用）。
+	 * 不夠減的檢查也在這裡（寫入時 YS CART 的原子條件會再擋一次）。
+	 *
+	 * @param array<string, mixed> $input product_id、variant_id、mode、delta、quantity、expected_stock。
+	 * @return array{product_id: int, variant_id: int, current: int, delta: int}|\WP_Error
+	 */
+	public static function plan_stock( array $input ) {
 		$id      = (int) ( $input['product_id'] ?? 0 );
 		$product = $id > 0 ? YSProduct::find( $id ) : null;
 		if ( ! $product || 'trash' === (string) ( $product->status ?? '' ) ) {
@@ -432,35 +511,14 @@ final class YSCartProductTools {
 			}
 			$delta = (int) $input['delta'];
 		}
-		if ( 0 === $delta ) {
-			return [
-				'product_id' => $id,
-				'variant_id' => $vid ?: null,
-				'stock_qty'  => $current,
-				'changed'    => false,
-			];
-		}
 		if ( $delta < 0 && $current + $delta < 0 ) {
 			return new \WP_Error( 'ys_mcp_invalid_input', "庫存不夠減（現在 {$current}，要減 " . abs( $delta ) . '）。' );
 		}
-		if ( $delta < 0 ) {
-			$ok = $vid > 0 ? YSProduct::reduce_variant_stock( $vid, abs( $delta ) ) : YSProduct::reduce_stock( $id, abs( $delta ) );
-		} else {
-			$ok = $vid > 0 ? YSProduct::restore_variant_stock( $vid, $delta ) : YSProduct::restore_stock( $id, $delta );
-		}
-		$after = $vid > 0 ? self::variant_stock( $id, $vid ) : (int) ( self::fresh_product( $id )->stock_qty ?? -1 );
-		if ( ! $ok ) {
-			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有更新庫存（可能剛好被買到不夠減，或庫存不在管理中）。現在的庫存是 ' . (int) $after . '。' );
-		}
-		self::log( $id, '調整庫存', [ 'variant_id' => $vid, 'delta' => $delta, 'before' => $current, 'after' => $after ] );
 		return [
 			'product_id' => $id,
-			'variant_id' => $vid ?: null,
-			'before'     => $current,
+			'variant_id' => $vid,
+			'current'    => $current,
 			'delta'      => $delta,
-			'stock_qty'  => $after,
-			'changed'    => true,
-			'note'       => '用結帳同一組原子條件加減（不會覆蓋同時間顧客下單扣掉的數量）。',
 		];
 	}
 
@@ -841,12 +899,12 @@ final class YSCartProductTools {
 	}
 
 	/**
-	 * 規格修改計畫（驗證、預覽、執行共用；只讀）。
+	 * 規格修改計畫（驗證、預覽、執行共用；只讀；1.4.0 起公開給批次上架）。
 	 *
 	 * @param array<string, mixed> $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function plan_variants( array $input ) {
+	public static function plan_variants( array $input ) {
 		$product = self::load_checked( $input );
 		if ( is_wp_error( $product ) ) {
 			return $product;
@@ -954,13 +1012,13 @@ final class YSCartProductTools {
 	}
 
 	/**
-	 * 把規格計畫套到編輯表單上。
+	 * 把規格計畫套到編輯表單上（1.4.0 起公開給批次上架）。
 	 *
 	 * @param YSCartForm           $form 表單。
 	 * @param array<string, mixed> $plan 計畫。
 	 * @return true|\WP_Error
 	 */
-	private static function apply_variant_plan( YSCartForm $form, array $plan ) {
+	public static function apply_variant_plan( YSCartForm $form, array $plan ) {
 		// 找出每個既有規格在表單上的列索引。
 		$index = [];
 		$max   = -1;
@@ -1135,12 +1193,12 @@ final class YSCartProductTools {
 	/* ───────────── 內部：圖片 ───────────── */
 
 	/**
-	 * 圖片輸入 → 網址（先下載進媒體庫）。
+	 * 圖片輸入 → 網址（先下載進媒體庫；1.4.0 起公開給批次上架）。
 	 *
 	 * @param array<string, mixed> $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function resolve_media( array $input ) {
+	public static function resolve_media( array $input ) {
 		$out = [];
 		if ( array_key_exists( 'image', $input ) ) {
 			if ( null === $input['image'] || '' === $input['image'] ) {
@@ -1171,13 +1229,13 @@ final class YSCartProductTools {
 	}
 
 	/**
-	 * 把圖片網址填進表單（image_url、gallery_urls[]）。
+	 * 把圖片網址填進表單（image_url、gallery_urls[]；1.4.0 起公開給批次上架）。
 	 *
 	 * @param YSCartForm           $form  表單。
 	 * @param array<string, mixed> $media 圖片。
 	 * @return true|\WP_Error
 	 */
-	private static function apply_media( YSCartForm $form, array $media ) {
+	public static function apply_media( YSCartForm $form, array $media ) {
 		if ( array_key_exists( 'image', $media ) ) {
 			if ( ! $form->has( 'image_url' ) ) {
 				return new \WP_Error( 'ys_mcp_yscart_field_missing', '後台商品表單上沒有主圖欄位（image_url）。' );
@@ -1194,12 +1252,12 @@ final class YSCartProductTools {
 	}
 
 	/**
-	 * 圖片處理結果（回給 AI）。
+	 * 圖片處理結果（回給 AI；1.4.0 起公開給批次上架）。
 	 *
 	 * @param array<string, mixed> $media 圖片。
 	 * @return array<string, mixed>
 	 */
-	private static function media_report( array $media ): array {
+	public static function media_report( array $media ): array {
 		$out = [];
 		if ( array_key_exists( 'image', $media ) ) {
 			$out['image'] = $media['image'];
@@ -1253,12 +1311,12 @@ final class YSCartProductTools {
 	}
 
 	/**
-	 * 規格列（唯讀 SELECT；啟用中的）。
+	 * 規格列（唯讀 SELECT；啟用中的；1.4.0 起公開給批次上架）。
 	 *
 	 * @param int $product_id 商品 ID。
 	 * @return array<int, object>
 	 */
-	private static function variant_rows( int $product_id ): array {
+	public static function variant_rows( int $product_id ): array {
 		global $wpdb;
 		$table = $wpdb->prefix . 'ys_ec_product_variants';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名來自前綴

@@ -1,0 +1,786 @@
+<?php
+/**
+ * YS MCP 1.4.0 自我測試：YS CART 商品批次上架（yscart-products-import／-preview）與商品頁籤整合。
+ *
+ * 用法（只在 DEV 跑，主機名稱要 dev- 開頭；要 YS CART 3.0.2 以上、有商品頁籤）：
+ *   wp eval-file wp-content/plugins/ys-mcp/tests/selftest-140y.php
+ * 測具自己建一個 ysmcp03- 開頭的管理員與一個低權限帳號，跑完刪掉；不用帶 --user。
+ *
+ * 涵蓋（編號＝測項分組）：
+ * 0 環境：DEV、YS CART 頁籤、幣別位數；建測試帳號、代理與授權；建一個關閉的 ysmcp03- 全域頁籤（結尾刪掉，讀回全域頁籤表和原值相同）。
+ * 1 註冊：兩支工具（風險、權限、核准條件、依輸入升級、驗證、預覽、輸入結構上限）。
+ * 2 頁籤新舊欄位（對站上 YS CART）：新增頁與編輯頁的 ys_ec_tabs_present／baseline、頁籤編輯器暫存欄位（ys_ec_tab_editor_scratch，
+ *   存檔端不讀，MCP 不送新值）；新增頁的 baseline＝MCP 算的空狀態 baseline；全站頁籤表單的暫存欄位不算進頁籤列。
+ * 3 預覽工具：建立列（一般、多規格、上架）判成 create、要核准；錯誤列逐列回報不中斷。
+ * 4 批次建立（自動）：一般與多規格商品（價格、特價、庫存、分類、規格、頁籤：自訂、全域隱藏與覆寫、描述開關）；讀回；
+ *   頁籤 baseline 與後台表單一致。
+ * 5 上架要核准：建立並上架開核准單 → 核准 → 帶單號重送 → 上架；已上架商品的更新也要核准（改回草稿）。
+ * 6 SKU upsert：match_by sku＋on_existing update（欄位、頁籤、庫存 set）、on_existing skip（不動）、match_by id。
+ * 7 依輸入升級：既有商品改價格、改規格 → 破壞性、只限網站管理員核准；核准後執行、讀回。
+ * 8 部分失敗：一列圖片下載失敗不影響其他列；同一列上架那一步失敗 → 標 partial、列出已寫的步驟。
+ * 9 驗證拒絕：每條拒絕（hash、baseline、白名單、建立／更新專用欄位、SKU 重複、找不到、HTML、金額位數、頁籤內容數、規格、庫存）；
+ *   有不合格的列整批不執行、要核准時不開單；輸入結構（超過 20 列、不認得的欄位）。
+ * 10 權限：沒有 manage_options 的帳號、YS CART 逐商品判斷拒絕。
+ * 11 清除：商品、全域頁籤、代理、核准單、帳號、本輪日誌；讀回沒有 ysmcp03- 殘留。
+ *
+ * 對外 HTTP 一律擋（pre_http_request），只放行打本站（YS CART 後台表單）。自建資料一律 ysmcp03- 前綴。
+ * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
+ *
+ * @package YangSheep\MCP
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+use YangSheep\MCP\Agents\YSAgentRepository;
+use YangSheep\MCP\Agents\YSGrantRepository;
+use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Auth\YSRequestContext;
+use YangSheep\MCP\Database\YSTableMaker;
+use YangSheep\MCP\Policy\YSApprovalRules;
+use YangSheep\MCP\Server\YSToolCaller;
+use YangSheep\MCP\Server\YSToolCatalog;
+use YangSheep\MCP\Tools\YSAbilityPolicy;
+use YangSheep\MCP\Tools\YSCart\YSCartAdmin;
+use YangSheep\MCP\Tools\YSCart\YSCartAdminSession;
+use YangSheep\MCP\Tools\YSCart\YSCartEnv;
+use YangSheep\MCP\Tools\YSCart\YSCartImportTools;
+use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
+use YangSheep\MCP\Tools\YSCart\YSCartTabTools;
+
+require_once ABSPATH . 'wp-admin/includes/user.php';
+
+$t_pass = 0;
+$t_fail = 0;
+$t_skip = 0;
+$t_ok   = static function ( string $label, bool $ok, string $why = '' ) use ( &$t_pass, &$t_fail ): void {
+	$ok ? ++$t_pass : ++$t_fail;
+	echo ( $ok ? 'PASS ' : 'FAIL ' ) . $label . ( $ok || '' === $why ? '' : ' — ' . mb_substr( $why, 0, 600 ) ) . PHP_EOL;
+};
+$t_skipf = static function ( string $label, string $why ) use ( &$t_skip ): void {
+	++$t_skip;
+	echo 'SKIP ' . $label . ' — ' . $why . PHP_EOL;
+};
+$t_say = static function ( string $text ): void {
+	echo '     ' . mb_substr( $text, 0, 900 ) . PHP_EOL;
+};
+$t_try = static function ( string $label, callable $fn ) use ( $t_ok ): void {
+	try {
+		$r = $fn();
+		$t_ok( $label, true === $r, is_string( $r ) ? $r : '' );
+	} catch ( \Throwable $e ) {
+		$t_ok( $label, false, '例外 ' . get_class( $e ) . '：' . $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() );
+	}
+};
+$t_msg = static fn( $r ): string => is_wp_error( $r ) ? $r->get_error_code() . '：' . $r->get_error_message() : (string) wp_json_encode( $r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+
+global $wpdb;
+$t_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+if ( 0 !== strpos( $t_host, 'dev-' ) ) {
+	echo "FAIL 這支只在 DEV 跑（主機名稱要 dev- 開頭）\n";
+	exit( 1 );
+}
+if ( ! YSCartEnv::available() || ! YSCartTabTools::available() ) {
+	echo "FAIL 要先啟用 YS CART 3.0.2 以上（有商品頁籤）\n";
+	exit( 1 );
+}
+
+$t_p      = $wpdb->prefix;
+$t_tag    = 'ysmcp03-140y-' . strtolower( wp_generate_password( 5, false, false ) );
+$t_users  = [];
+$t_agent  = 0;
+$t_gid    = 0;
+$t_gmd5   = static fn(): string => md5( (string) wp_json_encode( $wpdb->get_results( "SELECT * FROM {$t_p}ys_ec_global_tabs ORDER BY id", ARRAY_A ) ) ); // phpcs:ignore
+$t_g0     = $t_gmd5();
+$t_logmax = (int) $wpdb->get_var( "SELECT COALESCE(MAX(id),0) FROM {$t_p}ys_ec_logs" ); // phpcs:ignore
+$t_dec    = YSCartEnv::money_decimals();
+$t_has    = static fn( string $n ): bool => function_exists( 'wp_has_ability' ) && wp_has_ability( $n );
+echo "標記：{$t_tag}；YS CART " . ( defined( 'YS_ECOMMERCE_VERSION' ) ? YS_ECOMMERCE_VERSION : '?' ) . "；金額位數 {$t_dec}\n";
+
+// 對外 HTTP 一律擋：本站放行（YS CART 後台表單走本站）。
+$t_http = static function ( $pre, $args, $url ) {
+	$host = strtolower( (string) wp_parse_url( (string) $url, PHP_URL_HOST ) );
+	$mine = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+	return '' !== $host && $host === $mine ? $pre : new \WP_Error( 'ysmcp03_blocked', '測具擋掉對外 HTTP：' . $host );
+};
+add_filter( 'pre_http_request', $t_http, 10, 3 );
+add_filter( 'send_password_change_email', '__return_false' );
+add_filter( 'send_email_change_email', '__return_false' );
+
+// 經 YSToolCaller 呼叫（代理身分）。
+$t_call = static function ( string $tool, array $args ): array {
+	$r   = YSToolCaller::call( 1, [ 'name' => YSAbilityPolicy::tool_name( 'ys-mcp/yscart-' . $tool ), 'arguments' => $args ] );
+	$res = is_array( $r['result'] ?? null ) ? $r['result'] : [];
+	$out = [
+		'error' => ! empty( $res['isError'] ) || isset( $r['error'] ),
+		'text'  => (string) ( $res['content'][0]['text'] ?? ( $r['error']['message'] ?? '' ) ),
+		'data'  => is_array( $res['structuredContent'] ?? null ) ? $res['structuredContent'] : null,
+	];
+	if ( null === $out['data'] && ! $out['error'] ) {
+		$decoded     = json_decode( $out['text'], true );
+		$out['data'] = is_array( $decoded ) ? $decoded : null;
+	}
+	return $out;
+};
+$t_ticket = static fn( array $r ): int => 1 === preg_match( '/核准單 #(\d+)/u', $r['text'], $m ) ? (int) $m[1] : 0;
+$t_appr_n = static fn( int $agent ): int => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'approvals' ) . ' WHERE agent_id = %d', $agent ) ); // phpcs:ignore
+// 開單 → 讀預覽 → 核准（網站管理員）→ 帶單號重送。
+$t_exec = static function ( string $tool, array $args, ?callable $before_run = null ) use ( $t_call, $t_ticket, &$t_users ): array {
+	$open = $t_call( $tool, $args );
+	$tk   = $t_ticket( $open );
+	$row  = $tk > 0 ? YSApprovalRepository::find( $tk ) : null;
+	$out  = [
+		'open'     => $open,
+		'ticket'   => $tk,
+		'row'      => $row,
+		'preview'  => is_array( $row ) ? YSApprovalPreview::decode( (string) $row['human_preview'] ) : null,
+		'approved' => false,
+		'result'   => null,
+		'status'   => '',
+	];
+	if ( $tk <= 0 ) {
+		return $out;
+	}
+	$out['approved'] = YSApprovalRepository::approve( $tk, (int) $t_users['adm'], 1 );
+	if ( null !== $before_run ) {
+		$before_run();
+	}
+	$out['result'] = $t_call( $tool, $args + [ YSToolCatalog::APPROVAL_ARG => $tk ] );
+	$after         = YSApprovalRepository::find( $tk );
+	$out['status'] = is_array( $after ) ? (string) $after['status'] : '';
+	return $out;
+};
+$t_prev_text = static function ( ?array $preview ): string {
+	$parts = [];
+	foreach ( (array) ( $preview['rows'] ?? [] ) as $row ) {
+		$parts[] = (string) $row['label'] . '＝' . (string) $row['value'];
+	}
+	return implode( "\n", $parts );
+};
+$t_prod     = static fn( int $id ): ?object => YSCartProductTools::fresh_product( $id );
+$t_variants = static fn( int $id ): array => (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, sku, price, sale_price, stock_qty, attributes FROM {$t_p}ys_ec_product_variants WHERE product_id = %d AND is_active = 1 ORDER BY id", $id ) ); // phpcs:ignore
+$t_by_sku   = static fn( string $sku ): array => array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$t_p}ys_ec_products WHERE sku = %s AND status <> 'trash'", $sku ) ) ); // phpcs:ignore
+$t_form     = static function ( string $path, array $match ) {
+	return YSCartAdminSession::with(
+		static function ( YSCartAdminSession $s ) use ( $path, $match ) {
+			return YSCartAdmin::load_form( $s, $path, $match );
+		}
+	);
+};
+// YSCartEnv::money() 一律回兩位小數的字串（DECIMAL 原樣），新台幣也是 100.00。
+$t_money = static fn( $v ): ?string => YSCartEnv::money( $v );
+$t_row   = static function ( array $r, int $index ): array {
+	foreach ( (array) ( $r['data']['results'] ?? $r['data']['rows'] ?? [] ) as $row ) {
+		if ( $index === (int) ( $row['index'] ?? 0 ) ) {
+			return $row;
+		}
+	}
+	return [];
+};
+
+$t_s1 = $t_tag . '-s1';
+$t_s2 = $t_tag . '-s2';
+$t_s3 = $t_tag . '-s3';
+$t_ids = [];
+
+try {
+	/* ═══════ 0. 測試帳號、代理、授權、暫時的全域頁籤 ═══════ */
+	foreach ( [ 'adm' => 'administrator', 'ed' => 'editor' ] as $k => $role ) {
+		$u = wp_insert_user(
+			[
+				'user_login' => $t_tag . '-' . $k,
+				'user_email' => $t_tag . '-' . $k . '@example.invalid',
+				'user_pass'  => wp_generate_password( 24, false ),
+				'role'       => $role,
+			]
+		);
+		if ( is_wp_error( $u ) ) {
+			throw new \RuntimeException( '建立測試帳號失敗：' . $u->get_error_message() );
+		}
+		$t_users[ $k ] = (int) $u;
+	}
+	wp_set_current_user( $t_users['adm'] );
+	$router = '\YangSheep\Ecommerce\Permission\YSMenuRouter';
+	if ( ! class_exists( $router ) || true !== $router::current_user_can_access_admin_slug( 'ys-ec-products' ) ) {
+		throw new \RuntimeException( '新建的管理員看不到 YS CART 商品頁，停在這裡。' );
+	}
+	$a = YSAgentRepository::create( [ 'name' => $t_tag, 'user_id' => $t_users['adm'] ], $t_users['adm'] );
+	if ( ! is_array( $a ) ) {
+		throw new \RuntimeException( '建立代理失敗' );
+	}
+	$t_agent = (int) $a[0];
+	foreach ( [ 'products-import' => 'auto', 'products-import-preview' => 'auto', 'product-tabs-get' => 'auto', 'product-get' => 'auto' ] as $tool => $mode ) {
+		YSGrantRepository::set( $t_agent, 'ys-mcp/yscart-' . $tool, $mode, YSGrantRepository::SET_BY_ADMIN );
+	}
+	YSRequestContext::set( (array) YSAgentRepository::find( $t_agent ), '127.0.0.1' );
+
+	/* ═══════ 1. 註冊 ═══════ */
+	$t_reg = class_exists( YSCartImportTools::class ) && $t_has( 'ys-mcp/yscart-products-import' ) && $t_has( 'ys-mcp/yscart-products-import-preview' );
+	$t_ok( '[1] yscart-products-import 與 yscart-products-import-preview 有註冊', $t_reg );
+	if ( ! $t_reg ) {
+		throw new \RuntimeException( '工具沒有註冊，後面的測項不跑。' );
+	}
+	$t_try(
+		'[1] 風險、權限、核准設定：preview 唯讀；import 寫入、不是永遠要核准、有條件核准、依輸入升級、驗證、預覽',
+		static function () {
+			$p = wp_get_ability( 'ys-mcp/yscart-products-import-preview' );
+			$w = wp_get_ability( 'ys-mcp/yscart-products-import' );
+			$ok = YSAbilityPolicy::RISK_READ === $p->get_meta_item( 'ys_risk' )
+				&& YSAbilityPolicy::RISK_WRITE === $w->get_meta_item( 'ys_risk' )
+				&& 'manage_options' === $w->get_meta_item( 'ys_capability' )
+				&& false === (bool) $w->get_meta_item( 'ys_always_approval' )
+				&& is_callable( $w->get_meta_item( 'ys_approval_when' ) )
+				&& is_callable( $w->get_meta_item( 'ys_risk_when' ) )
+				&& is_callable( $w->get_meta_item( 'ys_validate' ) )
+				&& is_callable( $w->get_meta_item( 'ys_preview' ) )
+				&& null !== YSAbilityPolicy::risk_when( $w )
+				&& 'yscart' === $w->get_meta_item( 'ys_pack' );
+			$ann = (array) $w->get_meta_item( 'annotations' );
+			return $ok && false === $ann['readonly'] && false === $ann['destructive'] ? true : 'meta 不對';
+		}
+	);
+	$t_try(
+		'[1] 輸入結構：rows 1～20 列、列不收不認得的欄位、match_by（id｜sku）與 on_existing（update｜skip）是列舉',
+		static function () {
+			$s    = wp_get_ability( 'ys-mcp/yscart-products-import' )->get_input_schema();
+			$rows = $s['properties']['rows'] ?? [];
+			return 20 === ( $rows['maxItems'] ?? 0 ) && 1 === ( $rows['minItems'] ?? 0 ) && false === ( $rows['items']['additionalProperties'] ?? null )
+				&& [ 'sku', 'id' ] === ( $s['properties']['match_by']['enum'] ?? [] ) && [ 'skip', 'update' ] === ( $s['properties']['on_existing']['enum'] ?? [] )
+				&& false === ( $s['additionalProperties'] ?? null ) && [ 'draft', 'publish' ] === ( $rows['items']['properties']['status']['enum'] ?? [] )
+				&& false === ( $rows['items']['properties']['tabs']['additionalProperties'] ?? null ) ? true : wp_json_encode( $s['properties']['match_by'] ?? null );
+		}
+	);
+
+	// 暫時的全域頁籤（關閉，前台看不到）：頁籤覆寫與隱藏要有一個全域頁籤 id。
+	$g0  = YSCartTabTools::global_get( [] );
+	$gk0 = array_map( static fn( $t ) => [ 'key' => (string) $t['key'] ], (array) ( $g0['tabs'] ?? [] ) );
+	$gr  = YSCartTabTools::global_update(
+		[
+			'tabs'          => array_merge( $gk0, [ [ 'key' => 'new', 'title' => $t_tag . ' 全域', 'content' => '<p>' . $t_tag . ' 全域內容</p>', 'apply_to' => 'all', 'active' => false ] ] ),
+			'expected_hash' => (string) ( $g0['hash'] ?? '' ),
+		]
+	);
+	$t_gid = is_array( $gr ) ? (int) ( $gr['new_ids'][0] ?? 0 ) : 0;
+	$t_ok( '[0] 建一個關閉的測試全域頁籤（結尾刪掉）', $t_gid > 0, $t_msg( $gr ) );
+
+	/* ═══════ 2. 頁籤新舊欄位（對站上 YS CART） ═══════ */
+	$t_try(
+		'[2] 新增商品頁有頁籤區塊（ys_ec_tabs_present、baseline）與頁籤編輯器暫存欄位；baseline＝MCP 算的空狀態 baseline',
+		static function () use ( $t_form ) {
+			$page = $t_form( 'admin.php?page=ys-ec-products&action=new', YSCartProductTools::MATCH );
+			if ( is_wp_error( $page ) ) {
+				return $page->get_error_message();
+			}
+			$f   = $page['form'];
+			$ctx = YSCartTabTools::new_product_context();
+			if ( is_wp_error( $ctx ) ) {
+				return $ctx->get_error_message();
+			}
+			return $f->has( 'ys_ec_tabs_present' ) && $f->has( 'ys_ec_tab_editor_scratch' ) && $f->has( 'ys_ec_tabs_description_active' )
+				&& hash_equals( (string) $ctx['state']['baseline'], (string) $f->value( 'ys_ec_tabs_baseline' ) ) ? true : '表單 baseline ' . (string) $f->value( 'ys_ec_tabs_baseline' ) . '；MCP ' . (string) $ctx['state']['baseline'];
+		}
+	);
+	$t_try(
+		'[2] 全站頁籤表單：暫存欄位（ys_ec_gt_editor_scratch）不算進頁籤列、表單檢查通過；單件頁籤送出的欄位不含暫存欄位',
+		static function () use ( $t_form, $t_gid ) {
+			$page = $t_form( YSCartTabTools::GLOBAL_PATH, YSCartTabTools::GLOBAL_MATCH );
+			if ( is_wp_error( $page ) ) {
+				return $page->get_error_message();
+			}
+			$f     = $page['form'];
+			$rows  = YSCartTabTools::form_global_rows( $f );
+			$names = array_column( YSCartTabTools::product_pairs( [ 'custom' => [ [ 'title' => 'a', 'content' => '<p>b</p>', 'active' => 1 ] ], 'globals' => [ $t_gid => [ 'mode' => 'hide', 'active' => 0 ] ], 'desc' => 1 ] ), 0 );
+			$hit   = array_filter( $names, static fn( $n ) => false !== strpos( (string) $n, 'scratch' ) || false !== strpos( (string) $n, 'ys_ec_tab_editor' ) );
+			return $f->has( 'ys_ec_gt_editor_scratch' ) && null === YSCartTabTools::global_form_problem( $f ) && [] !== $rows
+				&& [] === array_filter( $rows, static fn( $r ) => false !== strpos( (string) $r['key'], 'scratch' ) ) && [] === $hit ? true : '暫存欄位處理不對';
+		}
+	);
+
+	/* ═══════ 3. 預覽工具 ═══════ */
+	$t_cat  = (int) $wpdb->get_var( 'SELECT category_id FROM ' . \YangSheep\Ecommerce\Models\YSProduct::pivot_table() . ' ORDER BY category_id LIMIT 1' ); // phpcs:ignore
+	$t_link = '<p>棉 100%，<a href="https://example.invalid/spec">規格表</a></p>';
+	$t_r1   = [
+		'sku'               => $t_s1,
+		'title'             => $t_tag . ' 一般商品',
+		'price'             => 100,
+		'sale_price'        => 80,
+		'stock_qty'         => 5,
+		'description'       => '<p>' . $t_tag . ' 描述</p>',
+		'tabs'              => [
+			'custom'             => [
+				[ 'title' => '規格', 'content' => $t_link ],
+				[ 'title' => '注意事項', 'content' => '<p>手洗</p>', 'active' => false ],
+			],
+			'globals'            => [ (string) $t_gid => [ 'mode' => 'hide' ] ],
+			'description_active' => false,
+		],
+	] + ( $t_cat > 0 ? [ 'category_ids' => [ $t_cat ] ] : [] );
+	$t_r2   = [
+		'sku'        => $t_s2,
+		'type'       => 'variable',
+		'title'      => $t_tag . ' 多規格',
+		'attributes' => [ [ 'name' => '顏色', 'values' => [ '紅', '藍' ] ] ],
+		'variants'   => [
+			[ 'attributes' => [ '顏色' => '紅' ], 'price' => 200, 'sku' => $t_s2 . '-r', 'stock_qty' => 3 ],
+			[ 'attributes' => [ '顏色' => '藍' ], 'price' => 220, 'sale_price' => 210, 'sku' => $t_s2 . '-b', 'stock_qty' => 4 ],
+		],
+		'tabs'       => [
+			'custom'  => [ [ 'title' => '尺寸表', 'content' => '<p>S／M／L</p>' ] ],
+			'globals' => [ (string) $t_gid => [ 'mode' => 'override', 'title' => $t_tag . ' 覆寫', 'content' => '<p>覆寫內容</p>', 'active' => true ] ],
+		],
+	];
+	$t_r3   = [
+		'sku'       => $t_s3,
+		'title'     => $t_tag . ' 上架商品',
+		'price'     => 50,
+		'stock_qty' => 2,
+		'status'    => 'publish',
+	];
+	$t_try(
+		'[3] 預覽：三列都是 create、沒有錯誤；有上架的列 → needs_approval；沒有既有商品要升級 → 不是只限管理員',
+		static function () use ( $t_call, $t_r1, $t_r2, $t_r3, $t_say ) {
+			$r = $t_call( 'products-import-preview', [ 'rows' => [ $t_r1, $t_r2, $t_r3 ] ] );
+			$t_say( mb_substr( $r['text'], 0, 600 ) );
+			$acts = array_column( (array) ( $r['data']['rows'] ?? [] ), 'action' );
+			$errs = array_sum( array_map( static fn( $x ) => count( (array) ( $x['errors'] ?? [] ) ), (array) ( $r['data']['rows'] ?? [] ) ) );
+			return ! $r['error'] && [ 'create', 'create', 'create' ] === $acts && 0 === $errs && true === ( $r['data']['needs_approval'] ?? null )
+				&& false === ( $r['data']['admin_only'] ?? null ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[3] 預覽：錯誤列逐列回報（SKU 重複、白名單外欄位、建立列帶 expected_hash），其他列照常判斷',
+		static function () use ( $t_call, $t_s1, $t_tag ) {
+			$r    = $t_call(
+				'products-import-preview',
+				[
+					'rows' => [
+						[ 'sku' => $t_s1 . '-x', 'title' => $t_tag . ' x' ],
+						[ 'sku' => $t_s1 . '-x', 'title' => $t_tag . ' x2' ],
+						[ 'sku' => $t_s1 . '-y', 'title' => $t_tag . ' y', 'fields' => [ 'cost_price' => 1 ] ],
+						[ 'sku' => $t_s1 . '-z', 'title' => $t_tag . ' z', 'expected_hash' => str_repeat( 'a', 32 ) ],
+					],
+				]
+			);
+			$rows = (array) ( $r['data']['rows'] ?? [] );
+			$acts = array_column( $rows, 'action' );
+			$e    = static fn( int $i ) => implode( '；', (array) ( $rows[ $i ]['errors'] ?? [] ) );
+			return ! $r['error'] && [ 'create', 'error', 'error', 'error' ] === $acts && false !== mb_strpos( $e( 1 ), '第 1 列' )
+				&& false !== mb_strpos( $e( 2 ), '白名單' ) && false !== mb_strpos( $e( 3 ), 'expected_hash' ) ? true : $r['text'];
+		}
+	);
+
+	/* ═══════ 4. 批次建立（自動） ═══════ */
+	$t_try(
+		'[4] 批次建立一般與多規格商品（自動授權、不用核准）：逐列 created、寫入步驟、頁籤讀回一致',
+		static function () use ( $t_call, $t_r1, $t_r2, $t_row, &$t_ids, $t_s1, $t_s2, $t_say ) {
+			$r = $t_call( 'products-import', [ 'rows' => [ $t_r1, $t_r2 ] ] );
+			$t_say( mb_substr( $r['text'], 0, 700 ) );
+			$a = $t_row( $r, 1 );
+			$b = $t_row( $r, 2 );
+			$t_ids['s1'] = (int) ( $a['product_id'] ?? 0 );
+			$t_ids['s2'] = (int) ( $b['product_id'] ?? 0 );
+			return ! $r['error'] && 'created' === ( $a['result'] ?? '' ) && 'created' === ( $b['result'] ?? '' ) && $t_ids['s1'] > 0 && $t_ids['s2'] > 0
+				&& [ 'create' ] === ( $a['written'] ?? [] ) && true === ( $a['tabs_verified'] ?? null ) && true === ( $b['tabs_verified'] ?? null )
+				&& 2 === (int) ( $r['data']['counts']['created'] ?? 0 ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[4] 一般商品讀回：草稿、價格、特價、庫存、SKU、分類',
+		static function () use ( &$t_ids, $t_prod, $t_money, $t_s1, $t_cat ) {
+			$p = $t_prod( (int) ( $t_ids['s1'] ?? 0 ) );
+			if ( ! $p ) {
+				return '沒有商品';
+			}
+			$cats = \YangSheep\Ecommerce\Models\YSProduct::get_category_ids( (int) $p->id );
+			return 'draft' === (string) $p->status && '100.00' === $t_money( $p->price ) && '80.00' === $t_money( $p->sale_price ) && 5 === (int) $p->stock_qty
+				&& $t_s1 === (string) $p->sku && 'simple' === (string) $p->type && ( $t_cat <= 0 || in_array( $t_cat, array_map( 'intval', $cats ), true ) ) ? true : wp_json_encode( $p );
+		}
+	);
+	$t_try(
+		'[4] 多規格商品讀回：兩個規格的價格、特價、庫存、SKU',
+		static function () use ( &$t_ids, $t_variants, $t_money, $t_s2 ) {
+			$v = $t_variants( (int) ( $t_ids['s2'] ?? 0 ) );
+			$m = [];
+			foreach ( $v as $row ) {
+				$m[ (string) $row->sku ] = [ $t_money( $row->price ), $t_money( $row->sale_price ), (int) $row->stock_qty ];
+			}
+			return 2 === count( $v ) && [ '200.00', null, 3 ] === ( $m[ $t_s2 . '-r' ] ?? null ) && [ '220.00', '210.00', 4 ] === ( $m[ $t_s2 . '-b' ] ?? null ) ? true : wp_json_encode( $m );
+		}
+	);
+	$t_try(
+		'[4] 頁籤讀回：自訂頁籤（順序、開關、內容的連結）、全域頁籤隱藏、描述不顯示；多規格那件的覆寫',
+		static function () use ( &$t_ids, $t_gid, $t_tag ) {
+			$a = YSCartTabTools::product_get( [ 'product_id' => (int) ( $t_ids['s1'] ?? 0 ) ] );
+			$b = YSCartTabTools::product_get( [ 'product_id' => (int) ( $t_ids['s2'] ?? 0 ) ] );
+			if ( is_wp_error( $a ) || is_wp_error( $b ) ) {
+				return '讀不到頁籤';
+			}
+			$ga = array_column( $a['globals'], null, 'id' )[ $t_gid ] ?? [];
+			$gb = array_column( $b['globals'], null, 'id' )[ $t_gid ] ?? [];
+			return [ '規格', '注意事項' ] === array_column( $a['custom'], 'title' ) && [ true, false ] === array_column( $a['custom'], 'active' )
+				&& false !== strpos( (string) $a['custom'][0]['content'], 'https://example.invalid/spec' ) && 'hide' === ( $ga['mode'] ?? '' )
+				&& false === $a['description_active'] && [ '尺寸表' ] === array_column( $b['custom'], 'title' ) && 'override' === ( $gb['mode'] ?? '' )
+				&& $t_tag . ' 覆寫' === ( $gb['override']['title'] ?? '' ) && true === $b['description_active'] ? true : wp_json_encode( [ $a, $b ], JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$t_try(
+		'[4] 頁籤 baseline：MCP 寫入後算的 baseline＝後台編輯頁表單上的 ys_ec_tabs_baseline',
+		static function () use ( &$t_ids, $t_form ) {
+			$page = $t_form( YSCartProductTools::edit_path( (int) ( $t_ids['s1'] ?? 0 ) ), YSCartProductTools::MATCH );
+			$get  = YSCartTabTools::product_get( [ 'product_id' => (int) ( $t_ids['s1'] ?? 0 ) ] );
+			return ! is_wp_error( $page ) && ! is_wp_error( $get ) && hash_equals( (string) $get['baseline'], (string) $page['form']->value( 'ys_ec_tabs_baseline' ) ) ? true : 'baseline 不同';
+		}
+	);
+
+	/* ═══════ 5. 上架要核准 ═══════ */
+	$t_try(
+		'[5] 建立並上架：自動授權也開核准單（不是只限管理員）、預覽列出價格 → 核准 → 重送 → 上架',
+		static function () use ( $t_exec, $t_r3, $t_row, &$t_ids, $t_prod, $t_prev_text, $t_say ) {
+			$x = $t_exec( 'products-import', [ 'rows' => [ $t_r3 ] ] );
+			$t_say( '核准單 #' . $x['ticket'] . '：' . mb_substr( $t_prev_text( $x['preview'] ), 0, 500 ) );
+			$res = is_array( $x['result'] ) ? $t_row( $x['result'], 1 ) : [];
+			$t_ids['s3'] = (int) ( $res['product_id'] ?? 0 );
+			$p = $t_prod( $t_ids['s3'] );
+			return $x['ticket'] > 0 && $x['approved'] && ! YSApprovalRules::admin_only_row( (array) $x['row'] ) && YSApprovalRepository::STATUS_CONSUMED === $x['status']
+				&& false !== mb_strpos( $t_prev_text( $x['preview'] ), '上架' ) && false !== mb_strpos( $t_prev_text( $x['preview'] ), '50' )
+				&& 'created' === ( $res['result'] ?? '' ) && [ 'create', 'status' ] === ( $res['written'] ?? [] ) && $p && 'publish' === (string) $p->status ? true : $t_prev_text( $x['preview'] ) . ' ' . ( is_array( $x['result'] ) ? $x['result']['text'] : $x['open']['text'] );
+		}
+	);
+
+	/* ═══════ 6. SKU upsert ═══════ */
+	$t_pv = null;
+	$t_try(
+		'[6] 預覽 match_by sku＋on_existing update：判成 update，回 product_id、hash、頁籤 baseline、目前狀態',
+		static function () use ( $t_call, $t_s1, &$t_ids, &$t_pv ) {
+			$r     = $t_call( 'products-import-preview', [ 'match_by' => 'sku', 'on_existing' => 'update', 'rows' => [ [ 'sku' => $t_s1, 'short_description' => '短描述' ] ] ] );
+			$t_pv  = $r['data']['rows'][0] ?? [];
+			return ! $r['error'] && 'update' === ( $t_pv['action'] ?? '' ) && (int) ( $t_ids['s1'] ?? 0 ) === (int) ( $t_pv['product_id'] ?? 0 )
+				&& '' !== (string) ( $t_pv['hash'] ?? '' ) && 0 === strpos( (string) ( $t_pv['tabs_baseline'] ?? '' ), 'ystb1:' ) && 'draft' === ( $t_pv['status'] ?? '' ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[6] SKU upsert 更新（草稿不用核准）：名稱、短描述、頁籤（整組取代、描述改回顯示）、庫存 set；讀回',
+		static function () use ( $t_call, $t_s1, &$t_ids, &$t_pv, $t_row, $t_prod, $t_tag, $t_gid, $t_say ) {
+			$r = $t_call(
+				'products-import',
+				[
+					'match_by'    => 'sku',
+					'on_existing' => 'update',
+					'rows'        => [
+						[
+							'sku'               => $t_s1,
+							'expected_hash'     => (string) ( $t_pv['hash'] ?? '' ),
+							'title'             => $t_tag . ' 一般商品（改）',
+							'short_description' => '短描述',
+							'stock'             => [ [ 'mode' => 'set', 'quantity' => 9, 'expected_stock' => 5 ] ],
+							'tabs'              => [
+								'custom'             => [ [ 'title' => '規格', 'content' => '<p>棉 100%</p>' ] ],
+								'description_active' => true,
+								'expected_baseline'  => (string) ( $t_pv['tabs_baseline'] ?? '' ),
+							],
+						],
+					],
+				]
+			);
+			$t_say( mb_substr( $r['text'], 0, 500 ) );
+			$row = $t_row( $r, 1 );
+			$p   = $t_prod( (int) ( $t_ids['s1'] ?? 0 ) );
+			$tb  = YSCartTabTools::product_get( [ 'product_id' => (int) ( $t_ids['s1'] ?? 0 ) ] );
+			$g   = is_array( $tb ) ? ( array_column( $tb['globals'], null, 'id' )[ $t_gid ] ?? [] ) : [];
+			return ! $r['error'] && 'updated' === ( $row['result'] ?? '' ) && [ 'update', 'stock' ] === ( $row['written'] ?? [] ) && true === ( $row['tabs_verified'] ?? null )
+				&& $p && $t_tag . ' 一般商品（改）' === (string) $p->title && '短描述' === (string) $p->short_description && 9 === (int) $p->stock_qty
+				&& is_array( $tb ) && [ '規格' ] === array_column( $tb['custom'], 'title' ) && true === $tb['description_active'] && 'hide' === ( $g['mode'] ?? '' ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[6] on_existing skip：既有 SKU 的列略過、商品 hash 不變',
+		static function () use ( $t_call, $t_s1, &$t_ids, $t_row, $t_prod ) {
+			$h0  = YSCartEnv::product_hash( $t_prod( (int) $t_ids['s1'] ) );
+			$r   = $t_call( 'products-import', [ 'on_existing' => 'skip', 'rows' => [ [ 'sku' => $t_s1, 'title' => '不該寫進去' ] ] ] );
+			$row = $t_row( $r, 1 );
+			return ! $r['error'] && 'skipped' === ( $row['result'] ?? '' ) && [] === ( $row['written'] ?? null ) && $h0 === YSCartEnv::product_hash( $t_prod( (int) $t_ids['s1'] ) ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[6] match_by id：用 product_id 更新多規格商品的短描述',
+		static function () use ( $t_call, &$t_ids, $t_row, $t_prod ) {
+			$id  = (int) $t_ids['s2'];
+			$r   = $t_call( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $id, 'expected_hash' => YSCartEnv::product_hash( $t_prod( $id ) ), 'short_description' => '多規格短描述' ] ] ] );
+			$row = $t_row( $r, 1 );
+			return ! $r['error'] && 'updated' === ( $row['result'] ?? '' ) && '多規格短描述' === (string) $t_prod( $id )->short_description ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[5] 已上架商品的更新也要核准：改回草稿開單 → 核准 → 執行 → 讀回草稿',
+		static function () use ( $t_exec, &$t_ids, $t_row, $t_prod ) {
+			$id  = (int) ( $t_ids['s3'] ?? 0 );
+			$x   = $t_exec( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $id, 'expected_hash' => YSCartEnv::product_hash( $t_prod( $id ) ), 'status' => 'draft' ] ] ] );
+			$res = is_array( $x['result'] ) ? $t_row( $x['result'], 1 ) : [];
+			return $x['ticket'] > 0 && 'updated' === ( $res['result'] ?? '' ) && [ 'status' ] === ( $res['written'] ?? [] ) && 'draft' === (string) $t_prod( $id )->status ? true : $x['open']['text'];
+		}
+	);
+
+	/* ═══════ 7. 依輸入升級成破壞性 ═══════ */
+	$t_try(
+		'[7] 既有商品改價格：破壞性、只限網站管理員核准（自動授權也開單）；預覽有原價前→後；核准後讀回',
+		static function () use ( $t_exec, &$t_ids, $t_row, $t_prod, $t_money, $t_prev_text ) {
+			$id  = (int) $t_ids['s1'];
+			$x   = $t_exec( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $id, 'expected_hash' => YSCartEnv::product_hash( $t_prod( $id ) ), 'price' => 120, 'sale_price' => null ] ] ] );
+			$res = is_array( $x['result'] ) ? $t_row( $x['result'], 1 ) : [];
+			$p   = $t_prod( $id );
+			$txt = $t_prev_text( $x['preview'] );
+			return $x['ticket'] > 0 && YSApprovalRules::admin_only_row( (array) $x['row'] ) && '' !== YSApprovalPreview::escalation( (array) $x['row'] )
+				&& false !== mb_strpos( $txt, '100.00 → 120.00' ) && 'updated' === ( $res['result'] ?? '' ) && [ 'price' ] === ( $res['written'] ?? [] )
+				&& '120.00' === $t_money( $p->price ) && null === $t_money( $p->sale_price ) ? true : $txt . ' ' . $x['open']['text'];
+		}
+	);
+	$t_try(
+		'[7] 既有商品改規格（改價格、新增規格）：只限網站管理員核准；核准後讀回',
+		static function () use ( $t_exec, &$t_ids, $t_row, $t_prod, $t_variants, $t_money, $t_s2 ) {
+			$id  = (int) $t_ids['s2'];
+			$red = 0;
+			foreach ( $t_variants( $id ) as $v ) {
+				$red = $t_s2 . '-r' === (string) $v->sku ? (int) $v->id : $red;
+			}
+			$x   = $t_exec(
+				'products-import',
+				[
+					'match_by'    => 'id',
+					'on_existing' => 'update',
+					'rows'        => [
+						[
+							'product_id'      => $id,
+							'expected_hash'   => YSCartEnv::product_hash( $t_prod( $id ) ),
+							'variant_changes' => [
+								'update' => [ [ 'variant_id' => $red, 'price' => 205 ] ],
+								'add'    => [ [ 'attributes' => [ '顏色' => '綠' ], 'price' => 230, 'stock_qty' => 1, 'sku' => $t_s2 . '-g' ] ],
+							],
+						],
+					],
+				]
+			);
+			$res = is_array( $x['result'] ) ? $t_row( $x['result'], 1 ) : [];
+			$m   = [];
+			foreach ( $t_variants( $id ) as $v ) {
+				$m[ (string) $v->sku ] = [ $t_money( $v->price ), (int) $v->stock_qty ];
+			}
+			return $x['ticket'] > 0 && YSApprovalRules::admin_only_row( (array) $x['row'] ) && 'updated' === ( $res['result'] ?? '' )
+				&& [ 'update' ] === ( $res['written'] ?? [] ) && [ '205.00', 3 ] === ( $m[ $t_s2 . '-r' ] ?? null ) && [ '230.00', 1 ] === ( $m[ $t_s2 . '-g' ] ?? null ) ? true : wp_json_encode( $m ) . ' ' . ( is_array( $x['result'] ) ? $x['result']['text'] : $x['open']['text'] );
+		}
+	);
+
+	/* ═══════ 8. 部分失敗 ═══════ */
+	$t_try(
+		'[8] 一列圖片下載失敗：那一列 failed、沒有建立；前後兩列照常 created／updated',
+		static function () use ( $t_call, $t_tag, &$t_ids, $t_row, $t_prod, $t_by_sku, $t_say ) {
+			$id = (int) $t_ids['s2'];
+			$r  = $t_call(
+				'products-import',
+				[
+					'match_by'    => 'sku',
+					'on_existing' => 'update',
+					'rows'        => [
+						[ 'sku' => $t_tag . '-p1', 'title' => $t_tag . ' 部分一', 'price' => 10 ],
+						[ 'sku' => $t_tag . '-p2', 'title' => $t_tag . ' 部分二', 'price' => 10, 'image' => 'https://img.example.invalid/p.jpg' ],
+						[ 'sku' => $t_tag . '-s2', 'expected_hash' => YSCartEnv::product_hash( $t_prod( $id ) ), 'short_description' => '部分失敗後的短描述' ],
+					],
+				]
+			);
+			$t_say( mb_substr( $r['text'], 0, 600 ) );
+			$a = $t_row( $r, 1 );
+			$b = $t_row( $r, 2 );
+			$c = $t_row( $r, 3 );
+			$t_ids['p1'] = (int) ( $a['product_id'] ?? 0 );
+			return ! $r['error'] && 'created' === ( $a['result'] ?? '' ) && 'failed' === ( $b['result'] ?? '' ) && [] === ( $b['written'] ?? null )
+				&& '' !== (string) ( $b['error'] ?? '' ) && [] === $t_by_sku( $t_tag . '-p2' ) && 'updated' === ( $c['result'] ?? '' )
+				&& '部分失敗後的短描述' === (string) $t_prod( $id )->short_description && 1 === (int) ( $r['data']['counts']['failed'] ?? 0 ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[8] 同一列的上架步驟失敗：標 partial、written＝[create]、failed_step＝status，商品留成草稿',
+		static function () use ( $t_exec, $t_tag, &$t_ids, $t_row, $t_prod ) {
+			$block = static function ( $pre, $args, $url ) {
+				$body = is_array( $args['body'] ?? null ) ? http_build_query( $args['body'] ) : (string) ( $args['body'] ?? '' );
+				return false !== strpos( (string) $url, 'page=ys-ec-products' ) && 'POST' === strtoupper( (string) ( $args['method'] ?? '' ) ) && false !== strpos( $body, 'ys_ec_product_bulk_action' )
+					? new \WP_Error( 'ysmcp03_blocked', '測具擋掉批次上架' ) : $pre;
+			};
+			$x = $t_exec(
+				'products-import',
+				[ 'rows' => [ [ 'sku' => $t_tag . '-p3', 'title' => $t_tag . ' 部分三', 'price' => 30, 'status' => 'publish' ] ] ],
+				static function () use ( $block ) {
+					add_filter( 'pre_http_request', $block, 5, 3 );
+				}
+			);
+			remove_filter( 'pre_http_request', $block, 5 );
+			$res = is_array( $x['result'] ) ? $t_row( $x['result'], 1 ) : [];
+			$t_ids['p3'] = (int) ( $res['product_id'] ?? 0 );
+			$p = $t_prod( $t_ids['p3'] );
+			return $x['ticket'] > 0 && 'partial' === ( $res['result'] ?? '' ) && [ 'create' ] === ( $res['written'] ?? [] ) && 'status' === ( $res['failed_step'] ?? '' )
+				&& $p && 'draft' === (string) $p->status && 1 === (int) ( $x['result']['data']['counts']['partial'] ?? 0 ) ? true : ( is_array( $x['result'] ) ? $x['result']['text'] : $x['open']['text'] );
+		}
+	);
+
+	/* ═══════ 9. 驗證拒絕 ═══════ */
+	$t_v = static function ( array $input ) {
+		return YSCartImportTools::validate( $input );
+	};
+	$t_rej = static function ( string $label, array $input, string $needle ) use ( $t_v, $t_ok, $t_msg ): void {
+		$r = $t_v( $input );
+		$t_ok( '[9] 拒絕：' . $label, is_wp_error( $r ) && false !== mb_strpos( $r->get_error_message(), $needle ), $t_msg( $r ) );
+	};
+	$h1  = YSCartEnv::product_hash( $t_prod( (int) $t_ids['s1'] ) );
+	$bl1 = (string) ( YSCartTabTools::product_get( [ 'product_id' => (int) $t_ids['s1'] ] )['baseline'] ?? '' );
+	$up  = [ 'match_by' => 'sku', 'on_existing' => 'update' ];
+	$t_rej( '更新列沒帶 expected_hash', $up + [ 'rows' => [ [ 'sku' => $t_s1, 'title' => 'x' ] ] ], 'expected_hash' );
+	$t_rej( 'expected_hash 過期', $up + [ 'rows' => [ [ 'sku' => $t_s1, 'expected_hash' => str_repeat( 'b', strlen( $h1 ) ), 'title' => 'x' ] ] ], '被改過' );
+	$t_rej( '既有商品的頁籤沒帶 expected_baseline', $up + [ 'rows' => [ [ 'sku' => $t_s1, 'expected_hash' => $h1, 'tabs' => [ 'description_active' => false ] ] ] ], 'expected_baseline' );
+	$t_rej( '頁籤 baseline 過期', $up + [ 'rows' => [ [ 'sku' => $t_s1, 'expected_hash' => $h1, 'tabs' => [ 'description_active' => false, 'expected_baseline' => 'ystb1:' . str_repeat( '0', 64 ) ] ] ] ], 'baseline' );
+	$t_rej( 'fields 白名單外的欄位', [ 'rows' => [ [ 'sku' => $t_tag . '-v1', 'title' => 'x', 'fields' => [ 'cost_price' => 1 ] ] ] ], '白名單' );
+	$t_rej( '建立列帶更新專用欄位（variant_changes）', [ 'rows' => [ [ 'sku' => $t_tag . '-v2', 'title' => 'x', 'variant_changes' => [ 'delete' => [ 1 ] ] ] ] ], 'variant_changes' );
+	$t_rej( '更新列帶建立專用欄位（attributes）', $up + [ 'rows' => [ [ 'sku' => $t_s1, 'expected_hash' => $h1, 'attributes' => [ [ 'name' => '顏色', 'values' => [ '紅' ] ] ] ] ] ], 'attributes' );
+	$t_rej( '同一批 SKU 重複', [ 'rows' => [ [ 'sku' => $t_tag . '-v3', 'title' => 'x' ], [ 'sku' => $t_tag . '-v3', 'title' => 'y' ] ] ], '第 1 列' );
+	$t_rej( 'match_by id 找不到商品', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => 999999999, 'expected_hash' => $h1, 'title' => 'x' ] ] ], '找不到' );
+	$t_rej( 'match_by sku 卻給 product_id', [ 'rows' => [ [ 'product_id' => (int) $t_ids['s1'], 'sku' => $t_tag . '-v4', 'title' => 'x' ] ] ], 'product_id' );
+	$t_rej( '頁籤內容有 script', [ 'rows' => [ [ 'sku' => $t_tag . '-v5', 'title' => 'x', 'tabs' => [ 'custom' => [ [ 'title' => 'a', 'content' => '<p>a</p><script>alert(1)</script>' ] ] ] ] ] ], '第 1 列' );
+	$t_rej( '描述有 script', [ 'rows' => [ [ 'sku' => $t_tag . '-v6', 'title' => 'x', 'description' => '<p>a</p><script>alert(1)</script>' ] ] ], '描述' );
+	if ( 0 === $t_dec ) {
+		$t_rej( '新台幣金額有小數', [ 'rows' => [ [ 'sku' => $t_tag . '-v7', 'title' => 'x', 'price' => '10.5' ] ] ], '原價' );
+	} else {
+		$t_skipf( '[9] 拒絕：新台幣金額有小數', '這個站的金額位數不是 0' );
+	}
+	$many = [];
+	for ( $i = 1; $i <= 13; $i++ ) {
+		$many[] = [ 'sku' => $t_tag . '-m' . $i, 'title' => 'm' . $i, 'tabs' => [ 'custom' => [ [ 'title' => 't', 'content' => '<p>不同內容 ' . $i . '</p>' ] ] ] ];
+	}
+	$t_rej( '新的頁籤內容超過 ' . YSCartImportTools::MAX_TAB_SOURCES . ' 段', [ 'rows' => $many ], (string) YSCartImportTools::MAX_TAB_SOURCES );
+	$t_rej( '多規格建立沒給規格', [ 'rows' => [ [ 'sku' => $t_tag . '-v8', 'title' => 'x', 'type' => 'variable' ] ] ], '規格' );
+	$t_rej( '庫存 set 沒帶 expected_stock', $up + [ 'rows' => [ [ 'sku' => $t_s1, 'expected_hash' => $h1, 'stock' => [ [ 'mode' => 'set', 'quantity' => 1 ] ] ] ] ], 'expected_stock' );
+	$t_rej( '更新列沒有要改的', $up + [ 'rows' => [ [ 'sku' => $t_s1, 'expected_hash' => $h1 ] ] ], '沒有要改' );
+	unset( $bl1 );
+	$t_try(
+		'[9] 有不合格的列整批不執行；要核准時不開核准單、也沒有建立任何商品',
+		static function () use ( $t_call, $t_tag, $t_agent, $t_appr_n, $t_by_sku ) {
+			$n0 = $t_appr_n( $t_agent );
+			$r  = $t_call(
+				'products-import',
+				[
+					'rows' => [
+						[ 'sku' => $t_tag . '-w1', 'title' => $t_tag . ' w1', 'price' => 10, 'status' => 'publish' ],
+						[ 'sku' => $t_tag . '-w2', 'title' => $t_tag . ' w2', 'fields' => [ 'cost_price' => 1 ] ],
+					],
+				]
+			);
+			return $r['error'] && false !== mb_strpos( $r['text'], '第 2 列' ) && $t_appr_n( $t_agent ) === $n0 && [] === $t_by_sku( $t_tag . '-w1' ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[9] 輸入結構：超過 20 列、列裡不認得的欄位 → YSToolCaller 直接拒絕',
+		static function () use ( $t_call, $t_tag ) {
+			$rows = [];
+			for ( $i = 0; $i < 21; $i++ ) {
+				$rows[] = [ 'sku' => $t_tag . '-n' . $i, 'title' => 'n' ];
+			}
+			$a = $t_call( 'products-import', [ 'rows' => $rows ] );
+			$b = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $t_tag . '-n', 'title' => 'n', 'color' => 'red' ] ] ] );
+			return $a['error'] && $b['error'] ? true : $a['text'] . ' / ' . $b['text'];
+		}
+	);
+
+	/* ═══════ 10. 權限 ═══════ */
+	$t_try(
+		'[10] 沒有 manage_options 的帳號：兩支工具的權限都拒絕',
+		static function () use ( &$t_users, $t_tag ) {
+			wp_set_current_user( $t_users['ed'] );
+			$in = [ 'rows' => [ [ 'sku' => $t_tag . '-q', 'title' => 'q' ] ] ];
+			$a  = YSCartImportTools::can_import( $in );
+			$b  = YSCartImportTools::can_preview( $in );
+			wp_set_current_user( $t_users['adm'] );
+			return is_wp_error( $a ) && is_wp_error( $b ) ? true : '沒有擋';
+		}
+	);
+	$t_try(
+		'[10] YS CART 逐商品判斷拒絕（ys_ec_ai_can_edit_product）：更新那件商品的列被拒；只建立新商品照常',
+		static function () use ( &$t_ids, $t_tag, $t_s1 ) {
+			$deny = static fn( $ok, $pid ) => (int) $pid === (int) $t_ids['s1'] ? false : $ok;
+			add_filter( 'ys_ec_ai_can_edit_product', $deny, 10, 2 );
+			$a = YSCartImportTools::can_import( [ 'match_by' => 'sku', 'on_existing' => 'update', 'rows' => [ [ 'sku' => $t_s1, 'title' => 'x' ] ] ] );
+			$b = YSCartImportTools::can_import( [ 'rows' => [ [ 'sku' => $t_tag . '-q', 'title' => 'q' ] ] ] );
+			$c = YSCartImportTools::can_import( [ 'on_existing' => 'skip', 'rows' => [ [ 'sku' => $t_s1, 'title' => 'x' ] ] ] );
+			remove_filter( 'ys_ec_ai_can_edit_product', $deny, 10 );
+			return is_wp_error( $a ) && true === $b && true === $c ? true : 'a=' . ( is_wp_error( $a ) ? 'err' : 'ok' ) . ' b=' . ( is_wp_error( $b ) ? $b->get_error_message() : 'ok' );
+		}
+	);
+} catch ( \Throwable $e ) {
+	$t_ok( '測具中斷：' . $e->getMessage(), false );
+} finally {
+	/* ═══════ 11. 清除 ═══════ */
+	remove_filter( 'pre_http_request', $t_http, 10 );
+	wp_set_current_user( (int) ( $t_users['adm'] ?? 0 ) );
+	$like = $wpdb->esc_like( $t_tag ) . '%';
+	$pids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$t_p}ys_ec_products WHERE sku LIKE %s OR title LIKE %s", $like, $like ) ) ); // phpcs:ignore
+	foreach ( $pids as $pid ) {
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT sku, title FROM {$t_p}ys_ec_products WHERE id = %d", $pid ) ); // phpcs:ignore
+		if ( ! $row || ( 0 !== strpos( (string) $row->sku, $t_tag ) && 0 !== strpos( (string) $row->title, $t_tag ) ) ) {
+			continue;
+		}
+		try {
+			\YangSheep\Ecommerce\Models\YSProduct::delete( $pid );
+			\YangSheep\Ecommerce\Models\YSProduct::force_delete( $pid );
+		} catch ( \Throwable $e ) {
+			$t_say( "刪除測試商品 #{$pid} 時例外：" . $e->getMessage() );
+		}
+		foreach ( (array) $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $t_p . 'ys_ec_' ) . '%' ) ) as $table ) {
+			if ( [] === (array) $wpdb->get_col( "SHOW COLUMNS FROM `{$table}` LIKE 'product_id'" ) ) { // phpcs:ignore
+				continue;
+			}
+			$n = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM `{$table}` WHERE product_id = %d", $pid ) ); // phpcs:ignore
+			if ( $n > 0 ) {
+				$t_say( "清掉 {$table} 裡 product_id={$pid} 的 {$n} 列" );
+			}
+		}
+	}
+	$left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t_p}ys_ec_products WHERE sku LIKE %s OR title LIKE %s", $like, $like ) ); // phpcs:ignore
+	$t_ok( '[11] 測試商品已刪除（刪 ' . count( $pids ) . ' 件，剩 ' . $left . '）', 0 === $left );
+	if ( $t_gid > 0 ) {
+		$g1 = YSCartTabTools::global_get( [] );
+		$gk = [];
+		foreach ( (array) ( $g1['tabs'] ?? [] ) as $tab ) {
+			if ( 'g' . $t_gid !== (string) ( $tab['key'] ?? '' ) ) {
+				$gk[] = [ 'key' => (string) $tab['key'] ];
+			}
+		}
+		$gd = YSCartTabTools::global_update( [ 'tabs' => $gk, 'delete' => [ $t_gid ], 'expected_hash' => (string) ( $g1['hash'] ?? '' ) ] );
+		$t_ok( '[11] 測試全域頁籤已刪除，全域頁籤表讀回和原值相同', ! is_wp_error( $gd ) && $t_gmd5() === $t_g0, $t_msg( $gd ) );
+	}
+	if ( $t_agent > 0 ) {
+		YSAgentRepository::revoke( $t_agent );
+		YSAgentRepository::delete( $t_agent );
+		$wpdb->delete( YSTableMaker::table( 'approvals' ), [ 'agent_id' => $t_agent ], [ '%d' ] ); // phpcs:ignore
+		$t_ok( '[11] 代理與核准單已刪除', null === YSAgentRepository::find( $t_agent ) && 0 === $t_appr_n( $t_agent ) );
+	}
+	$uids = array_values( $t_users );
+	wp_set_current_user( 0 );
+	foreach ( $uids as $uid ) {
+		$u = get_userdata( $uid );
+		if ( $u && 0 === strpos( (string) $u->user_login, $t_tag ) ) {
+			wp_delete_user( $uid );
+		}
+	}
+	$left_u = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->users} WHERE user_login LIKE %s", $like ) ); // phpcs:ignore
+	$t_ok( '[11] 測試帳號已刪除（剩 ' . $left_u . '）', 0 === $left_u );
+	$logs = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, context, user_id FROM {$t_p}ys_ec_logs WHERE id > %d", $t_logmax ), ARRAY_A ); // phpcs:ignore
+	$gone = 0;
+	foreach ( $logs as $row ) {
+		if ( false !== strpos( (string) $row['context'], $t_tag ) || in_array( (int) $row['user_id'], $uids, true ) ) {
+			$gone += (int) $wpdb->delete( $t_p . 'ys_ec_logs', [ 'id' => (int) $row['id'] ], [ '%d' ] ); // phpcs:ignore
+		}
+	}
+	$t_say( "本輪的 YS CART 日誌刪 {$gone} 列" );
+	$all = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t_p}ys_ec_products WHERE sku LIKE 'ysmcp03-140y-%%' OR title LIKE %s", 'ysmcp03-140y-%' ) ); // phpcs:ignore
+	$t_ok( '[11] 站上沒有 ysmcp03-140y 開頭的商品殘留（含以前的輪次）', 0 === $all );
+}
+
+echo "\n合計：PASS {$t_pass}／FAIL {$t_fail}／SKIP {$t_skip}\n";
+if ( $t_fail > 0 ) {
+	exit( 1 );
+}
