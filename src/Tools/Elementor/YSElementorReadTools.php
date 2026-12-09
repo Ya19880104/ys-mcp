@@ -125,6 +125,8 @@ final class YSElementorReadTools {
 			'path'        => $path,
 			'settings'    => self::mask_settings( $settings ),
 			'__globals__' => $globals,
+			// 1.4.0：綁的動態標籤（解析過；原始字串還在 settings.__dynamic__，page-write 原樣帶回就會保留）。
+			'dynamic'     => (object) YSElementorDynamic::describe( $settings[ YSElementorDynamic::KEY ] ?? [] ),
 			'children'    => $children,
 			'hash'        => $doc['hash'],
 			'modified_gmt' => $doc['modified'],
@@ -255,6 +257,11 @@ final class YSElementorReadTools {
 			if ( isset( $control['responsive'] ) ) {
 				$entry['responsive'] = true;
 			}
+			// 1.4.0：可以綁動態標籤（element-set-content 的 dynamic），接受的標籤分類；只標 set-content 收的內容控制項（YSElementorWriteTools::content_keys 的範圍）。
+			$dynamic = 'content' === $ctl_tab && ! in_array( $ctl_type, [ 'color', 'font', 'popover_toggle' ], true ) ? YSElementorDynamic::control_categories( $control ) : [];
+			if ( [] !== $dynamic ) {
+				$entry['dynamic'] = $dynamic;
+			}
 			if ( isset( $control['groupType'] ) ) {
 				$entry['group'] = [
 					'type'   => (string) $control['groupType'],
@@ -288,6 +295,155 @@ final class YSElementorReadTools {
 			'truncated'        => count( $out ) >= self::MAX_CONTROLS,
 			'controls_partial' => $partial,
 		];
+	}
+
+	/** dynamic-tags-list：怎麼用（給 AI）。 */
+	private const DYNAMIC_USAGE = '綁標籤用 element-set-content 的 dynamic：{ "控制項": { "tag": "標籤名稱", "settings": { … } } }（insert／page-write 在元素物件上放 dynamic 鍵），移除給 null。'
+		. '控制項要支援動態（widget-schema 有 dynamic 的），標籤的 categories 要跟控制項的 dynamic 有交集。帶 tag 參數看一個標籤的設定與可選欄位。';
+
+	/**
+	 * dynamic-tags-list：站上可用的動態標籤；帶 tag 時回那個標籤的設定欄位與可選的欄位值。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function dynamic_tags_list( $input = null ) {
+		$tags = YSElementorDynamic::tags();
+		$name = YSElementorArgs::str( $input, 'tag' );
+		if ( '' !== $name ) {
+			return self::dynamic_tag_detail( $name, $tags[ $name ] ?? null );
+		}
+		[ $page, $per_page ] = YSElementorArgs::paging( $input );
+		$search              = strtolower( YSElementorArgs::str( $input, 'search' ) );
+		$group               = YSElementorArgs::str( $input, 'group' );
+		$with_denied         = YSElementorArgs::bool( $input, 'include_denied' );
+		$titles              = YSElementorDynamic::group_titles();
+		$items               = [];
+		$denied              = [];
+		$groups              = [];
+		foreach ( $tags as $tag_name => $tag ) {
+			$g   = YSElementorDynamic::group_of( $tag );
+			$why = YSElementorDynamic::denied_reason( $tag_name, $g );
+			if ( ! isset( $groups[ $g ] ) ) {
+				$groups[ $g ] = [
+					'name'    => $g,
+					'title'   => $titles[ $g ] ?? $g,
+					'allowed' => in_array( $g, YSElementorDynamic::ALLOWED_GROUPS, true ),
+					'tags'    => 0,
+				];
+			}
+			++$groups[ $g ]['tags'];
+			if ( '' !== $why ) {
+				$denied[] = [
+					'name'   => $tag_name,
+					'group'  => $g,
+					'reason' => $why,
+				];
+				if ( ! $with_denied ) {
+					continue;
+				}
+			}
+			$title = YSElementorDynamic::title_of( $tag );
+			if ( ( '' !== $group && $g !== $group ) || ( '' !== $search && false === strpos( strtolower( $tag_name . ' ' . $title ), $search ) ) ) {
+				continue;
+			}
+			$fields = YSElementorDynamicFields::field_controls( $tag_name, $g );
+			$item   = [
+				'name'       => $tag_name,
+				'title'      => $title,
+				'group'      => $g,
+				'categories' => YSElementorDynamic::categories_of( $tag ),
+				'settings'   => array_values( array_diff( array_keys( YSElementorDynamic::tag_controls( $tag ) ), array_keys( YSElementorDynamic::denied_settings( $tag_name ) ) ) ),
+				'allowed'    => '' === $why,
+			];
+			if ( [] !== $fields ) {
+				$item['field_settings'] = $fields; // 指到欄位的設定（帶 tag 查可選的值）。
+			}
+			if ( '' !== $why ) {
+				$item['reason'] = $why;
+			}
+			$items[] = $item;
+		}
+		usort( $items, static fn( array $a, array $b ): int => [ $a['group'], $a['name'] ] <=> [ $b['group'], $b['name'] ] );
+		$out           = YSElementorArgs::page_out( array_slice( $items, ( $page - 1 ) * $per_page, $per_page ), count( $items ), $page, $per_page );
+		$out['groups'] = array_values( $groups );
+		$out['denied'] = $with_denied ? [] : $denied;
+		$out['usage']  = self::DYNAMIC_USAGE;
+		return $out;
+	}
+
+	/**
+	 * 一個動態標籤的明細：設定欄位（型別、選項、預設值、條件）、欄位設定可選的值、不開放的設定。
+	 *
+	 * @param string      $name 標籤名稱。
+	 * @param object|null $tag  標籤物件。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private static function dynamic_tag_detail( string $name, $tag ) {
+		if ( ! is_object( $tag ) ) {
+			return new \WP_Error( 'dynamic_tag_unknown', '這個網站沒有動態標籤「' . $name . '」；不帶 tag 呼叫看全部。' );
+		}
+		$group    = YSElementorDynamic::group_of( $tag );
+		$why      = YSElementorDynamic::denied_reason( $name, $group );
+		$fields   = YSElementorDynamicFields::field_controls( $name, $group );
+		$denied   = YSElementorDynamic::denied_settings( $name );
+		$settings = [];
+		foreach ( YSElementorDynamic::tag_controls( $tag ) as $key => $control ) {
+			$type  = (string) ( $control['type'] ?? '' );
+			$entry = [
+				'name'  => $key,
+				'type'  => $type,
+				'label' => wp_strip_all_tags( (string) ( $control['label'] ?? '' ) ),
+			];
+			if ( isset( $denied[ $key ] ) ) {
+				$entry['denied'] = $denied[ $key ];
+				$settings[]      = $entry;
+				continue;
+			}
+			if ( array_key_exists( 'default', $control ) && '' !== $control['default'] && [] !== $control['default'] && null !== $control['default'] ) {
+				$entry['default'] = $control['default'];
+			}
+			if ( isset( $fields[ $key ] ) ) {
+				$entry['field'] = $fields[ $key ];
+				if ( YSElementorDynamicFields::required( $name, $key, $fields[ $key ], [] ) ) {
+					$entry['required'] = true;
+				}
+				$entry += YSElementorDynamicFields::choices( $fields[ $key ], $name, $control );
+			} elseif ( in_array( $type, [ 'select', 'select2', 'choose' ], true ) ) {
+				$options = YSElementorDynamicFields::flatten_options( $control );
+				$allow   = YSElementorDynamic::option_allow( $name, $key );
+				if ( null !== $allow ) {
+					$options = array_intersect_key( $options, array_flip( $allow ) );
+				}
+				$entry['options'] = (object) array_slice( $options, 0, 100, true );
+				if ( count( $options ) > 100 ) {
+					$entry['options_truncated'] = true;
+				}
+				if ( ! empty( $control['multiple'] ) ) {
+					$entry['multiple'] = true;
+				}
+			}
+			if ( ! YSElementorDynamic::setting_supported( $type ) ) {
+				$entry['unsupported'] = 'MCP 不收這種設定（' . $type . '）；不給就用預設。';
+			}
+			if ( ! empty( $control['condition'] ) && is_array( $control['condition'] ) ) {
+				$entry['condition'] = $control['condition'];
+			}
+			$settings[] = $entry;
+		}
+		$out = [
+			'name'       => $name,
+			'title'      => YSElementorDynamic::title_of( $tag ),
+			'group'      => $group,
+			'categories' => YSElementorDynamic::categories_of( $tag ),
+			'allowed'    => '' === $why,
+			'settings'   => $settings,
+			'usage'      => self::DYNAMIC_USAGE,
+		];
+		if ( '' !== $why ) {
+			$out['reason'] = $why;
+		}
+		return $out;
 	}
 
 	/**

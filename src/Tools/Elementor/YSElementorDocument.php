@@ -35,7 +35,7 @@ final class YSElementorDocument {
 	public static function load( $input ) {
 		$id   = YSPermission::int_arg( $input, 'post_id' );
 		$post = $id > 0 ? get_post( $id ) : null;
-		if ( ! $post instanceof \WP_Post || in_array( $post->post_status, [ 'auto-draft', 'trash', 'inherit' ], true ) || \YangSheep\MCP\Tools\Core\YSPostTools::is_restricted_type( $post->post_type ) ) {
+		if ( ! $post instanceof \WP_Post || in_array( $post->post_status, [ 'auto-draft', 'trash', 'inherit' ], true ) || YSElementorPermission::restricted_type( $post->post_type ) ) {
 			return new \WP_Error( 'ys_mcp_post_not_found', '找不到文章或頁面 #' . $id . '（或已在垃圾桶，或是訂單、優惠券這類交易資料）。' );
 		}
 		wp_cache_delete( $post->ID, 'post_meta' );

@@ -558,7 +558,7 @@ final class YSElementorRules {
 				? '寫死的顏色 ' . $value . '（設定 ' . $where['key'] . '）。顏色請用 Kit 全站色：用 element-set-style 的 colors，或在設定的 __globals__ 寫 globals/colors?id=…（kit-get 查 ID）。'
 				: ( 'font' === $kind
 					? '寫死的字型 ' . $value . '（設定 ' . $where['key'] . '）。字型請用 Kit 全站字型（element-set-style 的 typography）。'
-					: '新的動態標籤（__dynamic__）不開放由 AI 新增。' );
+					: '不能直接寫新的 __dynamic__（原始標籤字串）。要綁動態標籤請在元素上用 dynamic：{ "控制項": { "tag": 標籤名稱, "settings": { … } } }（element-set-content 的 dynamic 參數，或 insert／page-write 元素物件裡的 dynamic 鍵），由伺服器檢查後組成；可用的標籤用 elementor-dynamic-tags-list 查。' );
 			$errors[] = [
 				'id'      => $where['id'],
 				'path'    => $where['key'],

@@ -88,6 +88,7 @@ $ys_p3b_expect = [
 			'widgets-list'        => 'read',
 			'widget-schema'       => 'read',
 			'kit-get'             => 'read',
+			'dynamic-tags-list'   => 'read', // 1.4.0。
 			'element-set-content' => 'write',
 			'element-set-style'   => 'write',
 			'element-insert'      => 'write',
