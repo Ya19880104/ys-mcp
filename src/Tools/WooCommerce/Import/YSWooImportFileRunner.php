@@ -101,11 +101,12 @@ final class YSWooImportFileRunner {
 		$res    = null;
 		$loaded = -1;
 		$more   = false;
+		$done   = 0;
 		while ( $cursor < $total ) {
 			if ( YSImportJobs::cancelled( $job_id ) ) {
 				return false;
 			}
-			if ( microtime( true ) - $start > $budget ) {
+			if ( $done > 0 && microtime( true ) - $start > $budget ) { // 每次至少做一列。
 				$more = true;
 				break;
 			}
@@ -131,6 +132,7 @@ final class YSWooImportFileRunner {
 			$key                          = in_array( $result['action'], [ 'created', 'updated', 'skipped', 'failed' ], true ) ? $result['action'] : 'failed';
 			$state['counts'][ $key ]      = (int) ( $state['counts'][ $key ] ?? 0 ) + 1;
 			++$cursor;
+			++$done;
 			$state['cursor'] = $cursor;
 			YSImportJobs::set_part( $job_id, 'r' . $n, $res );
 			YSImportJobs::set_part( $job_id, 's', $state );
