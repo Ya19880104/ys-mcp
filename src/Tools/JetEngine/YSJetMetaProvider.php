@@ -103,8 +103,9 @@ final class YSJetMetaProvider implements YSFieldProvider {
 				$out[ $name ] = null;
 				continue;
 			}
-			$value        = self::output( $object_type, $field, get_metadata( $object_type, $id, $name, true ), 0 );
-			$out[ $name ] = YSJetGuard::mask_value( $field, $value, ! empty( $opts['include_pii'] ) );
+			$value = self::output( $object_type, $field, get_metadata( $object_type, $id, $name, true ), 0 );
+			// raw_secrets：只有 YSFieldRegistry::hash() 這樣讀（算 HMAC，值不回給 AI），不遮。
+			$out[ $name ] = ! empty( $opts['raw_secrets'] ) ? $value : YSJetGuard::mask_value( $field, $value, ! empty( $opts['include_pii'] ) );
 		}
 		return $out;
 	}

@@ -812,6 +812,11 @@ try {
 	$g_mask = YSFieldRegistry::get( 'post', 'post', $t_pa, [ $K . 'phone', $K . 'api_key' ] );
 	$g_pii  = YSFieldRegistry::get( 'post', 'post', $t_pa, [ $K . 'phone', $K . 'api_key' ], [ 'include_pii' => true ] );
 	$t_ok( '[2] 個資預設遮蔽、include_pii 才回原值；秘密一律遮蔽', false === strpos( $t_json( $g_mask ), '0912345678' ) && false !== strpos( $t_json( $g_mask ), 'masked' ) && '0912345678' === ( $g_pii[ $K . 'phone' ] ?? '' ) && false === strpos( $t_json( $g_pii ), 'tok-ysmcp03' ), $t_json( [ $g_mask, $g_pii ] ) );
+	$t_rs = ( new YSJetMetaProvider() )->read( 'post', 'post', $t_pa, [ $K . 'api_key' ], [ 'raw_secrets' => true ] );
+	$hs1  = YSFieldRegistry::hash( 'post', 'post', $t_pa );
+	update_post_meta( $t_pa, $K . 'api_key', 'tok-ysmcp03-hiddeX' );
+	$hs2 = YSFieldRegistry::hash( 'post', 'post', $t_pa );
+	$t_ok( '[2] raw_secrets（只給欄位層算 hash）：秘密不遮；秘密改成同長度的值 hash 也會變', 'tok-ysmcp03-hidden' === ( $t_rs[ $K . 'api_key' ] ?? '' ) && '' !== $hs1 && $hs1 !== $hs2, $t_json( [ $t_rs, $hs1, $hs2 ] ) );
 	$pm = YSFieldRegistry::prepare( 'post', 'post', $t_pa, [ $K . 'phone' => (string) ( $g_mask[ $K . 'phone' ] ?? '' ) ] );
 	$t_ok( '[2] 遮蔽字串不能寫回', $t_ferr( $pm, $K . 'phone', 'ys_mcp_masked_value' ), $t_fmsg( $pm ) );
 
