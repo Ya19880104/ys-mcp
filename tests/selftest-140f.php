@@ -253,16 +253,24 @@ $t_mod_cfg = static function ( string $tag ) {
 					'ysmcp03_fm_phone' => [ 'type' => 'text', 'label' => '聯絡電話' ],
 					'ysmcp03_fm_req'   => [ 'type' => 'text', 'label' => '必填', 'required' => true ],
 					'ysmcp03_fm_level' => [ 'type' => 'select', 'label' => '等級', 'options' => [ 'a' => 'A', 'b' => 'B' ] ],
+					'ysmcp03_fm_post'  => [ 'type' => 'post', 'label' => '相關文章' ],
+					'ysmcp03_fm_img'   => [ 'type' => 'image', 'label' => '圖片' ],
 				],
 			],
 			'termgrp'  => [
-				'object_type' => 'term',
-				'subtypes'    => [ 'category' ],
-				'fields'      => [ 'ysmcp03_fm_tcolor' => [ 'type' => 'color', 'label' => '顏色' ] ],
+				'object_type'   => 'term',
+				'subtypes'      => [ 'category' ],
+				'fields'        => [ 'ysmcp03_fm_tcolor' => [ 'type' => 'color', 'label' => '顏色' ] ],
+				'self_editable' => true,
 			],
 			'usergrp'  => [
 				'object_type' => 'user',
 				'fields'      => [ 'ysmcp03_fm_ulevel' => [ 'type' => 'select', 'options' => [ 'x' => 'X', 'y' => 'Y' ] ] ],
+			],
+			'userself' => [
+				'object_type'   => 'user',
+				'fields'        => [ 'ysmcp03_fm_unick' => [ 'type' => 'text', 'label' => '暱稱' ] ],
+				'self_editable' => true,
 			],
 			'orders'   => [
 				'object_type' => 'post',
@@ -452,9 +460,9 @@ try {
 	wp_trash_post( $t_trash );
 	// 附件（圖片與一般檔案；只建資料列，不上傳檔案）。
 	// 附件要有 _wp_attached_file（wp_attachment_is_image 會看）；檔案本身不存在也沒關係（只比 MIME 與副檔名）。
-	$mk_attach = static function ( string $suffix, string $mime ) use ( $t_tag, &$t_attach ): int {
+	$mk_attach = static function ( string $suffix, string $mime, int $parent = 0 ) use ( $t_tag, &$t_attach ): int {
 		$file = $t_tag . '-' . $suffix . ( 'image/png' === $mime ? '.png' : '.pdf' );
-		$id   = wp_insert_attachment( [ 'post_title' => $t_tag . '-' . $suffix, 'post_mime_type' => $mime, 'post_status' => 'inherit', 'guid' => 'https://example.com/' . $file ], $file, 0, true );
+		$id   = wp_insert_attachment( [ 'post_title' => $t_tag . '-' . $suffix, 'post_mime_type' => $mime, 'post_status' => 'inherit', 'guid' => 'https://example.com/' . $file ], $file, $parent, true );
 		if ( is_wp_error( $id ) ) {
 			throw new \RuntimeException( '建附件失敗：' . $id->get_error_message() );
 		}
@@ -463,6 +471,11 @@ try {
 	};
 	$t_img  = $mk_attach( 'img', 'image/png' );
 	$t_pdf  = $mk_attach( 'pdf', 'application/pdf' );
+	// 管理員的私密文章與附在上面的圖片（作者讀不到：read_post 擋）。
+	$t_priv     = $mk_post( 'private', 'private' );
+	$t_img_priv = $mk_attach( 'img-priv', 'image/png', $t_priv );
+	// 一直不附加到文章的圖片（ACF 的圖片欄位寫入時會把沒附加的附件附到那篇文章，之後就跟著文章的狀態）。
+	$t_img_free = $mk_attach( 'img-free', 'image/png' );
 	$t_prod = 0;
 	if ( $t_has_wc ) {
 		$p = new \WC_Product_Simple();
@@ -584,7 +597,8 @@ try {
 	$unknown = array_filter( YSModuleRegistrations::errors(), static fn( $e ) => in_array( $e['slug'] ?? '', [ 'ysmcp03-fields-module', 'ysmcp03-fields-module2' ], true ) && 'unknown_key' === ( $e['code'] ?? '' ) );
 	$t_ok( '[3] fields 是認得的鍵（不記 unknown_key）', [] === $unknown, $t_json( $unknown ) );
 	$acc = (array) ( $mod['fields'] ?? [] );
-	$t_ok( '[3] 採用的群組：pricing、note、termgrp、usergrp、noinput、tag（orders、foreign、BadName!、badtype 整組不收）', [ 'pricing', 'note', 'termgrp', 'usergrp', 'noinput', 'tag' ] === array_keys( $acc ), $t_json( [ array_keys( $acc ), $mod['rejected'] ?? null ] ) );
+	$t_ok( '[3] 採用的群組：pricing、note、termgrp、usergrp、userself、noinput、tag（orders、foreign、BadName!、badtype 整組不收）', [ 'pricing', 'note', 'termgrp', 'usergrp', 'userself', 'noinput', 'tag' ] === array_keys( $acc ), $t_json( [ array_keys( $acc ), $mod['rejected'] ?? null ] ) );
+	$t_ok( '[3] self_editable：只收 user 群組的 true（termgrp 的拒收這一項、群組照收；usergrp 沒宣告＝false）', true === ( $acc['userself']['self_editable'] ?? null ) && false === ( $acc['usergrp']['self_editable'] ?? null ) && false === ( $acc['termgrp']['self_editable'] ?? null ) && false !== strpos( $rej( $mod, 'termgrp.self_editable' ), 'user' ), $t_json( [ $acc['userself'] ?? null, $rej( $mod, 'termgrp.self_editable' ) ] ) );
 	$t_ok( '[3] 受保護鍵 _price 拒收（WooCommerce 內部）', false !== strpos( $rej( $mod, 'pricing._price' ), 'WooCommerce' ), $rej( $mod, 'pricing._price' ) );
 	$t_ok( '[3] rank_math_* 拒收（Rank Math 工具管）', false !== strpos( $rej( $mod, 'pricing.rank_math_title' ), 'Rank Math' ), $rej( $mod, 'pricing.rank_math_title' ) );
 	$t_ok( '[3] 看起來是秘密的鍵拒收', false !== strpos( $rej( $mod, 'pricing.ysmcp03_api_token' ), '秘密' ), $rej( $mod, 'pricing.ysmcp03_api_token' ) );
@@ -682,7 +696,25 @@ if ( empty( $t_prepare_failed ) ) {
 			$GLOBALS['ysmcp03_fm_mode'] = $mode;
 			$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'usd' => 11 ] );
 			$t_ok( '[3] compute ' . $mode . '：回錯（' . $word . '）、prepared 是空的', [ 'ys_mcp_fields_compute' ] === $t_codes( $p ) && [] === ( $p['prepared']['module:' . $t_mod] ?? [] ) && false !== strpos( YSFieldRegistry::errors_text( $p['errors'] ), $word ), $t_json( $p['errors'] ) );
+			if ( 'throw' === $mode ) {
+				$t_ok( '[3] compute 拋例外：例外原文不回給 AI（只寫進伺服器的 error_log）', false === strpos( YSFieldRegistry::errors_text( $p['errors'] ), 'ysmcp03 計算例外' ), $t_json( $p['errors'] ) );
+			}
 		}
+		// 欄位層自己的檔案：出現 getMessage() 的行都要是寫 error_log（例外原文不回給 AI）。
+		$t_ok(
+			'[3] 欄位層的檔案沒有把例外原文回給 AI（getMessage() 只出現在 error_log 那行）',
+			( static function (): bool {
+				$bad = [];
+				foreach ( [ YSAcfFieldProvider::class, YSFieldRegistry::class, YSFieldAccess::class, YSModuleFieldDecl::class, YSFieldTools::class, \YangSheep\MCP\Fields\YSModuleFieldProvider::class, \YangSheep\MCP\Fields\YSMetaFieldProvider::class ] as $class ) {
+					foreach ( (array) file( (string) ( new \ReflectionClass( $class ) )->getFileName() ) as $n => $line ) {
+						if ( false !== strpos( (string) $line, 'getMessage(' ) && false === strpos( (string) $line, 'error_log(' ) ) {
+							$bad[] = $class . ':' . ( $n + 1 );
+						}
+					}
+				}
+				return [] === $bad;
+			} )()
+		);
 		$GLOBALS['ysmcp03_fm_mode'] = 'bad_prop';
 		if ( $t_has_wc && $t_prod > 0 ) {
 			$p = YSFieldRegistry::prepare( 'post', 'product', $t_prod, [ 'usd' => 11 ] );
@@ -803,6 +835,13 @@ if ( empty( $t_prepare_failed ) ) {
 		$u_bad = YSFieldTools::update( [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_acf_text' => 'ysmcp03-bad-2' ], 'expected_hash' => YSFieldRegistry::hash( 'post', 'post', $t_draft ) ] );
 		$t_ok( '[4] ACF 驗證：fields-update 也擋（data.errors 有站上規則）', 'ys_mcp_fields_invalid' === $t_code( $u_bad ) && false !== strpos( $t_json( is_wp_error( $u_bad ) ? $u_bad->get_error_data() : null ), '站上規則' ) && 'ysmcp03 文字' === get_post_meta( $t_draft, 'ysmcp03_acf_text', true ), $t_msg( $u_bad ) );
 		$t_remove( 'acf/validate_value/name=ysmcp03_acf_text', $acf_rule );
+		$acf_throw = static function () {
+			throw new \RuntimeException( 'ysmcp03 ACF 驗證例外' );
+		};
+		$t_add( 'acf/validate_value/name=ysmcp03_acf_text', $acf_throw, 10, 2 );
+		$p = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_text' => 'ysmcp03 例外' ] );
+		$t_remove( 'acf/validate_value/name=ysmcp03_acf_text', $acf_throw );
+		$t_ok( '[4] ACF 驗證拋例外：回錯、例外原文不回給 AI（只寫進伺服器的 error_log）', [ 'ys_mcp_fields_invalid' ] === $t_codes( $p ) && false !== strpos( YSFieldRegistry::errors_text( $p['errors'] ), '驗證時出錯' ) && false === strpos( YSFieldRegistry::errors_text( $p['errors'] ), 'ysmcp03 ACF 驗證例外' ), $t_json( $p['errors'] ) );
 		$p  = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_reqbool' => false ] );
 		$p2 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_reqbool' => true ] );
 		$t_ok( '[4] ACF 驗證：必填照 ACF 規則（必填的是非欄位送 false 不收、true 收）', [ 'ys_mcp_fields_invalid' ] === $t_codes( $p ) && [] === $p2['errors'], $t_json( [ $p['errors'], $p2['errors'] ] ) );
@@ -834,6 +873,46 @@ if ( empty( $t_prepare_failed ) ) {
 		$t_ok( '[4] flexible 轉換：保留 acf_fc_layout、不認得的版型回錯', [ [ 'acf_fc_layout' => 'hero', 'field_ysmcp03_r_t' => 'h', 'field_ysmcp03_r_d' => '' ] ] === $fx && is_wp_error( $to->invoke( $acf, $flex, [ [ 'acf_fc_layout' => 'nope' ] ], 'f', 0 ) ), $t_msg( $fx ) );
 		$gl = $to->invoke( $acf, $gal, [ $t_img ], 'g', 0 );
 		$t_ok( '[4] gallery 轉換：只收圖片附件 ID、超過 max 回錯', [ $t_img ] === $gl && is_wp_error( $to->invoke( $acf, $gal, [ $t_pdf ], 'g', 0 ) ) && is_wp_error( $to->invoke( $acf, $gal, [ $t_img, $t_img, $t_img, $t_img ], 'g', 0 ) ) );
+		// 存放位置照 acf_decode_post_id（選項頁的 post_id 是數字、user_X、term_X 時存在那個物件的 meta；block 這類不支援）。
+		$tgt = [
+			YSAcfFieldProvider::target( 'post', 'post', $t_draft ),
+			YSAcfFieldProvider::target( 'user', '', $t_author ),
+			YSAcfFieldProvider::target( 'term', 'category', $t_cat ),
+			YSAcfFieldProvider::target( 'option', '123', 0 ),
+			YSAcfFieldProvider::target( 'option', 'user_5', 0 ),
+			YSAcfFieldProvider::target( 'option', 'term_7', 0 ),
+			YSAcfFieldProvider::target( 'option', 'options', 0 ),
+			YSAcfFieldProvider::target( 'option', 'block_ysmcp03', 0 ),
+		];
+		$te = [
+			[ 'kind' => 'meta', 'type' => 'post', 'id' => $t_draft ],
+			[ 'kind' => 'meta', 'type' => 'user', 'id' => $t_author ],
+			[ 'kind' => 'meta', 'type' => 'term', 'id' => $t_cat ],
+			[ 'kind' => 'meta', 'type' => 'post', 'id' => 123 ],
+			[ 'kind' => 'meta', 'type' => 'user', 'id' => 5 ],
+			[ 'kind' => 'meta', 'type' => 'term', 'id' => 7 ],
+			[ 'kind' => 'option', 'type' => 'option', 'id' => 'options' ],
+			null,
+		];
+		$t_ok( '[4] ACF 存放位置：文章、使用者、分類項目，選項頁 post_id 是數字／user_X／term_X 存在那個物件的 meta、options 是 option、block 不支援', $te === $tgt, $t_json( $tgt ) );
+		$sk = new \ReflectionMethod( YSAcfFieldProvider::class, 'store_keys' );
+		$t_ok( '[4] 存放鍵：option 是 <post_id>_<鍵> 與 _<post_id>_<鍵>，meta 是 <鍵> 與 _<鍵>', [ '_options_f', '_options_f_0_x', 'options_f', 'options_f_0_x' ] === $sk->invoke( null, [ 'kind' => 'option', 'type' => 'option', 'id' => 'options' ], [ 'f', 'f_0_x' ] ) && [ '_f', 'f' ] === $sk->invoke( null, [ 'kind' => 'meta', 'type' => 'post', 'id' => 1 ], [ 'f' ] ) );
+		$bs    = new \ReflectionMethod( $acf, 'bases' );
+		$srt   = static function ( array $a ): array {
+			sort( $a );
+			return $a;
+		};
+		$old3  = static fn( string $b ) => 'ysmcp03_rep' === $b ? 3 : null;
+		$kb    = $bs->invoke( $acf, $rep, 'ysmcp03_rep', [ [ 'field_ysmcp03_r_t' => 'a', 'field_ysmcp03_r_d' => '' ] ], $old3, 0 );
+		$flex2 = [ 'key' => 'field_ysmcp03_flex2', 'name' => 'ysmcp03_flex', 'type' => 'flexible_content', 'layouts' => [ [ 'name' => 'hero', 'sub_fields' => $sub ], [ 'name' => 'txt', 'sub_fields' => [ [ 'key' => 'field_ysmcp03_x_b', 'name' => 'body', 'type' => 'text' ] ] ] ] ];
+		$oldf  = static fn( string $b ) => 'ysmcp03_flex' === $b ? [ 'hero', 'txt' ] : null;
+		$kf    = $bs->invoke( $acf, $flex2, 'ysmcp03_flex', [ [ 'acf_fc_layout' => 'txt', 'field_ysmcp03_x_b' => 'b' ] ], $oldf, 0 );
+		$grp   = [ 'key' => 'k0', 'name' => 'grp', 'type' => 'group', 'sub_fields' => [ [ 'key' => 'k1', 'name' => 'a', 'type' => 'text' ], [ 'key' => 'k2', 'name' => 'inner', 'type' => 'group', 'sub_fields' => [ [ 'key' => 'k3', 'name' => 'b', 'type' => 'text' ] ] ], [ 'key' => 'k4', 'name' => 'm', 'type' => 'message' ] ] ];
+		$kg    = $bs->invoke( $acf, $grp, 'grp', null, static fn( string $b ) => null, 0 );
+		$t_ok( '[4] 快照的鍵：repeater 取新舊列數大的每一列、flexible 每列新舊兩個版型的子欄位、group 往下（沒有值的 message 不算）', $srt( [ 'ysmcp03_rep', 'ysmcp03_rep_0_rt', 'ysmcp03_rep_0_rd', 'ysmcp03_rep_1_rt', 'ysmcp03_rep_1_rd', 'ysmcp03_rep_2_rt', 'ysmcp03_rep_2_rd' ] ) === $srt( $kb ) && $srt( [ 'ysmcp03_flex', 'ysmcp03_flex_0_body', 'ysmcp03_flex_0_rt', 'ysmcp03_flex_0_rd', 'ysmcp03_flex_1_body' ] ) === $srt( $kf ) && $srt( [ 'grp', 'grp_a', 'grp_inner', 'grp_inner_b' ] ) === $srt( $kg ), $t_json( [ $kb, $kf, $kg ] ) );
+		update_post_meta( $t_draft, 'ysmcp03_acf_text_extra', 'ysmcp03 別人的鍵' );
+		$snapx = $acf->snapshot( 'post', 'post', $t_draft, [ 'ysmcp03_acf_text' => [ 'key' => 'field_ysmcp03_text', 'value' => 'x' ], 'ysmcp03_acf_group' => [ 'key' => 'field_ysmcp03_group', 'value' => [ 'field_ysmcp03_g_text' => 'x' ] ] ] );
+		$t_ok( '[4] ACF 快照只拍這次會寫到的鍵（名稱前綴相同的別人的鍵不拍）', [ '_ysmcp03_acf_group', '_ysmcp03_acf_group_g_date', '_ysmcp03_acf_group_g_phone', '_ysmcp03_acf_group_g_text', '_ysmcp03_acf_text', 'ysmcp03_acf_group', 'ysmcp03_acf_group_g_date', 'ysmcp03_acf_group_g_phone', 'ysmcp03_acf_group_g_text', 'ysmcp03_acf_text' ] === ( $snapx['keys'] ?? null ) && ! isset( $snapx['rows']['ysmcp03_acf_text_extra'] ) && isset( $snapx['rows']['ysmcp03_acf_text'] ), $t_json( $snapx ) );
 		if ( $t_has_pro ) {
 			$t_skipf( '[4] ACF PRO 的 repeater／flexible／gallery 實際寫入、選項頁', '這台有 ACF PRO，但這版測具還沒寫 PRO 的實際寫入測項' );
 		} else {
@@ -933,7 +1012,22 @@ if ( empty( $t_prepare_failed ) ) {
 				'ids'   => [ 'type' => 'array', 'items' => [ 'type' => 'integer' ] ],
 			],
 		];
-		$t_ok( '[6] group 巢狀：內層子欄位清空、子欄位裡的列變少都算；改值、原本就空、ID 清單變短不算', true === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => null ] ], [ 'inner' => [ 'x' => 'v', 'y' => 'w' ] ], 0 ) && true === $cp->invoke( null, $sch, [ 'rows' => [ [ 'a' => 1 ] ] ], [ 'rows' => [ [ 'a' => 1 ], [ 'a' => 2 ] ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => 'new' ] ], [ 'inner' => [ 'x' => 'v' ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => null ] ], [ 'inner' => [ 'x' => '' ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'ids' => [ 1 ] ], [ 'ids' => [ 1, 2 ] ], 0 ) );
+		$t_ok( '[6] group 巢狀：內層子欄位清空、子欄位裡的列變少、ID 清單變短都算；改值、原本就空、清單變長不算', true === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => null ] ], [ 'inner' => [ 'x' => 'v', 'y' => 'w' ] ], 0 ) && true === $cp->invoke( null, $sch, [ 'rows' => [ [ 'a' => 1 ] ] ], [ 'rows' => [ [ 'a' => 1 ], [ 'a' => 2 ] ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => 'new' ] ], [ 'inner' => [ 'x' => 'v' ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'inner' => [ 'x' => null ] ], [ 'inner' => [ 'x' => '' ] ], 0 ) && true === $cp->invoke( null, $sch, [ 'ids' => [ 1 ] ], [ 'ids' => [ 1, 2 ] ], 0 ) && false === $cp->invoke( null, $sch, [ 'ids' => [ 1, 2, 3 ] ], [ 'ids' => [ 1, 2 ] ], 0 ) );
+		// 清單類（相簿、關聯、多選、checkbox、陣列型 meta）項目變少：比照 repeater 算破壞性；項目一樣多（換順序、換一項）不算。
+		$lq = static fn( array $values ): array => [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => $values, 'expected_hash' => $h ];
+		$lr = [
+			'rel'      => YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_acf_rel' => [ $t_pub ] ] ) ),
+			'msel'     => YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_acf_msel' => [ 'a' ] ] ) ),
+			'tags'     => YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_meta_tags' => [ 'a' ] ] ) ),
+			'reorder'  => YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_acf_msel' => [ 'b', 'a' ] ] ) ),
+			'grow'     => YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_acf_rel' => [ $t_pub, $t_page ], 'ysmcp03_meta_tags' => [ 'a', 'b', 'c' ] ] ) ),
+		];
+		$t_ok( '[6] risk_when：關聯、多選、陣列型 meta 項目變少→破壞性；換順序、變多→不升級', [ 'rel' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'msel' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'tags' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'reorder' => null, 'grow' => null ] === $lr, $t_json( [ $lr, YSFieldRegistry::get( 'post', 'post', $t_draft, [ 'ysmcp03_acf_rel', 'ysmcp03_acf_msel', 'ysmcp03_meta_tags' ] ) ] ) );
+		$t_ok( '[6] 清單類的常數：相簿、多篇文章／分類／使用者、多選、checkbox、repeater、flexible', [] === array_diff( [ 'gallery', 'posts', 'terms', 'users', 'multiselect', 'checkbox', 'repeater', 'flexible' ], ( new \ReflectionClassConstant( YSFieldTools::class, 'LIST_TYPES' ) )->getValue() ) );
+		// 預覽與說明文字：個資前後值遮蔽並寫明；核准規則照實際寫（不是一律網站管理員核准）。
+		$ppv = YSFieldTools::preview_update( $lq( [ 'ysmcp03_meta_phone' => '0900111222' ] ) );
+		$udesc = (string) ( YSFieldTools::definitions()['fields-update']['description'] ?? '' );
+		$t_ok( '[6] 預覽：個資欄位前後值遮蔽、警示寫明遮蔽；工具說明寫核准規則（本人核准、破壞性只限網站管理員），不寫一律網站管理員核准', false === strpos( $t_json( $ppv ), '0900111222' ) && false === strpos( $t_json( $ppv['rows'] ?? [] ), '0912345678' ) && false !== strpos( $t_json( $ppv['warnings'] ?? [] ), '遮蔽' ) && false === strpos( $udesc, '一律要網站管理員核准' ) && false !== strpos( $udesc, '核准規則' ) && false !== strpos( $udesc, '只有網站管理員能核准' ), $t_json( [ $ppv, $udesc ] ) );
 		$t_ok( '[6] approval_when：已發佈要核准、草稿不用、分類項目與使用者要', true === YSFieldTools::approval_when_update( [ 'object_type' => 'post', 'object_id' => $t_pub ] ) && false === YSFieldTools::approval_when_update( [ 'object_type' => 'post', 'object_id' => $t_draft ] ) && true === YSFieldTools::approval_when_update( [ 'object_type' => 'term', 'object_id' => $t_cat ] ) && true === YSFieldTools::approval_when_update( [ 'object_type' => 'user', 'object_id' => $t_author ] ) );
 		$u4 = YSFieldTools::update( [ 'object_type' => 'post', 'object_id' => $t_draft, 'values' => [ 'ysmcp03_meta_phone' => YSFieldRegistry::get( 'post', 'post', $t_draft, [ 'ysmcp03_meta_phone' ] )['ysmcp03_meta_phone'] ], 'expected_hash' => YSFieldRegistry::hash( 'post', 'post', $t_draft ) ] );
 		$t_ok( '[6] 遮蔽字串不能寫回（工具層）', 'ys_mcp_fields_invalid' === $t_code( $u4 ) && false !== strpos( $u4->get_error_message(), '遮蔽' ), $t_msg( $u4 ) );
@@ -953,8 +1047,19 @@ if ( empty( $t_prepare_failed ) ) {
 			$uf  = YSFieldTools::update( [ 'object_type' => 'post', 'object_id' => $t_prod, 'values' => [ 'usd' => 20 ], 'expected_hash' => $hp2 ] );
 			remove_action( 'woocommerce_before_product_object_save', $throw );
 			$wp = wc_get_product( $t_prod );
-			$t_ok( '[6] 商品存檔失敗：欄位也還原（hash 不變、價格不變）', 'ys_mcp_fields_props_failed' === $t_code( $uf ) && $hp2 === YSFieldRegistry::hash( 'post', 'product', $t_prod ) && '315' === $wp->get_regular_price( 'edit' ) && false !== strpos( $uf->get_error_message(), '已還原' ), $t_msg( $uf ) );
+			$t_ok( '[6] 商品存檔失敗：欄位也還原（hash 不變、價格不變）', 'ys_mcp_fields_props_failed' === $t_code( $uf ) && $hp2 === YSFieldRegistry::hash( 'post', 'product', $t_prod ) && '315' === $wp->get_regular_price( 'edit' ) && false !== strpos( $uf->get_error_message(), '已還原' ) && false === strpos( $uf->get_error_message(), 'ysmcp03 商品存檔失敗' ), $t_msg( $uf ) );
 			$GLOBALS['ysmcp03_fm_mode'] = 'ok';
+			// 商品屬性（compute 會改的價格、特價…）的改前值也在 hash 裡：讀取之後有人改了特價，用舊 hash 更新要回 content_changed。
+			$hq = YSFieldRegistry::hash( 'post', 'product', $t_prod );
+			$wq = wc_get_product( $t_prod );
+			$wq->set_sale_price( '199' );
+			$wq->save();
+			$hq2 = YSFieldRegistry::hash( 'post', 'product', $t_prod );
+			$uq  = YSFieldTools::update( [ 'object_type' => 'post', 'object_id' => $t_prod, 'values' => [ 'ysmcp03_pp_rate' => 30 ], 'expected_hash' => $hq ] );
+			$wq  = wc_get_product( $t_prod );
+			$wq->set_sale_price( '' );
+			$wq->save();
+			$t_ok( '[6] 商品特價在讀取之後被改：hash 不同、用舊 hash 更新回 content_changed、沒寫', $hq !== $hq2 && 'ys_mcp_fields_content_changed' === $t_code( $uq ) && '30' !== (string) get_post_meta( $t_prod, 'ysmcp03_pp_rate', true ) && $hq === YSFieldRegistry::hash( 'post', 'product', $t_prod ), $t_json( [ $hq, $hq2, $t_msg( $uq ) ] ) );
 		} else {
 			$t_skipf( '[6] props 套到商品與失敗還原', '沒有 WooCommerce' );
 		}
@@ -969,7 +1074,29 @@ if ( empty( $t_prepare_failed ) ) {
 		$t_ok( '[6] 登錄層也再檢查物件權限（作者 prepare 別人的文章回 forbidden）', [ 'ys_mcp_forbidden' ] === $t_codes( $pa2 ) && 'ys_mcp_forbidden' === $t_code( YSFieldRegistry::commit( 'post', 'post', $t_draft, [ 'meta' => [ 'ysmcp03_meta_num' => 1 ] ] ) ) );
 		$pm = YSFieldRegistry::prepare( 'post', 'post', 0, [ 'ysmcp03_meta_auth' => 'x' ] );
 		$t_ok( '[6] 新物件（ID 0）的逐鍵權限照 map_meta_cap 模擬（作者沒權限）', in_array( 'ys_mcp_fields_readonly', $t_codes( $pm ), true ), $t_json( $pm['errors'] ) );
+		// 使用者的模組欄位：本人（作者）改自己的，預設不行（要 edit_users），self_editable 的群組可以。
+		$su = array_column( YSFieldRegistry::schema( 'user', '', $t_author ), null, 'name' );
+		$t_ok( '[6] 作者看自己的使用者欄位：沒宣告 self_editable 的模組欄位只讀（原因寫 edit_users）、self_editable 的可寫', false === ( $su['ysmcp03_fm_ulevel']['writable'] ?? true ) && false !== strpos( (string) ( $su['ysmcp03_fm_ulevel']['readonly_reason'] ?? '' ), 'edit_users' ) && true === ( $su['ysmcp03_fm_unick']['writable'] ?? false ), $t_json( [ $su['ysmcp03_fm_ulevel'] ?? null, $su['ysmcp03_fm_unick'] ?? null ] ) );
+		$pl = YSFieldRegistry::prepare( 'user', '', $t_author, [ 'ysmcp03_fm_ulevel' => 'x' ] );
+		$cl = YSFieldRegistry::commit( 'user', '', $t_author, [ 'module:' . $t_mod => [ 'ysmcp03_fm_ulevel' => 'x' ] ] );
+		$t_ok( '[6] 作者改自己的會員等級（模組欄位）：prepare 回 readonly、繞過 prepare 直接 commit 也擋、值沒變', [ 'ys_mcp_fields_readonly' ] === $t_codes( $pl ) && is_wp_error( $cl ) && 'y' === get_user_meta( $t_author, 'ysmcp03_fm_ulevel', true ), $t_json( [ $pl['errors'], $t_msg( $cl ) ] ) );
+		$pn = YSFieldRegistry::prepare( 'user', '', $t_author, [ 'ysmcp03_fm_unick' => 'ysmcp03 暱稱' ] );
+		$t_ok( '[6] 作者改自己的 self_editable 欄位：可以', [] === $pn['errors'] && true === YSFieldRegistry::commit( 'user', '', $t_author, $pn ) && 'ysmcp03 暱稱' === get_user_meta( $t_author, 'ysmcp03_fm_unick', true ), $t_json( $pn['errors'] ) );
+		$t_ok( '[6] 作者改別人（管理員）的使用者欄位：物件層就擋', [ 'ys_mcp_forbidden' ] === $t_codes( YSFieldRegistry::prepare( 'user', '', $t_admin, [ 'ysmcp03_fm_unick' => 'x' ] ) ) );
+		// 文章、附件類欄位要讀得到（read_post）：管理員的私密文章、附在上面的圖片、管理員的草稿頁面，作者都不能連。
+		$pr = YSFieldRegistry::prepare( 'post', 'post', $t_mine, [ 'ysmcp03_acf_post' => $t_page, 'ysmcp03_acf_rel' => [ $t_priv ], 'ysmcp03_acf_img' => $t_img_priv, 'ysmcp03_fm_post' => $t_priv, 'ysmcp03_fm_img' => $t_img_priv ] );
+		$pre = array_column( $pr['errors'], 'code', 'name' );
+		$t_ok( '[6] 作者：ACF 文章、關聯、圖片與模組的文章、圖片欄位，連到讀不到的（私密、別人的草稿）都回錯，訊息不分找不到或沒權限', 5 === count( $pre ) && [ 'ys_mcp_fields_invalid' ] === array_values( array_unique( $pre ) ) && false !== strpos( YSFieldRegistry::errors_text( $pr['errors'] ), '不存在或你沒有權限讀' ), $t_json( $pr['errors'] ) );
+		$pr2 = YSFieldRegistry::prepare( 'post', 'post', $t_mine, [ 'ysmcp03_acf_rel' => [ $t_pub ], 'ysmcp03_acf_img' => $t_img_free, 'ysmcp03_fm_post' => $t_pub, 'ysmcp03_fm_img' => $t_img_free ] );
+		$t_ok( '[6] 作者：連到讀得到的（已發佈文章、沒附加到文章的圖片）照常通過', [] === $pr2['errors'], $t_json( $pr2['errors'] ) );
 		wp_set_current_user( $t_admin );
+		$pa3 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_rel' => [ $t_priv ], 'ysmcp03_acf_img' => $t_img_priv, 'ysmcp03_fm_post' => $t_priv, 'ysmcp03_fm_img' => $t_img_priv ] );
+		$t_ok( '[6] 管理員：同樣的私密文章與圖片讀得到、可以連', [] === $pa3['errors'], $t_json( $pa3['errors'] ) );
+		$pm4 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_post' => 999999999 ] );
+		$pm5 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_img' => $t_pdf ] );
+		$pm6 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_img' => $t_pub ] );
+		$pm7 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_post' => $t_img ] );
+		$t_ok( '[6] 模組的文章、圖片欄位：不存在的文章、不是圖片的附件、不是附件的文章、拿附件當文章都回錯', [ 'ys_mcp_fields_invalid' ] === $t_codes( $pm4 ) && false !== strpos( YSFieldRegistry::errors_text( $pm5['errors'] ), '不是圖片' ) && [ 'ys_mcp_fields_invalid' ] === $t_codes( $pm6 ) && [ 'ys_mcp_fields_invalid' ] === $t_codes( $pm7 ), $t_json( [ $pm4['errors'], $pm5['errors'], $pm6['errors'], $pm7['errors'] ] ) );
 		$t_ok( '[6] 管理員：同一個 meta 可以寫', true === ( array_column( YSFieldRegistry::schema( 'post', 'post', $t_mine ), null, 'name' )['ysmcp03_meta_auth']['writable'] ?? false ) );
 
 		/* ───── 7 端到端（YSToolCaller） ───── */
