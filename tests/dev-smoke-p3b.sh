@@ -195,7 +195,7 @@ rpc "$KEY_A" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 NW=$(printf '%s' "$LAST_BODY" | grep -o '"name":"ys-mcp__woocommerce-' | wc -l | tr -d ' ')
 NE=$(printf '%s' "$LAST_BODY" | grep -o '"name":"ys-mcp__elementor-' | wc -l | tr -d ' ')
 NE_WANT=$([ "$HAS_EL" = "1" ] && echo 12 || echo 0)
-check "授權後 tools/list：woocommerce 16 個（$NW）、elementor $NE_WANT 個（$NE）" "$(both "$(yes_if "$NW" 16)" "$(yes_if "$NE" "$NE_WANT")")"
+check "授權後 tools/list：woocommerce 22 個（$NW）、elementor $NE_WANT 個（$NE）" "$(both "$(yes_if "$NW" 22)" "$(yes_if "$NE" "$NE_WANT")")"
 rpc "$KEY_A" '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"ys-mcp://guides/woocommerce"}}'
 check "指引 woocommerce 讀得到" "$(has '不會退錢')"
 if [ "$HAS_EL" = "1" ]; then

@@ -1,12 +1,13 @@
 # YS MCP：WooCommerce 工具包
 
 > 不熟 WooCommerce 的觀念（商品類型、變體、訂單狀態、退款、優惠券、運送與稅）先讀 `woocommerce-basics`。
+> 一次建立或更新很多商品、從 CSV 檔匯入、批次改上下架：讀 `woocommerce-import`。
 > WooCommerce 10.9 起另有官方的 abilities（`woocommerce/products-query`、`woocommerce/product-create` 等），授權後列在「WooCommerce 官方能力」群組；什麼時候用哪一個見 `woocommerce-basics`。這份只講 YS MCP 自己的 WooCommerce 工具。
 
 ## 能做與不能做
 
-- 能做：查商品、訂單、優惠券、銷售摘要；改商品文案、庫存、價格；加訂單筆記；改訂單狀態；在訂單記一筆退款；新增或修改優惠券。
-- 不能做：刪除商品、訂單、優惠券；**真的把錢退給顧客**；改付款、運送、稅務設定；改商品類型、SKU、上下架狀態。
+- 能做：查商品、訂單、優惠券、銷售摘要；改商品文案、庫存、價格；**批次建立或更新商品、從 CSV 檔匯入、批次改上下架或移到垃圾桶**（見 `woocommerce-import`）；加訂單筆記；改訂單狀態；在訂單記一筆退款；新增或修改優惠券。
+- 不能做：永久刪除商品、訂單、優惠券；**真的把錢退給顧客**；改付款、運送、稅務設定；改既有商品的類型。
 - 這些事請使用者到 WooCommerce 後台處理。例外：網站是 WooCommerce 10.9 以上、管理員也授權了官方 abilities 時，建立或刪除商品、改 SKU 與上下架可以用官方的 `woocommerce/product-create`、`woocommerce/product-delete`、`woocommerce/product-update`（見 `woocommerce-basics`）。退款的錢一樣不能經 MCP 退。
 
 ## 工具一覽
@@ -29,6 +30,12 @@
 | `ys-mcp__woocommerce-order-status-update` | 改訂單狀態 | 永遠要核准 |
 | `ys-mcp__woocommerce-order-refund-create` | 記一筆退款（不退錢） | 永遠要核准 |
 | `ys-mcp__woocommerce-coupon-upsert` | 新增或修改優惠券 | 要核准 |
+| `ys-mcp__woocommerce-products-import-preview` | 批次匯入前先看結果（最多 100 列） | 讀 |
+| `ys-mcp__woocommerce-products-import` | 批次建立或更新商品（最多 50 列） | 寫；會上架或改到已上架的商品要核准 |
+| `ys-mcp__woocommerce-products-import-file` | 從 CSV 檔匯入（背景執行） | 正式執行永遠要核准（dry_run 不用） |
+| `ys-mcp__woocommerce-import-job-get` | 查匯入背景工作的進度與每列結果 | 讀 |
+| `ys-mcp__woocommerce-import-job-cancel` | 取消匯入背景工作 | 寫 |
+| `ys-mcp__woocommerce-products-bulk-status` | 最多 200 個商品改上下架或移到垃圾桶 | 要核准 |
 
 ## 查詢
 

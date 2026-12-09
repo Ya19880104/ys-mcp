@@ -14,6 +14,7 @@
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 require_once __DIR__ . '/src/Database/YSUninstallCleaner.php';
+require_once __DIR__ . '/src/Import/YSImportUninstall.php'; // 1.4.0：匯入的排程、工作紀錄、鎖、圖片計畫。
 
 /**
  * 清一個站。
@@ -25,6 +26,7 @@ function ys_mcp_uninstall_site(): bool {
 
 	wp_clear_scheduled_hook( 'ys_mcp_daily_cleanup' );
 	wp_unschedule_hook( 'ys_mcp_updraft_run' ); // 1.1.0：還在排隊的 UpdraftPlus 備份工作。
+	\YangSheep\MCP\Import\YSImportUninstall::clear_runtime(); // 1.4.0：一律清（只是執行中的狀態）。
 
 	$settings = $wpdb->prefix . 'ys_mcp_settings';
 	$wpdb->suppress_errors( true );
@@ -38,6 +40,7 @@ function ys_mcp_uninstall_site(): bool {
 	\YangSheep\MCP\Database\YSUninstallCleaner::purge_site();
 	\YangSheep\MCP\Database\YSUninstallCleaner::flush_object_cache();
 	\YangSheep\MCP\Database\YSUninstallCleaner::purge_post_meta();
+	\YangSheep\MCP\Import\YSImportUninstall::purge_meta();
 	return true;
 }
 

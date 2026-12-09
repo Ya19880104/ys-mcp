@@ -1,0 +1,1027 @@
+<?php
+/**
+ * 商品匯入：規劃（唯讀）——每列判斷建立／更新／略過、驗證所有欄位、解析分類與屬性、欄位層與 Rank Math、算出要不要核准。
+ *
+ * 比對（match_by）：id、sku（預設）、global_unique_id、import_key（_ys_mcp_import_key，例：來源網址）。
+ * 找到：on_existing＝update（預設）或 skip；找不到：on_missing＝create（預設）或 skip。
+ * 比對值是空的（例：沒有 SKU）一律當新增（警告：重複匯入會建重複的商品）。match_by=id 找不到時新增成新商品（新 ID，警告）。
+ * update_fields：只更新列出的欄位群（像 WP All Import 的「Choose which data to update」），其他欄位略過；新增的列一律全部套用。
+ * 欄位群：見 GROUPS；變體上的欄位照同一張表分群（例 update_fields: ["price"] 只改商品與變體的價格）。
+ * 核准：任何一列會變成上架（publish、private）或更新已上架（publish、private、future）的商品 → 要核准；只建或改草稿、待審 → 自動。
+ * 新增的商品沒給 status 一律是草稿。這裡只讀不寫；寫入由 YSWooImportWriter 照同一份規劃做。
+ *
+ * @package YangSheep\MCP\Tools\WooCommerce\Import
+ */
+
+namespace YangSheep\MCP\Tools\WooCommerce\Import;
+
+use YangSheep\MCP\Tools\WooCommerce\YSWooHelper;
+use YangSheep\MCP\Tools\WooCommerce\YSWooPermission;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSWooImportPlanner {
+
+	public const MAX_ROWS             = 50;
+	public const MAX_PREVIEW_ROWS     = 100;
+	public const MAX_VARIATIONS       = 100;
+	public const MAX_VARIATIONS_TOTAL = 300;
+	public const META_IMPORT_KEY      = '_ys_mcp_import_key';
+	public const MAX_IMPORT_KEY       = 500;
+
+	public const MATCH_BY = [ 'id', 'sku', 'global_unique_id', 'import_key' ];
+
+	/** 欄位群 => 列的鍵。 */
+	public const GROUPS = [
+		'content'     => [ 'name', 'slug', 'description', 'short_description', 'purchase_note', 'menu_order', 'reviews_allowed', 'comment_status' ],
+		'status'      => [ 'status', 'catalog_visibility', 'featured' ],
+		'identifiers' => [ 'sku', 'global_unique_id' ],
+		'price'       => [ 'regular_price', 'sale_price', 'sale_from', 'sale_to', 'tax_status', 'tax_class' ],
+		'inventory'   => [ 'manage_stock', 'stock_quantity', 'stock_status', 'backorders', 'low_stock_amount', 'sold_individually' ],
+		'shipping'    => [ 'weight', 'dimensions', 'shipping_class', 'virtual', 'downloadable' ],
+		'taxonomies'  => [ 'categories', 'tags', 'brands' ],
+		'attributes'  => [ 'attributes', 'default_attributes' ],
+		'variations'  => [ 'variations' ],
+		'linked'      => [ 'upsell_skus', 'cross_sell_skus', 'grouped_skus' ],
+		'external'    => [ 'external_url', 'button_text' ],
+		'images'      => [ 'images' ],
+		'fields'      => [ 'fields' ],
+		'rank_math'   => [ 'rank_math' ],
+	];
+
+	/** 變體的鍵 => 欄位群。 */
+	public const VARIATION_GROUPS = [
+		'description'      => 'content',
+		'menu_order'       => 'content',
+		'enabled'          => 'status',
+		'sku'              => 'identifiers',
+		'global_unique_id' => 'identifiers',
+		'regular_price'    => 'price',
+		'sale_price'       => 'price',
+		'sale_from'        => 'price',
+		'sale_to'          => 'price',
+		'tax_class'        => 'price',
+		'manage_stock'     => 'inventory',
+		'stock_quantity'   => 'inventory',
+		'stock_status'     => 'inventory',
+		'backorders'       => 'inventory',
+		'low_stock_amount' => 'inventory',
+		'weight'           => 'shipping',
+		'dimensions'       => 'shipping',
+		'shipping_class'   => 'shipping',
+		'virtual'          => 'shipping',
+		'downloadable'     => 'shipping',
+		'image'            => 'images',
+		'fields'           => 'fields',
+		'attributes'       => 'attributes',
+	];
+
+	/** 永遠看的鍵（比對與樂觀鎖）。 */
+	public const ALWAYS = [ 'id', 'import_key', 'type', 'expected_modified' ];
+
+	public const TYPES = [ 'simple', 'variable', 'external', 'grouped' ];
+
+	/** 上架中的狀態（更新這些商品要核准）。 */
+	public const LIVE = [ 'publish', 'private', 'future' ];
+
+	/**
+	 * 工具參數 → 選項。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array{match_by: string, on_existing: string, on_missing: string, update_fields: string[]|null, create_missing_terms: bool}
+	 */
+	public static function options( $input ): array {
+		$input  = is_array( $input ) ? $input : [];
+		$fields = null;
+		if ( isset( $input['update_fields'] ) && is_array( $input['update_fields'] ) ) {
+			$fields = array_values( array_intersect( array_keys( self::GROUPS ), array_map( 'strval', $input['update_fields'] ) ) );
+		}
+		return [
+			'match_by'             => in_array( $input['match_by'] ?? '', self::MATCH_BY, true ) ? (string) $input['match_by'] : 'sku',
+			'on_existing'          => 'skip' === ( $input['on_existing'] ?? '' ) ? 'skip' : 'update',
+			'on_missing'           => 'skip' === ( $input['on_missing'] ?? '' ) ? 'skip' : 'create',
+			'update_fields'        => $fields,
+			'create_missing_terms' => ! empty( $input['create_missing_terms'] ),
+		];
+	}
+
+	/**
+	 * 規劃一批。
+	 *
+	 * @param array<int, mixed>    $rows 列。
+	 * @param array<string, mixed> $opts options()。
+	 * @param array<string, mixed> $ctx  lines（列索引 => 檔案行號）、file_skus（整個檔案會寫的 SKU，延後關聯用）。
+	 * @return array{rows: array<int, array<string, mixed>>, counts: array<string, int>, live: bool, invalid: int, image_pending: int}
+	 */
+	public static function plan( array $rows, array $opts, array $ctx = [] ): array {
+		$rows  = array_values( $rows );
+		$batch = self::batch_index( $rows, $opts );
+		if ( isset( $ctx['file_skus'] ) && is_array( $ctx['file_skus'] ) ) {
+			$batch['skus'] = array_merge( $batch['skus'], $ctx['file_skus'] );
+		}
+		$plans  = [];
+		$counts = [
+			'create' => 0,
+			'update' => 0,
+			'skip'   => 0,
+			'error'  => 0,
+		];
+		$live    = false;
+		$pending = 0;
+		$total_v = 0;
+		foreach ( $rows as $i => $row ) {
+			$p = self::row( $i, $row, $opts, $batch, $ctx );
+			$total_v += count( $p['variations'] );
+			if ( 'error' !== $p['action'] && $total_v > self::MAX_VARIATIONS_TOTAL && empty( $ctx['no_total_limit'] ) ) {
+				$p['errors'][] = '這一批的變體合計超過 ' . self::MAX_VARIATIONS_TOTAL . ' 個，請分批送。';
+				$p['action']   = 'error';
+			}
+			++$counts[ $p['action'] ];
+			$live     = $live || $p['live'];
+			$pending += $p['image_pending'];
+			$plans[]  = $p;
+		}
+		return [
+			'rows'          => $plans,
+			'counts'        => $counts,
+			'live'          => $live,
+			'invalid'       => $counts['error'],
+			'image_pending' => $pending,
+		];
+	}
+
+	/**
+	 * 只做比對（檔案匯入的核准單用：整個檔案算建立／更新／略過與上架數，不逐欄驗證）。
+	 *
+	 * @param array<int, mixed>    $rows 列。
+	 * @param array<string, mixed> $opts options()。
+	 * @return array{counts: array<string, int>, live: int, errors: array<int, string>}
+	 */
+	public static function match_only( array $rows, array $opts ): array {
+		$batch  = self::batch_index( array_values( $rows ), $opts );
+		$counts = [
+			'create' => 0,
+			'update' => 0,
+			'skip'   => 0,
+			'error'  => 0,
+		];
+		$live   = 0;
+		$errors = [];
+		foreach ( array_values( $rows ) as $i => $row ) {
+			$row = is_array( $row ) ? $row : [];
+			if ( isset( $batch['dup'][ $i ] ) ) {
+				++$counts['error'];
+				$errors[ $i ] = $batch['dup'][ $i ];
+				continue;
+			}
+			$m = self::match( $row, $opts );
+			if ( '' !== $m['error'] ) {
+				++$counts['error'];
+				$errors[ $i ] = $m['error'];
+				continue;
+			}
+			$action = null !== $m['product'] ? ( 'skip' === $opts['on_existing'] ? 'skip' : 'update' ) : ( 'skip' === $opts['on_missing'] ? 'skip' : 'create' );
+			++$counts[ $action ];
+			$status = is_string( $row['status'] ?? null ) ? $row['status'] : '';
+			if ( null !== $opts['update_fields'] && 'update' === $action && ! in_array( 'status', $opts['update_fields'], true ) ) {
+				$status = '';
+			}
+			if ( 'skip' !== $action && ( in_array( $status, [ 'publish', 'private' ], true ) || ( null !== $m['product'] && in_array( $m['product']->get_status(), self::LIVE, true ) ) ) ) {
+				++$live;
+			}
+		}
+		return [
+			'counts' => $counts,
+			'live'   => $live,
+			'errors' => $errors,
+		];
+	}
+
+	/**
+	 * 一批的重複檢查：比對值、SKU（含變體）在這一批裡重複的，後面那一列算錯。
+	 *
+	 * @param array<int, mixed>    $rows 列。
+	 * @param array<string, mixed> $opts options()。
+	 * @return array{dup: array<int, string>, skus: array<string, bool>}
+	 */
+	private static function batch_index( array $rows, array $opts ): array {
+		$dup   = [];
+		$keys  = [];
+		$skus  = [];
+		$owner = [];
+		foreach ( $rows as $i => $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			$key = self::match_value( $row, $opts['match_by'] );
+			if ( '' !== $key ) {
+				if ( isset( $keys[ $key ] ) ) {
+					$dup[ $i ] = '跟第 ' . ( $keys[ $key ] + 1 ) . ' 列的 ' . $opts['match_by'] . '（' . mb_substr( $key, 0, 60 ) . '）重複。';
+					continue;
+				}
+				$keys[ $key ] = $i;
+			}
+			$row_skus = [];
+			if ( is_scalar( $row['sku'] ?? null ) && '' !== trim( (string) $row['sku'] ) ) {
+				$row_skus[] = trim( (string) $row['sku'] );
+				$skus[ trim( (string) $row['sku'] ) ] = true;
+			}
+			foreach ( is_array( $row['variations'] ?? null ) ? $row['variations'] : [] as $v ) {
+				if ( is_array( $v ) && is_scalar( $v['sku'] ?? null ) && '' !== trim( (string) $v['sku'] ) ) {
+					$row_skus[] = trim( (string) $v['sku'] );
+				}
+			}
+			foreach ( $row_skus as $sku ) {
+				if ( isset( $owner[ $sku ] ) && $owner[ $sku ] !== $i ) {
+					$dup[ $i ] = 'SKU ' . mb_substr( $sku, 0, 60 ) . ' 跟第 ' . ( $owner[ $sku ] + 1 ) . ' 列重複。';
+					break;
+				}
+				if ( isset( $owner[ $sku ] ) && $owner[ $sku ] === $i && count( array_keys( $row_skus, $sku, true ) ) > 1 ) {
+					$dup[ $i ] = 'SKU ' . mb_substr( $sku, 0, 60 ) . ' 在這一列（含變體）出現不只一次。';
+					break;
+				}
+				$owner[ $sku ] = $i;
+			}
+		}
+		return [
+			'dup'  => $dup,
+			'skus' => $skus,
+		];
+	}
+
+	/**
+	 * 列的比對值。
+	 *
+	 * @param array<string, mixed> $row      列。
+	 * @param string               $match_by 比對方式。
+	 */
+	private static function match_value( array $row, string $match_by ): string {
+		$v = $row[ $match_by ] ?? null;
+		if ( 'id' === $match_by ) {
+			return is_numeric( $v ) && (int) $v > 0 ? (string) (int) $v : '';
+		}
+		return is_scalar( $v ) ? trim( (string) $v ) : '';
+	}
+
+	/**
+	 * 比對既有商品。
+	 *
+	 * @param array<string, mixed> $row  列。
+	 * @param array<string, mixed> $opts options()。
+	 * @return array{product: \WC_Product|null, error: string, warning: string}
+	 */
+	public static function match( array $row, array $opts ): array {
+		$out   = [
+			'product' => null,
+			'error'   => '',
+			'warning' => '',
+		];
+		$by    = $opts['match_by'];
+		$value = self::match_value( $row, $by );
+		if ( '' === $value ) {
+			$out['warning'] = "這一列沒有 {$by}，一律新增（重複匯入會建出重複的商品）。";
+			return $out;
+		}
+		$id = 0;
+		switch ( $by ) {
+			case 'id':
+				$id = (int) $value;
+				if ( ! in_array( get_post_type( $id ), [ 'product', 'product_variation' ], true ) ) {
+					$out['warning'] = "找不到商品 #{$id}，會新增成新商品（新的 ID）。";
+					return $out;
+				}
+				break;
+			case 'sku':
+				$id = (int) wc_get_product_id_by_sku( $value );
+				break;
+			case 'global_unique_id':
+				if ( ! function_exists( 'wc_get_product_id_by_global_unique_id' ) ) {
+					$out['error'] = 'match_by=global_unique_id：這個 WooCommerce 版本沒有 GTIN 欄位（要 9.2 以上）。';
+					return $out;
+				}
+				$id = (int) wc_get_product_id_by_global_unique_id( $value );
+				break;
+			case 'import_key':
+				if ( mb_strlen( $value ) > self::MAX_IMPORT_KEY ) {
+					$out['error'] = 'import_key 太長（最多 ' . self::MAX_IMPORT_KEY . ' 字）。';
+					return $out;
+				}
+				$ids = self::ids_by_import_key( $value );
+				if ( count( $ids ) > 1 ) {
+					$out['error'] = 'import_key 對到不只一個商品（#' . implode( '、#', $ids ) . '），請改用 id 比對。';
+					return $out;
+				}
+				$id = $ids[0] ?? 0;
+				break;
+		}
+		if ( $id <= 0 ) {
+			return $out;
+		}
+		$post = get_post( $id );
+		if ( ! $post instanceof \WP_Post ) {
+			return $out;
+		}
+		if ( 'product_variation' === $post->post_type ) {
+			$out['error'] = "{$by} {$value} 是商品 #{$post->post_parent} 的變體（只能比對商品本身；變體請寫在父商品的 variations）。";
+			return $out;
+		}
+		if ( 'trash' === $post->post_status ) {
+			$out['error'] = "商品 #{$id} 在垃圾桶（請先到後台還原或永久刪除）。";
+			return $out;
+		}
+		if ( 'auto-draft' === $post->post_status ) {
+			return $out;
+		}
+		$product = wc_get_product( $id );
+		if ( ! $product instanceof \WC_Product ) {
+			$out['error'] = "商品 #{$id} 讀不到。";
+			return $out;
+		}
+		$out['product'] = $product;
+		return $out;
+	}
+
+	/**
+	 * 用匯入鍵找商品（不含垃圾桶與自動草稿）。
+	 *
+	 * @param string $key 匯入鍵。
+	 * @return int[]
+	 */
+	public static function ids_by_import_key( string $key ): array {
+		global $wpdb;
+		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$wpdb->prepare(
+				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'product' AND p.post_status NOT IN ('trash','auto-draft') ORDER BY pm.post_id LIMIT 3",
+				self::META_IMPORT_KEY,
+				$key
+			)
+		);
+		return array_values( array_unique( array_map( 'intval', (array) $ids ) ) );
+	}
+
+	/**
+	 * 規劃一列。
+	 *
+	 * @param int                  $i     索引。
+	 * @param mixed                $row   列。
+	 * @param array<string, mixed> $opts  options()。
+	 * @param array<string, mixed> $batch batch_index()。
+	 * @param array<string, mixed> $ctx   lines。
+	 * @return array<string, mixed>
+	 */
+	private static function row( int $i, $row, array $opts, array $batch, array $ctx ): array {
+		$p = [
+			'index'         => $i,
+			'line'          => (int) ( $ctx['lines'][ $i ] ?? ( $i + 1 ) ),
+			'action'        => 'error',
+			'product_id'    => 0,
+			'type'          => '',
+			'name'          => '',
+			'sku'           => '',
+			'errors'        => [],
+			'warnings'      => [],
+			'props'         => [],
+			'terms'         => [],
+			'term_creates'  => [],
+			'attributes'    => null,
+			'attr_list'     => [],
+			'default_attrs' => null,
+			'variations'    => [],
+			'images'        => null,
+			'image_pending' => 0,
+			'links'         => [],
+			'fields'        => null,
+			'rank_math'     => null,
+			'import_key'    => '',
+			'live'          => false,
+			'status_before' => '',
+			'status_after'  => '',
+			'changes'       => [],
+			'create_terms'  => ! empty( $opts['create_missing_terms'] ),
+		];
+		if ( ! is_array( $row ) ) {
+			$p['errors'][] = '這一列要是物件。';
+			return $p;
+		}
+		$p['sku']  = is_scalar( $row['sku'] ?? null ) ? trim( (string) $row['sku'] ) : '';
+		$p['name'] = is_scalar( $row['name'] ?? null ) ? mb_substr( wp_strip_all_tags( (string) $row['name'] ), 0, 80 ) : '';
+		if ( isset( $batch['dup'][ $i ] ) ) {
+			$p['errors'][] = $batch['dup'][ $i ];
+			return $p;
+		}
+		$m = self::match( $row, $opts );
+		if ( '' !== $m['error'] ) {
+			$p['errors'][] = $m['error'];
+			return $p;
+		}
+		if ( '' !== $m['warning'] ) {
+			$p['warnings'][] = $m['warning'];
+		}
+		$product = $m['product'];
+		if ( null !== $product ) {
+			$p['product_id']    = $product->get_id();
+			$p['status_before'] = (string) $product->get_status();
+			$p['name']          = '' !== $p['name'] ? $p['name'] : mb_substr( (string) $product->get_name( 'edit' ), 0, 80 );
+			if ( 'skip' === $opts['on_existing'] ) {
+				$p['action']     = 'skip';
+				$p['warnings'][] = "已經有商品 #{$product->get_id()}，on_existing=skip 略過。";
+				return $p;
+			}
+			$p['action'] = 'update';
+		} else {
+			if ( 'skip' === $opts['on_missing'] ) {
+				$p['action']     = 'skip';
+				$p['warnings'][] = '站上沒有這個商品，on_missing=skip 略過。';
+				return $p;
+			}
+			$p['action'] = 'create';
+		}
+
+		// 權限：既有商品逐個 edit_product；新增要 edit_products（工具層已查）。
+		if ( null !== $product && ! current_user_can( 'edit_product', $product->get_id() ) ) {
+			$p['errors'][] = "綁定的 WordPress 帳號沒有權限編輯商品 #{$product->get_id()}。";
+			$p['action']   = 'error';
+			return $p;
+		}
+
+		// 類型。
+		$type = null !== $product ? (string) $product->get_type() : 'simple';
+		if ( array_key_exists( 'type', $row ) ) {
+			$want = is_string( $row['type'] ) ? strtolower( trim( $row['type'] ) ) : '';
+			if ( ! in_array( $want, self::TYPES, true ) ) {
+				$p['errors'][] = 'type 只能是 ' . implode( '、', self::TYPES ) . '。';
+			} elseif ( null !== $product && $want !== $type ) {
+				$p['errors'][] = "不能把商品 #{$product->get_id()} 從 {$type} 改成 {$want}（請在後台改類型，或新增一個商品）。";
+			} else {
+				$type = $want;
+			}
+		}
+		if ( ! in_array( $type, self::TYPES, true ) ) {
+			$p['errors'][] = "商品 #{$p['product_id']} 的類型 {$type} 不支援匯入（只支援 " . implode( '、', self::TYPES ) . '）。';
+		}
+		$p['type'] = $type;
+
+		// 樂觀鎖（選填）。
+		if ( null !== $product && is_string( $row['expected_modified'] ?? null ) && '' !== $row['expected_modified'] ) {
+			$lock = YSWooHelper::check_modified( $row['expected_modified'], $product->get_date_modified() );
+			if ( true !== $lock ) {
+				$p['errors'][] = $lock->get_error_message();
+			}
+		}
+
+		// update_fields：更新時只看列出的欄位群。
+		$apply = self::filter_row( $row, null !== $product ? $opts['update_fields'] : null, $p['warnings'] );
+
+		// 一般欄位。
+		$errors   = [];
+		$warnings = [];
+		$props    = YSWooImportProps::product( $apply, $product, $type, $errors, $warnings );
+		if ( null === $product && ! isset( $props['status'] ) ) {
+			$props['status'] = 'draft';
+		}
+		self::check_unique( $props, $p['product_id'], $errors );
+
+		// 匯入鍵。
+		if ( is_scalar( $row['import_key'] ?? null ) && '' !== trim( (string) $row['import_key'] ) ) {
+			$key = trim( (string) $row['import_key'] );
+			if ( mb_strlen( $key ) > self::MAX_IMPORT_KEY ) {
+				$errors[] = 'import_key 太長（最多 ' . self::MAX_IMPORT_KEY . ' 字）。';
+			} else {
+				$others = array_diff( self::ids_by_import_key( $key ), [ $p['product_id'] ] );
+				if ( [] !== $others ) {
+					$errors[] = 'import_key 已經被商品 #' . implode( '、#', $others ) . ' 用了。';
+				}
+				$p['import_key'] = $key;
+			}
+		}
+
+		// 欄位層（含 compute 的 props）。
+		if ( array_key_exists( 'fields', $apply ) ) {
+			if ( ! is_array( $apply['fields'] ) || [] === $apply['fields'] ) {
+				$errors[] = 'fields 要是 { 欄位名稱: 值 }。';
+			} else {
+				$f = YSWooImportFields::plan( 'product', $p['product_id'], $apply['fields'], 'fields' );
+				$errors   = array_merge( $errors, $f['errors'] );
+				$warnings = array_merge( $warnings, $f['warnings'] );
+				if ( [] !== $f['props'] && 'variable' === $type && [] !== array_intersect_key( $f['props'], array_flip( [ 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to' ] ) ) ) {
+					$errors[] = 'fields：可變商品的價格要算在變體上（變體的 fields），父商品不能收 compute 的價格。';
+				}
+				$props       = YSWooImportFields::merge_props( $props, $f['props'], 'fields', $errors );
+				$p['fields'] = $f;
+				foreach ( $f['after'] as $name => $value ) {
+					$p['changes'][] = [ 'fields.' . $name, self::show( $f['before'][ $name ] ?? null ), self::show( $value ) ];
+				}
+			}
+		}
+
+		// 分類、標籤、品牌。
+		$cat_after = null !== $product ? array_map( 'intval', $product->get_category_ids( 'edit' ) ) : [];
+		foreach ( [ 'categories' => YSWooImportTerms::CAT, 'tags' => YSWooImportTerms::TAG, 'brands' => YSWooImportTerms::BRAND ] as $key => $taxonomy ) {
+			if ( ! array_key_exists( $key, $apply ) ) {
+				continue;
+			}
+			if ( ! is_array( $apply[ $key ] ) ) {
+				$errors[] = "{$key} 要是陣列（id 或「父 > 子」路徑）。";
+				continue;
+			}
+			if ( ! taxonomy_exists( $taxonomy ) ) {
+				$errors[] = "{$key}：站上沒有 {$taxonomy} 分類法" . ( 'brands' === $key ? '（WooCommerce 9.6 起內建品牌，或品牌外掛沒啟用）' : '' ) . '。';
+				continue;
+			}
+			$values = array_values( $apply[ $key ] );
+			$plan   = YSWooImportTerms::plan( $taxonomy, $values, $p['create_terms'] );
+			foreach ( $plan['errors'] as $e ) {
+				$errors[] = "{$key}：{$e}";
+			}
+			$tax = get_taxonomy( $taxonomy );
+			if ( [] !== $values && ! current_user_can( $tax instanceof \WP_Taxonomy ? (string) $tax->cap->assign_terms : 'assign_product_terms' ) ) {
+				$errors[] = "{$key}：綁定的 WordPress 帳號沒有權限設定" . YSWooImportTerms::label( $taxonomy ) . '。';
+			}
+			if ( [] !== $plan['create'] && ! current_user_can( $tax instanceof \WP_Taxonomy ? (string) $tax->cap->edit_terms : 'manage_product_terms' ) ) {
+				$errors[] = "{$key}：要新增" . YSWooImportTerms::label( $taxonomy ) . '，但綁定的 WordPress 帳號沒有權限新增。';
+			}
+			$p['terms'][ $taxonomy ] = $values;
+			foreach ( $plan['create'] as $c ) {
+				$p['term_creates'][] = YSWooImportTerms::label( $taxonomy ) . '：' . $c;
+			}
+			$before = null !== $product ? self::term_names( $taxonomy, wp_get_object_terms( $product->get_id(), $taxonomy, [ 'fields' => 'ids' ] ) ) : '';
+			$after  = implode( '、', array_merge( array_map( static fn( int $id ): string => YSWooImportTerms::path( $taxonomy, $id ), $plan['ids'] ), array_map( static fn( string $c ): string => $c . '（新增）', $plan['create'] ) ) );
+			if ( $before !== $after ) {
+				$p['changes'][] = [ $key, $before, $after ];
+			}
+			if ( YSWooImportTerms::CAT === $taxonomy ) {
+				$cat_after = $plan['ids'];
+			}
+		}
+
+		// 屬性、變體、預設屬性。
+		self::plan_attributes( $p, $apply, $product, $type, $opts, $errors, $warnings );
+
+		// 圖片。
+		if ( array_key_exists( 'images', $apply ) ) {
+			$slots       = YSWooImportImages::plan( $apply['images'], 'images', false, $errors );
+			$p['images'] = $slots;
+			$p['image_pending'] += YSWooImportImages::pending( $slots );
+			$p['changes'][] = [ 'images', null !== $product ? self::image_names( $product ) : '', YSWooImportImages::describe( $slots ) ];
+		}
+
+		// 關聯商品。
+		foreach ( YSWooImportLinks::FIELDS as $key => $prop ) {
+			if ( array_key_exists( $key, $apply ) ) {
+				$p['links'][ $key ] = YSWooImportLinks::plan( $apply[ $key ], $key, $batch['skus'], $errors, $warnings );
+				$p['changes'][] = [ $key, '', implode( '、', array_merge( array_map( static fn( int $id ): string => '#' . $id, $p['links'][ $key ]['ids'] ), $p['links'][ $key ]['deferred'] ) ) ];
+			}
+		}
+
+		// Rank Math。
+		if ( array_key_exists( 'rank_math', $apply ) ) {
+			if ( ! is_array( $apply['rank_math'] ) ) {
+				$errors[] = 'rank_math 要是物件。';
+			} else {
+				$rm               = YSWooImportRankMath::plan( $apply['rank_math'], $p['product_id'], $cat_after );
+				$errors           = array_merge( $errors, $rm['errors'] );
+				$warnings         = array_merge( $warnings, $rm['warnings'] );
+				$p['rank_math']   = $rm['set'];
+				foreach ( $rm['after'] as $meta => $after ) {
+					$p['changes'][] = [ $meta, (string) ( $rm['before'][ $meta ] ?? '' ), $after ];
+				}
+			}
+		}
+
+		// 狀態、上架、發佈權限。
+		$status_after      = (string) ( $props['status'] ?? $p['status_before'] );
+		$p['status_after'] = $status_after;
+		$p['live']         = in_array( $status_after, [ 'publish', 'private' ], true ) || in_array( $p['status_before'], self::LIVE, true );
+		if ( in_array( $status_after, [ 'publish', 'private' ], true ) && ! in_array( $p['status_before'], self::LIVE, true ) && ! current_user_can( YSWooPermission::type_cap( 'publish_posts', 'product' ) ) ) {
+			$errors[] = 'status：綁定的 WordPress 帳號沒有權限上架商品（需要 ' . YSWooPermission::type_cap( 'publish_posts', 'product' ) . '）。';
+		}
+
+		// 一般欄位的前 → 後（顯示）。
+		foreach ( $props as $prop => $value ) {
+			$before = null !== $product ? self::prop_value( $product, $prop ) : '';
+			$after  = self::show( $value );
+			if ( null === $product || $before !== $after ) {
+				$p['changes'][] = [ $prop, $before, $after ];
+			}
+		}
+
+		$p['props']    = $props;
+		$p['errors']   = array_values( array_unique( array_merge( $p['errors'], $errors ) ) );
+		$p['warnings'] = array_values( array_unique( array_merge( $p['warnings'], $warnings ) ) );
+		if ( [] !== $p['errors'] ) {
+			$p['action'] = 'error';
+			$p['live']   = false;
+		}
+		return $p;
+	}
+
+	/**
+	 * 屬性、預設屬性、變體。
+	 *
+	 * @param array<string, mixed> $p        （傳址）列的規劃。
+	 * @param array<string, mixed> $apply    要套用的欄位。
+	 * @param \WC_Product|null     $product  既有。
+	 * @param string               $type     類型。
+	 * @param array<string, mixed> $opts     options()。
+	 * @param string[]             $errors   （傳址）。
+	 * @param string[]             $warnings （傳址）。
+	 */
+	private static function plan_attributes( array &$p, array $apply, ?\WC_Product $product, string $type, array $opts, array &$errors, array &$warnings ): void {
+		$list = null;
+		if ( array_key_exists( 'attributes', $apply ) ) {
+			if ( ! is_array( $apply['attributes'] ) ) {
+				$errors[] = 'attributes 要是陣列。';
+				return;
+			}
+			$creates = [];
+			$list    = YSWooImportAttributes::plan( $apply['attributes'], $p['create_terms'], $errors, $creates );
+			foreach ( $creates as $c ) {
+				$p['term_creates'][] = '屬性選項 ' . $c;
+			}
+			if ( [] !== $creates && ! current_user_can( 'manage_product_terms' ) ) {
+				$errors[] = 'attributes：要新增全域屬性的選項，但綁定的 WordPress 帳號沒有 manage_product_terms 權限。';
+			}
+			$p['changes'][] = [ 'attributes', null !== $product ? self::attr_text( YSWooImportAttributes::from_product( $product ) ) : '', self::attr_text( $list ) ];
+		}
+		$known = $list ?? ( null !== $product ? YSWooImportAttributes::from_product( $product ) : [] );
+
+		if ( 'variable' === $type && array_key_exists( 'variations', $apply ) ) {
+			if ( ! is_array( $apply['variations'] ) ) {
+				$errors[] = 'variations 要是陣列。';
+			} elseif ( count( $apply['variations'] ) > self::MAX_VARIATIONS ) {
+				$errors[] = 'variations 一列最多 ' . self::MAX_VARIATIONS . ' 個。';
+			} else {
+				self::plan_variations( $p, array_values( $apply['variations'] ), $product, $known, $opts, $errors, $warnings );
+			}
+		} elseif ( 'variable' === $type && null === $product && [] === $p['variations'] ) {
+			$warnings[] = '可變商品沒有 variations：前台不能購買，之後要再補變體。';
+		}
+
+		// 被變體用到的屬性，沒指定 variation 的自動打開；指定 false 的報錯。
+		foreach ( $p['variations'] as $v ) {
+			foreach ( array_keys( $v['values'] ) as $key ) {
+				foreach ( $known as $k => $item ) {
+					if ( $item['key'] !== $key ) {
+						continue;
+					}
+					if ( ! $item['variation'] && $item['variation_set'] && null !== $list ) {
+						$errors[] = "attributes：{$item['name']} 被變體用到，不能設 variation: false。";
+					}
+					if ( ! $item['variation'] && null !== $list ) {
+						$known[ $k ]['variation'] = true;
+					} elseif ( ! $item['variation'] && null === $list ) {
+						$errors[] = "variations：屬性 {$item['name']} 沒有設成「用於變體」，請在 attributes 一起送（variation: true）。";
+					}
+				}
+			}
+		}
+		if ( null !== $list ) {
+			$p['attributes'] = $known;
+		}
+		$p['attr_list'] = $known;
+
+		if ( array_key_exists( 'default_attributes', $apply ) ) {
+			if ( 'variable' !== $type ) {
+				$errors[] = 'default_attributes 只有可變商品可以用。';
+			} elseif ( [] === $apply['default_attributes'] || null === $apply['default_attributes'] ) {
+				$p['default_attrs'] = [];
+			} else {
+				$p['default_attrs'] = YSWooImportAttributes::values( $apply['default_attributes'], $known, 'default_attributes', false, $errors );
+			}
+		}
+	}
+
+	/**
+	 * 變體。
+	 *
+	 * @param array<string, mixed>             $p        （傳址）。
+	 * @param array<int, mixed>                $list     variations。
+	 * @param \WC_Product|null                 $product  既有父商品。
+	 * @param array<int, array<string, mixed>> $known    屬性。
+	 * @param array<string, mixed>             $opts     options()。
+	 * @param string[]                         $errors   （傳址）。
+	 * @param string[]                         $warnings （傳址）。
+	 */
+	private static function plan_variations( array &$p, array $list, ?\WC_Product $product, array $known, array $opts, array &$errors, array &$warnings ): void {
+		$children = [];
+		if ( null !== $product ) {
+			foreach ( $product->get_children() as $cid ) {
+				$child = wc_get_product( $cid );
+				if ( $child instanceof \WC_Product_Variation ) {
+					$children[ (int) $cid ] = $child;
+				}
+			}
+		}
+		$groups  = null !== $product ? $opts['update_fields'] : null;
+		$combos  = [];
+		$used    = [];
+		$created = 0;
+		$updated = 0;
+		foreach ( $list as $j => $v ) {
+			$label = "variations[{$j}]";
+			if ( ! is_array( $v ) ) {
+				$errors[] = "{$label} 要是物件。";
+				continue;
+			}
+			// 比對既有變體：id → SKU → 屬性組合。
+			$match = null;
+			if ( isset( $v['id'] ) ) {
+				$vid = is_numeric( $v['id'] ) ? (int) $v['id'] : 0;
+				if ( ! isset( $children[ $vid ] ) ) {
+					$errors[] = "{$label}：#{$vid} 不是這個商品的變體。";
+					continue;
+				}
+				$match = $children[ $vid ];
+			}
+			$vsku = is_scalar( $v['sku'] ?? null ) ? trim( (string) $v['sku'] ) : '';
+			if ( null === $match && '' !== $vsku ) {
+				foreach ( $children as $child ) {
+					if ( (string) $child->get_sku( 'edit' ) === $vsku ) {
+						$match = $child;
+						break;
+					}
+				}
+			}
+			$e      = [];
+			$values = array_key_exists( 'attributes', $v ) ? YSWooImportAttributes::values( $v['attributes'], $known, $label . '.attributes', true, $e ) : null;
+			if ( null === $match && null !== $values && [] === $e ) {
+				foreach ( $children as $child ) {
+					if ( self::same_combo( $child->get_attributes( 'edit' ), $values, $known ) ) {
+						$match = $child;
+						break;
+					}
+				}
+			}
+			if ( null !== $match && isset( $used[ $match->get_id() ] ) ) {
+				$errors[] = "{$label}：跟 variations[{$used[ $match->get_id() ]}] 對到同一個變體 #{$match->get_id()}。";
+				continue;
+			}
+			if ( null === $match && null !== $groups && ! in_array( 'variations', $groups, true ) ) {
+				$warnings[] = "{$label}：找不到對應的既有變體；update_fields 沒有 variations，不新增。";
+				continue;
+			}
+			if ( null === $match && [] !== $e ) {
+				$errors = array_merge( $errors, $e ); // 屬性值有錯（例：不是選項）就回那個錯，不要只說「要有 attributes」。
+				continue;
+			}
+			if ( null === $match && ( null === $values || [] === $values ) ) {
+				$errors[] = "{$label}：新增變體要有 attributes（{ 屬性名稱: 值 }）。";
+				continue;
+			}
+			$errors = array_merge( $errors, $e );
+			if ( null !== $values && [] === $e ) {
+				$combo = self::combo_key( $values );
+				if ( isset( $combos[ $combo ] ) ) {
+					$errors[] = "{$label}：屬性組合跟 variations[{$combos[ $combo ]}] 一樣。";
+					continue;
+				}
+				$combos[ $combo ] = $j;
+			}
+			// 欄位（照 update_fields 分群）。
+			$fv = $v;
+			unset( $fv['id'], $fv['attributes'] );
+			if ( null !== $match && null !== $groups && ! in_array( 'variations', $groups, true ) ) {
+				foreach ( array_keys( $fv ) as $k ) {
+					$group = self::VARIATION_GROUPS[ $k ] ?? '';
+					if ( ! in_array( $group, $groups, true ) ) {
+						unset( $fv[ $k ] );
+					}
+				}
+				if ( ! in_array( 'attributes', $groups, true ) ) {
+					$values = null;
+				}
+			}
+			$ve    = [];
+			$props = YSWooImportProps::variation( array_diff_key( $fv, [ 'image' => true, 'fields' => true ] ), $match, $label, $ve, $warnings );
+			if ( null === $match && ! isset( $props['status'] ) ) {
+				$props['status'] = 'publish';
+			}
+			if ( array_key_exists( 'sku', $props ) && '' !== $props['sku'] ) {
+				$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
+				if ( $other > 0 && ( null === $match || $other !== $match->get_id() ) ) {
+					$ve[] = "{$label}.sku {$props['sku']} 已經被商品 #{$other} 用了。";
+				}
+			}
+			$slots = null;
+			if ( array_key_exists( 'image', $fv ) ) {
+				$slots              = YSWooImportImages::plan( $fv['image'], $label . '.image', true, $ve );
+				$p['image_pending'] += YSWooImportImages::pending( $slots );
+			}
+			$fields = null;
+			if ( array_key_exists( 'fields', $fv ) ) {
+				if ( ! is_array( $fv['fields'] ) || [] === $fv['fields'] ) {
+					$ve[] = "{$label}.fields 要是 { 欄位名稱: 值 }。";
+				} else {
+					$fields = YSWooImportFields::plan( 'product_variation', null !== $match ? $match->get_id() : 0, $fv['fields'], $label . '.fields' );
+					$ve     = array_merge( $ve, $fields['errors'] );
+					$warnings = array_merge( $warnings, $fields['warnings'] );
+					$props  = YSWooImportFields::merge_props( $props, $fields['props'], $label . '.fields', $ve );
+				}
+			}
+			if ( null === $match && ! isset( $props['regular_price'] ) ) {
+				$warnings[] = "{$label}：新的變體沒有 regular_price，前台不能購買。";
+			}
+			$errors = array_merge( $errors, $ve );
+			if ( [] !== $ve ) {
+				continue;
+			}
+			if ( null !== $match ) {
+				$used[ $match->get_id() ] = $j;
+				++$updated;
+			} else {
+				++$created;
+			}
+			$p['variations'][] = [
+				'index'  => $j,
+				'id'     => null !== $match ? $match->get_id() : 0,
+				'values' => $values ?? [],
+				'set_values' => null !== $values,
+				'props'  => $props,
+				'image'  => $slots,
+				'fields' => $fields,
+				'live'   => null !== $match && 'publish' === $match->get_status(),
+			];
+		}
+		if ( $created + $updated > 0 ) {
+			$untouched = count( $children ) - $updated;
+			$p['changes'][] = [ 'variations', null !== $product ? count( $children ) . ' 個' : '', "新增 {$created}、更新 {$updated}" . ( $untouched > 0 ? "（其他 {$untouched} 個既有變體不動）" : '' ) ];
+		}
+	}
+
+	/**
+	 * 既有變體的屬性是不是跟這組值一樣。
+	 *
+	 * @param array<string, string>            $attrs  變體的屬性（key => 存的值）。
+	 * @param array<string, string>            $values values() 的結果（key => 顯示名稱）。
+	 * @param array<int, array<string, mixed>> $known  屬性。
+	 */
+	private static function same_combo( array $attrs, array $values, array $known ): bool {
+		foreach ( array_unique( array_merge( array_map( 'strval', array_keys( $attrs ) ), array_map( 'strval', array_keys( $values ) ) ) ) as $key ) {
+			$stored = (string) ( $attrs[ $key ] ?? '' );
+			$shown  = (string) ( $values[ $key ] ?? '' );
+			if ( '' === $stored || '' === $shown ) {
+				// 「任何」（空字串）只跟「任何」一樣。
+				if ( $stored !== $shown ) {
+					return false;
+				}
+				continue;
+			}
+			$item = null;
+			foreach ( $known as $k ) {
+				if ( $k['key'] === $key ) {
+					$item = $k;
+					break;
+				}
+			}
+			$stored_shown = null !== $item ? ( $item['norms'][ $stored ] ?? ( $item['norms'][ YSWooImportTerms::norm( $stored ) ] ?? $stored ) ) : $stored;
+			if ( YSWooImportTerms::norm( (string) $stored_shown ) !== YSWooImportTerms::norm( $shown ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * 屬性組合的鍵。
+	 *
+	 * @param array<string, string> $values 值。
+	 */
+	private static function combo_key( array $values ): string {
+		ksort( $values );
+		return (string) wp_json_encode( array_map( [ YSWooImportTerms::class, 'norm' ], $values ) );
+	}
+
+	/**
+	 * 依 update_fields 篩這一列要套用的鍵（新增時 $groups=null，全部套用）。
+	 *
+	 * @param array<string, mixed> $row      列。
+	 * @param string[]|null        $groups   欄位群。
+	 * @param string[]             $warnings （傳址）。
+	 * @return array<string, mixed>
+	 */
+	private static function filter_row( array $row, ?array $groups, array &$warnings ): array {
+		$apply = [];
+		foreach ( $row as $key => $value ) {
+			if ( in_array( $key, self::ALWAYS, true ) ) {
+				continue;
+			}
+			$apply[ $key ] = $value;
+		}
+		if ( null === $groups ) {
+			return $apply;
+		}
+		$allowed = [];
+		foreach ( $groups as $g ) {
+			$allowed = array_merge( $allowed, self::GROUPS[ $g ] ?? [] );
+		}
+		// 變體裡有 update_fields 列到的欄位群時，variations 也要進來（變體層再篩）。
+		$variation_groups = array_unique( array_values( self::VARIATION_GROUPS ) );
+		if ( array_intersect( $groups, $variation_groups ) ) {
+			$allowed[] = 'variations';
+		}
+		$skipped = [];
+		foreach ( array_keys( $apply ) as $key ) {
+			if ( ! in_array( $key, $allowed, true ) ) {
+				$skipped[] = $key;
+				unset( $apply[ $key ] );
+			}
+		}
+		if ( [] !== $skipped ) {
+			$warnings[] = '不在 update_fields 的欄位略過：' . implode( '、', $skipped ) . '。';
+		}
+		return $apply;
+	}
+
+	/**
+	 * SKU、GTIN 不能跟別的商品重複。
+	 *
+	 * @param array<string, mixed> $props  屬性。
+	 * @param int                  $own_id 自己（新增時 0）。
+	 * @param string[]             $errors （傳址）。
+	 */
+	private static function check_unique( array $props, int $own_id, array &$errors ): void {
+		if ( isset( $props['sku'] ) && '' !== $props['sku'] ) {
+			$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
+			if ( $other > 0 && $other !== $own_id ) {
+				$errors[] = "sku {$props['sku']} 已經被商品 #{$other} 用了。";
+			}
+		}
+		if ( isset( $props['global_unique_id'] ) && '' !== $props['global_unique_id'] && function_exists( 'wc_get_product_id_by_global_unique_id' ) ) {
+			$other = (int) wc_get_product_id_by_global_unique_id( (string) $props['global_unique_id'] );
+			if ( $other > 0 && $other !== $own_id ) {
+				$errors[] = "global_unique_id {$props['global_unique_id']} 已經被商品 #{$other} 用了。";
+			}
+		}
+	}
+
+	/* ───────────── 顯示 ───────────── */
+
+	/**
+	 * 商品目前的屬性值（顯示用）。
+	 *
+	 * @param \WC_Product $product 商品。
+	 * @param string      $prop    屬性。
+	 */
+	public static function prop_value( \WC_Product $product, string $prop ): string {
+		$getter = 'get_' . $prop;
+		if ( ! is_callable( [ $product, $getter ] ) ) {
+			return '';
+		}
+		return self::show( $product->{$getter}( 'edit' ) );
+	}
+
+	/**
+	 * 值轉成顯示字串。
+	 *
+	 * @param mixed $value 值。
+	 */
+	public static function show( $value ): string {
+		if ( null === $value ) {
+			return '';
+		}
+		if ( is_bool( $value ) ) {
+			return $value ? 'true' : 'false';
+		}
+		if ( $value instanceof \WC_DateTime ) {
+			return $value->date_i18n( 'Y-m-d H:i:s' );
+		}
+		if ( is_array( $value ) || is_object( $value ) ) {
+			return (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+		}
+		$text = (string) $value;
+		return mb_strlen( $text ) > 300 ? mb_substr( wp_strip_all_tags( $text ), 0, 300 ) . '…（共 ' . mb_strlen( $text ) . ' 字）' : $text;
+	}
+
+	/**
+	 * 分類名稱（顯示用）。
+	 *
+	 * @param string $taxonomy 分類法。
+	 * @param mixed  $ids      id。
+	 */
+	private static function term_names( string $taxonomy, $ids ): string {
+		return implode( '、', array_map( static fn( $id ): string => YSWooImportTerms::path( $taxonomy, (int) $id ), is_array( $ids ) ? $ids : [] ) );
+	}
+
+	/**
+	 * 屬性（顯示用）。
+	 *
+	 * @param array<int, array<string, mixed>> $list 屬性。
+	 */
+	private static function attr_text( array $list ): string {
+		$out = [];
+		foreach ( $list as $item ) {
+			$out[] = $item['name'] . '：' . implode( '｜', array_values( array_unique( $item['norms'] ) ) ) . ( $item['variation'] ? '（變體）' : '' );
+		}
+		return implode( '；', $out );
+	}
+
+	/**
+	 * 目前的圖片（顯示用）。
+	 *
+	 * @param \WC_Product $product 商品。
+	 */
+	private static function image_names( \WC_Product $product ): string {
+		$ids = array_filter( array_merge( [ (int) $product->get_image_id( 'edit' ) ], array_map( 'intval', $product->get_gallery_image_ids( 'edit' ) ) ) );
+		return [] === $ids ? '' : '#' . implode( '、#', $ids );
+	}
+}
