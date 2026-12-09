@@ -8,9 +8,14 @@
  *  （使用者 meta box 的欄位是個資，不開放），而且在標籤自己的選項裡（標籤依欄位類型篩過，例：圖片標籤只列媒體欄位）。
  * - 文字輸入的 meta 鍵（Pro 的 post-custom-field 的 key、JetEngine 分類標籤的 meta_field）：不能是私有鍵（底線開頭）、
  *   看起來是秘密或個資的鍵，而且站上要真的有這個鍵。
- * - JetEngine 選項頁標籤的 option_field：要在標籤自己的選項裡。
- * - 不管哪一種，欄位名稱看起來是秘密（密碼、金鑰、token）的一律不開放（綁到頁面上就是公開顯示）。
- * 列標籤的工具也從這裡拿各欄位設定可選的值（ACF、JetEngine 直接問外掛，跟 Elementor 編輯器看到的一樣）。
+ * - JetEngine 選項頁標籤的 option_field：要在標籤自己的選項裡，綁定帳號要有那個選項頁的能力（YSElementorFieldAccess，同 jetengine-options-get）。
+ * - ACF：欄位所在群組的位置規則有使用者（user_form、user_role）的不開放（同 JetEngine 使用者 meta box）；選項頁欄位要有選項頁的能力。
+ * - JetEngine Repeater Field Data 標籤的 repeater_field／repeater_subfield：repeater 要是文章或分類 meta box 的（使用者的不開放），
+ *   子欄位要存在（YSElementorRepeaterFields，跟 Dynamic Field 的 repeater 來源同一套）。
+ * - 不管哪一種，欄位名稱看起來是秘密或個資（secret_or_pii：密碼、金鑰、token、Email、電話、地址…）的一律不開放（綁到頁面上就是公開顯示），
+ *   跟文字 meta 鍵、JetEngine 資料元件同一個標準。
+ * 子類別標籤沿用父類別的欄位設定（YSElementorDynamic::rule_name）。
+ * 列標籤的工具也從這裡拿各欄位設定可選的值（ACF、JetEngine 直接問外掛，跟 Elementor 編輯器看到的一樣；不開放的不列）。
  *
  * @package YangSheep\MCP\Tools\Elementor
  */
@@ -28,9 +33,15 @@ final class YSElementorDynamicFields {
 	public const KIND_POSTMETA = 'postmeta';
 	public const KIND_TERMMETA = 'termmeta';
 	public const KIND_OPTION   = 'jet_option';
+	public const KIND_REPEATER = 'jet_repeater';
+	public const KIND_SUBFIELD = 'repeater_sub';
 
 	/** 標籤 => { 設定: 欄位種類 }（ACF 群組的標籤一律是 key => acf）。 */
 	private const FIELD_CONTROLS = [
+		'jet-repeater-field-data' => [
+			'repeater_field'    => self::KIND_REPEATER,
+			'repeater_subfield' => self::KIND_SUBFIELD,
+		],
 		'jet-post-custom-field'   => [ 'meta_field' => self::KIND_JET ],
 		'jet-post-custom-image'   => [
 			'img_field'      => self::KIND_JET,
@@ -54,6 +65,7 @@ final class YSElementorDynamicFields {
 		'jet-options-page'        => 'option_field',
 		'jet-options-image'       => 'option_field',
 		'jet-options-gallery'     => 'option_field',
+		'jet-repeater-field-data' => 'repeater_subfield',
 	];
 
 	/** JetEngine 圖片標籤不是 meta 欄位的特殊選項（文章的精選圖片）。 */
@@ -77,6 +89,15 @@ final class YSElementorDynamicFields {
 			return [ 'key' => self::KIND_ACF ];
 		}
 		return self::FIELD_CONTROLS[ $tag_name ] ?? [];
+	}
+
+	/**
+	 * 這個標籤名稱有沒有欄位設定（子類別標籤找父類別規則用）。
+	 *
+	 * @param string $tag_name 標籤名稱。
+	 */
+	public static function has_field_controls( string $tag_name ): bool {
+		return isset( self::FIELD_CONTROLS[ $tag_name ] );
 	}
 
 	/**
@@ -147,10 +168,10 @@ final class YSElementorDynamicFields {
 			return new \WP_Error( 'dynamic_setting_invalid', $at . '要是欄位名稱（文字）。' );
 		}
 		$value = trim( $value );
-		// 欄位名稱看起來是秘密（密碼、金鑰、token…）的一律不開放：綁到頁面上就是公開顯示。
+		// 欄位名稱看起來是秘密或個資的一律不開放：綁到頁面上就是公開顯示（跟 meta 鍵、JetEngine 資料元件同一個標準）。
 		$name = (string) preg_replace( '/^.*(?:::|:)/', '', $value );
-		if ( YSSecretMasker::is_secret_name( $name ) ) {
-			return new \WP_Error( 'dynamic_field_denied', $at . '：「' . $value . '」看起來是秘密（密碼、金鑰、token），不開放顯示在頁面上。' );
+		if ( self::secret_or_pii( $name ) ) {
+			return new \WP_Error( 'dynamic_field_denied', $at . '：「' . $value . '」看起來是秘密或個資（密碼、金鑰、token、Email、電話、地址…），不開放顯示在頁面上。' );
 		}
 		switch ( $kind ) {
 			case self::KIND_ACF:
@@ -158,14 +179,73 @@ final class YSElementorDynamicFields {
 			case self::KIND_JET:
 				return self::jet( $tag_name, $control, $value, $at );
 			case self::KIND_OPTION:
+				if ( ! array_key_exists( $value, self::flatten_options( $control ) ) ) {
+					return new \WP_Error( 'dynamic_field_not_found', $at . '：JetEngine 選項頁沒有欄位「' . $value . '」（格式是「選項頁代稱::欄位名稱」，用 elementor-dynamic-tags-list 帶 tag 查）。' );
+				}
+				return self::access( YSElementorFieldAccess::jet_option( $value ), $value, $at );
+			case self::KIND_REPEATER:
+				$repeater = YSElementorRepeaterFields::resolve( $value );
+				if ( is_wp_error( $repeater ) ) {
+					return new \WP_Error( $repeater->get_error_code(), $at . '：' . $repeater->get_error_message() );
+				}
 				return array_key_exists( $value, self::flatten_options( $control ) )
 					? $value
-					: new \WP_Error( 'dynamic_field_not_found', $at . '：JetEngine 選項頁沒有欄位「' . $value . '」（格式是「選項頁代稱::欄位名稱」，用 elementor-dynamic-tags-list 帶 tag 查）。' );
+					: new \WP_Error( 'dynamic_field_not_found', $at . '：「' . $value . '」不在標籤的 repeater 欄位選項裡（用 elementor-dynamic-tags-list 帶 tag 查）。' );
+			case self::KIND_SUBFIELD:
+				// 格式與秘密個資在這裡看；存不存在要看同一份設定的 context 與 repeater_field，由 finish 檢查。
+				return in_array( $value, YSElementorRepeaterFields::SPECIAL, true ) || 1 === preg_match( '/^[A-Za-z0-9][A-Za-z0-9_\-]{0,190}$/', $value )
+					? $value
+					: new \WP_Error( 'dynamic_field_not_found', $at . '：子欄位名稱「' . $value . '」格式不對（只收英數字、底線、連字號，不能底線開頭）。' );
 			case self::KIND_POSTMETA:
 			case self::KIND_TERMMETA:
 				return self::meta_key( self::KIND_POSTMETA === $kind ? 'post' : 'term', $value, $at );
 		}
 		return new \WP_Error( 'dynamic_setting_unsupported', $at . '的欄位種類不支援。' );
+	}
+
+	/**
+	 * 欄位權限的結果：可以回值，不行回加上開頭的錯誤。
+	 *
+	 * @param true|\WP_Error $ok    YSElementorFieldAccess 的結果。
+	 * @param string         $value 值。
+	 * @param string         $at    訊息開頭。
+	 * @return string|\WP_Error
+	 */
+	private static function access( $ok, string $value, string $at ) {
+		return is_wp_error( $ok ) ? new \WP_Error( $ok->get_error_code(), $at . '：' . $ok->get_error_message() ) : $value;
+	}
+
+	/**
+	 * 整份設定檢查完之後、跨設定的檢查（目前只有 Repeater Field Data：子欄位要是選的 repeater 的，
+	 * 「目前 repeater 項目」情境要是站上開放的 repeater 的子欄位）。沒問題回 null。
+	 *
+	 * @param string               $rule     規則用的標籤名稱（YSElementorDynamic::rule_name）。
+	 * @param array<string, mixed> $settings 檢查過的設定。
+	 * @param string               $tag_name 標籤名稱（訊息用）。
+	 * @param string               $where    訊息開頭（哪個控制項）。
+	 */
+	public static function finish( string $rule, array $settings, string $tag_name, string $where ): ?\WP_Error {
+		if ( 'jet-repeater-field-data' !== $rule ) {
+			return null;
+		}
+		$at       = $where . '：標籤「' . $tag_name . '」';
+		$context  = is_string( $settings['context'] ?? null ) && '' !== $settings['context'] ? $settings['context'] : 'repeater_item';
+		$repeater = null;
+		if ( is_string( $settings['repeater_field'] ?? null ) && '' !== $settings['repeater_field'] ) {
+			$repeater = YSElementorRepeaterFields::resolve( $settings['repeater_field'] );
+			if ( is_wp_error( $repeater ) ) {
+				return new \WP_Error( $repeater->get_error_code(), $at . '的 repeater_field：' . $repeater->get_error_message() );
+			}
+		}
+		if ( 'repeater_item' !== $context && null === $repeater ) {
+			return new \WP_Error( 'dynamic_field_required', $at . '的 context 是 ' . $context . '，要指定 repeater_field（文章或分類的 JetEngine repeater 欄位）。' );
+		}
+		$sub = is_string( $settings['repeater_subfield'] ?? null ) ? $settings['repeater_subfield'] : '';
+		if ( '' === $sub ) {
+			return null;
+		}
+		$ok = YSElementorRepeaterFields::sub( $sub, 'repeater_item' === $context ? null : $repeater );
+		return is_wp_error( $ok ) ? new \WP_Error( $ok->get_error_code(), $at . '的 repeater_subfield：' . $ok->get_error_message() ) : null;
 	}
 
 	/**
@@ -185,9 +265,10 @@ final class YSElementorDynamicFields {
 			return new \WP_Error( 'dynamic_field_not_found', $at . '：ACF 沒有啟用。' );
 		}
 		if ( 'options' === $m[1] ) {
-			return array_key_exists( $value, self::flatten_options( $control ) )
-				? $value
-				: new \WP_Error( 'dynamic_field_not_found', $at . '：ACF 選項頁沒有欄位「' . $m[2] . '」。' );
+			if ( ! array_key_exists( $value, self::flatten_options( $control ) ) ) {
+				return new \WP_Error( 'dynamic_field_not_found', $at . '：ACF 選項頁沒有欄位「' . $m[2] . '」。' );
+			}
+			return self::access( YSElementorFieldAccess::acf( $value ), $value, $at );
 		}
 		$field = acf_get_field( $m[1] );
 		if ( ! is_array( $field ) || (string) ( $field['name'] ?? '' ) !== $m[2] ) {
@@ -197,7 +278,8 @@ final class YSElementorDynamicFields {
 		if ( null !== $supported && ! in_array( (string) ( $field['type'] ?? '' ), $supported, true ) ) {
 			return new \WP_Error( 'dynamic_setting_invalid', $at . '：ACF 欄位「' . $m[2] . '」是 ' . (string) ( $field['type'] ?? '' ) . ' 類型，這個標籤只收 ' . implode( '、', $supported ) . '。' );
 		}
-		return $value;
+		// 使用者群組的欄位不開放（同 JetEngine 使用者 meta box）。
+		return self::access( YSElementorFieldAccess::acf( $value ), $value, $at );
 	}
 
 	/**
@@ -349,7 +431,7 @@ final class YSElementorDynamicFields {
 			if ( function_exists( 'acf_get_field_groups' ) && function_exists( 'acf_get_fields' ) ) {
 				foreach ( (array) acf_get_field_groups() as $group ) {
 					foreach ( (array) acf_get_fields( $group ) as $field ) {
-						if ( ! is_array( $field ) || ( null !== $supported && ! in_array( (string) ( $field['type'] ?? '' ), $supported, true ) ) ) {
+						if ( ! is_array( $field ) || ( null !== $supported && ! in_array( (string) ( $field['type'] ?? '' ), $supported, true ) ) || ! YSElementorFieldAccess::acf_listable( $field, (array) $group ) ) {
 							continue;
 						}
 						$list[] = [
@@ -361,14 +443,14 @@ final class YSElementorDynamicFields {
 				}
 			}
 			foreach ( self::flatten_options( $control ) as $value => $label ) {
-				if ( 0 === strpos( (string) $value, 'options:' ) ) {
+				if ( 0 === strpos( (string) $value, 'options:' ) && YSElementorFieldAccess::option_listable( (string) $value ) ) {
 					$list[] = [
 						'value' => (string) $value,
 						'label' => $label,
 					];
 				}
 			}
-			$hint = 'ACF 欄位寫成「field_key:欄位名稱」；只列這個標籤支援的欄位類型' . ( null !== $supported ? '（' . implode( '、', $supported ) . '）' : '' ) . '。';
+			$hint = 'ACF 欄位寫成「field_key:欄位名稱」；只列這個標籤支援的欄位類型' . ( null !== $supported ? '（' . implode( '、', $supported ) . '）' : '' ) . '。使用者群組的欄位、秘密或個資、沒權限的選項頁不列。';
 		} elseif ( self::KIND_JET === $kind ) {
 			$options = self::flatten_options( $control );
 			foreach ( self::JET_SPECIAL as $special ) {
@@ -380,7 +462,7 @@ final class YSElementorDynamicFields {
 				}
 			}
 			foreach ( self::jet_fields() as $name => $field ) {
-				if ( [] === $options || array_key_exists( $name, $options ) ) {
+				if ( ( [] === $options || array_key_exists( $name, $options ) ) && ! self::secret_or_pii( $name ) ) {
 					$list[] = [
 						'value' => $name,
 						'label' => $field['object'] . ' › ' . $field['title'],
@@ -391,14 +473,28 @@ final class YSElementorDynamicFields {
 			$hint = 'JetEngine 文章類型與分類 meta box 的欄位名稱（使用者欄位不開放）。';
 		} elseif ( self::KIND_OPTION === $kind ) {
 			foreach ( self::flatten_options( $control ) as $value => $label ) {
-				if ( '' !== (string) $value && ! YSSecretMasker::is_secret_name( (string) preg_replace( '/^.*(?:::|:)/', '', (string) $value ) ) ) {
+				if ( '' !== (string) $value && YSElementorFieldAccess::option_listable( (string) $value ) ) {
 					$list[] = [
 						'value' => (string) $value,
 						'label' => $label,
 					];
 				}
 			}
-			$hint = 'JetEngine 選項頁的欄位（「選項頁代稱::欄位名稱」）；看起來是秘密的欄位不開放。';
+			$hint = 'JetEngine 選項頁的欄位（「選項頁代稱::欄位名稱」）；看起來是秘密或個資的欄位、綁定帳號沒有權限的選項頁不開放。';
+		} elseif ( self::KIND_REPEATER === $kind ) {
+			$roots = YSElementorRepeaterFields::jet_roots();
+			foreach ( self::flatten_options( $control ) as $value => $label ) {
+				$root = (string) strtok( (string) $value, '.' );
+				if ( isset( $roots[ $root ] ) && ! self::secret_or_pii( (string) $value ) && ! is_wp_error( YSElementorRepeaterFields::resolve( (string) $value ) ) ) {
+					$list[] = [
+						'value' => (string) $value,
+						'label' => $label,
+					];
+				}
+			}
+			$hint = 'JetEngine 文章類型或分類 meta box 的 repeater 欄位（巢狀的寫「外層.內層」）；使用者 meta box 的不開放。';
+		} elseif ( self::KIND_SUBFIELD === $kind ) {
+			$hint = 'repeater 的子欄位名稱：有指定 repeater_field 的要是它的子欄位；context 是 repeater_item（目前 repeater 項目）的，要是站上開放的 repeater 的子欄位，或 _index、_item_ID。看起來是秘密或個資的不開放。';
 		} else {
 			$hint = '填' . ( self::KIND_POSTMETA === $kind ? '文章' : '分類' ) . '的 meta 鍵（不能底線開頭、不能是秘密或個資）；伺服器會檢查站上真的有這個鍵。';
 		}

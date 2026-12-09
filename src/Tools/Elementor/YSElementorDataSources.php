@@ -13,7 +13,13 @@
  * - 會跑 JetEngine 巨集或短代碼的文字（欄位格式、repeater 格式、連結的 query 參數、查詢值、找不到時的訊息）：巨集只開放 MACROS 列的、
  *   不能帶 {…} 設定（可以把情境換成目前登入者）；已註冊的短代碼不開放（會被執行）。
  * - Listing Grid：listing 範本與 Query Builder 查詢只收文章、分類（或其 repeater）的；文章狀態只收公開的；文章類型要是公開的；
+ *   listing 範本自己列的文章類型、分類法也要公開，列選項頁 repeater 的要綁定帳號有那個選項頁的能力；
  *   使用者查詢、CCT 查詢、網址參數當查詢值、自訂「隱藏元件」函式（JetEngine 會直接 call_user_func）不開放。
+ * - 型別先檢查（shapes）：KEYS／GRID_KEYS 列的設定該是純量的給了陣列或物件一律拒收（datasource_invalid）——檢查讀到的是空字串，
+ *   JetEngine 卻照原值用（例 hide_widget_if 給 [類別, 方法] 會被 call_user_func）；清單型（LIST_KEYS）收純量陣列，repeater 型（ROW_KEYS）逐項看。
+ * - JetEngine 選項頁、ACF options: 欄位：綁定帳號要有那個選項頁的能力（跟 jetengine-options-get 一樣，YSElementorFieldAccess）；
+ *   ACF 欄位不能在使用者群組（位置規則 user_form、user_role）；名稱像秘密或個資的跟 meta 鍵同一個標準（YSElementorDynamicFields::secret_or_pii）。
+ * - 「目前 repeater 項目」的子欄位：要是站上開放的 repeater 的子欄位（YSElementorRepeaterFields，跟 jet-repeater-field-data 標籤同一套）。
  * - Elementor Pro 的 Post Info：分類項目只收公開的分類法。Pro 其他直接輸出欄位值的元件（作者資訊、商品資料…）只輸出固定的公開欄位，
  *   WooCommerce 的 wc-single-elements 自己核對函式白名單，不用另外管；Posts／Loop 的查詢照指示不管。
  * - JetEngine 的 jet-listing-woo-data 自己核對 hook 與函式白名單，不用另外管。
@@ -57,11 +63,55 @@ final class YSElementorDataSources {
 		'post-info'                    => [ 'icon_list' ],
 	];
 
-	/** 目前物件的情境（同 YSElementorDynamic 的 object_context；使用者類情境會讀到個資，CCT 不支援）。 */
-	private const CONTEXTS = [ 'default_object', 'wp_object', 'parent_object' ];
+	/** 目前物件的情境（動態標籤的 object_context 也用這份；使用者類情境會讀到個資，CCT 不支援）。 */
+	public const CONTEXTS = [ 'default_object', 'wp_object', 'parent_object' ];
 
-	/** 物件欄位：文章與分類（同 YSElementorDynamic 的 jet-object-property）。 */
-	private const OBJECT_PROPS = [ 'post_id', 'post_title', 'post_name', 'post_type', 'post_date', 'post_modified', 'post_content', 'post_excerpt', 'post_status', 'term_id', 'name', 'slug', 'description', 'count', 'parent' ];
+	/** 物件欄位：文章與分類（動態標籤 jet-object-property 一族也用這份）。 */
+	public const OBJECT_PROPS = [ 'post_id', 'post_title', 'post_name', 'post_type', 'post_date', 'post_modified', 'post_content', 'post_excerpt', 'post_status', 'term_id', 'name', 'slug', 'description', 'count', 'parent' ];
+
+	/** 字串清單（多選）的設定；GRID_KEYS／KEYS 裡沒列在這裡、ROW_KEYS、ANY_KEYS 的一律要是純量（文字、數字、開關）。 */
+	private const LIST_KEYS = [ 'post_status', 'custom_post_types' ];
+
+	/**
+	 * repeater 設定 => { 會檢查的子設定: s（純量）或 l（字串清單） }：值要是物件陣列，子設定照型別。
+	 * 型別不對時，檢查拿到的是空字串（看起來沒填），JetEngine 卻照原值用（例：hide_widget_if 給陣列會被 call_user_func），所以先擋型別。
+	 */
+	private const ROW_KEYS = [
+		'posts_query'      => [
+			'posts_status'            => 'l',
+			'meta_key'                => 's',
+			'meta_query_key'          => 's',
+			'tax_query_taxonomy_meta' => 's',
+			'tax_query_terms_meta'    => 's',
+			'meta_query_request_val'  => 's',
+			'meta_query_val'          => 's',
+			'tax_query_terms'         => 's',
+			'posts_in'                => 's',
+			'posts_not_in'            => 's',
+			'posts_parent'            => 's',
+			'posts_author_id'         => 's',
+			'search_query'            => 's',
+			'date_query_after'        => 's',
+			'date_query_before'       => 's',
+		],
+		'terms_meta_query' => [
+			'meta_query_key' => 's',
+			'meta_query_val' => 's',
+		],
+		'filter_callbacks' => [ 'filter_callback' => 's' ],
+		'meta_items'       => [ 'type' => 's' ],
+		'nested_templates' => [ 'template' => 's' ],
+		'icon_list'        => [
+			'type'     => 's',
+			'taxonomy' => 'l',
+		],
+	];
+
+	/** 整個不開放的設定（不是空的就拒收，不用看型別）。 */
+	private const ANY_KEYS = [ 'users_role__in', 'users_role__not_in', 'users_include', 'users_exclude', 'users_search_query', 'users_search_columns', 'users_meta_query', 'jet_cct_query' ];
+
+	/** 清單最多幾個值。 */
+	private const MAX_LIST = 200;
 
 	/** WooCommerce 商品的讀值方法（JetEngine 的 WooCommerce 群組；還要在元件自己的選單裡）。 */
 	private const WC_PROP = '/^(get_[a-z0-9_]+|wc_get_product_(category|tag)_list|wc_attr::[a-z0-9_\-]+)$/';
@@ -241,6 +291,7 @@ final class YSElementorDataSources {
 	 */
 	public static function check( string $widget, array $settings, string $id = '' ): array {
 		$v = new YSElementorDataSourceCheck( $widget, $settings, $id, self::controls( $widget ) );
+		self::shapes( $v, $widget );
 		if ( in_array( $widget, self::GRID, true ) ) {
 			self::grid( $v );
 		} else {
@@ -279,6 +330,169 @@ final class YSElementorDataSources {
 			}
 		}
 		return array_slice( $v->errors(), 0, self::MAX_ERRORS );
+	}
+
+	/**
+	 * 型別檢查：資料來源設定該是純量的不是純量、該是清單的不是字串清單、repeater 不是物件陣列（子設定照 ROW_KEYS）就拒收。
+	 *
+	 * @param YSElementorDataSourceCheck $v      檢查器。
+	 * @param string                     $widget 元件類型。
+	 */
+	private static function shapes( YSElementorDataSourceCheck $v, string $widget ): void {
+		$keys = in_array( $widget, self::GRID, true ) ? self::GRID_KEYS : ( self::KEYS[ $widget ] ?? [] );
+		foreach ( $keys as $key ) {
+			$value = $v->get( $key );
+			if ( null === $value || in_array( $key, self::ANY_KEYS, true ) ) {
+				continue;
+			}
+			if ( ! isset( self::ROW_KEYS[ $key ] ) ) {
+				self::shape( $v, $key, $value, in_array( $key, self::LIST_KEYS, true ) ? 'l' : 's' );
+				continue;
+			}
+			if ( is_scalar( $value ) && '' === trim( (string) $value ) ) {
+				continue;
+			}
+			if ( ! is_array( $value ) || count( $value ) > self::MAX_LIST ) {
+				$v->add( $key, 'datasource_invalid', '「' . $key . '」型別不對：要是 repeater 項目（物件）的陣列，最多 ' . self::MAX_LIST . ' 個。' );
+				continue;
+			}
+			foreach ( array_values( $value ) as $i => $row ) {
+				if ( ! is_array( $row ) ) {
+					$v->add( "{$key}[{$i}]", 'datasource_invalid', '「' . $key . '」第 ' . $i . ' 個項目型別不對：要是物件。' );
+					continue;
+				}
+				foreach ( self::ROW_KEYS[ $key ] as $sub => $shape ) {
+					if ( isset( $row[ $sub ] ) ) {
+						self::shape( $v, "{$key}[{$i}].{$sub}", $row[ $sub ], $shape );
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * 一個值的型別：s＝純量，l＝純量或純量陣列。
+	 *
+	 * @param YSElementorDataSourceCheck $v     檢查器。
+	 * @param string                     $path  設定。
+	 * @param mixed                      $value 值。
+	 * @param string                     $shape s 或 l。
+	 */
+	private static function shape( YSElementorDataSourceCheck $v, string $path, $value, string $shape ): void {
+		if ( is_scalar( $value ) ) {
+			return;
+		}
+		if ( 'l' === $shape && is_array( $value ) && count( $value ) <= self::MAX_LIST && [] === array_filter( $value, static fn( $one ): bool => ! is_scalar( $one ) ) ) {
+			return;
+		}
+		$v->add( $path, 'datasource_invalid', '「' . $path . '」型別不對：' . ( 'l' === $shape ? '要是文字或文字陣列（最多 ' . self::MAX_LIST . ' 個）' : '要是文字、數字或開關值，不能是陣列或物件' ) . '（型別不對時 JetEngine 會照原值使用，檢查看不到）。' );
+	}
+
+	/**
+	 * 物件欄位能不能用（Dynamic Field 的物件來源、jet-object-property 一族的標籤共用）：文章與分類欄位（OBJECT_PROPS），
+	 * 或 WooCommerce 商品的讀值方法（get_ 開頭等，還要在元件／標籤自己的選單裡）；名稱像秘密或個資的不行。
+	 * JetEngine 找不到同名屬性時會直接呼叫物件上同名的方法（data.php get_prop），所以不能收任意名稱。
+	 *
+	 * @param string $value      物件欄位。
+	 * @param bool   $in_options 在元件／標籤自己的選單裡。
+	 */
+	public static function object_prop_ok( string $value, bool $in_options ): bool {
+		$wc = 1 === preg_match( self::WC_PROP, $value ) && $in_options;
+		return ( in_array( $value, self::OBJECT_PROPS, true ) || $wc ) && ! YSElementorDynamicFields::secret_or_pii( $value );
+	}
+
+	/**
+	 * Query Builder 查詢的問題（listing 範本、Listing Grid、動態標籤的 query_id 共用）：站上要有、類型要是文章或分類、
+	 * 查詢裡的文章類型與分類法要公開、文章狀態只收公開的。回 [ [ 代碼, 說明 ], … ]（datasource_not_found／datasource_denied），沒問題回空陣列。
+	 *
+	 * @param string $value 查詢 ID。
+	 * @return array<int, array{0: string, 1: string}>
+	 */
+	public static function query_problems( string $value ): array {
+		$query = null;
+		if ( '' !== $value && class_exists( '\Jet_Engine\Query_Builder\Manager' ) ) {
+			try {
+				$query = \Jet_Engine\Query_Builder\Manager::instance()->get_query_by_id( $value );
+			} catch ( \Throwable $e ) {
+				$query = null;
+			}
+		}
+		if ( ! is_object( $query ) ) {
+			return [ [ 'datasource_not_found', '找不到 JetEngine Query Builder 查詢「' . $value . '」。' ] ];
+		}
+		$type = method_exists( $query, 'get_query_type' ) ? (string) $query->get_query_type() : (string) ( $query->query_type ?? '' );
+		if ( ! in_array( $type, self::QUERY_TYPES, true ) ) {
+			return [ [ 'datasource_denied', 'Query Builder 查詢「' . $value . '」的類型是 ' . $type . '，不開放；只收 ' . implode( '、', self::QUERY_TYPES ) . '（使用者、留言、SQL、CCT 查詢會列出使用者資料或任意資料表）。' ] ];
+		}
+		$args = is_array( $query->query ?? null ) ? $query->query : [];
+		$out  = [];
+		if ( 'posts' === $type ) {
+			foreach ( YSElementorDataSourceCheck::strs( $args['post_type'] ?? [] ) as $post_type ) {
+				$bad = self::post_type_problem( $post_type );
+				if ( null !== $bad ) {
+					$out[] = [ $bad[0], 'Query Builder 查詢「' . $value . '」：' . $bad[1] ];
+				}
+			}
+			$status = array_diff( YSElementorDataSourceCheck::strs( $args['post_status'] ?? [] ), self::STATUSES );
+			if ( [] !== $status ) {
+				$out[] = [ 'datasource_denied', 'Query Builder 查詢「' . $value . '」查的文章狀態有「' . implode( '、', $status ) . '」，不開放（草稿、私密、any 會把不公開的文章列在頁面上）；只收 ' . implode( '、', self::STATUSES ) . '。' ];
+			}
+		} elseif ( 'terms' === $type ) {
+			foreach ( YSElementorDataSourceCheck::strs( $args['taxonomy'] ?? [] ) as $tax ) {
+				$bad = self::taxonomy_problem( $tax );
+				if ( null !== $bad ) {
+					$out[] = [ $bad[0], 'Query Builder 查詢「' . $value . '」：' . $bad[1] ];
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 文章類型的問題（不存在、不公開）；沒問題回 null。
+	 *
+	 * @param string $type 文章類型。
+	 * @return array{0: string, 1: string}|null
+	 */
+	private static function post_type_problem( string $type ): ?array {
+		if ( ! post_type_exists( $type ) ) {
+			return [ 'datasource_not_found', '站上沒有文章類型「' . $type . '」。' ];
+		}
+		if ( ! is_post_type_viewable( $type ) || YSPostTools::is_restricted_type( $type ) ) {
+			return [ 'datasource_denied', '文章類型「' . $type . '」不公開（交易、內部或前台看不到的類型），不開放列在頁面上。' ];
+		}
+		return null;
+	}
+
+	/**
+	 * 分類法的問題（不存在、不公開）；沒問題回 null。
+	 *
+	 * @param string $tax 分類法。
+	 * @return array{0: string, 1: string}|null
+	 */
+	private static function taxonomy_problem( string $tax ): ?array {
+		if ( ! taxonomy_exists( $tax ) ) {
+			return [ 'datasource_not_found', '站上沒有分類法「' . $tax . '」。' ];
+		}
+		if ( ! is_taxonomy_viewable( $tax ) ) {
+			return [ 'datasource_denied', '分類法「' . $tax . '」不公開，不開放列在頁面上。' ];
+		}
+		return null;
+	}
+
+	/**
+	 * 把欄位規則的錯誤（dynamic_ 開頭的代碼）換成資料來源的代碼加到檢查器。
+	 *
+	 * @param YSElementorDataSourceCheck $v     檢查器。
+	 * @param string                     $path  設定。
+	 * @param \WP_Error                  $error 錯誤。
+	 */
+	private static function add_error( YSElementorDataSourceCheck $v, string $path, \WP_Error $error ): void {
+		$map = [
+			'dynamic_field_not_found' => 'datasource_field_not_found',
+			'dynamic_field_denied'    => 'datasource_field_denied',
+		];
+		$v->add( $path, $map[ $error->get_error_code() ] ?? 'datasource_invalid', $error->get_error_message() );
 	}
 
 	/**
@@ -347,8 +561,8 @@ final class YSElementorDataSources {
 				self::meta_key( $v, 'dynamic_field_post_meta_custom', $custom, [ 'post', 'term' ] );
 			}
 		}
-		self::choice( $v, 'dynamic_field_option', 'JetEngine 選項頁的欄位（格式「選項頁::欄位」）' );
-		self::choice( $v, 'acf_field_key', 'ACF 欄位' );
+		self::choice( $v, 'dynamic_field_option', 'JetEngine 選項頁的欄位（格式「選項頁::欄位」）', 'jet' );
+		self::choice( $v, 'acf_field_key', 'ACF 欄位', 'acf' );
 		if ( '' !== $v->text( 'dynamic_field_var_name' ) ) {
 			$v->add( 'dynamic_field_var_name', 'datasource_denied', '網址參數（query var）不開放：會直接印到頁面上。請拿掉這個設定或清空。' );
 		}
@@ -373,8 +587,8 @@ final class YSElementorDataSources {
 		} elseif ( ! in_array( $source, self::IMAGE_SOURCES, true ) || ( 'get_image' === $source && ! $v->in_options( 'dynamic_image_source', $source ) ) ) {
 			self::jet_field( $v, 'dynamic_image_source', $source, null );
 		}
-		self::choice( $v, 'dynamic_field_option', 'JetEngine 選項頁的媒體欄位' );
-		self::choice( $v, 'acf_field_key', 'ACF 圖片欄位' );
+		self::choice( $v, 'dynamic_field_option', 'JetEngine 選項頁的媒體欄位', 'jet' );
+		self::choice( $v, 'acf_field_key', 'ACF 圖片欄位', 'acf' );
 		$custom = $v->text( 'dynamic_image_source_custom' );
 		if ( '' !== $custom ) {
 			self::meta_key( $v, 'dynamic_image_source_custom', $custom, [ 'post', 'term' ] );
@@ -412,8 +626,8 @@ final class YSElementorDataSources {
 		} elseif ( ! in_array( $source, self::LINK_SOURCES, true ) || ( 0 !== strpos( $source, '_' ) && ! in_array( $source, [ 'options_page', 'acf_field_groups' ], true ) && ! $v->in_options( $key, $source ) ) ) {
 			self::jet_field( $v, $key, $source, null );
 		}
-		self::choice( $v, $option, 'JetEngine 選項頁的欄位' );
-		self::choice( $v, $acf, 'ACF 欄位' );
+		self::choice( $v, $option, 'JetEngine 選項頁的欄位', 'jet' );
+		self::choice( $v, $acf, 'ACF 欄位', 'acf' );
 		$value = $v->text( $custom );
 		if ( '' !== $value ) {
 			self::meta_key( $v, $custom, $value, [ 'post', 'term' ] );
@@ -434,8 +648,8 @@ final class YSElementorDataSources {
 				self::jet_field( $v, 'dynamic_field_source', $source, 'repeater' );
 			}
 		}
-		self::choice( $v, 'dynamic_field_option', 'JetEngine 選項頁的 repeater 欄位' );
-		self::choice( $v, 'acf_field_key', 'ACF repeater 欄位' );
+		self::choice( $v, 'dynamic_field_option', 'JetEngine 選項頁的 repeater 欄位', 'jet' );
+		self::choice( $v, 'acf_field_key', 'ACF repeater 欄位', 'acf' );
 		if ( '' !== $v->text( 'je_query_id' ) ) {
 			$v->add( 'je_query_id', 'datasource_denied', 'Query Builder 查詢不開放（可以是使用者、留言或 SQL 查詢）。請拿掉這個設定或清空。' );
 		}
@@ -458,10 +672,9 @@ final class YSElementorDataSources {
 		}
 		self::statuses( $v, 'post_status', $v->get( 'post_status' ) );
 		foreach ( YSElementorDataSourceCheck::strs( $v->get( 'custom_post_types' ) ) as $type ) {
-			if ( ! post_type_exists( $type ) ) {
-				$v->add( 'custom_post_types', 'datasource_not_found', '站上沒有文章類型「' . $type . '」。' );
-			} elseif ( ! is_post_type_viewable( $type ) || YSPostTools::is_restricted_type( $type ) ) {
-				$v->add( 'custom_post_types', 'datasource_denied', '文章類型「' . $type . '」不公開（交易、內部或前台看不到的類型），不開放列在頁面上。' );
+			$bad = self::post_type_problem( $type );
+			if ( null !== $bad ) {
+				$v->add( 'custom_post_types', $bad[0], $bad[1] );
 			}
 		}
 		foreach ( YSElementorDataSourceCheck::strs( $v->get( 'custom_query_id' ) ) as $query ) {
@@ -524,8 +737,7 @@ final class YSElementorDataSources {
 	 * @param string                     $value 值。
 	 */
 	private static function object_prop( YSElementorDataSourceCheck $v, string $path, string $value ): void {
-		$wc = 1 === preg_match( self::WC_PROP, $value ) && $v->in_options( 'dynamic_field_post_object', $value );
-		if ( ( in_array( $value, self::OBJECT_PROPS, true ) || $wc ) && ! YSElementorDynamicFields::secret_or_pii( $value ) ) {
+		if ( self::object_prop_ok( $value, $v->in_options( 'dynamic_field_post_object', $value ) ) ) {
 			return;
 		}
 		$v->add( $path, 'datasource_denied', '物件欄位「' . $value . '」不開放；只收文章與分類欄位（' . implode( '、', self::OBJECT_PROPS ) . '）與 WooCommerce 商品的讀值方法（元件選單裡 get_ 開頭的）。使用者與留言的欄位是個資；JetEngine 找不到同名屬性時會直接呼叫物件上同名的方法，所以不能自填任意名稱。' );
@@ -569,37 +781,34 @@ final class YSElementorDataSources {
 	private static function meta_key( YSElementorDataSourceCheck $v, string $path, string $value, array $types ): void {
 		$ok = YSElementorDynamicFields::meta_key_in( $types, $value, 'meta 鍵' );
 		if ( is_wp_error( $ok ) ) {
-			$map = [
-				'dynamic_field_not_found' => 'datasource_field_not_found',
-				'dynamic_field_denied'    => 'datasource_field_denied',
-			];
-			$v->add( $path, $map[ $ok->get_error_code() ] ?? 'datasource_invalid', $ok->get_error_message() );
+			self::add_error( $v, $path, $ok );
 		}
 	}
 
 	/**
-	 * repeater 項目的子欄位名稱：格式、不像秘密或個資。
+	 * 目前 repeater 項目的子欄位名稱：格式、不像秘密或個資、站上開放的 repeater 真的有這個子欄位（YSElementorRepeaterFields，跟標籤同一套）。
 	 *
 	 * @param YSElementorDataSourceCheck $v     檢查器。
 	 * @param string                     $path  設定。
 	 * @param string                     $value 值。
 	 */
 	private static function sub_field( YSElementorDataSourceCheck $v, string $path, string $value ): void {
-		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_\-]{0,190}$/', $value ) ) {
-			$v->add( $path, 'datasource_field_not_found', '子欄位名稱「' . $value . '」格式不對（只收英數字、底線、連字號，不能底線開頭）。' );
-		} elseif ( YSElementorDynamicFields::secret_or_pii( $value ) ) {
-			$v->add( $path, 'datasource_field_denied', '「' . $value . '」看起來是秘密或個資，不開放顯示在頁面上。' );
+		$ok = YSElementorRepeaterFields::sub( $value, null );
+		if ( is_wp_error( $ok ) ) {
+			self::add_error( $v, $path, $ok );
 		}
 	}
 
 	/**
-	 * 選單（選項頁欄位、ACF 欄位）：值要在元件自己的選單裡、名稱不像秘密或個資。
+	 * 選單（選項頁欄位、ACF 欄位）：名稱不像秘密或個資、值要在元件自己的選單裡，
+	 * 而且跟動態標籤同一套權限：JetEngine 選項頁要有它的能力；ACF 欄位不能在使用者群組、ACF 選項頁要有它的能力（YSElementorFieldAccess）。
 	 *
 	 * @param YSElementorDataSourceCheck $v    檢查器。
 	 * @param string                     $key  設定。
 	 * @param string                     $what 選單是什麼（訊息用）。
+	 * @param string                     $kind jet（JetEngine 選項頁）或 acf。
 	 */
-	private static function choice( YSElementorDataSourceCheck $v, string $key, string $what ): void {
+	private static function choice( YSElementorDataSourceCheck $v, string $key, string $what, string $kind ): void {
 		$value = $v->text( $key );
 		if ( '' === $value ) {
 			return;
@@ -607,8 +816,15 @@ final class YSElementorDataSources {
 		$name = (string) preg_replace( '/^.*(?:::|:)/', '', $value );
 		if ( YSElementorDynamicFields::secret_or_pii( $name ) ) {
 			$v->add( $key, 'datasource_field_denied', '「' . $value . '」看起來是秘密或個資，不開放顯示在頁面上。' );
-		} elseif ( ! $v->in_options( $key, $value ) ) {
+			return;
+		}
+		if ( ! $v->in_options( $key, $value ) ) {
 			$v->add( $key, 'datasource_field_not_found', '「' . $value . '」不是站上的' . $what . '（要是元件選單裡的值；用 widget-schema 查）。' );
+			return;
+		}
+		$ok = 'acf' === $kind ? YSElementorFieldAccess::acf( $value ) : YSElementorFieldAccess::jet_option( $value );
+		if ( is_wp_error( $ok ) ) {
+			self::add_error( $v, $key, $ok );
 		}
 	}
 
@@ -649,10 +865,9 @@ final class YSElementorDataSources {
 		if ( '' === $value ) {
 			return;
 		}
-		if ( ! taxonomy_exists( $value ) ) {
-			$v->add( $path, 'datasource_not_found', '站上沒有分類法「' . $value . '」。' );
-		} elseif ( ! is_taxonomy_viewable( $value ) ) {
-			$v->add( $path, 'datasource_denied', '分類法「' . $value . '」不公開，不開放列在頁面上。' );
+		$bad = self::taxonomy_problem( $value );
+		if ( null !== $bad ) {
+			$v->add( $path, $bad[0], $bad[1] );
 		}
 	}
 
@@ -671,7 +886,8 @@ final class YSElementorDataSources {
 	}
 
 	/**
-	 * listing 範本：JetEngine 的 listing（jet-engine 文章類型）、來源是文章或分類（query 的話查詢類型要對）。
+	 * listing 範本：JetEngine 的 listing（jet-engine 文章類型）、來源是文章或分類（query 的話查詢要合規），
+	 * 而且列的文章類型、分類法要公開（跟 custom_post_types 同一套）；repeater 來源是選項頁的，綁定帳號要有選項頁的能力。
 	 *
 	 * @param YSElementorDataSourceCheck $v     檢查器。
 	 * @param string                     $value 範本 ID。
@@ -685,43 +901,59 @@ final class YSElementorDataSources {
 		$page   = get_post_meta( $post->ID, '_elementor_page_settings', true );
 		$page   = is_array( $page ) ? $page : [];
 		$data   = get_post_meta( $post->ID, '_listing_data', true );
-		$source = YSElementorDataSourceCheck::str( $page['listing_source'] ?? '' );
-		$source = '' !== $source ? $source : ( is_array( $data ) && '' !== YSElementorDataSourceCheck::str( $data['source'] ?? '' ) ? YSElementorDataSourceCheck::str( $data['source'] ) : 'posts' );
+		$data   = is_array( $data ) ? $data : [];
+		$pick   = static fn( string $a, string $b ): string => '' !== YSElementorDataSourceCheck::str( $page[ $a ] ?? '' ) ? YSElementorDataSourceCheck::str( $page[ $a ] ) : YSElementorDataSourceCheck::str( $data[ $b ] ?? '' );
+		$source = $pick( 'listing_source', 'source' );
+		$source = '' !== $source ? $source : 'posts';
+		$at     = 'listing 範本 #' . $post->ID . ' ';
 		if ( ! in_array( $source, self::LISTING_SOURCES, true ) ) {
-			$v->add( 'lisitng_id', 'datasource_denied', 'listing 範本 #' . $post->ID . ' 的來源是「' . $source . '」，不開放（使用者、留言、CCT 這類來源會列出使用者資料或自訂資料表）；只收文章、分類的 listing。' );
-		} elseif ( 'query' === $source ) {
-			self::query( $v, 'lisitng_id', YSElementorDataSourceCheck::str( $page['_query_id'] ?? '' ) );
-		} elseif ( 'repeater' === $source ) {
+			$v->add( 'lisitng_id', 'datasource_denied', $at . '的來源是「' . $source . '」，不開放（使用者、留言、CCT 這類來源會列出使用者資料或自訂資料表）；只收文章、分類的 listing。' );
+			return;
+		}
+		if ( 'query' === $source ) {
+			foreach ( self::query_problems( YSElementorDataSourceCheck::str( $page['_query_id'] ?? '' ) ) as $bad ) {
+				$v->add( 'lisitng_id', $bad[0], $at . $bad[1] );
+			}
+			return;
+		}
+		if ( 'terms' === $source ) {
+			$tax = $pick( 'listing_tax', 'tax' );
+			$bad = '' !== $tax ? self::taxonomy_problem( $tax ) : null;
+			if ( null !== $bad ) {
+				$v->add( 'lisitng_id', $bad[0], $at . '列的' . $bad[1] );
+			}
+			return;
+		}
+		$type = $pick( 'listing_post_type', 'post_type' );
+		$bad  = '' !== $type ? self::post_type_problem( $type ) : null;
+		if ( null !== $bad ) {
+			$v->add( 'lisitng_id', $bad[0], $at . '列的' . $bad[1] );
+		}
+		if ( 'repeater' === $source ) {
 			$field = YSElementorDataSourceCheck::str( $page['repeater_field'] ?? '' ) . YSElementorDataSourceCheck::str( $page['repeater_option'] ?? '' );
-			if ( YSElementorDynamicFields::secret_or_pii( $field ) ) {
-				$v->add( 'lisitng_id', 'datasource_field_denied', 'listing 範本 #' . $post->ID . ' 列的 repeater 欄位「' . $field . '」看起來是秘密或個資。' );
+			if ( YSElementorDynamicFields::secret_or_pii( (string) preg_replace( '/^.*::/', '', $field ) ) ) {
+				$v->add( 'lisitng_id', 'datasource_field_denied', $at . '列的 repeater 欄位「' . $field . '」看起來是秘密或個資。' );
+			}
+			$option = YSElementorDataSourceCheck::str( $page['repeater_option'] ?? '' );
+			if ( 'jet_engine_options' === YSElementorDataSourceCheck::str( $page['repeater_source'] ?? '' ) && '' !== $option ) {
+				$ok = YSElementorFieldAccess::jet_option( $option );
+				if ( is_wp_error( $ok ) ) {
+					self::add_error( $v, 'lisitng_id', new \WP_Error( $ok->get_error_code(), $at . '列的選項頁 repeater：' . $ok->get_error_message() ) );
+				}
 			}
 		}
 	}
 
 	/**
-	 * Query Builder 查詢：站上有、類型是文章或分類。
+	 * Query Builder 查詢（query_problems 的結果加到檢查器）。
 	 *
 	 * @param YSElementorDataSourceCheck $v     檢查器。
 	 * @param string                     $path  設定。
 	 * @param string                     $value 查詢 ID。
 	 */
 	private static function query( YSElementorDataSourceCheck $v, string $path, string $value ): void {
-		$query = null;
-		if ( '' !== $value && class_exists( '\Jet_Engine\Query_Builder\Manager' ) ) {
-			try {
-				$query = \Jet_Engine\Query_Builder\Manager::instance()->get_query_by_id( $value );
-			} catch ( \Throwable $e ) {
-				$query = null;
-			}
-		}
-		if ( ! is_object( $query ) ) {
-			$v->add( $path, 'datasource_not_found', '找不到 JetEngine Query Builder 查詢「' . $value . '」。' );
-			return;
-		}
-		$type = method_exists( $query, 'get_query_type' ) ? (string) $query->get_query_type() : (string) ( $query->query_type ?? '' );
-		if ( ! in_array( $type, self::QUERY_TYPES, true ) ) {
-			$v->add( $path, 'datasource_denied', 'Query Builder 查詢「' . $value . '」的類型是 ' . $type . '，不開放；只收 ' . implode( '、', self::QUERY_TYPES ) . '（使用者、留言、SQL、CCT 查詢會列出使用者資料或任意資料表）。' );
+		foreach ( self::query_problems( $value ) as $bad ) {
+			$v->add( $path, $bad[0], $bad[1] );
 		}
 	}
 

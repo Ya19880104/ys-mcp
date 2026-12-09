@@ -323,7 +323,7 @@ final class YSElementorReadTools {
 		$groups              = [];
 		foreach ( $tags as $tag_name => $tag ) {
 			$g   = YSElementorDynamic::group_of( $tag );
-			$why = YSElementorDynamic::denied_reason( $tag_name, $g );
+			$why = YSElementorDynamic::tag_denied_reason( (string) $tag_name, $tag );
 			if ( ! isset( $groups[ $g ] ) ) {
 				$groups[ $g ] = [
 					'name'    => $g,
@@ -347,13 +347,13 @@ final class YSElementorReadTools {
 			if ( ( '' !== $group && $g !== $group ) || ( '' !== $search && false === strpos( strtolower( $tag_name . ' ' . $title ), $search ) ) ) {
 				continue;
 			}
-			$fields = YSElementorDynamicFields::field_controls( $tag_name, $g );
+			$fields = YSElementorDynamicFields::field_controls( YSElementorDynamic::rule_name( (string) $tag_name, $tag ), $g );
 			$item   = [
 				'name'       => $tag_name,
 				'title'      => $title,
 				'group'      => $g,
 				'categories' => YSElementorDynamic::categories_of( $tag ),
-				'settings'   => array_values( array_diff( array_keys( YSElementorDynamic::tag_controls( $tag ) ), array_keys( YSElementorDynamic::denied_settings( $tag_name ) ) ) ),
+				'settings'   => array_values( array_diff( array_keys( YSElementorDynamic::tag_controls( $tag ) ), array_keys( YSElementorDynamic::denied_settings( (string) $tag_name, $tag ) ) ) ),
 				'allowed'    => '' === $why,
 			];
 			if ( [] !== $fields ) {
@@ -384,9 +384,10 @@ final class YSElementorReadTools {
 			return new \WP_Error( 'dynamic_tag_unknown', '這個網站沒有動態標籤「' . $name . '」；不帶 tag 呼叫看全部。' );
 		}
 		$group    = YSElementorDynamic::group_of( $tag );
-		$why      = YSElementorDynamic::denied_reason( $name, $group );
-		$fields   = YSElementorDynamicFields::field_controls( $name, $group );
-		$denied   = YSElementorDynamic::denied_settings( $name );
+		$why      = YSElementorDynamic::tag_denied_reason( $name, $tag );
+		$rule     = YSElementorDynamic::rule_name( $name, $tag );
+		$fields   = YSElementorDynamicFields::field_controls( $rule, $group );
+		$denied   = YSElementorDynamic::denied_settings( $name, $tag );
 		$settings = [];
 		foreach ( YSElementorDynamic::tag_controls( $tag ) as $key => $control ) {
 			$type  = (string) ( $control['type'] ?? '' );
@@ -405,13 +406,13 @@ final class YSElementorReadTools {
 			}
 			if ( isset( $fields[ $key ] ) ) {
 				$entry['field'] = $fields[ $key ];
-				if ( YSElementorDynamicFields::required( $name, $key, $fields[ $key ], [] ) ) {
+				if ( YSElementorDynamicFields::required( $rule, $key, $fields[ $key ], [] ) ) {
 					$entry['required'] = true;
 				}
 				$entry += YSElementorDynamicFields::choices( $fields[ $key ], $name, $control );
 			} elseif ( in_array( $type, [ 'select', 'select2', 'choose' ], true ) ) {
 				$options = YSElementorDynamicFields::flatten_options( $control );
-				$allow   = YSElementorDynamic::option_allow( $name, $key );
+				$allow   = YSElementorDynamic::option_allow( $name, $key, $tag );
 				if ( null !== $allow ) {
 					$options = array_intersect_key( $options, array_flip( $allow ) );
 				}
