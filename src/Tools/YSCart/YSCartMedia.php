@@ -68,6 +68,44 @@ final class YSCartMedia {
 	}
 
 	/**
+	 * 1.4.0：核准前的圖片輸入檢查（只讀，不下載）：媒體庫 ID 要是圖片、帳號用得到；網址要是 http(s)、
+	 * 本站的媒體網址直接認，外部網址要有上傳權限（真正下載在執行時，SSRF 規則照 resolve()）。
+	 *
+	 * @param mixed  $input 輸入（同 resolve()）。
+	 * @param string $label 欄位名（訊息用）。
+	 */
+	public static function precheck( $input, string $label ): ?\WP_Error {
+		if ( is_int( $input ) || ( is_string( $input ) && ctype_digit( $input ) ) ) {
+			$input = [ 'attachment_id' => (int) $input ];
+		} elseif ( is_string( $input ) ) {
+			$input = [ 'url' => $input ];
+		}
+		if ( ! is_array( $input ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_image', "{$label}要給 attachment_id（媒體庫 ID）或 url（圖片網址）。" );
+		}
+		if ( ! empty( $input['attachment_id'] ) ) {
+			$id = (int) $input['attachment_id'];
+			if ( $id <= 0 || 'attachment' !== get_post_type( $id ) || ! wp_attachment_is_image( $id ) ) {
+				return new \WP_Error( 'ys_mcp_yscart_image', "{$label}：媒體庫 #{$id} 不是圖片。" );
+			}
+			return current_user_can( 'edit_post', $id ) || current_user_can( 'upload_files' ) ? null : new \WP_Error( 'ys_mcp_forbidden', "{$label}：綁定的帳號不能使用媒體庫 #{$id}。" );
+		}
+		$url = trim( (string) ( $input['url'] ?? '' ) );
+		if ( '' === $url ) {
+			return new \WP_Error( 'ys_mcp_yscart_image', "{$label}要給 attachment_id 或 url。" );
+		}
+		// 這裡不查 DNS、不連線（核准前只讀）；內網與保留位址在執行時下載那一步擋。
+		if ( ! in_array( strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ), [ 'http', 'https' ], true ) || '' === (string) wp_parse_url( $url, PHP_URL_HOST ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_image', "{$label}：網址要是公開的 http(s) 圖片網址。" );
+		}
+		$own = attachment_url_to_postid( $url );
+		if ( $own > 0 && wp_attachment_is_image( $own ) ) {
+			return null;
+		}
+		return current_user_can( 'upload_files' ) ? null : new \WP_Error( 'ys_mcp_forbidden', "{$label}：綁定的帳號沒有上傳檔案的權限（upload_files），不能從網址下載圖片；請改給媒體庫 ID。" );
+	}
+
+	/**
 	 * 下載進媒體庫（核心 YSMediaUploader；只收圖片）。
 	 *
 	 * @param string $url   網址。
