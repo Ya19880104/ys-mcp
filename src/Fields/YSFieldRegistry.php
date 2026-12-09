@@ -236,8 +236,9 @@ final class YSFieldRegistry {
 		$raw_before    = self::read_map( $map, $object_type, $subtype, $object_id, array_keys( $after ), [ 'include_pii' => true ] );
 		$out['before'] = empty( $ctx['include_pii'] ) ? self::read_map( $map, $object_type, $subtype, $object_id, array_keys( $after ), [] ) : $raw_before;
 		$out['after']  = self::mask_for_ai( $map, $after, ! empty( $ctx['include_pii'] ) );
-		// 不安全 HTML：跟原值比，新的拒收、原本就有的只警告（佈景、外掛可能原樣輸出自訂欄位）。
-		$writes = array_filter( $after, static fn( $v ): bool => null !== $v );
+		// 不安全 HTML：跟原值比，新的拒收、原本就有的只警告（佈景、外掛可能原樣輸出自訂欄位）。已經驗證不過的欄位不再重複報。
+		$errored = array_flip( array_filter( array_map( static fn( array $e ): string => (string) $e['name'], $out['errors'] ), 'strlen' ) );
+		$writes  = array_filter( array_diff_key( $after, $errored ), static fn( $v ): bool => null !== $v );
 		if ( [] !== $writes ) {
 			$olds = array_intersect_key( $raw_before, $writes );
 			$html = YSHtmlGuard::check_value( $writes, $olds, 'fields', false, 1 );
