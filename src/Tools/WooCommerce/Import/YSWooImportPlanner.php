@@ -760,6 +760,10 @@ final class YSWooImportPlanner {
 				$warnings[] = "{$label}：找不到對應的既有變體；update_fields 沒有 variations，不新增。";
 				continue;
 			}
+			if ( null === $match && [] !== $e ) {
+				$errors = array_merge( $errors, $e ); // 屬性值有錯（例：不是選項）就回那個錯，不要只說「要有 attributes」。
+				continue;
+			}
 			if ( null === $match && ( null === $values || [] === $values ) ) {
 				$errors[] = "{$label}：新增變體要有 attributes（{ 屬性名稱: 值 }）。";
 				continue;

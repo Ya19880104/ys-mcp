@@ -534,8 +534,14 @@ final class YSWooImportCsv {
 						if ( in_array( 'variation', $tokens, true ) ) {
 							$kind = 'variation';
 						}
-						$row['virtual']      = in_array( 'virtual', $tokens, true );
-						$row['downloadable'] = in_array( 'downloadable', $tokens, true );
+						// virtual／downloadable 只對簡單商品與變體有意義：其他類型沒寫這兩個詞就不送（寫了照送，讓規劃回錯誤）。
+						$plain = 'variation' === $kind || 'simple' === ( $row['type'] ?? '' );
+						foreach ( [ 'virtual', 'downloadable' ] as $flag ) {
+							$has = in_array( $flag, $tokens, true );
+							if ( $has || $plain ) {
+								$row[ $flag ] = $has;
+							}
+						}
 						if ( ! isset( $row['type'] ) && 'variation' !== $kind && '' !== $v ) {
 							$row['type'] = $v; // 讓規劃回錯誤。
 						}
