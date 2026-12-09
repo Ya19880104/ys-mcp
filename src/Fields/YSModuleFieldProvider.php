@@ -15,6 +15,7 @@
 namespace YangSheep\MCP\Fields;
 
 use YangSheep\MCP\Security\YSSecretMasker;
+use YangSheep\MCP\Tools\Core\YSPostTools;
 use YangSheep\MCP\Tools\Modules\YSModulePii;
 use YangSheep\MCP\Tools\Modules\YSModuleRegistrations;
 
@@ -77,14 +78,34 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 		}
 		$out = [];
 		foreach ( $this->matching( $object_type, $subtype ) as $group => $decl ) {
+			$deny = self::user_denied( $decl, $object_type, $object_id );
 			foreach ( $decl['fields'] as $key => $field ) {
-				$out[] = $this->def( (string) $key, $field, (string) $group, $decl, false );
+				$out[] = $this->def( (string) $key, $field, (string) $group, $decl, false, $deny );
 			}
 			foreach ( $decl['input'] as $name => $field ) {
-				$out[] = $this->def( (string) $name, $field, (string) $group, $decl, true );
+				$out[] = $this->def( (string) $name, $field, (string) $group, $decl, true, $deny );
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * 使用者的模組欄位：要能編輯其他使用者（edit_users）；模組宣告 self_editable 時本人也可以改自己的。
+	 * 物件層的 edit_user 對本人永遠成立，模組欄位又不看逐鍵權限，不另外擋的話作者就能改自己的會員等級之類的欄位。
+	 *
+	 * @param array<string, mixed> $decl      群組宣告。
+	 * @param int|string           $object_id 物件 ID。
+	 * @return string 不能改的原因（空字串＝可以）。
+	 */
+	private static function user_denied( array $decl, string $object_type, $object_id ): string {
+		if ( 'user' !== $object_type || current_user_can( 'edit_users' ) ) {
+			return '';
+		}
+		$id = is_numeric( $object_id ) ? (int) $object_id : 0;
+		if ( ! empty( $decl['self_editable'] ) && $id > 0 && get_current_user_id() === $id ) {
+			return '';
+		}
+		return '使用者的模組欄位要有編輯使用者的權限（edit_users）才能改' . ( empty( $decl['self_editable'] ) ? '，這組也沒有開放本人修改（模組沒有宣告 self_editable）。' : '；這組只開放本人改自己的。' );
 	}
 
 	/** {@inheritDoc} */
@@ -115,6 +136,13 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 		foreach ( $this->matching( $object_type, $subtype ) as $group => $decl ) {
 			$mine = array_intersect_key( $values, $decl['fields'] + $decl['input'] );
 			if ( [] === $mine ) {
+				continue;
+			}
+			$deny = self::user_denied( $decl, $object_type, $object_id );
+			if ( '' !== $deny ) {
+				foreach ( array_keys( $mine ) as $name ) {
+					$errors[] = self::error( (string) $name, 'ys_mcp_fields_readonly', '欄位 ' . $name . ' 只能讀：' . $deny );
+				}
 				continue;
 			}
 			$clean = [];
@@ -206,6 +234,12 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 		if ( $id <= 0 ) {
 			return new \WP_Error( 'ys_mcp_fields_object_id', '寫入欄位要有物件 ID（新物件請先建立再寫）。' );
 		}
+		foreach ( $this->matching( $object_type, $subtype ) as $decl ) {
+			$deny = [] !== array_intersect_key( $prepared, $decl['fields'] ) ? self::user_denied( $decl, $object_type, $id ) : '';
+			if ( '' !== $deny ) {
+				return new \WP_Error( 'ys_mcp_forbidden', $deny );
+			}
+		}
 		foreach ( $prepared as $key => $value ) {
 			$key = (string) $key;
 			if ( ! isset( $keys[ $key ] ) || ! empty( $keys[ $key ]['input'] ) ) {
@@ -267,10 +301,11 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 	 *
 	 * @param array<string, mixed> $field 宣告。
 	 * @param array<string, mixed> $decl  群組宣告。
+	 * @param string               $deny  使用者欄位不能改的原因（user_denied；空字串＝沒限制）。
 	 * @return array<string, mixed>
 	 */
-	private function def( string $name, array $field, string $group, array $decl, bool $input ): array {
-		$writable = $input || ! empty( $field['writable'] );
+	private function def( string $name, array $field, string $group, array $decl, bool $input, string $deny = '' ): array {
+		$writable = ( $input || ! empty( $field['writable'] ) ) && '' === $deny;
 		$desc     = (string) $field['description'];
 		$note     = '模組「' . $this->slug . '」群組「' . $decl['label'] . '」' . ( $input ? '的輸入欄位：只給計算用，不會存' : '' ) . ( is_callable( $decl['compute'] ) && ! $input ? '（送這組任何欄位都會重算）' : '' );
 		return [
@@ -282,7 +317,7 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 			'options'         => (array) $field['options'],
 			'schema'          => (array) $field['schema'],
 			'writable'        => $writable,
-			'readonly_reason' => $writable ? '' : '由模組的計算產生，請改這組的其他欄位或輸入。',
+			'readonly_reason' => $writable ? '' : ( '' !== $deny ? $deny : '由模組的計算產生，請改這組的其他欄位或輸入。' ),
 			'pii'             => ! $input && ( ! empty( $field['pii'] ) || YSModulePii::is_pii_name( $name ) ),
 			'secret'          => false,
 			'storage'         => [
@@ -313,7 +348,68 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 		if ( is_wp_error( $valid ) ) {
 			return new \WP_Error( 'ys_mcp_fields_invalid', '欄位 ' . $name . ' 的值不符合型別：' . $valid->get_error_message() );
 		}
-		return rest_sanitize_value_from_schema( $value, $schema, $name );
+		$clean = rest_sanitize_value_from_schema( $value, $schema, $name );
+		$why   = self::target_problem( (string) $field['type'], $clean );
+		return '' === $why ? $clean : new \WP_Error( 'ys_mcp_fields_invalid', '欄位 ' . $name . '：' . $why );
+	}
+
+	/**
+	 * 指向其他物件的型別（文章、附件、分類項目、使用者）：目標要存在；文章與附件還要讀得到（read_post，別人的私密或草稿不行）。
+	 * 找不到與沒權限用同一句話，免得被拿來探測。
+	 *
+	 * @param mixed $value 清理過的值（ID 或 ID 陣列）。
+	 * @return string 問題（空字串＝沒問題）。
+	 */
+	private static function target_problem( string $type, $value ): string {
+		$kinds = [
+			'post'    => 'post',
+			'posts'   => 'post',
+			'image'   => 'image',
+			'gallery' => 'image',
+			'file'    => 'file',
+			'term'    => 'term',
+			'terms'   => 'term',
+			'user'    => 'user',
+			'users'   => 'user',
+		];
+		if ( ! isset( $kinds[ $type ] ) || null === $value || '' === $value ) {
+			return '';
+		}
+		foreach ( is_array( $value ) ? $value : [ $value ] as $item ) {
+			$id = is_numeric( $item ) ? (int) $item : 0;
+			switch ( $kinds[ $type ] ) {
+				case 'post':
+					$post = $id > 0 ? get_post( $id ) : null;
+					$ok   = $post instanceof \WP_Post && ! in_array( $post->post_status, [ 'trash', 'auto-draft' ], true ) && 'attachment' !== $post->post_type
+						&& ! YSPostTools::is_transaction_type( $post->post_type ) && current_user_can( 'read_post', $id );
+					if ( ! $ok ) {
+						return '文章 #' . $id . ' 不存在或你沒有權限讀（不能是附件或交易資料）。';
+					}
+					break;
+				case 'image':
+				case 'file':
+					$post = $id > 0 ? get_post( $id ) : null;
+					$ok   = $post instanceof \WP_Post && 'attachment' === $post->post_type && 'trash' !== $post->post_status && current_user_can( 'read_post', $id );
+					if ( ! $ok ) {
+						return '媒體庫附件 #' . $id . ' 不存在或你沒有權限讀（先用媒體工具上傳）。';
+					}
+					if ( 'image' === $kinds[ $type ] && ! wp_attachment_is_image( $id ) ) {
+						return '附件 #' . $id . ' 不是圖片。';
+					}
+					break;
+				case 'term':
+					if ( ! ( $id > 0 && get_term( $id ) instanceof \WP_Term ) ) {
+						return '分類項目 #' . $id . ' 不存在。';
+					}
+					break;
+				case 'user':
+					if ( ! ( $id > 0 && get_userdata( $id ) instanceof \WP_User ) ) {
+						return '使用者 #' . $id . ' 不存在。';
+					}
+					break;
+			}
+		}
+		return '';
 	}
 
 	/**

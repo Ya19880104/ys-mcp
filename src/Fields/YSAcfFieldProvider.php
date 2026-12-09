@@ -94,7 +94,8 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		if ( ! $this->supports( $object_type, $subtype ) ) {
 			return [];
 		}
-		$out = [];
+		$out    = [];
+		$target = self::target( $object_type, $subtype, $object_id );
 		foreach ( $this->visible( $object_type, $subtype, $object_id ) as $name => $field ) {
 			$desc     = $this->describe( $field, 0 );
 			$pii      = YSModulePii::is_pii_name( (string) $name ) || YSModulePii::is_pii_name( (string) ( $field['label'] ?? '' ) );
@@ -102,10 +103,19 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 				'kind' => 'acf',
 				'key'  => (string) $field['key'],
 			];
-			if ( 'option' === $object_type ) {
-				$storage['option'] = $subtype . '_' . $name;
-			} else {
+			// 存放位置照 acf_decode_post_id：選項頁的 post_id 是 options 這類字串才是 option，是數字、user_1、term_2 時存在那個物件的 meta。
+			if ( null !== $target && 'option' === $target['kind'] ) {
+				$storage['option'] = $target['id'] . '_' . $name;
+			} elseif ( null !== $target && 'option' === $object_type ) {
+				$storage['meta_key']  = (string) $name;
+				$storage['meta_type'] = $target['type'];
+				$storage['object_id'] = $target['id'];
+			} elseif ( 'option' !== $object_type ) {
 				$storage['meta_key'] = (string) $name;
+			}
+			if ( 'option' === $object_type && null === $target ) {
+				$desc['writable'] = false;
+				$desc['reason']   = self::unsupported_target( $subtype );
 			}
 			$note  = trim( wp_strip_all_tags( (string) ( $field['instructions'] ?? '' ) ) );
 			$out[] = [
@@ -151,8 +161,14 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		$fields   = $this->visible( $object_type, $subtype, $object_id );
 		$prepared = [];
 		$errors   = [];
+		// 選項頁的 post_id 存在 ACF 的 block、woo_order 這類位置：沒辦法快照還原，不寫。
+		$blocked = 'option' === $object_type && null === self::target( $object_type, $subtype, $object_id ) ? self::unsupported_target( $subtype ) : '';
 		foreach ( $values as $name => $value ) {
 			$name = (string) $name;
+			if ( '' !== $blocked && isset( $fields[ $name ] ) ) {
+				$errors[] = self::error( $name, 'ys_mcp_fields_readonly', '欄位 ' . $name . ' 只能讀：' . $blocked );
+				continue;
+			}
 			if ( ! isset( $fields[ $name ] ) ) {
 				$errors[] = self::error( $name, 'ys_mcp_fields_unknown', 'ACF 欄位 ' . $name . ' 的欄位群組對這個物件不適用（位置規則對不上）。' );
 				continue;
@@ -288,6 +304,9 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		if ( null === $pid ) {
 			return new \WP_Error( 'ys_mcp_fields_object_id', '寫入 ACF 欄位要有物件 ID（新物件請先建立再寫）。' );
 		}
+		if ( null === self::target( $object_type, $subtype, $object_id ) ) {
+			return new \WP_Error( 'ys_mcp_fields_readonly', self::unsupported_target( $pid ) );
+		}
 		$fields = $this->visible( $object_type, $subtype, $object_id );
 		foreach ( $prepared as $name => $item ) {
 			$name  = (string) $name;
@@ -308,25 +327,194 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 
 	/** {@inheritDoc} */
 	public function snapshot( string $object_type, string $subtype, $object_id, array $prepared ): array {
-		$names = array_map( 'strval', array_keys( $prepared ) );
+		$names  = array_map( 'strval', array_keys( $prepared ) );
+		$target = self::target( $object_type, $subtype, $object_id );
+		if ( null === $target ) {
+			return [
+				'names'  => $names,
+				'target' => null,
+			];
+		}
+		// 只拍這次會寫到的鍵：欄位名稱與 _名稱，group 的子欄位，repeater／flexible 新舊兩邊的每一列（不拿前綴去比，免得拍到 rank_math_* 這類別人的鍵）。
+		$fields = $this->visible( $object_type, $subtype, $object_id );
+		$old    = static fn( string $base ) => self::stored( $target, $base );
+		$bases  = [];
+		foreach ( $prepared as $name => $item ) {
+			$field = $fields[ (string) $name ] ?? null;
+			if ( is_array( $field ) ) {
+				$bases = array_merge( $bases, $this->bases( $field, (string) $field['name'], is_array( $item ) ? ( $item['value'] ?? null ) : null, $old, 0 ) );
+			}
+		}
+		$keys = self::store_keys( $target, $bases );
 		return [
-			'names' => $names,
-			'rows'  => self::raw_rows( $object_type, $subtype, $object_id, $names ),
-			'terms' => $this->object_terms( $object_type, $subtype, $object_id, $names ),
+			'names'  => $names,
+			'target' => $target,
+			'keys'   => $keys,
+			'rows'   => self::raw_rows( $target, $keys ),
+			'terms'  => $this->object_terms( $object_type, $subtype, $object_id, $names, $target ),
 		];
+	}
+
+	/**
+	 * ACF 的 post_id 實際存在哪裡（照 acf_decode_post_id）：post、term、user、comment 的 meta，或 option（id 是名稱前綴）。
+	 * 選項頁的 post_id 可以是數字（存在那篇文章的 meta）、user_1、term_2 這類；block、woo_order 這類不支援（回 null）。
+	 *
+	 * @param int|string $object_id 物件 ID。
+	 * @return array{kind: string, type: string, id: int|string}|null
+	 */
+	public static function target( string $object_type, string $subtype, $object_id ): ?array {
+		$pid = self::acf_post_id( $object_type, $subtype, $object_id );
+		if ( null === $pid ) {
+			return null;
+		}
+		if ( function_exists( 'acf_decode_post_id' ) ) {
+			$decoded = (array) acf_decode_post_id( $pid );
+		} elseif ( is_numeric( $pid ) ) {
+			$decoded = [
+				'type' => 'post',
+				'id'   => (int) $pid,
+			];
+		} elseif ( preg_match( '/^(term|user|comment)_(\d+)$/', (string) $pid, $m ) ) {
+			$decoded = [
+				'type' => $m[1],
+				'id'   => (int) $m[2],
+			];
+		} else {
+			$decoded = [
+				'type' => 'option',
+				'id'   => (string) $pid,
+			];
+		}
+		$type = (string) ( $decoded['type'] ?? '' );
+		$id   = $decoded['id'] ?? 0;
+		if ( in_array( $type, [ 'post', 'term', 'user', 'comment' ], true ) && is_numeric( $id ) && (int) $id > 0 ) {
+			return [
+				'kind' => 'meta',
+				'type' => $type,
+				'id'   => (int) $id,
+			];
+		}
+		if ( 'option' === $type && is_scalar( $id ) && '' !== (string) $id ) {
+			return [
+				'kind' => 'option',
+				'type' => 'option',
+				'id'   => (string) $id,
+			];
+		}
+		return null;
+	}
+
+	/**
+	 * 欄位寫入時會動到的值鍵（不含 _參照鍵；存放位置換算見 store_keys）：自己、group 的子欄位、repeater／flexible 新舊列數取大的每一列。
+	 *
+	 * @param array<string, mixed> $field ACF 欄位。
+	 * @param string               $base  這個欄位的鍵（最外層是名稱，子欄位是 名稱_子名稱、名稱_列_子名稱）。
+	 * @param mixed                $new   要寫的 ACF 格式值（null＝刪除）。
+	 * @param callable             $old   fn( string $base ): mixed 目前存的值。
+	 * @return string[]
+	 */
+	private function bases( array $field, string $base, $new, callable $old, int $depth ): array {
+		$out = [ $base ];
+		if ( $depth > self::MAX_DEPTH ) {
+			return $out;
+		}
+		$subs = static function ( $list ): array {
+			$keep = [];
+			foreach ( is_array( $list ) ? $list : [] as $sub ) {
+				if ( is_array( $sub ) && '' !== (string) ( $sub['name'] ?? '' ) && ! in_array( (string) ( $sub['type'] ?? '' ), self::NO_VALUE, true ) ) {
+					$keep[ (string) $sub['name'] ] = $sub;
+				}
+			}
+			return $keep;
+		};
+		$type = (string) ( $field['type'] ?? '' );
+		if ( 'group' === $type ) {
+			foreach ( $subs( $field['sub_fields'] ?? [] ) as $name => $sub ) {
+				$out = array_merge( $out, $this->bases( $sub, $base . '_' . $name, is_array( $new ) ? ( $new[ $sub['key'] ] ?? null ) : null, $old, $depth + 1 ) );
+			}
+			return $out;
+		}
+		if ( 'repeater' !== $type && 'flexible_content' !== $type ) {
+			return $out;
+		}
+		$rows = is_array( $new ) ? array_values( $new ) : [];
+		$was  = $old( $base );
+		if ( 'repeater' === $type ) {
+			$count   = max( count( $rows ), is_numeric( $was ) ? (int) $was : 0 );
+			$layouts = [];
+		} else {
+			$was     = is_array( $was ) ? array_values( $was ) : [];
+			$count   = max( count( $rows ), count( $was ) );
+			$layouts = [];
+			foreach ( (array) ( $field['layouts'] ?? [] ) as $layout ) {
+				if ( is_array( $layout ) && '' !== (string) ( $layout['name'] ?? '' ) ) {
+					$layouts[ (string) $layout['name'] ] = $subs( $layout['sub_fields'] ?? [] );
+				}
+			}
+		}
+		$count = min( $count, 2000 );
+		for ( $i = 0; $i < $count; $i++ ) {
+			$row = is_array( $rows[ $i ] ?? null ) ? $rows[ $i ] : [];
+			if ( 'repeater' === $type ) {
+				$row_subs = $subs( $field['sub_fields'] ?? [] );
+			} else {
+				// 新舊兩邊這一列的版型可能不同：兩個版型的子欄位都算。
+				$row_subs = [];
+				foreach ( array_unique( [ (string) ( $row['acf_fc_layout'] ?? '' ), is_scalar( $was[ $i ] ?? null ) ? (string) $was[ $i ] : '' ] ) as $layout ) {
+					$row_subs += $layouts[ $layout ] ?? [];
+				}
+			}
+			foreach ( $row_subs as $name => $sub ) {
+				$out = array_merge( $out, $this->bases( $sub, $base . '_' . $i . '_' . $name, $row[ $sub['key'] ] ?? null, $old, $depth + 1 ) );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 值鍵換成實際的 meta 鍵或 option 名（各加上 ACF 的 _參照鍵）。
+	 *
+	 * @param array{kind: string, type: string, id: int|string} $target target()。
+	 * @param string[]                                          $bases  值鍵。
+	 * @return string[]
+	 */
+	private static function store_keys( array $target, array $bases ): array {
+		$out = [];
+		foreach ( array_unique( $bases ) as $base ) {
+			$name  = 'option' === $target['kind'] ? $target['id'] . '_' . $base : $base;
+			$out[] = $name;
+			$out[] = '_' . $name;
+		}
+		$out = array_values( array_unique( $out ) );
+		sort( $out );
+		return $out;
+	}
+
+	/**
+	 * 目前存的值（值鍵；給 bases() 看舊的列數與版型）。
+	 *
+	 * @param array{kind: string, type: string, id: int|string} $target target()。
+	 * @return mixed
+	 */
+	private static function stored( array $target, string $base ) {
+		if ( 'option' === $target['kind'] ) {
+			return get_option( $target['id'] . '_' . $base, null );
+		}
+		return get_metadata( $target['type'], (int) $target['id'], $base, true );
 	}
 
 	/**
 	 * 開了 save_terms 的 taxonomy 欄位（含子欄位）寫入時，ACF 也會改物件的分類（wp_set_object_terms）。
 	 * 快照記下這些分類法目前的分類項目 ID，還原時一併放回去。
 	 *
-	 * @param int|string $object_id 物件 ID。
-	 * @param string[]   $names     欄位名稱。
+	 * @param int|string                                        $object_id 物件 ID。
+	 * @param string[]                                          $names     欄位名稱。
+	 * @param array{kind: string, type: string, id: int|string} $target    target()（ACF 用解出來的 ID 設分類）。
 	 * @return array<string, int[]> 分類法 => 排序後的分類項目 ID。
 	 */
-	private function object_terms( string $object_type, string $subtype, $object_id, array $names ): array {
-		$id = is_numeric( $object_id ) ? (int) $object_id : 0;
-		if ( 'option' === $object_type || $id <= 0 ) {
+	private function object_terms( string $object_type, string $subtype, $object_id, array $names, array $target ): array {
+		$id = 'meta' === $target['kind'] ? (int) $target['id'] : 0;
+		if ( $id <= 0 ) {
 			return [];
 		}
 		$fields = $this->visible( $object_type, $subtype, $object_id );
@@ -354,29 +542,36 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 
 	/** {@inheritDoc} */
 	public function restore( string $object_type, string $subtype, $object_id, array $snapshot ) {
-		$names = array_map( 'strval', (array) ( $snapshot['names'] ?? [] ) );
-		$rows  = (array) ( $snapshot['rows'] ?? [] );
-		$now   = self::raw_rows( $object_type, $subtype, $object_id, $names );
-		$id    = is_numeric( $object_id ) ? (int) $object_id : 0;
-		if ( 'option' === $object_type ) {
+		$names  = array_map( 'strval', (array) ( $snapshot['names'] ?? [] ) );
+		$target = is_array( $snapshot['target'] ?? null ) ? $snapshot['target'] : null;
+		if ( null === $target ) {
+			// 快照時就沒有存放位置（沒有物件或不支援的 post_id）：write() 對這種物件一律不寫，沒有東西要還原。
+			return true;
+		}
+		$keys = array_map( 'strval', (array) ( $snapshot['keys'] ?? [] ) );
+		$rows = (array) ( $snapshot['rows'] ?? [] );
+		$now  = self::raw_rows( $target, $keys );
+		$id   = 'meta' === $target['kind'] ? (int) $target['id'] : 0;
+		if ( 'option' === $target['kind'] ) {
+			$autoload = function_exists( 'acf_get_setting' ) ? (bool) acf_get_setting( 'autoload' ) : null;
 			foreach ( array_keys( $now ) as $option ) {
 				delete_option( (string) $option );
 			}
 			foreach ( $rows as $option => $value ) {
-				update_option( (string) $option, $value );
+				update_option( (string) $option, $value, $autoload );
 			}
 		} else {
 			foreach ( array_keys( $now ) as $key ) {
-				delete_metadata( $object_type, $id, (string) $key );
+				delete_metadata( $target['type'], $id, (string) $key );
 			}
 			foreach ( $rows as $key => $values ) {
 				foreach ( (array) $values as $value ) {
-					add_metadata( $object_type, $id, (string) $key, wp_slash( $value ) );
+					add_metadata( $target['type'], $id, (string) $key, wp_slash( $value ) );
 				}
 			}
 		}
 		self::flush();
-		$after = self::raw_rows( $object_type, $subtype, $object_id, $names );
+		$after = self::raw_rows( $target, $keys );
 		$ok    = self::rows_same( $after, $rows );
 		// save_terms 改過的分類放回原本的（快照沒有 terms＝不用還原）。
 		$bad_taxes = [];
@@ -1102,8 +1297,9 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 	 */
 	private function post_problem( int $id, array $field ): string {
 		$post = get_post( $id );
-		if ( ! $post instanceof \WP_Post || 'trash' === $post->post_status ) {
-			return '找不到文章 #' . $id;
+		// 要讀得到（read_post：別人的私密、草稿不行）；找不到與沒權限同一句話，免得被拿來探測。
+		if ( ! $post instanceof \WP_Post || in_array( $post->post_status, [ 'trash', 'auto-draft' ], true ) || ! current_user_can( 'read_post', $id ) ) {
+			return '文章 #' . $id . ' 不存在或你沒有權限讀';
 		}
 		if ( YSPostTools::is_transaction_type( $post->post_type ) ) {
 			return '#' . $id . ' 是交易資料，不能連';
@@ -1167,8 +1363,8 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 			return $bad( '要是媒體庫附件 ID（整數）。' );
 		}
 		$post = get_post( (int) $value );
-		if ( ! $post instanceof \WP_Post || 'attachment' !== $post->post_type ) {
-			return $bad( '找不到附件 #' . (int) $value . '（先用媒體工具上傳）。' );
+		if ( ! $post instanceof \WP_Post || 'attachment' !== $post->post_type || 'trash' === $post->post_status || ! current_user_can( 'read_post', $post->ID ) ) {
+			return $bad( '媒體庫附件 #' . (int) $value . ' 不存在或你沒有權限讀（先用媒體工具上傳）。' );
 		}
 		if ( $image && ! wp_attachment_is_image( $post->ID ) ) {
 			return $bad( '附件 #' . $post->ID . ' 不是圖片。' );
@@ -1241,46 +1437,40 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 	}
 
 	/**
-	 * 欄位名稱的原始 meta 列（名稱、_名稱、名稱_…、_名稱_…）或選項頁的 option。
+	 * 指定鍵的原始值（只讀 store_keys() 算出來的鍵，不拿前綴去掃）。
 	 *
-	 * @param int|string $object_id 物件 ID。
-	 * @param string[]   $names     欄位名稱。
-	 * @return array<string, mixed> meta 鍵 => 值的陣列；option 名 => 值。
+	 * @param array{kind: string, type: string, id: int|string} $target target()。
+	 * @param string[]                                          $keys   meta 鍵或 option 名。
+	 * @return array<string, mixed> meta 鍵 => 值的陣列（有的才列）；option 名 => 值（有的才列）。
 	 */
-	private static function raw_rows( string $object_type, string $subtype, $object_id, array $names ): array {
+	private static function raw_rows( array $target, array $keys ): array {
 		$out = [];
-		if ( [] === $names ) {
-			return $out;
-		}
-		if ( 'option' === $object_type ) {
-			global $wpdb;
-			foreach ( $names as $name ) {
-				foreach ( [ $subtype . '_' . $name, '_' . $subtype . '_' . $name ] as $base ) {
-					$rows = (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name = %s OR option_name LIKE %s", $base, $wpdb->esc_like( $base . '_' ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-					foreach ( $rows as $option ) {
-						$out[ (string) $option ] = get_option( (string) $option );
-					}
-				}
-			}
-			ksort( $out );
-			return $out;
-		}
-		$id = is_numeric( $object_id ) ? (int) $object_id : 0;
-		if ( $id <= 0 ) {
-			return $out;
-		}
-		$all = get_metadata( $object_type, $id );
-		foreach ( is_array( $all ) ? $all : [] as $key => $values ) {
+		foreach ( $keys as $key ) {
 			$key = (string) $key;
-			foreach ( $names as $name ) {
-				if ( $key === $name || $key === '_' . $name || 0 === strpos( $key, $name . '_' ) || 0 === strpos( $key, '_' . $name . '_' ) ) {
-					$out[ $key ] = array_map( 'maybe_unserialize', (array) $values );
-					break;
+			if ( 'option' === $target['kind'] ) {
+				$missing = new \stdClass();
+				$value   = get_option( $key, $missing );
+				if ( $value !== $missing ) {
+					$out[ $key ] = $value;
 				}
+				continue;
+			}
+			$values = get_metadata( $target['type'], (int) $target['id'], $key, false );
+			if ( is_array( $values ) && [] !== $values ) {
+				$out[ $key ] = array_values( $values );
 			}
 		}
 		ksort( $out );
 		return $out;
+	}
+
+	/**
+	 * 不支援寫入的 post_id 說明。
+	 *
+	 * @param int|string $pid ACF 的 post_id。
+	 */
+	private static function unsupported_target( $pid ): string {
+		return 'ACF 的 post_id「' . mb_substr( (string) $pid, 0, 60 ) . '」存在 ACF 的區塊、訂單或其他不支援快照還原的位置，不開放寫入。';
 	}
 
 	/**

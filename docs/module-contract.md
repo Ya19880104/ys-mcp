@@ -339,15 +339,16 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
 			'<名稱>' => [ 'type' => 'number', 'label' => '…', 'schema' => [ … ] ],
 		],
 		'compute'     => 'my_module_compute',    // 選填：callable
+		'self_editable' => false,                // 選填，只有 user：true＝本人可以改自己的這組欄位（預設要 edit_users）
 	],
 ],
 ```
 
 **型別**：`text`、`textarea`、`wysiwyg`、`number`、`boolean`、`select`、`multiselect`、`checkbox`、`radio`、`date`、`datetime`、`time`、`color`、`url`、`email`、`image`、`gallery`、`file`、`post`、`posts`、`term`、`terms`、`user`、`users`、`json`。
 `schema` 要是有 `type` 的 JSON schema（不超過 5000 字）；寫入時照它用 `rest_validate_value_from_schema` 驗證、`rest_sanitize_value_from_schema` 清理。
-值存在物件的 meta（`update_metadata`，單一值；`null`＝刪除）。`input` 的名稱是 `^[a-z][a-z0-9_]{0,59}$`，不能跟同組的 meta 鍵同名。
+值存在物件的 meta（`update_metadata`，單一值；`null`＝刪除）。指向其他物件的型別寫入前會檢查目標：`post`、`posts` 要是存在、綁定帳號讀得到（`read_post`，別人的私密或草稿不行）、不是附件或交易資料的文章；`image`、`gallery`、`file` 要是讀得到的媒體庫附件（`image`、`gallery` 要是圖片）；`term`、`terms`、`user`、`users` 要存在。`input` 的名稱是 `^[a-z][a-z0-9_]{0,59}$`，不能跟同組的 meta 鍵同名。
 
-**核對**（不通過的那一項拒收，原因在後台「模組註冊」的被拒收項目，`section` 是 `fields`、`item` 是 `群組`、`群組.鍵`、`群組.input.名稱`、`群組.compute` 或 `群組.subtypes`）：
+**核對**（不通過的那一項拒收，原因在後台「模組註冊」的被拒收項目，`section` 是 `fields`、`item` 是 `群組`、`群組.鍵`、`群組.input.名稱`、`群組.compute`、`群組.subtypes` 或 `群組.self_editable`）：
 
 | 項目 | 條件 |
 |---|---|
@@ -357,12 +358,15 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
 | 撞鍵 | **兩個模組宣告同一個鍵**（同一種物件、`subtypes` 有重疊；`user` 一律算重疊）：兩邊都拒收，請協調由一個模組宣告。同一個模組的兩個群組宣告同一個鍵：後面的拒收。 |
 | 欄位宣告 | `type` 要在上面的清單；`select`、`multiselect`、`checkbox`、`radio` 要給 `options`；`schema` 格式不對拒收。群組裡一個可用的欄位都沒有就整組拒收。 |
 | `input` | 沒有 `compute` 時拒收（欄位照收）；名稱格式不對、跟 meta 鍵同名拒收。 |
+| `self_editable` | 只有 `object_type` 是 `user` 的群組能用，值要是 `true` 或 `false`；不合的只拒收這一項（`群組.self_editable`），群組照常採用、本人不能改。 |
 
 **優先順序**：同一個 meta 鍵也是 ACF 欄位或已註冊 meta 時，欄位層只列模組宣告的那個（模組 > ACF 與其他外掛 > 已註冊 meta）。
 名稱相同但存在不同地方時，先列的用原名、後面的加前綴（模組的前綴是 `<代稱>:`）。
 
-**權限**：宣告就是「這些鍵可以給 AI 寫」，不再看 `edit_post_meta` 這類逐鍵權限；物件層照常（`edit_post`、`edit_term`、`edit_user`），寫入照
-`fields-update` 的核准規則（已上線的物件要核准、清空欄位算破壞性）。代理一樣要被授權 `fields-update`。
+**權限**：宣告就是「這些鍵可以給 AI 寫」，不再看 `edit_post_meta` 這類逐鍵權限；物件層照常（`edit_post`、`edit_term`、`edit_user`）。
+**使用者欄位另外要 `edit_users`**（能編輯其他使用者的人，通常是網站管理員）：WordPress 的 `edit_user` 對本人永遠成立，不另外擋的話，作者、訂閱者綁的 AI 就能改自己的會員等級、點數、審核狀態這類欄位。
+只有本人改了也沒關係的欄位（暱稱、偏好設定…）才宣告 `'self_editable' => true`，**會員等級、權限、點數、餘額、審核結果這類欄位千萬不要開**；要分開的話拆成兩個群組。
+寫入照 `fields-update` 的核准規則（已上線的物件要核准；清空欄位、清單項目變少算破壞性）。代理一樣要被授權 `fields-update`。
 
 **compute**：
 

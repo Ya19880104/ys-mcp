@@ -120,6 +120,7 @@ final class YSFieldRegistry {
 	 * 不管讀了哪些名稱，算的都是整個物件，個資與秘密都用真值（秘密改成同樣長度的值也會變）。
 	 * 用 HMAC-SHA256（金鑰 wp_salt( 'auth' )）：拿到 hash 的人沒有金鑰，不能拿已知的其他欄位去猜秘密或個資。
 	 * 讀值時給提供者 opts.raw_secrets＝true（只在這裡用、值不離開這個方法）；不認得這個選項的提供者照樣回遮蔽後的值。
+	 * WooCommerce 商品與變體另外算進商品屬性（YSModuleFieldDecl::PROPS：模組 compute 會改的價格、尺寸）。
 	 *
 	 * @param int|string $object_id 物件 ID。
 	 */
@@ -130,14 +131,43 @@ final class YSFieldRegistry {
 		}
 		$map    = self::map( $obj['object_type'], $obj['subtype'], $obj['object_id'] );
 		$values = self::read_map( $map, $obj['object_type'], $obj['subtype'], $obj['object_id'], [], [ 'include_pii' => true, 'raw_secrets' => true ] );
-		$text   = YSCanonicalJson::encode(
-			[
-				'object' => [ $obj['object_type'], $obj['subtype'], (string) $obj['object_id'] ],
-				'values' => $values,
-			]
-		);
-		unset( $values );
+		$state  = [
+			'object' => [ $obj['object_type'], $obj['subtype'], (string) $obj['object_id'] ],
+			'values' => $values,
+		];
+		// WooCommerce 商品與變體：模組 compute 會改的商品屬性（價格、特價日期、重量、尺寸）也算進去，
+		// 讀取之後有人改了價格，fields-update 才不會拿舊的判斷蓋過去。
+		$props = self::product_props( $obj['object_type'], $obj['subtype'], $obj['object_id'] );
+		if ( [] !== $props ) {
+			$state['props'] = $props;
+		}
+		$text = YSCanonicalJson::encode( $state );
+		unset( $values, $state );
 		return hash_hmac( 'sha256', $text, wp_salt( 'auth' ) . '|ys_mcp_fields_hash' );
+	}
+
+	/**
+	 * 商品與變體目前的屬性（YSModuleFieldDecl::PROPS；日期 YYYY-MM-DD，沒有值是空字串）。不是商品回空陣列。
+	 *
+	 * @param int|string $object_id 物件 ID。
+	 * @return array<string, string>
+	 */
+	private static function product_props( string $object_type, string $subtype, $object_id ): array {
+		$id = is_numeric( $object_id ) ? (int) $object_id : 0;
+		if ( 'post' !== $object_type || $id <= 0 || ! in_array( $subtype, [ 'product', 'product_variation' ], true ) || ! function_exists( 'wc_get_product' ) ) {
+			return [];
+		}
+		$product = wc_get_product( $id );
+		if ( ! $product instanceof \WC_Product ) {
+			return [];
+		}
+		$out = [];
+		foreach ( YSModuleFieldDecl::PROPS as $prop ) {
+			$getter = 'get_' . $prop;
+			$value  = method_exists( $product, $getter ) ? $product->{$getter}( 'edit' ) : '';
+			$out[ $prop ] = $value instanceof \DateTimeInterface ? $value->format( 'Y-m-d' ) : ( null === $value ? '' : (string) $value );
+		}
+		return $out;
 	}
 
 	/**
