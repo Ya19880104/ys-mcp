@@ -1086,8 +1086,9 @@ try {
 		}
 	);
 	$e_try(
-		'[11] page-write 經 MCP：破壞性，開核准單（核准前驗證會擋 dynamic 錯誤、不開單）',
-		static function () use ( $e_call, $e_json, $e_lock, $e_tree, $e_page, $e_count_approvals, $e_agent ) {
+		'[11] page-write 經 MCP（授權設「要核准」）：開核准單；dynamic 有錯時核准前驗證就擋、不開單',
+		static function () use ( $e_call, $e_json, $e_lock, $e_tree, $e_page, $e_count_approvals, $e_agent, $e_use, $e_all ) {
+			$e_use( [ 'ys-mcp/elementor-page-write' => 'approval' ] + $e_all( 'auto' ) );
 			$tree = $e_tree( $e_page );
 			$bad  = $tree;
 			$path = YSElementorTree::resolve_one( $bad, 'e140h1' );
@@ -1107,12 +1108,35 @@ try {
 			$mid    = $e_count_approvals( $e_agent );
 			$b      = $e_call( 'page-write', [ 'post_id' => $e_page, 'elements' => $tree ] + $e_lock( $e_page ) );
 			$after  = $e_count_approvals( $e_agent );
+			$e_use( $e_all( 'auto' ) );
 			$ok = $a['error'] && 'dynamic_tag_unknown' === $a['code'] && $mid === $before && $b['error'] && 'approval_required' === $b['code'] && $after === $mid + 1;
 			return $ok ? true : $e_json( [ $a['code'], $b['code'], $before, $mid, $after ] );
 		}
 	);
 	$e_try(
-		'[11] page-write：存檔被改掉 → verify_failed，還原',
+		'[11] page-write：頁面上有外掛停用後留下的標籤（站上沒註冊）原樣帶回 → 照常寫入（Elementor 丟掉它不算讀回對不上）',
+		static function () use ( $e_json, $e_lock, $e_tree, $e_raw, $e_page ) {
+			$tree = $e_tree( $e_page );
+			$path = YSElementorTree::resolve_one( $tree, 'e140t1' );
+			if ( ! is_array( $path ) ) {
+				return '找不到 e140t1';
+			}
+			YSElementorTree::apply_at(
+				$tree,
+				$path,
+				static function ( array &$node ) {
+					$node['settings']['__dynamic__']['editor'] = '[elementor-tag id="b2c3d4e" name="ysmcp03-gone" settings="%7B%7D"]';
+					return true;
+				}
+			);
+			update_post_meta( $e_page, '_elementor_data', wp_slash( (string) wp_json_encode( $tree ) ) );
+			clean_post_cache( $e_page );
+			$r = YSElementorWriteTools::page_write( [ 'post_id' => $e_page, 'elements' => $tree ] + $e_lock( $e_page ) );
+			return is_array( $r ) && ! is_wp_error( $r ) ? true : $e_json( $r );
+		}
+	);
+	$e_try(
+		'[11] page-write：存檔時原本就有的動態標籤被其他外掛拿掉 → verify_failed，還原（不會默默弄丟）',
 		static function () use ( $e_json, $e_lock, $e_tree, $e_raw, $e_page, $e_strip, $e_pro ) {
 			if ( ! $e_pro ) {
 				return [ 'skip' => '沒有 Elementor Pro 的文章標籤' ];

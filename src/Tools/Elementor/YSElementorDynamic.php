@@ -771,6 +771,40 @@ final class YSElementorDynamic {
 	}
 
 	/**
+	 * 要寫的元素（含子元素）上所有動態標籤的讀回期望 { 元素 ID: { 控制項: 字串 } }，加上這次移除的（null）。
+	 * 只算站上註冊得到的標籤：外掛停用後留下的標籤 Elementor 存檔時本來就會丟掉，不當成錯誤（跟 1.4.0 之前一樣）。
+	 * 原本就有、原樣帶回的綁定也一起比對：存檔時被其他外掛拿掉的話一樣還原，不會默默弄丟。
+	 *
+	 * @param array<int, mixed>                    $nodes   要寫的元素（套用後）。
+	 * @param array<string, array<string, mixed>> $summary 這次的摘要 { 元素 ID: { 控制項: 摘要或 null } }。
+	 * @return array<string, array<string, string|null>>
+	 */
+	public static function expect_all( array $nodes, array $summary = [] ): array {
+		$out   = self::expectations( $nodes, $summary );
+		$tags  = self::tags();
+		$stack = array_values( $nodes );
+		$seen  = 0;
+		while ( [] !== $stack && $seen < 20000 ) {
+			$node = array_pop( $stack );
+			++$seen;
+			if ( ! is_array( $node ) ) {
+				continue;
+			}
+			$id = (string) ( $node['id'] ?? '' );
+			foreach ( is_array( $node['settings'][ self::KEY ] ?? null ) ? $node['settings'][ self::KEY ] : [] as $control => $text ) {
+				$tag = is_string( $text ) ? self::parse( $text ) : null;
+				if ( '' !== $id && null !== $tag && isset( $tags[ $tag['name'] ] ) && ! array_key_exists( (string) $control, $out[ $id ] ?? [] ) ) {
+					$out[ $id ][ (string) $control ] = $text;
+				}
+			}
+			foreach ( is_array( $node['elements'] ?? null ) ? $node['elements'] : [] as $child ) {
+				$stack[] = $child;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * 核准單預覽用的一行：「控制項 → 標籤（設定…）」或「控制項：移除動態標籤」。
 	 *
 	 * @param string $control 控制項。

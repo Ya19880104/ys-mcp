@@ -253,7 +253,7 @@ final class YSElementorWriteTools {
 				return true;
 			}
 		);
-		$expect = [] !== $plan['dynamic'] ? YSElementorDynamic::expectations( $tree, [ (string) $node['id'] => $plan['dynamic'] ] ) : [];
+		$expect = YSElementorDynamic::expect_all( [ $plan['new'] ], [] !== $plan['dynamic'] ? [ (string) $node['id'] => $plan['dynamic'] ] : [] );
 		$saved  = YSElementorDocument::save( $doc['post'], $tree, $doc['raw'], [ (string) $node['id'] ] );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
@@ -700,7 +700,7 @@ final class YSElementorWriteTools {
 		if ( true !== $ok ) {
 			return $ok;
 		}
-		$expect  = YSElementorDynamic::expectations( $tree, $expanded['summary'] );
+		$expect  = YSElementorDynamic::expect_all( [ $element ], $expanded['summary'] );
 		$new_ids = array_keys( YSElementorTree::collect_ids( [ $element ] ) );
 		$saved   = YSElementorDocument::save( $doc['post'], $tree, $doc['raw'], $new_ids );
 		if ( is_wp_error( $saved ) ) {
@@ -1016,7 +1016,7 @@ final class YSElementorWriteTools {
 		$elements = $plan['elements'];
 		$old      = $plan['old'];
 		$warnings = $plan['warnings'];
-		$expect   = YSElementorDynamic::expectations( $elements, $plan['dynamic'] );
+		$expect   = YSElementorDynamic::expect_all( $elements, $plan['dynamic'] );
 		$saved    = YSElementorDocument::save( $doc['post'], $elements, $doc['raw'], array_keys( YSElementorTree::collect_ids( $elements ) ) );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
