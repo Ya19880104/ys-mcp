@@ -44,6 +44,7 @@ use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCart\YSCartAdmin;
 use YangSheep\MCP\Tools\YSCart\YSCartAdminSession;
 use YangSheep\MCP\Tools\YSCart\YSCartEnv;
+use YangSheep\MCP\Tools\YSCart\YSCartImportRunner;
 use YangSheep\MCP\Tools\YSCart\YSCartImportTools;
 use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
 use YangSheep\MCP\Tools\YSCart\YSCartTabTools;
@@ -710,6 +711,163 @@ try {
 			return is_wp_error( $a ) && true === $b && true === $c ? true : 'a=' . ( is_wp_error( $a ) ? 'err' : 'ok' ) . ' b=' . ( is_wp_error( $b ) ? $b->get_error_message() : 'ok' );
 		}
 	);
+
+	/* ═══════ 12. 鎖、時間預算、重送安全（審查修正） ═══════ */
+	$t_try(
+		'[12] 時間預算：min(60, PHP 執行上限 − 15)，最少 5 秒；沒有上限時 60；篩選器只能調短',
+		static function () {
+			$old  = ini_get( 'max_execution_time' );
+			$got  = [];
+			$long = static fn() => 500;
+			try {
+				foreach ( [ '50', '200', '20', '0' ] as $v ) {
+					ini_set( 'max_execution_time', $v ); // phpcs:ignore WordPress.PHP.IniSet
+					$got[ $v ] = YSCartImportRunner::budget();
+				}
+				add_filter( 'ys_mcp_yscart_import_budget', $long );
+				$got['long'] = YSCartImportRunner::budget();
+				remove_filter( 'ys_mcp_yscart_import_budget', $long );
+			} finally {
+				ini_set( 'max_execution_time', (string) $old ); // phpcs:ignore WordPress.PHP.IniSet
+			}
+			return [ '50' => 35, '200' => 60, '20' => 5, '0' => 60, 'long' => 60 ] === $got ? true : wp_json_encode( $got );
+		}
+	);
+	$t_try(
+		'[12] 整批具名鎖：另一條連線拿著鎖時，執行等一下後回「另一批正在執行」、沒有建立商品',
+		static function () use ( $t_call, $t_tag, $t_by_sku ) {
+			$db2 = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+			$got = (string) $db2->get_var( $db2->prepare( 'SELECT GET_LOCK(%s, 0)', YSCartImportTools::lock_name() ) );
+			if ( '1' !== $got ) {
+				$db2->close();
+				return '測具拿不到鎖：' . $got;
+			}
+			$t0 = microtime( true );
+			$r  = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $t_tag . '-k1', 'title' => $t_tag . ' 鎖' ] ] ] );
+			$db2->get_var( $db2->prepare( 'SELECT RELEASE_LOCK(%s)', YSCartImportTools::lock_name() ) );
+			$db2->close();
+			return $r['error'] && 'ys_mcp_yscart_import_busy' === ( $r['data']['code'] ?? '' ) && microtime( true ) - $t0 >= YSCartImportTools::LOCK_WAIT - 1
+				&& [] === $t_by_sku( $t_tag . '-k1' ) ? true : $r['text'] . ' ' . wp_json_encode( $r['data'] );
+		}
+	);
+	$t_att = 0;
+	$t_try(
+		'[12] 下載圖片前看截止時間：預算用完就不下載、這一列與後面的列不寫入（not_run），已處理的圖片照實列出；全部沒寫入時逐列結果放在錯誤的 details',
+		static function () use ( $t_call, $t_tag, $t_by_sku, &$t_att ) {
+			$png  = base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' ); // phpcs:ignore
+			$up   = wp_upload_bits( $t_tag . '-img.png', null, (string) $png );
+			if ( ! empty( $up['error'] ) ) {
+				return '建測試圖片失敗：' . $up['error'];
+			}
+			$t_att = (int) wp_insert_attachment( [ 'post_title' => $t_tag . ' 測試圖片', 'post_mime_type' => 'image/png', 'post_status' => 'inherit' ], $up['file'] );
+			// 預算 1 秒；執行開始（拿預算）之後，第一次取媒體網址時停 2 秒 → 處理完第一張（媒體庫 ID）時預算已經用完，第二張（外部網址）不下載。
+			$armed = false;
+			$short = static function () use ( &$armed ) {
+				$armed = true;
+				return 1;
+			};
+			$slow  = static function ( $url ) use ( &$armed ) {
+				if ( $armed ) {
+					$armed = false;
+					sleep( 2 );
+				}
+				return $url;
+			};
+			add_filter( 'ys_mcp_yscart_import_budget', $short );
+			add_filter( 'wp_get_attachment_url', $slow );
+			$r = $t_call(
+				'products-import',
+				[
+					'rows' => [
+						[ 'sku' => $t_tag . '-d1', 'title' => $t_tag . ' 截止一', 'gallery' => [ $t_att, 'https://img.example.invalid/d1.jpg' ] ],
+						[ 'sku' => $t_tag . '-d2', 'title' => $t_tag . ' 截止二' ],
+					],
+				]
+			);
+			remove_filter( 'ys_mcp_yscart_import_budget', $short );
+			remove_filter( 'wp_get_attachment_url', $slow );
+			$d = (array) ( $r['data']['details'] ?? [] );
+			return $t_att > 0 && $r['error'] && 'ys_mcp_yscart_import_failed' === ( $r['data']['code'] ?? '' ) && 'not_run' === ( $d[0]['result'] ?? '' ) && 'not_run' === ( $d[1]['result'] ?? '' )
+				&& (string) $t_att === (string) ( $d[0]['media_ids'] ?? '' ) && false !== mb_strpos( (string) ( $d[0]['error'] ?? '' ), '時間預算' ) && 0 === (int) ( $d[0]['product_id'] ?? -1 )
+				&& [] === $t_by_sku( $t_tag . '-d1' ) && [] === $t_by_sku( $t_tag . '-d2' ) ? true : $r['text'] . ' ' . wp_json_encode( $r['data'] );
+		}
+	);
+	$t_try(
+		'[12] 全部列都失敗：錯誤裡的 details 逐列列出 result、error（不只回一句錯誤）',
+		static function () use ( $t_call, $t_tag ) {
+			$r = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $t_tag . '-f1', 'title' => $t_tag . ' 失敗', 'image' => 'https://img.example.invalid/f1.jpg' ] ] ] );
+			$d = (array) ( $r['data']['details'] ?? [] );
+			return $r['error'] && 1 === (int) ( $d[0]['index'] ?? 0 ) && 'failed' === ( $d[0]['result'] ?? '' ) && '' !== (string) ( $d[0]['error'] ?? '' ) ? true : $r['text'] . ' ' . wp_json_encode( $r['data'] );
+		}
+	);
+	$t_try(
+		'[12] 庫存：結果列出已套用的調整（stock_applied）；第二項寫入失敗時標 partial、第一項照實列出、第二項沒動',
+		static function () use ( $t_call, &$t_ids, $t_prod, $t_variants, $t_row, $t_s2, $t_p ) {
+			$id   = (int) $t_ids['s2'];
+			$vs   = [];
+			foreach ( $t_variants( $id ) as $v ) {
+				$vs[ (string) $v->sku ] = [ (int) $v->id, (int) $v->stock_qty ];
+			}
+			[ $red, $red0 ]   = $vs[ $t_s2 . '-r' ] ?? [ 0, 0 ];
+			[ $blue, $blue0 ] = $vs[ $t_s2 . '-b' ] ?? [ 0, 0 ];
+			// 第二項（藍）的原子更新讓它影響 0 列：YS CART 回「沒有更新庫存」。
+			$fail = static function ( $q ) use ( $blue, $t_p ) {
+				return false !== stripos( $q, 'UPDATE' ) && false !== strpos( $q, $t_p . 'ys_ec_product_variants' ) && false !== stripos( $q, 'stock_qty' )
+					&& 1 === preg_match( '/\bid\s*=\s*\'?' . $blue . '\'?(\D|$)/', $q ) ? "UPDATE {$t_p}ys_ec_product_variants SET stock_qty = stock_qty WHERE 1 = 0" : $q;
+			};
+			add_filter( 'query', $fail );
+			$r = $t_call(
+				'products-import',
+				[
+					'match_by'    => 'id',
+					'on_existing' => 'update',
+					'rows'        => [ [ 'product_id' => $id, 'expected_hash' => YSCartEnv::product_hash( $t_prod( $id ) ), 'stock' => [ [ 'variant_id' => $red, 'delta' => 1 ], [ 'variant_id' => $blue, 'delta' => 1 ] ] ] ],
+				]
+			);
+			remove_filter( 'query', $fail );
+			$row = $t_row( $r, 1 );
+			$now = [];
+			foreach ( $t_variants( $id ) as $v ) {
+				$now[ (int) $v->id ] = (int) $v->stock_qty;
+			}
+			$app = (array) ( $row['stock_applied'] ?? [] );
+			if ( 0 === $red || 0 === $blue ) {
+				return '找不到規格';
+			}
+			return 'partial' === ( $row['result'] ?? '' ) && 'stock' === ( $row['failed_step'] ?? '' ) && 'stock' === ( $row['partially_written'] ?? '' )
+				&& 1 === count( $app ) && $red === (int) ( $app[0]['variant_id'] ?? 0 ) && 1 === (int) ( $app[0]['delta'] ?? 0 )
+				&& $red0 + 1 === ( $now[ $red ] ?? -9 ) && $blue0 === ( $now[ $blue ] ?? -9 ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[12] 新增那一步回錯誤時用 SKU 找回：只認這次送出之後才出現、名稱相同的商品',
+		static function () use ( &$t_ids, $t_prod, $t_s1 ) {
+			$p    = $t_prod( (int) $t_ids['s1'] );
+			$all  = [
+				// 這件商品早就存在（id 不大於送出前的最大 id）→ 不認。
+				YSCartImportRunner::find_created( $t_s1, (string) $p->title, (int) $p->id, '2000-01-01 00:00:00' ),
+				// id 在送出之後、名稱與時間都對 → 認。
+				YSCartImportRunner::find_created( $t_s1, (string) $p->title, (int) $p->id - 1, '2000-01-01 00:00:00' ),
+				// 名稱不同 → 不認。
+				YSCartImportRunner::find_created( $t_s1, (string) $p->title . 'x', (int) $p->id - 1, '2000-01-01 00:00:00' ),
+				// 建立時間早於這次開始 → 不認。
+				YSCartImportRunner::find_created( $t_s1, (string) $p->title, (int) $p->id - 1, '2999-01-01 00:00:00' ),
+			];
+			return [ null, (int) $p->id, null, null ] === $all ? true : wp_json_encode( $all );
+		}
+	);
+	$t_try(
+		'[12] 沒有 SKU 的新增列：預覽提醒重送不會自動對到、站上已有同名商品就列出；執行結果附 retry 提示',
+		static function () use ( $t_call, $t_tag, &$t_ids, $t_prod, $t_row ) {
+			$same = (string) $t_prod( (int) $t_ids['s1'] )->title;
+			$pv   = $t_call( 'products-import-preview', [ 'rows' => [ [ 'title' => $same ] ] ] );
+			$n    = implode( ' ', (array) ( $t_row( $pv, 1 )['notes'] ?? [] ) );
+			$x    = $t_call( 'products-import', [ 'rows' => [ [ 'title' => $t_tag . ' 沒有 SKU' ] ] ] );
+			$row  = $t_row( $x, 1 );
+			return false !== mb_strpos( $n, 'SKU' ) && false !== mb_strpos( $n, '#' . (int) $t_ids['s1'] )
+				&& 'created' === ( $row['result'] ?? '' ) && false !== mb_strpos( (string) ( $row['retry'] ?? '' ), 'SKU' ) && '' !== (string) ( $x['data']['retry'] ?? '' ) ? true : $n . ' / ' . $x['text'];
+		}
+	);
 } catch ( \Throwable $e ) {
 	$t_ok( '測具中斷：' . $e->getMessage(), false );
 } finally {
@@ -741,6 +899,12 @@ try {
 	}
 	$left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t_p}ys_ec_products WHERE sku LIKE %s OR title LIKE %s", $like, $like ) ); // phpcs:ignore
 	$t_ok( '[11] 測試商品已刪除（刪 ' . count( $pids ) . ' 件，剩 ' . $left . '）', 0 === $left );
+	// [12] 建的測試圖片：標題有標記才刪。
+	foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_title LIKE %s", $like ) ) as $aid ) { // phpcs:ignore
+		wp_delete_attachment( (int) $aid, true );
+	}
+	$left_a = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_title LIKE %s", $like ) ); // phpcs:ignore
+	$t_ok( '[11] 測試圖片已刪除（剩 ' . $left_a . '）', 0 === $left_a );
 	if ( $t_gid > 0 ) {
 		$g1 = YSCartTabTools::global_get( [] );
 		$gk = [];
@@ -756,7 +920,10 @@ try {
 		YSAgentRepository::revoke( $t_agent );
 		YSAgentRepository::delete( $t_agent );
 		$wpdb->delete( YSTableMaker::table( 'approvals' ), [ 'agent_id' => $t_agent ], [ '%d' ] ); // phpcs:ignore
-		$t_ok( '[11] 代理與核准單已刪除', null === YSAgentRepository::find( $t_agent ) && 0 === $t_appr_n( $t_agent ) );
+		// 測試代理的稽核列也清掉。
+		$wpdb->delete( YSTableMaker::table( 'audit' ), [ 'agent_id' => $t_agent ], [ '%d' ] ); // phpcs:ignore
+		$t_audit_n = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE agent_id = %d', $t_agent ) ); // phpcs:ignore
+		$t_ok( '[11] 代理、核准單、稽核列已刪除', null === YSAgentRepository::find( $t_agent ) && 0 === $t_appr_n( $t_agent ) && 0 === $t_audit_n );
 	}
 	$uids = array_values( $t_users );
 	wp_set_current_user( 0 );
@@ -771,7 +938,9 @@ try {
 	$logs = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, context, user_id FROM {$t_p}ys_ec_logs WHERE id > %d", $t_logmax ), ARRAY_A ); // phpcs:ignore
 	$gone = 0;
 	foreach ( $logs as $row ) {
-		if ( false !== strpos( (string) $row['context'], $t_tag ) || in_array( (int) $row['user_id'], $uids, true ) ) {
+		// YS CART 刪帳號時記的「刪除 WP 帳號」把帳號 ID 放在 context 的 user_id。
+		$ctx_uid = 1 === preg_match( '/"user_id":\s*(\d+)/', (string) $row['context'], $m ) ? (int) $m[1] : 0;
+		if ( false !== strpos( (string) $row['context'], $t_tag ) || in_array( (int) $row['user_id'], $uids, true ) || in_array( $ctx_uid, $uids, true ) ) {
 			$gone += (int) $wpdb->delete( $t_p . 'ys_ec_logs', [ 'id' => (int) $row['id'] ], [ '%d' ] ); // phpcs:ignore
 		}
 	}

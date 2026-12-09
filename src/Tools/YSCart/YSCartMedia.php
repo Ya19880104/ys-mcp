@@ -106,6 +106,30 @@ final class YSCartMedia {
 	}
 
 	/**
+	 * 1.4.0：這個圖片輸入在執行時要不要從外部網址下載（媒體庫 ID、本站的媒體網址不用）。
+	 * 批次上架在每張要下載的圖片之前看時間預算，用這個判斷。
+	 *
+	 * @param mixed $input 輸入（同 resolve()）。
+	 */
+	public static function needs_download( $input ): bool {
+		if ( is_int( $input ) || ( is_string( $input ) && ctype_digit( $input ) ) ) {
+			return false;
+		}
+		if ( is_string( $input ) ) {
+			$input = [ 'url' => $input ];
+		}
+		if ( ! is_array( $input ) || ! empty( $input['attachment_id'] ) ) {
+			return false;
+		}
+		$url = trim( (string) ( $input['url'] ?? '' ) );
+		if ( '' === $url ) {
+			return false;
+		}
+		$own = attachment_url_to_postid( $url );
+		return ! ( $own > 0 && wp_attachment_is_image( $own ) );
+	}
+
+	/**
 	 * 下載進媒體庫（核心 YSMediaUploader；只收圖片）。
 	 *
 	 * @param string $url   網址。

@@ -204,6 +204,14 @@ final class YSCartImportPlanner {
 					$err( "找不到商品 #{$id}（或在垃圾桶裡）。要新增商品的列不要給 product_id。" );
 					return $plan;
 				}
+			} elseif ( '' !== $plan['sku'] ) {
+				// 新增的列：同一批 SKU 不能重複（站上已用掉的在 plan_create 擋）。
+				$key = mb_strtolower( $plan['sku'] );
+				if ( isset( $seen['sku'][ $key ] ) ) {
+					$err( "SKU「{$plan['sku']}」和第 {$seen['sku'][ $key ]} 列重複。" );
+					return $plan;
+				}
+				$seen['sku'][ $key ] = $index;
 			}
 		} else {
 			if ( array_key_exists( 'product_id', $row ) ) {
@@ -277,6 +285,19 @@ final class YSCartImportPlanner {
 		}
 		if ( is_array( $row['tabs'] ?? null ) && array_key_exists( 'expected_baseline', $row['tabs'] ) ) {
 			$err( '這一列是新增商品，tabs 不用帶 expected_baseline。' );
+		}
+		if ( '' !== $plan['sku'] ) {
+			// match_by=id 的新增列：SKU 已經被別的商品用了就不建（YS CART 存檔不擋重複 SKU；這樣重送已建立的列也不會多建一件）。
+			// match_by=sku 走不到這裡（對到就是更新或略過）。
+			$used = self::ids_by_sku( $plan['sku'] );
+			if ( [] !== $used ) {
+				$err( "SKU「{$plan['sku']}」已經是商品 #" . implode( '、#', $used ) . ' 的 SKU。要更新那件商品請帶 product_id（或改用 match_by=sku），要新增請換一個 SKU。' );
+			}
+		} else {
+			// 沒有 SKU 的新增列重送時對不到已建立的商品（YS CART 的商品沒有地方存匯入鍵）。
+			$same            = self::ids_by_title( $plan['title'] );
+			$plan['notes'][] = '這一列沒有 SKU：重送時對不到已經建立的商品，會再建立一件。結果不明（例如逾時）時先用 yscart-products-import-preview 確認站上有沒有這件商品再決定要不要重送'
+				. ( [] !== $same ? '（站上已有同名商品 #' . implode( '、#', $same ) . '）' : '' ) . '；能給 SKU 就給。';
 		}
 		if ( [] !== $plan['errors'] ) {
 			return;
@@ -659,5 +680,21 @@ final class YSCartImportPlanner {
 		$table = $wpdb->prefix . 'ys_ec_products';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名來自 YS CART
 		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE sku = %s AND status <> 'trash' ORDER BY id LIMIT 5", $sku ) ) );
+	}
+
+	/**
+	 * 名稱相同的商品（不含垃圾桶；沒有 SKU 的新增列提醒用）。
+	 *
+	 * @param string $title 名稱。
+	 * @return int[]
+	 */
+	public static function ids_by_title( string $title ): array {
+		global $wpdb;
+		if ( '' === $title ) {
+			return [];
+		}
+		$table = $wpdb->prefix . 'ys_ec_products';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名來自 YS CART
+		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE title = %s AND status <> 'trash' ORDER BY id LIMIT 5", $title ) ) );
 	}
 }
