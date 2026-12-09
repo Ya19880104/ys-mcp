@@ -14,6 +14,7 @@
 
 namespace YangSheep\MCP\Fields;
 
+use YangSheep\MCP\Security\YSErrorSanitizer;
 use YangSheep\MCP\Security\YSSecretMasker;
 use YangSheep\MCP\Tools\Core\YSPostTools;
 use YangSheep\MCP\Tools\Modules\YSModulePii;
@@ -185,7 +186,8 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 						]
 					);
 				} catch ( \Throwable $e ) {
-					$errors[] = self::error( '', 'ys_mcp_fields_compute', '模組「' . $this->slug . '」的計算（' . $group . '）出錯：' . mb_substr( wp_strip_all_tags( $e->getMessage() ), 0, 200 ) );
+					// 例外原文只寫進伺服器的 error_log，回給 AI 的是固定文字。
+					$errors[] = self::error( '', 'ys_mcp_fields_compute', YSErrorSanitizer::from_exception( 'ys_mcp_fields_compute', '模組「' . $this->slug . '」的計算（' . $group . '）出錯（細節記在伺服器的錯誤紀錄）。', '模組 ' . $this->slug . ' 的欄位計算 ' . $group, $e )->get_error_message() );
 					continue;
 				}
 				if ( is_wp_error( $res ) ) {

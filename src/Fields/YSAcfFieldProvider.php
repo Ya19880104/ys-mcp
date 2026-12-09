@@ -17,6 +17,7 @@
 
 namespace YangSheep\MCP\Fields;
 
+use YangSheep\MCP\Security\YSErrorSanitizer;
 use YangSheep\MCP\Security\YSSecretMasker;
 use YangSheep\MCP\Tools\Core\YSPostTools;
 use YangSheep\MCP\Tools\Modules\YSModulePii;
@@ -237,7 +238,8 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		try {
 			$ok = acf_validate_value( $value, $field, 'acf[' . $field['key'] . ']' );
 		} catch ( \Throwable $e ) {
-			$thrown = 'ACF 驗證時出錯：' . mb_substr( wp_strip_all_tags( $e->getMessage() ), 0, 200 );
+			// 例外原文只寫進伺服器的 error_log，回給 AI 的是固定文字。
+			$thrown = YSErrorSanitizer::from_exception( 'ys_mcp_fields_invalid', 'ACF 驗證時出錯（細節記在伺服器的錯誤紀錄）。', 'ACF 欄位 ' . (string) ( $field['name'] ?? '' ) . ' 驗證', $e )->get_error_message();
 		}
 		$after = $list();
 		$added = array_slice( $after, count( $before ) );

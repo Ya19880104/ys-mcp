@@ -19,6 +19,7 @@ use YangSheep\MCP\Fields\YSAcfFieldProvider;
 use YangSheep\MCP\Fields\YSFieldAccess;
 use YangSheep\MCP\Fields\YSFieldRegistry;
 use YangSheep\MCP\Security\YSCanonicalJson;
+use YangSheep\MCP\Security\YSErrorSanitizer;
 use YangSheep\MCP\Security\YSSecretMasker;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSPermission;
@@ -612,7 +613,8 @@ final class YSFieldTools {
 			}
 			$product->save();
 		} catch ( \Throwable $e ) {
-			return new \WP_Error( 'ys_mcp_fields_props', mb_substr( wp_strip_all_tags( $e->getMessage() ), 0, 200 ) );
+			// 例外原文只寫進伺服器的 error_log，回給 AI 的是固定文字。
+			return YSErrorSanitizer::from_exception( 'ys_mcp_fields_props', '商品存檔時出錯（細節記在伺服器的錯誤紀錄）。', '欄位層套用商品 #' . $id . ' 的屬性', $e );
 		}
 		$after = self::product_props( $id, array_keys( $props ) );
 		if ( is_wp_error( $after ) ) {
