@@ -365,7 +365,7 @@ try {
 	$t_ok( '[1] products-import-file 的條件核准：dry_run 不用、正式執行要', false === YSWooImportFileTools::approval_when( [ 'dry_run' => true ] ) && true === YSWooImportFileTools::approval_when( [ 'attachment_id' => 1 ] ) );
 
 	/* ───── 全域屬性（測具建的，結束時刪） ───── */
-	$t_attr_slug = 'ys' . substr( md5( $t_T ), 0, 10 );
+	$t_attr_slug = 'ysmcp03' . substr( md5( $t_T ), 0, 10 ); // 屬性代稱最多 28 字，只放得下前綴＋10 碼。
 	$t_attr_id   = (int) wc_create_attribute(
 		[
 			'name' => $t_T . '-色',
