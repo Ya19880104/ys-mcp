@@ -829,7 +829,7 @@ try {
 	}
 	$t_ok( '[2] 原樣送回後再讀：跟送回前讀到的一樣（沒存過值的照樣是 null）', [] === $g_diff, implode( '；', array_slice( $g_diff, 0, 5 ) ) );
 	$p_new = YSFieldRegistry::prepare( 'post', 'post', 0, [ $K . 'text' => null, $K . 'check_arr' => [] ], [] );
-	$t_ok( '[2] 新文章（ID 0）清空欄位：不排寫入、after 是 null', [] === $p_new['errors'] && [] === (array) ( $p_new['prepared']['jetengine'] ?? [] ) && null === ( $p_new['after'][ $K . 'text' ] ?? 'x' ), $t_json( $p_new ) );
+	$t_ok( '[2] 新文章（ID 0）清空欄位：不排寫入、after 是 null', [] === $p_new['errors'] && [] === (array) ( $p_new['prepared']['jetengine'] ?? [] ) && array_key_exists( $K . 'text', (array) $p_new['after'] ) && null === $p_new['after'][ $K . 'text' ], $t_json( $p_new ) );
 
 	// 個資、秘密。
 	update_post_meta( $t_pa, $K . 'api_key', 'tok-ysmcp03-hidden' );
