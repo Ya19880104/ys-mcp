@@ -11,6 +11,7 @@
  *       'fields'      => [ '<meta 鍵>' => [ type, label, schema?, description?, required?, options?, writable?, pii? ] ],
  *       'input'       => [ '<名稱>' => [ type, label, schema?, description?, required?, options? ] ]（選填；不存，只給 compute）,
  *       'compute'     => callable（選填）：fn( array $values, array $ctx ): array{ meta?: array, props?: array }|\WP_Error,
+ *       'self_editable' => true（選填，只有 object_type user）：開放本人改自己的這組欄位；沒宣告時要 edit_users（能編輯其他使用者）才能改。
  *     ],
  *   ]
  *
@@ -157,13 +158,19 @@ final class YSModuleFieldDecl {
 				$reject( 'fields', $group, '沒有任何可用的欄位，整組沒有採用' );
 				continue;
 			}
+			// 使用者欄位預設只有能編輯其他使用者的人（edit_users）能改；模組明確宣告 self_editable => true 才開放本人改自己的。
+			$self = array_key_exists( 'self_editable', $decl ) ? $decl['self_editable'] : false;
+			if ( false !== $self && ( 'user' !== $type || true !== $self ) ) {
+				$reject( 'fields', $group . '.self_editable', 'user' !== $type ? 'self_editable 只有 object_type 是 user 的群組能用，沒有採用（群組照常採用）' : 'self_editable 要是 true 或 false，沒有採用（本人不能改）' );
+			}
 			$out[ $group ] = [
-				'label'       => mb_substr( is_scalar( $decl['label'] ?? null ) ? wp_strip_all_tags( (string) $decl['label'] ) : $group, 0, 100 ),
-				'object_type' => $type,
-				'subtypes'    => $subtypes,
-				'fields'      => $fields,
-				'input'       => $inputs,
-				'compute'     => $compute,
+				'label'         => mb_substr( is_scalar( $decl['label'] ?? null ) ? wp_strip_all_tags( (string) $decl['label'] ) : $group, 0, 100 ),
+				'object_type'   => $type,
+				'subtypes'      => $subtypes,
+				'fields'        => $fields,
+				'input'         => $inputs,
+				'compute'       => $compute,
+				'self_editable' => 'user' === $type && true === $self,
 			];
 		}
 		unset( $slug );

@@ -6,8 +6,8 @@
  * - 物件：post（subtype＝文章類型，含商品與變體）、term（subtype＝分類法）、user、option（ACF PRO 選項頁，subtype＝選項頁的 post_id）。
  * - 權限：物件層（edit_post／edit_term／edit_user／選項頁的 capability）＋提供者逐欄檢查；include_pii 要 manage_options。
  * - fields-update：要帶 fields-get 的 hash（expected_hash，樂觀鎖）；先全部驗證，有一個不過就整批不寫；寫入失敗會還原已寫的。
- *   已上線的物件（文章是 publish、private、future；已存在的分類項目、使用者；選項頁）一律要核准（approval_when），草稿自動；
- *   清空欄位或 repeater／flexible 的列變少時升成破壞性（risk_when，只限網站管理員核准）。
+ *   已上線的物件（文章是 publish、private、future；已存在的分類項目、使用者；選項頁）要核准（approval_when；誰能核准照核准規則），草稿、待審照授權；
+ *   清空欄位、清單類（repeater、flexible、相簿、多選…）項目變少、group 子欄位清空時升成破壞性（risk_when：一定要核准，而且只有網站管理員能核准）。
  *   模組 compute 回的 props（WooCommerce 商品價格、重量、尺寸）在欄位寫完後套到商品上；失敗時欄位也還原。
  *
  * @package YangSheep\MCP\Tools\Core
@@ -19,6 +19,7 @@ use YangSheep\MCP\Fields\YSAcfFieldProvider;
 use YangSheep\MCP\Fields\YSFieldAccess;
 use YangSheep\MCP\Fields\YSFieldRegistry;
 use YangSheep\MCP\Security\YSCanonicalJson;
+use YangSheep\MCP\Security\YSErrorSanitizer;
 use YangSheep\MCP\Security\YSSecretMasker;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSPermission;
@@ -35,6 +36,9 @@ final class YSFieldTools {
 
 	/** 預覽每個值最多幾個字。 */
 	private const PREVIEW_CHARS = 600;
+
+	/** 整組換掉的清單類型（項目變少算破壞性）。 */
+	private const LIST_TYPES = [ 'repeater', 'flexible', 'gallery', 'posts', 'terms', 'users', 'multiselect', 'checkbox' ];
 
 	/**
 	 * 工具定義。
@@ -105,7 +109,7 @@ final class YSFieldTools {
 			],
 			'fields-update' => [
 				'label'         => '修改欄位值',
-				'description'   => '修改一個物件的自訂欄位：values 是 { 名稱: 新值 }（名稱照 fields-schema，null＝清空），要帶 fields-get 的 hash（expected_hash；讀取後被改過就拒絕）。先全部驗證，有一個不過就整批不寫；寫到一半失敗會把已寫的還原。只送要改的欄位；ACF group 只寫有送的子欄位，repeater、flexible、相簿、多選是整組換掉。模組宣告了計算（compute）的欄位群組，送了任何一個欄位或輸入就重算整組，可能連帶改商品價格。已上線的物件（已發佈、私密、排程的文章與其變體、已存在的分類項目與使用者、選項頁）一律要網站管理員核准，草稿自動；清空欄位或 repeater、flexible 的列變少時算破壞性操作，只限網站管理員核准。',
+				'description'   => '修改一個物件的自訂欄位：values 是 { 名稱: 新值 }（名稱照 fields-schema，null＝清空），要帶 fields-get 的 hash（expected_hash；讀取後被改過就拒絕）。先全部驗證，有一個不過就整批不寫；寫到一半失敗會把已寫的還原。只送要改的欄位；ACF group 只寫有送的子欄位，repeater、flexible、相簿、多選是整組換掉。模組宣告了計算（compute）的欄位群組，送了任何一個欄位或輸入就重算整組，可能連帶改商品價格。已上線的物件（已發佈、私密、排程的文章與其變體、已存在的分類項目與使用者、選項頁）要核准（誰能核准照網站的核准規則，角色設成本人核准的可以自己核准），草稿、待審照授權（自動就直接寫）；清空有值的欄位、清單類（repeater、flexible、相簿、多選、多篇文章…）項目變少、group 的子欄位清空，算破壞性操作：不管授權怎麼設都要核准，而且只有網站管理員能核准。',
 				'risk'          => YSAbilityPolicy::RISK_WRITE,
 				'capability'    => 'edit_posts',
 				'idempotent'    => true,
@@ -280,7 +284,7 @@ final class YSFieldTools {
 	}
 
 	/**
-	 * fields-update 依輸入升級風險：清空有值的欄位、repeater／flexible 的列變少 → 破壞性。
+	 * fields-update 依輸入升級風險：清空有值的欄位、清單類（repeater、flexible、相簿、關聯、多選、checkbox、陣列）項目變少 → 破壞性。
 	 *
 	 * @param mixed $input 輸入。
 	 */
@@ -328,7 +332,16 @@ final class YSFieldTools {
 		}
 		$warnings = $prep['warnings'];
 		if ( [] !== $danger ) {
-			$warnings[] = '會清空或縮短：' . implode( '、', array_keys( $danger ) ) . '。';
+			$warnings[] = '會清空或縮短：' . implode( '、', array_keys( $danger ) ) . '（破壞性操作，只有網站管理員能核准）。';
+		}
+		$hidden = [];
+		foreach ( $prep['after'] as $name => $after ) {
+			if ( YSSecretMasker::holds_mask( $after ) || YSSecretMasker::holds_mask( $prep['before'][ $name ] ?? null ) ) {
+				$hidden[] = (string) $name;
+			}
+		}
+		if ( [] !== $hidden ) {
+			$warnings[] = '個資或秘密欄位（' . implode( '、', $hidden ) . '）的前後值在核准單上遮蔽，不顯示原值。';
 		}
 		if ( [] !== $plan['props'] ) {
 			$warnings[] = '模組的計算會改商品的' . implode( '、', array_keys( $plan['props'] ) ) . '（前台價格立刻變）。';
@@ -461,7 +474,9 @@ final class YSFieldTools {
 				$out[] = (string) $name;
 				continue;
 			}
-			if ( in_array( $types[ $name ] ?? '', [ 'repeater', 'flexible' ], true ) && is_array( $after ) && is_array( $before ) && count( $after ) < count( $before ) ) {
+			// 整組換掉的清單類（repeater、flexible、相簿、多選、多篇文章／分類／使用者、schema 是陣列的 meta）：項目變少也算。
+			$schema = is_array( $schemas[ $name ] ?? null ) ? $schemas[ $name ] : [];
+			if ( ( in_array( $types[ $name ] ?? '', self::LIST_TYPES, true ) || 'array' === ( $schema['type'] ?? '' ) ) && is_array( $after ) && is_array( $before ) && count( $after ) < count( $before ) ) {
 				$out[] = (string) $name;
 				continue;
 			}
@@ -480,7 +495,7 @@ final class YSFieldTools {
 
 	/**
 	 * 部分寫入的物件值（group）有沒有清掉東西：送了的子欄位從有值變成空（遮蔽後的個資也算有值），
-	 * 子物件往下比，列的陣列（repeater、flexible）變短。
+	 * 子物件往下比，陣列（repeater、flexible 的列，相簿、多選、多篇文章這類清單）變短。
 	 *
 	 * @param array<string, mixed> $schema 這一層的 JSON schema（看 properties）。
 	 * @param array<string, mixed> $after  送來的值。
@@ -507,7 +522,7 @@ final class YSFieldTools {
 			if ( 'object' === $kind && self::clears_part( $sub_schema, $sub_after, $sub_before, $depth + 1 ) ) {
 				return true;
 			}
-			if ( 'array' === $kind && 'object' === ( $sub_schema['items']['type'] ?? '' ) && count( $sub_after ) < count( $sub_before ) ) {
+			if ( 'array' === $kind && count( $sub_after ) < count( $sub_before ) ) {
 				return true;
 			}
 		}
@@ -598,7 +613,8 @@ final class YSFieldTools {
 			}
 			$product->save();
 		} catch ( \Throwable $e ) {
-			return new \WP_Error( 'ys_mcp_fields_props', mb_substr( wp_strip_all_tags( $e->getMessage() ), 0, 200 ) );
+			// 例外原文只寫進伺服器的 error_log，回給 AI 的是固定文字。
+			return YSErrorSanitizer::from_exception( 'ys_mcp_fields_props', '商品存檔時出錯（細節記在伺服器的錯誤紀錄）。', '欄位層套用商品 #' . $id . ' 的屬性', $e );
 		}
 		$after = self::product_props( $id, array_keys( $props ) );
 		if ( is_wp_error( $after ) ) {
