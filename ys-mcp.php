@@ -153,6 +153,8 @@ add_action( 'wp_abilities_api_categories_init', [ \YangSheep\MCP\Tools\YSPackReg
 add_action( 'wp_abilities_api_init', [ \YangSheep\MCP\Tools\YSPackRegistry::class, 'register_abilities' ] );
 // 核准單的人看得懂的預覽：本外掛工具包的 preview 回呼（第三方可在 priority 10 用同一個 filter 補自己的）。
 add_filter( \YangSheep\MCP\Approvals\YSApprovalPreview::FILTER, [ \YangSheep\MCP\Tools\YSPackRegistry::class, 'approval_preview' ], 5, 4 );
+// 1.4.0：JetEngine meta box 欄位提供者（JetEngine 有載入才掛上欄位層；不依賴工具包建構）。
+add_action( 'plugins_loaded', [ \YangSheep\MCP\Tools\JetEngine\YSJetEnginePack::class, 'boot' ], 20 );
 
 /* ──────────────────────────────────────────────
  * 自建模組註冊點 ys_mcp_register（0.3.0-beta.1）：wp_loaded 之後第一次需要模組資訊時收集（YSModuleRegistrations::collect）。

@@ -417,6 +417,17 @@ try {
 	$t_thumb1 = (string) ( wp_get_attachment_image_src( $t_att1, 'thumbnail' )[0] ?? $t_url1 );
 
 	/* ───── 1 註冊 ───── */
+	// 沒跑 packs() 前 providers() 就有 jetengine：把工具包快取（只在這個程序裡）清成 null 再讀，讀完 packs 仍是 null 就證明沒經過工具包。
+	$t_rp_packs = new \ReflectionProperty( YSPackRegistry::class, 'packs' );
+	$t_rp_saved = $t_rp_packs->getValue();
+	$t_rp_packs->setValue( null, null );
+	try {
+		$t_prov_np = YSFieldRegistry::providers();
+		$t_np_left = $t_rp_packs->getValue();
+	} finally {
+		$t_rp_packs->setValue( null, $t_rp_saved );
+	}
+	$t_ok( '[1] 沒跑 YSPackRegistry::packs() 前 YSFieldRegistry::providers() 就有 jetengine（主檔 plugins_loaded 掛的，priority 5）', isset( $t_prov_np['jetengine'] ) && $t_prov_np['jetengine'] instanceof YSJetMetaProvider && null === $t_np_left && 5 === has_filter( 'ys_mcp_field_providers', [ \YangSheep\MCP\Tools\JetEngine\YSJetEnginePack::class, 'field_providers' ] ), implode( ',', array_keys( $t_prov_np ) ) . ' packs=' . ( null === $t_np_left ? 'null' : 'built' ) );
 	$t_prov_before = isset( YSFieldRegistry::providers()['jetengine'] );
 	$t_packs       = YSPackRegistry::packs();
 	$exp           = [

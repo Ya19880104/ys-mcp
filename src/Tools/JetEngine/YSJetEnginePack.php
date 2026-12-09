@@ -61,10 +61,15 @@ final class YSJetEnginePack extends YSAbstractPack {
 		'description' => '關聯 ID，用 jetengine-relations-list 查。',
 	];
 
-	public function __construct() {
-		// 欄位層用 filter 收集提供者；JetEngine 沒載入時回呼自己不加。
-		// priority 5：內建工具包的提供者排在第三方（預設 priority 10）前面，撞名時先來的留原名。
-		add_filter( 'ys_mcp_field_providers', [ self::class, 'field_providers' ], 5 );
+	/**
+	 * 主檔在 plugins_loaded 呼叫：JetEngine 有載入才把 meta box 欄位提供者掛上欄位層。
+	 * 不依賴工具包建構（YSPackRegistry::packs() 是要用時才建），任何時候呼叫 YSFieldRegistry::providers() 都看得到 jetengine。
+	 * priority 5：內建工具包的提供者排在第三方（預設 priority 10）前面，撞名時先來的留原名。
+	 */
+	public static function boot(): void {
+		if ( YSJetEnv::jet_loaded() ) {
+			add_filter( 'ys_mcp_field_providers', [ self::class, 'field_providers' ], 5 );
+		}
 	}
 
 	/**
