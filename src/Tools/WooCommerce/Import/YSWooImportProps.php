@@ -563,7 +563,10 @@ final class YSWooImportProps {
 	 * @param string[]             $errors （傳址）。
 	 */
 	private static function boolean( array $row, string $key, string $prop, array &$props, array &$errors ): void {
-		$b = self::to_bool( $row[ $key ] ?? null );
+		if ( ! array_key_exists( $key, $row ) ) {
+			return; // 沒給＝不改。
+		}
+		$b = self::to_bool( $row[ $key ] );
 		if ( null === $b ) {
 			$errors[] = "{$key} 要是 true 或 false。";
 			return;
