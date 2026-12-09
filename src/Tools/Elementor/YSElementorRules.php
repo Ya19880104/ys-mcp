@@ -501,7 +501,8 @@ final class YSElementorRules {
 				}
 			}
 		);
-		return $out;
+		// 1.4.0：會自己取資料的元件（JetEngine Dynamic Field…、Listing Grid）的資料來源設定，同一份指紋（YSElementorDataSources 檢查）。
+		return $out + YSElementorDataSources::fingerprints( $nodes );
 	}
 
 	/**
@@ -549,8 +550,8 @@ final class YSElementorRules {
 	public static function new_literals( array $nodes, array $allowed ): array {
 		$errors = [];
 		foreach ( self::literal_fingerprints( $nodes ) as $fp => $where ) {
-			if ( isset( $allowed[ $fp ] ) ) {
-				continue;
+			if ( isset( $allowed[ $fp ] ) || 0 === strpos( $fp, YSElementorDataSources::FP ) ) {
+				continue; // 資料來源設定由 YSElementorDataSources::violations 檢查（不是寫死的樣式）。
 			}
 			[ $kind, $value ] = explode( ':', $fp, 2 );
 			$code     = 'color' === $kind ? 'literal_color_rejected' : ( 'font' === $kind ? 'literal_font_rejected' : 'dynamic_tag_rejected' );

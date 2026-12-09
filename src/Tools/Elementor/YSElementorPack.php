@@ -134,7 +134,7 @@ final class YSElementorPack extends YSAbstractPack {
 						'search'   => [ 'type' => 'string', 'maxLength' => 100, 'description' => '關鍵字（名稱或標題）。' ],
 						'category' => [ 'type' => 'string', 'maxLength' => 100, 'description' => '元件分類，例 basic、general、pro-elements。' ],
 						'page'     => [ 'type' => 'integer', 'minimum' => 1, 'default' => 1 ],
-						'per_page' => [ 'type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 50 ],
+						'per_page' => [ 'type' => 'integer', 'minimum' => 1, 'maximum' => YSElementorArgs::MAX_PER_PAGE, 'default' => YSElementorArgs::DEFAULT_PER_PAGE ],
 					]
 				) + [ 'default' => [] ],
 				'execute'      => [ YSElementorReadTools::class, 'widgets_list' ],
@@ -176,7 +176,7 @@ final class YSElementorPack extends YSAbstractPack {
 						'search'         => [ 'type' => 'string', 'maxLength' => 100, 'description' => '關鍵字（名稱或標題）。' ],
 						'include_denied' => [ 'type' => 'boolean', 'default' => false, 'description' => '不開放的標籤也列在 items（附原因）。' ],
 						'page'           => [ 'type' => 'integer', 'minimum' => 1, 'default' => 1 ],
-						'per_page'       => [ 'type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 50 ],
+						'per_page'       => [ 'type' => 'integer', 'minimum' => 1, 'maximum' => YSElementorArgs::MAX_PER_PAGE, 'default' => YSElementorArgs::DEFAULT_PER_PAGE ],
 					]
 				) + [ 'default' => [] ],
 				'execute'      => [ YSElementorReadTools::class, 'dynamic_tags_list' ],
@@ -186,7 +186,7 @@ final class YSElementorPack extends YSAbstractPack {
 			/* ───────────── 寫入 ───────────── */
 			'element-set-content'    => [
 				'label'        => '改 Elementor 元素內容',
-				'description'  => '改一個元素「內容」分頁的設定（文字、連結、圖片、選項），或用 dynamic 把控制項綁到動態標籤（文章標題、ACF、JetEngine 欄位…；null＝移除）。settings 只收 widget-schema 查得到的 content 控制項；圖片要給媒體庫附件 { "id": 附件ID }，不收外部網址；連結只收 http(s)／mailto／tel／站內路徑。dynamic 的標籤與設定用 elementor-dynamic-tags-list 查。顏色與字型請用 element-set-style。寫前存修訂版、寫後讀回比對。',
+				'description'  => '改一個元素「內容」分頁的設定（文字、連結、圖片、選項），或用 dynamic 把控制項綁到動態標籤（文章標題、ACF、JetEngine 欄位…；null＝移除）。settings 只收 widget-schema 查得到的 content 控制項；圖片要給媒體庫附件 { "id": 附件ID }，不收外部網址；連結只收 http(s)／mailto／tel／站內路徑。dynamic 的標籤與設定用 elementor-dynamic-tags-list 查。JetEngine Dynamic Field／Image／Link、Listing Grid 這類自己取資料的元件，資料來源設定照動態標籤同一套規則檢查（指引 elementor-dynamic）。顏色與字型請用 element-set-style。寫前存修訂版、寫後讀回比對。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_posts',
 				'input_schema' => $write(
@@ -251,7 +251,7 @@ final class YSElementorPack extends YSAbstractPack {
 			],
 			'element-insert'         => [
 				'label'        => '插入 Elementor 元素',
-				'description'  => '在某個上層元素（parent_id；不給＝頂層，頂層只能放 container 或 section）裡插入新元素，可含子元素（一次最多 200 個）。id 由伺服器重新產生。container 與舊式 section／column 不能混放；元件不能放頂層；顏色字型請用 __globals__ 參照 Kit，不要寫死。要綁動態標籤在元素物件放 dynamic 鍵（格式同 element-set-content 的 dynamic），不要寫 __dynamic__。',
+				'description'  => '在某個上層元素（parent_id；不給＝頂層，頂層只能放 container 或 section）裡插入新元素，可含子元素（一次最多 200 個）。id 由伺服器重新產生。container 與舊式 section／column 不能混放；元件不能放頂層；顏色字型請用 __globals__ 參照 Kit，不要寫死。要綁動態標籤在元素物件放 dynamic 鍵（格式同 element-set-content 的 dynamic），不要寫 __dynamic__。JetEngine 資料元件與 Listing Grid 的資料來源設定照同一套規則檢查（指引 elementor-dynamic）。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_posts',
 				'input_schema' => $write(
@@ -309,7 +309,7 @@ final class YSElementorPack extends YSAbstractPack {
 			],
 			'page-write'             => [
 				'label'        => '整頁替換 Elementor 內容',
-				'description'  => '用完整元素樹替換整頁（要人工核准）。只在整頁重做時用，小改請用 set-content／set-style／insert。沿用原本的 id 可保留；沒給 id 的由伺服器補。原本的 settings.__dynamic__ 原樣帶回會保留，新的動態標籤在元素物件放 dynamic 鍵（格式同 element-set-content）。新樹比原本少一半以上要加 allow_shrink=true（先跟使用者確認）。寫前存修訂版、失敗還原。',
+				'description'  => '用完整元素樹替換整頁（要人工核准）。只在整頁重做時用，小改請用 set-content／set-style／insert。沿用原本的 id 可保留；沒給 id 的由伺服器補。原本的 settings.__dynamic__ 與 JetEngine 資料元件、Listing Grid 的資料來源設定原樣帶回會保留，新的動態標籤在元素物件放 dynamic 鍵（格式同 element-set-content），改了的資料來源設定照指引 elementor-dynamic 的規則檢查。新樹比原本少一半以上要加 allow_shrink=true（先跟使用者確認）。寫前存修訂版、失敗還原。',
 				'risk'         => YSAbilityPolicy::RISK_DESTRUCTIVE,
 				'capability'   => 'edit_posts',
 				'input_schema' => $write(

@@ -86,6 +86,7 @@
 | `[masked_value]` | 把讀到的遮蔽字串寫回 | 不要送那個欄位（沒送就不會改） |
 | `[dynamic_tag_rejected]` | 直接寫了新的 `__dynamic__` 字串 | 改用 `dynamic`（`element-set-content` 參數，或 insert／page-write 元素物件上的 `dynamic` 鍵）；原本就有的 `__dynamic__` 原樣帶回會保留 |
 | `dynamic_*` 開頭的錯誤 | 動態標籤沒過檢查（標籤不開放、控制項不支援、欄位不存在…） | 看指引 `elementor-dynamic` 的錯誤表 |
+| `datasource_*` 開頭的錯誤 | JetEngine Dynamic Field／Image／Link、Listing Grid 這類自己取資料的元件，資料來源設定沒過檢查（來源、callback、巨集、查詢不開放，欄位不存在…） | 看指引 `elementor-dynamic` 的「會自己取資料的元件」；原本就有的設定原樣帶回會保留 |
 | 「新的樹只有…少了一半以上」 | 整頁替換會刪掉一半以上的元素 | 跟使用者確認後才加 `allow_shrink=true` |
 | 「已還原」 | 存檔後讀回不對，已自動還原 | 重新 `page-read` 確認，必要時請使用者在編輯器處理 |
 | 「這頁有比正式版新的待發布內容」 | 有官方工具或編輯器留下、還沒發布的改動，現在改正式版會被之後的發布蓋掉 | 要保留就用 `elementor__publish-document` 發布（要核准），不要的話請使用者在 Elementor 編輯器捨棄未發布的變更；處理完再 `page-read` |

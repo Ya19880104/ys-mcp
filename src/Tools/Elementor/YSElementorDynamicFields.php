@@ -286,19 +286,52 @@ final class YSElementorDynamicFields {
 	 * @return string|\WP_Error
 	 */
 	private static function meta_key( string $type, string $key, string $at ) {
-		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_\-]{0,190}$/', $key ) || is_protected_meta( $key, $type ) ) {
+		return self::meta_key_in( [ $type ], $key, $at );
+	}
+
+	/**
+	 * 文字輸入的 meta 鍵（可以是文章或分類其中一種，例：JetEngine 元件的目前物件可能是文章也可能是分類）。
+	 * 1.4.0：JetEngine 資料元件（YSElementorDataSources）共用同一套檢查。
+	 *
+	 * @param string[] $types post、term 其中幾種（有一種表裡有這個鍵就算存在）。
+	 * @param string   $key   meta 鍵。
+	 * @param string   $at    訊息開頭。
+	 * @return string|\WP_Error
+	 */
+	public static function meta_key_in( array $types, string $key, string $at ) {
+		$types = array_values( array_intersect( [ 'post', 'term' ], $types ) );
+		if ( [] === $types ) {
+			return new \WP_Error( 'dynamic_setting_unsupported', $at . '的欄位種類不支援。' );
+		}
+		$private = false;
+		foreach ( $types as $type ) {
+			$private = $private || is_protected_meta( $key, $type );
+		}
+		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_\-]{0,190}$/', $key ) || $private ) {
 			return new \WP_Error( 'dynamic_field_not_found', $at . '：「' . $key . '」不能用（底線開頭的私有鍵與格式不對的鍵不開放；只收英數字、底線、連字號）。' );
 		}
-		if ( YSSecretMasker::is_secret_name( $key ) || 1 === preg_match( self::PII_KEY, $key ) ) {
+		if ( self::secret_or_pii( $key ) ) {
 			return new \WP_Error( 'dynamic_field_denied', $at . '：「' . $key . '」看起來是秘密或個資，不開放顯示在頁面上。' );
 		}
 		global $wpdb;
-		$table = 'post' === $type ? $wpdb->postmeta : $wpdb->termmeta;
-		$found = $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$table} WHERE meta_key = %s LIMIT 1", $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名來自 $wpdb
-		if ( null === $found ) {
-			return new \WP_Error( 'dynamic_field_not_found', $at . '：站上沒有任何' . ( 'post' === $type ? '文章' : '分類' ) . '有 meta 鍵「' . $key . '」。' );
+		foreach ( $types as $type ) {
+			$table = 'post' === $type ? $wpdb->postmeta : $wpdb->termmeta;
+			$found = $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$table} WHERE meta_key = %s LIMIT 1", $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名來自 $wpdb
+			if ( null !== $found ) {
+				return $key;
+			}
 		}
-		return $key;
+		$where = [ 'post' => '文章', 'term' => '分類' ];
+		return new \WP_Error( 'dynamic_field_not_found', $at . '：站上沒有任何' . implode( '或', array_map( static fn( string $t ): string => $where[ $t ], $types ) ) . '有 meta 鍵「' . $key . '」。' );
+	}
+
+	/**
+	 * 名稱看起來是秘密（密碼、金鑰、token）或個資（Email、電話、地址、生日、證件、IP）。
+	 *
+	 * @param string $name 欄位或 meta 名稱。
+	 */
+	public static function secret_or_pii( string $name ): bool {
+		return YSSecretMasker::is_secret_name( $name ) || 1 === preg_match( self::PII_KEY, $name );
 	}
 
 	/**

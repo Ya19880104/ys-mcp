@@ -11,6 +11,12 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSElementorArgs {
 
+	/** 每頁筆數預設值；widgets-list、dynamic-tags-list 的 schema 也用這個（1.4.0 起兩邊同一個來源，之前 schema 寫 50、程式用 20）。 */
+	public const DEFAULT_PER_PAGE = 50;
+
+	/** 每頁筆數上限。 */
+	public const MAX_PER_PAGE = 100;
+
 	/**
 	 * 取字串參數（去頭尾空白）。
 	 *
@@ -37,15 +43,15 @@ final class YSElementorArgs {
 	}
 
 	/**
-	 * 分頁參數（每頁 1～100，預設 20）。
+	 * 分頁參數（每頁 1～MAX_PER_PAGE，預設 DEFAULT_PER_PAGE）。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array{0: int, 1: int}
 	 */
 	public static function paging( $input ): array {
 		$page     = is_array( $input ) && isset( $input['page'] ) && is_numeric( $input['page'] ) ? max( 1, (int) $input['page'] ) : 1;
-		$per_page = is_array( $input ) && isset( $input['per_page'] ) && is_numeric( $input['per_page'] ) ? (int) $input['per_page'] : 20;
-		return [ $page, min( 100, max( 1, $per_page ) ) ];
+		$per_page = is_array( $input ) && isset( $input['per_page'] ) && is_numeric( $input['per_page'] ) ? (int) $input['per_page'] : self::DEFAULT_PER_PAGE;
+		return [ $page, min( self::MAX_PER_PAGE, max( 1, $per_page ) ) ];
 	}
 
 	/**

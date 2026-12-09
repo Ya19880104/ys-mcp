@@ -68,6 +68,29 @@ JetEngine 的 Listing Grid 每一格是一份 listing 範本（文章類型 `jet
 
 範本改了，所有用這個範本的 Listing Grid 都會跟著變；改之前跟使用者確認。
 
+## 會自己取資料的元件
+
+JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`、`-dynamic-terms`、`-dynamic-meta`、`-dynamic-repeater`、`jet-listing-grid`（含 Calendar、Maps Listing），以及 Elementor Pro 的 `post-info`，不靠動態標籤，自己在設定裡選資料來源。新增或改這些設定時，伺服器照動態標籤同一套規則檢查：
+
+| 設定 | 開放的 | 不開放的 |
+|------|--------|----------|
+| Dynamic Field 的 `dynamic_field_source` | `object`、`meta`、`options_page`、`repeater_field`、`acf_field_groups` | `query_var`（網址參數）、`relations_hierarchy`、其他 |
+| 物件欄位 `dynamic_field_post_object`（來源 object 時的 `dynamic_field_post_meta_custom` 也一樣） | 文章與分類欄位（`post_title`、`post_excerpt`、`name`…）、選單裡 WooCommerce 的 `get_` 讀值方法 | 使用者、留言欄位；自填任意名稱 |
+| JetEngine 欄位（`dynamic_field_post_meta`、圖片或連結來源選的欄位） | 文章類型、分類 meta box 的欄位，類型要合（圖片只收媒體欄位） | 使用者 meta box 的欄位 |
+| 自填 meta 鍵（`…_custom`、Listing Grid 的 `meta_query_key`、`meta_key`…） | 站上真的有的一般 meta 鍵 | 底線開頭的私有鍵、像秘密或個資的鍵 |
+| 圖片與連結來源 | 精選圖片、文章連結、檔案連結、選項頁、ACF、WooCommerce 商品圖與加入購物車 | `user_avatar`、`delete_post_link` |
+| `object_context` | `default_object`、`wp_object`、`parent_object` | 目前登入者、被查看的使用者、文章作者這類情境 |
+| `filter_callback` | 日期、數字、ID 轉標題或連結、選項值轉標籤這類 JetEngine 內建轉換（錯誤訊息會列出全部） | `do_shortcode`、`wp_oembed_get`、`jet_engine_icon_html`、讀使用者資料的、外掛或主題加的自訂函式 |
+| 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`…） | 一般文字、`%s`；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定 |
+| Listing Grid 的 `lisitng_id`、`custom_query_id` | 來源是文章、分類（或它們的 repeater）的 listing；文章、分類類型的 Query Builder 查詢 | 使用者、留言、SQL、CCT 的 listing 或查詢 |
+| Listing Grid 的文章狀態、文章類型 | `publish`（附件 `inherit`）；公開的文章類型 | 草稿、私密、`any`；不公開的類型 |
+| Listing Grid 的其他 | `hide_widget_if` 空白或 `empty_query` | 使用者查詢（`users_…`）、`jet_cct_query`、`meta_query_request_val`（網址參數當查詢值）、其他 `hide_widget_if` |
+| Dynamic Terms 的 `from_tax`、Post Info 的分類項目 | 公開的分類法 | 不公開的分類法 |
+
+- 頁面上原本就有的設定照原樣帶回會保留：元件的資料來源設定整組跟頁面上同一種元件的某一組一模一樣就放行。只要改了其中一個（含開關），整組重新檢查，不合規的舊設定要一起改掉或清空。
+- `element-insert` 插入的是新元素，沒有「原本就有的」可以比，整組都照規則檢查。
+- 需要的資料來源不在開放範圍時，請使用者在 Elementor 編輯器自己設定。
+
 ## 不開放的標籤
 
 `dynamic-tags-list` 的 `denied` 列出站上不開放的標籤與原因，大致是：
@@ -97,4 +120,7 @@ JetEngine 的 Listing Grid 每一格是一份 listing 範本（文章類型 `jet
 | `dynamic_not_set` | 要移除的控制項本來就沒綁 | 不用移除 |
 | `dynamic_conflict` | 同一個控制項同時在 `settings` 與 `dynamic` | 只送一個 |
 | `dynamic_invalid` | `dynamic` 格式不對 | 照「寫法」 |
+| `datasource_denied` | 會自己取資料的元件用了不開放的來源、callback、巨集、短代碼、情境或查詢 | 照「會自己取資料的元件」換開放的；做不到請使用者在編輯器設定 |
+| `datasource_field_not_found`、`datasource_field_denied` | 欄位或 meta 鍵不存在、是私有鍵，或像秘密、個資 | 從 `widget-schema` 的選單挑；個資欄位不開放 |
+| `datasource_not_found`、`datasource_invalid` | listing 範本、查詢、分類法、文章類型不存在，或欄位類型不合 | 先查站上有的再填 |
 | `verify_failed` | 存檔後讀回對不上，已還原 | 重新 `page-read` 確認；可能有外掛在存檔時改掉了，請使用者在編輯器處理 |

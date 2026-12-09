@@ -18,8 +18,12 @@
  * 10 權限：沒登入不能列標籤；投稿者不能改別人的頁。
  * 11 element-insert、page-write 元素上的 dynamic 鍵；page-write 保留原本的 __dynamic__；page-write 預覽列出動態標籤。
  * 12 JetEngine listing 範本（jet-engine 文章類型）：模擬不公開時 elementor 工具包可以編、文章工具照舊不開放；Jet 元件與 Listing Grid 可以放；範本渲染出目前物件的欄位。
+ * 13 會自己取資料的元件（JetEngine Dynamic Field／Image／Link／Terms／Meta／Repeater、Listing Grid 一族、Pro 的 Post Info）的資料來源設定：
+ *   每一條拒絕（代碼與設定路徑）、開放的寫法通過；頁面上原本就有的照指紋原樣保留（set-content 改別的設定、page-write 原樣帶回），
+ *   改了資料來源就整組重新檢查、沒有寫入；insert 新元件照檢查；管理員允許寫死樣式時，原始 __dynamic__ 與資料來源照樣拒收；
+ *   驗證階段（開核准單前）就擋；widgets-list、dynamic-tags-list 的 per_page 預設值跟 schema 一樣。
  * 自建的東西一律帶 ysmcp03-140e／ysmcp03_140e 前綴：頁面、listing 範本、附件、投稿者帳號、代理（含核准單與稽核）、
- * 只在這個程序註冊的 ACF 本機欄位群組與 JetEngine meta box 欄位（不寫資料庫；結尾拿掉）。外部 HTTP 一律擋。
+ * 只在這個程序註冊的 ACF 本機欄位群組、JetEngine meta box 欄位、短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。外部 HTTP 一律擋。
  * 結束時讀回比對：文章總數、使用者總數、wp_options 名稱跟測前一樣，沒有留下 ysmcp03-140e 的文章、帳號、代理、meta。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。紅的那輪（還沒實作）新類別不存在時，該項以例外記 FAIL，不會中斷整個檔。
  *
@@ -37,10 +41,13 @@ use YangSheep\MCP\Database\YSTableMaker;
 use YangSheep\MCP\Server\YSToolCaller;
 use YangSheep\MCP\Server\YSToolCatalog;
 use YangSheep\MCP\Tools\Core\YSPostTools;
+use YangSheep\MCP\Tools\Elementor\YSElementorArgs;
+use YangSheep\MCP\Tools\Elementor\YSElementorDataSources;
 use YangSheep\MCP\Tools\Elementor\YSElementorDynamic;
 use YangSheep\MCP\Tools\Elementor\YSElementorDynamicFields;
 use YangSheep\MCP\Tools\Elementor\YSElementorPack;
 use YangSheep\MCP\Tools\Elementor\YSElementorPermission;
+use YangSheep\MCP\Tools\Elementor\YSElementorReadTools;
 use YangSheep\MCP\Tools\Elementor\YSElementorRules;
 use YangSheep\MCP\Tools\Elementor\YSElementorTree;
 use YangSheep\MCP\Tools\Elementor\YSElementorWriteTools;
@@ -85,6 +92,7 @@ global $wpdb;
 $e_admin = get_current_user_id();
 $e_agent = 0;
 $e_posts = [];
+$e_list  = 0; // [12] 建的 listing 範本（[13] 也用）。
 $e_users = [];
 $e_page  = 0;
 $e_list  = 0;
@@ -167,6 +175,10 @@ if ( $e_has_jet ) {
 		'post_type'
 	);
 }
+// 13 用：只在這個程序註冊的短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。
+add_shortcode( 'ysmcp03_140e_sc', static fn(): string => 'ysmcp03 短代碼輸出' );
+register_taxonomy( 'ysmcp03_140e_tax', 'post', [ 'public' => false, 'publicly_queryable' => false, 'show_ui' => false, 'rewrite' => false ] );
+register_post_type( 'ysmcp03_140e_hidden', [ 'public' => false, 'rewrite' => false ] );
 
 $e_call = static function ( string $action, array $args ): array {
 	$res  = YSToolCaller::call( 140, [ 'name' => YSAbilityPolicy::tool_name( 'ys-mcp/elementor-' . $action ), 'arguments' => $args ] );
@@ -1262,6 +1274,341 @@ try {
 	} else {
 		$e_skipped( '[12] JetEngine listing 範本', '站上沒有 JetEngine 或 jet-engine 文章類型' );
 	}
+
+	// ═══════════════ 13. 會自己取資料的元件的資料來源設定 ═══════════════
+	$e_try(
+		'[13] widgets-list、dynamic-tags-list 沒給 per_page 時，程式用的預設值跟 schema 的 default 一樣',
+		static function () use ( $e_json ) {
+			$defs = ( new YSElementorPack() )->abilities();
+			$got  = [
+				'schema_widgets' => $defs['widgets-list']['input_schema']['properties']['per_page']['default'] ?? null,
+				'schema_tags'    => $defs['dynamic-tags-list']['input_schema']['properties']['per_page']['default'] ?? null,
+				'code_widgets'   => YSElementorReadTools::widgets_list( [] )['per_page'] ?? null,
+				'code_tags'      => ( static function () {
+					$r = YSElementorReadTools::dynamic_tags_list( [] );
+					return is_array( $r ) ? ( $r['per_page'] ?? null ) : null;
+				} )(),
+				'max'            => $defs['widgets-list']['input_schema']['properties']['per_page']['maximum'] ?? null,
+			];
+			$ok = YSElementorArgs::DEFAULT_PER_PAGE === $got['schema_widgets'] && $got['schema_widgets'] === $got['code_widgets']
+				&& $got['schema_tags'] === $got['code_tags'] && $got['schema_widgets'] === $got['schema_tags'] && YSElementorArgs::MAX_PER_PAGE === $got['max'];
+			return $ok ? true : $e_json( $got );
+		}
+	);
+	$e_jet_widgets = YSElementorRules::widget_type( 'jet-listing-dynamic-field' ) && YSElementorRules::widget_type( 'jet-listing-grid' ) && post_type_exists( 'jet-engine' ) && $e_list > 0;
+	if ( ! $e_jet_widgets ) {
+		$e_skipped( '[13] 資料來源設定', '站上沒有 JetEngine 的 Dynamic Field／Listing Grid，或 [12] 沒建 listing 範本' );
+	} else {
+		$e_use( $e_all( 'auto' ) );
+		$e_ulist = $e_new_post( [ 'post_title' => 'ysmcp03-140e listing 使用者', 'post_type' => 'jet-engine', 'post_status' => 'publish' ] );
+		update_post_meta( $e_ulist, '_elementor_page_settings', [ 'listing_source' => 'users' ] );
+		$e_wf = 'jet-listing-dynamic-field';
+		$e_wi = 'jet-listing-dynamic-image';
+		$e_wl = 'jet-listing-dynamic-link';
+		$e_wt = 'jet-listing-dynamic-terms';
+		$e_wm = 'jet-listing-dynamic-meta';
+		$e_wr = 'jet-listing-dynamic-repeater';
+		$e_wg = 'jet-listing-grid';
+		$e_wp = 'post-info';
+		$e_fmt = static fn( string $f ): array => [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => $f ];
+		$e_cb  = static fn( string $c ): array => [ 'dynamic_field_filter' => 'yes', 'filter_callback' => $c ];
+		$e_pq  = static fn( array $item ): array => [ 'posts_query' => [ $item + [ '_id' => 'q1' ] ] ];
+		// [ 說明, 元件, 設定, 代碼, 設定路徑 ]
+		$e_deny = [
+			[ 'Dynamic Field 來源 query_var（網址參數）', $e_wf, [ 'dynamic_field_source' => 'query_var' ], 'datasource_denied', 'dynamic_field_source' ],
+			[ 'Dynamic Field 來源 relations_hierarchy（別的文章）', $e_wf, [ 'dynamic_field_source' => 'relations_hierarchy' ], 'datasource_denied', 'dynamic_field_source' ],
+			[ 'Dynamic Field 來源不在開放清單', $e_wf, [ 'dynamic_field_source' => 'ysmcp03_src' ], 'datasource_denied', 'dynamic_field_source' ],
+			[ 'Dynamic Field 物件欄位 user_email（使用者欄位）', $e_wf, [ 'dynamic_field_post_object' => 'user_email' ], 'datasource_denied', 'dynamic_field_post_object' ],
+			[ 'Dynamic Field 物件欄位 comment_author_IP（留言欄位）', $e_wf, [ 'dynamic_field_post_object' => 'comment_author_IP' ], 'datasource_denied', 'dynamic_field_post_object' ],
+			[ 'Dynamic Field 來源 object 自填任意名稱 delete（會呼叫物件方法）', $e_wf, [ 'dynamic_field_source' => 'object', 'dynamic_field_post_meta_custom' => 'delete' ], 'datasource_denied', 'dynamic_field_post_meta_custom' ],
+			[ 'Dynamic Field 自填底線開頭的私有 meta 鍵', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => '_ysmcp03_140e_text' ], 'datasource_field_not_found', 'dynamic_field_post_meta_custom' ],
+			[ 'Dynamic Field 自填站上沒有的 meta 鍵', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_nope' ], 'datasource_field_not_found', 'dynamic_field_post_meta_custom' ],
+			[ 'Dynamic Field 自填像個資的 meta 鍵', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => 'ysmcp03_phone' ], 'datasource_field_denied', 'dynamic_field_post_meta_custom' ],
+			[ 'Dynamic Field 自填像秘密的 meta 鍵', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => 'ysmcp03_api_key' ], 'datasource_field_denied', 'dynamic_field_post_meta_custom' ],
+			[ 'Dynamic Field JetEngine 欄位不是文章或分類的（使用者 meta box）', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta' => 'first_name' ], 'datasource_field_not_found', 'dynamic_field_post_meta' ],
+			[ 'Dynamic Field 選項頁欄位不在選單', $e_wf, [ 'dynamic_field_source' => 'options_page', 'dynamic_field_option' => 'ysmcp03::nope' ], 'datasource_field_not_found', 'dynamic_field_option' ],
+			[ 'Dynamic Field ACF 欄位不在選單', $e_wf, [ 'dynamic_field_source' => 'acf_field_groups', 'acf_field_key' => 'ysmcp03_nope' ], 'datasource_field_not_found', 'acf_field_key' ],
+			[ 'Dynamic Field 網址參數名稱', $e_wf, [ 'dynamic_field_var_name' => 'ysmcp03_q' ], 'datasource_denied', 'dynamic_field_var_name' ],
+			[ 'Dynamic Field callback do_shortcode', $e_wf, $e_cb( 'do_shortcode' ), 'datasource_denied', 'filter_callback' ],
+			[ 'Dynamic Field callback wp_oembed_get（外站內容）', $e_wf, $e_cb( 'wp_oembed_get' ), 'datasource_denied', 'filter_callback' ],
+			[ 'Dynamic Field callback 讀使用者資料', $e_wf, $e_cb( 'jet_engine_get_user_data_by_id' ), 'datasource_denied', 'filter_callback' ],
+			[ 'Dynamic Field callback 輸出圖示 HTML', $e_wf, $e_cb( 'jet_engine_icon_html' ), 'datasource_denied', 'filter_callback' ],
+			[ 'Dynamic Field callback 自訂函式', $e_wf, $e_cb( 'ysmcp03_custom_fn' ), 'datasource_denied', 'filter_callback' ],
+			[ 'Dynamic Field 多個 callback 裡有 do_shortcode', $e_wf, [ 'filter_callbacks' => [ [ 'filter_callback' => 'date' ], [ 'filter_callback' => 'do_shortcode' ] ] ], 'datasource_denied', 'filter_callbacks[1].filter_callback' ],
+			[ 'Dynamic Field 格式巨集 %current_user_meta%', $e_wf, $e_fmt( '<b>%current_user_meta|nickname%</b>' ), 'datasource_denied', 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式巨集 %query_var%', $e_wf, $e_fmt( '%s %query_var|ysmcp03%' ), 'datasource_denied', 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 %s 緊接巨集（換完值就是巨集）', $e_wf, $e_fmt( '%s%current_user_id%' ), 'datasource_denied', 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式巨集帶 {…} 設定（換情境）', $e_wf, $e_fmt( '%s %title%{"context":"current_user"}' ), 'datasource_denied', 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式有短代碼', $e_wf, $e_fmt( '%s [ysmcp03_140e_sc]' ), 'datasource_denied', 'dynamic_field_format' ],
+			[ 'Dynamic Field 找不到值時的文字有短代碼', $e_wf, [ 'field_fallback' => '[ysmcp03_140e_sc]' ], 'datasource_denied', 'field_fallback' ],
+			[ 'Dynamic Field 情境 current_user', $e_wf, [ 'object_context' => 'current_user' ], 'datasource_denied', 'object_context' ],
+			[ 'Dynamic Field 情境 queried_user', $e_wf, [ 'object_context' => 'queried_user' ], 'datasource_denied', 'object_context' ],
+			[ 'Dynamic Image 來源 user_avatar', $e_wi, [ 'dynamic_image_source' => 'user_avatar' ], 'datasource_denied', 'dynamic_image_source' ],
+			[ 'Dynamic Image 來源是使用者 meta box 欄位', $e_wi, [ 'dynamic_image_source' => 'first_name' ], 'datasource_field_not_found', 'dynamic_image_source' ],
+			[ 'Dynamic Image 來源是文字欄位（不是媒體）', $e_wi, [ 'dynamic_image_source' => 'ysmcp03_140e_jet' ], 'datasource_invalid', 'dynamic_image_source' ],
+			[ 'Dynamic Image 自填私有 meta 鍵', $e_wi, [ 'dynamic_image_source_custom' => '_thumbnail_id' ], 'datasource_field_not_found', 'dynamic_image_source_custom' ],
+			[ 'Dynamic Image 連結 delete_post_link', $e_wi, [ 'linked_image' => 'yes', 'image_link_source' => 'delete_post_link' ], 'datasource_denied', 'image_link_source' ],
+			[ 'Dynamic Image 連結自填像秘密的鍵', $e_wi, [ 'linked_image' => 'yes', 'image_link_source_custom' => 'ysmcp03_secret_token' ], 'datasource_field_denied', 'image_link_source_custom' ],
+			[ 'Dynamic Image 情境 current_post_author', $e_wi, [ 'object_context' => 'current_post_author' ], 'datasource_denied', 'object_context' ],
+			[ 'Dynamic Link 來源 delete_post_link', $e_wl, [ 'dynamic_link_source' => 'delete_post_link' ], 'datasource_denied', 'dynamic_link_source' ],
+			[ 'Dynamic Link query 參數巨集 %current_user_id%', $e_wl, [ 'add_query_args' => 'yes', 'query_args' => 'u=%current_user_id%' ], 'datasource_denied', 'query_args' ],
+			[ 'Dynamic Link 文字巨集 %option_value%（任意 option）', $e_wl, [ 'link_label' => '%option_value|admin_email%' ], 'datasource_denied', 'link_label' ],
+			[ 'Dynamic Link 錨點巨集 %query_var%', $e_wl, [ 'url_anchor' => '%query_var|a%' ], 'datasource_denied', 'url_anchor' ],
+			[ 'Dynamic Link 自填站上沒有的 meta 鍵', $e_wl, [ 'dynamic_link_source_custom' => 'ysmcp03_140e_nope' ], 'datasource_field_not_found', 'dynamic_link_source_custom' ],
+			[ 'Dynamic Terms 不公開的分類法', $e_wt, [ 'from_tax' => 'ysmcp03_140e_tax' ], 'datasource_denied', 'from_tax' ],
+			[ 'Dynamic Terms 站上沒有的分類法', $e_wt, [ 'from_tax' => 'ysmcp03_nope' ], 'datasource_not_found', 'from_tax' ],
+			[ 'Dynamic Meta 項目類型不在清單', $e_wm, [ 'meta_items' => [ [ '_id' => 'm1', 'type' => 'ysmcp03_x' ] ] ], 'datasource_denied', 'meta_items[0].type' ],
+			[ 'Dynamic Repeater 來源 je_query（Query Builder）', $e_wr, [ 'dynamic_field_source' => 'je_query' ], 'datasource_denied', 'dynamic_field_source' ],
+			[ 'Dynamic Repeater 來源不是 repeater 欄位', $e_wr, [ 'dynamic_field_source' => 'ysmcp03_140e_jet' ], 'datasource_invalid', 'dynamic_field_source' ],
+			[ 'Dynamic Repeater Query Builder 查詢 ID', $e_wr, [ 'je_query_id' => '1' ], 'datasource_denied', 'je_query_id' ],
+			[ 'Dynamic Repeater 格式有短代碼', $e_wr, [ 'dynamic_field_format' => '<span>[ysmcp03_140e_sc]</span>' ], 'datasource_denied', 'dynamic_field_format' ],
+			[ 'Dynamic Repeater 巢狀範本巨集 %current_meta%', $e_wr, [ 'nested_templates' => [ [ '_id' => 'n1', 'template' => '%current_meta|ysmcp03%' ] ] ], 'datasource_denied', 'nested_templates[0].template' ],
+			[ 'Listing Grid 範本不是 listing（一般頁面）', $e_wg, [ 'lisitng_id' => (string) $e_page ], 'datasource_not_found', 'lisitng_id' ],
+			[ 'Listing Grid 範本來源是使用者', $e_wg, [ 'lisitng_id' => (string) $e_ulist ], 'datasource_denied', 'lisitng_id' ],
+			[ 'Listing Grid 文章狀態 private', $e_wg, [ 'post_status' => [ 'publish', 'private' ] ], 'datasource_denied', 'post_status' ],
+			[ 'Listing Grid 站上沒有的文章類型', $e_wg, [ 'use_custom_post_types' => 'yes', 'custom_post_types' => [ 'ysmcp03_nope' ] ], 'datasource_not_found', 'custom_post_types' ],
+			[ 'Listing Grid 不公開的文章類型', $e_wg, [ 'use_custom_post_types' => 'yes', 'custom_post_types' => [ 'ysmcp03_140e_hidden' ] ], 'datasource_denied', 'custom_post_types' ],
+			[ 'Listing Grid 站上沒有的 Query Builder 查詢', $e_wg, [ 'custom_query' => 'yes', 'custom_query_id' => '999999' ], 'datasource_not_found', 'custom_query_id' ],
+			[ 'Listing Grid meta 查詢用私有鍵', $e_wg, $e_pq( [ 'type' => 'meta_query', 'meta_query_key' => '_edit_lock' ] ), 'datasource_field_not_found', 'posts_query[0].meta_query_key' ],
+			[ 'Listing Grid 網址參數當查詢值', $e_wg, $e_pq( [ 'type' => 'meta_query', 'meta_query_key' => 'ysmcp03_140e_plain', 'meta_query_request_val' => 'ysmcp03_r' ] ), 'datasource_denied', 'posts_query[0].meta_query_request_val' ],
+			[ 'Listing Grid 查詢值巨集 %current_user_id%', $e_wg, $e_pq( [ 'type' => 'meta_query', 'meta_query_key' => 'ysmcp03_140e_plain', 'meta_query_val' => '%current_user_id%' ] ), 'datasource_denied', 'posts_query[0].meta_query_val' ],
+			[ 'Listing Grid 查詢項目文章狀態 draft', $e_wg, $e_pq( [ 'type' => 'posts_params', 'posts_status' => 'draft' ] ), 'datasource_denied', 'posts_query[0].posts_status' ],
+			[ 'Listing Grid 依站上沒有的 meta 鍵排序', $e_wg, $e_pq( [ 'type' => 'order_offset', 'order_by' => 'meta_value', 'meta_key' => 'ysmcp03_140e_nope' ] ), 'datasource_field_not_found', 'posts_query[0].meta_key' ],
+			[ 'Listing Grid 分類查詢從私有 meta 取分類', $e_wg, $e_pq( [ 'type' => 'tax_query', 'tax_query_terms_meta' => '_ysmcp03_140e_text' ] ), 'datasource_field_not_found', 'posts_query[0].tax_query_terms_meta' ],
+			[ 'Listing Grid 分類 meta 查詢站上沒有的鍵', $e_wg, [ 'terms_meta_query' => [ [ '_id' => 't1', 'meta_query_key' => 'ysmcp03_140e_nope' ] ] ], 'datasource_field_not_found', 'terms_meta_query[0].meta_query_key' ],
+			[ 'Listing Grid 分類 include 巨集 %query_var%', $e_wg, [ 'terms_include' => '%query_var|t%' ], 'datasource_denied', 'terms_include' ],
+			[ 'Listing Grid 使用者角色查詢', $e_wg, [ 'users_role__in' => [ 'administrator' ] ], 'datasource_denied', 'users_role__in' ],
+			[ 'Listing Grid 使用者搜尋', $e_wg, [ 'users_search_query' => 'ysmcp03' ], 'datasource_denied', 'users_search_query' ],
+			[ 'Listing Grid 使用者 meta 查詢', $e_wg, [ 'users_meta_query' => [ [ '_id' => 'u1', 'meta_query_key' => 'ysmcp03' ] ] ], 'datasource_denied', 'users_meta_query' ],
+			[ 'Listing Grid CCT 查詢', $e_wg, [ 'jet_cct_query' => '{"ysmcp03":1}' ], 'datasource_denied', 'jet_cct_query' ],
+			[ 'Listing Grid 隱藏元件的條件填函式名稱', $e_wg, [ 'hide_widget_if' => 'wp_delete_post' ], 'datasource_denied', 'hide_widget_if' ],
+			[ 'Listing Grid 找不到時的訊息有短代碼', $e_wg, [ 'not_found_message' => '[ysmcp03_140e_sc]' ], 'datasource_denied', 'not_found_message' ],
+			[ 'Listing Calendar 依私有 meta 分組', 'jet-listing-calendar', [ 'group_by_key' => '_ysmcp03_140e_text' ], 'datasource_field_not_found', 'group_by_key' ],
+			[ 'Pro Post Info 不公開的分類法', $e_wp, [ 'icon_list' => [ [ '_id' => 'p1', 'type' => 'terms', 'taxonomy' => 'ysmcp03_140e_tax' ] ] ], 'datasource_denied', 'icon_list[0].taxonomy' ],
+		];
+		foreach ( $e_deny as [ $e_label, $e_w, $e_s, $e_code, $e_path ] ) {
+			$e_try(
+				'[13] 拒絕：' . $e_label . ' → ' . $e_code . '（' . $e_path . '）',
+				static function () use ( $e_json, $e_w, $e_s, $e_code, $e_path ) {
+					$errors = YSElementorDataSources::check( $e_w, $e_s, 'u1' );
+					$first  = $errors[0] ?? [];
+					return [] !== $errors && $e_code === ( $first['code'] ?? '' ) && $e_path === ( $first['path'] ?? '' ) && 'u1' === ( $first['id'] ?? '' ) && '' !== (string) ( $first['message'] ?? '' ) ? true : $e_json( $errors );
+				}
+			);
+		}
+		$e_open = [
+			[ 'Dynamic Field 預設（目前物件的標題）', $e_wf, [] ],
+			[ 'Dynamic Field meta＋JetEngine 文章欄位', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta' => 'ysmcp03_140e_jet' ] ],
+			[ 'Dynamic Field meta＋自填站上有的一般 meta 鍵', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_plain' ] ],
+			[ 'Dynamic Field object＋文章欄位（選單與自填）', $e_wf, [ 'dynamic_field_source' => 'object', 'dynamic_field_post_object' => 'post_excerpt', 'dynamic_field_post_meta_custom' => 'post_title' ] ],
+			[ 'Dynamic Field callback date、格式只有 %s 與白名單巨集、情境 parent_object', $e_wf, $e_cb( 'date' ) + $e_fmt( '<b>%s</b> #%current_id% 50% off' ) + [ 'object_context' => 'parent_object' ] ],
+			[ 'Dynamic Image JetEngine 媒體欄位＋文章連結', $e_wi, [ 'dynamic_image_source' => 'ysmcp03_140e_jimg', 'linked_image' => 'yes', 'image_link_source' => '_permalink' ] ],
+			[ 'Dynamic Link query 參數用 %current_id%', $e_wl, [ 'add_query_args' => 'yes', 'query_args' => '_post_id=%current_id%', 'link_label' => 'ysmcp03 看更多' ] ],
+			[ 'Dynamic Terms 公開分類法', $e_wt, [ 'from_tax' => 'category' ] ],
+			[ 'Dynamic Meta 日期、作者、留言數', $e_wm, [ 'meta_items' => [ [ 'type' => 'date' ], [ 'type' => 'author' ], [ 'type' => 'comments' ] ] ] ],
+			[ 'Listing Grid listing 範本、公開狀態與類型、站上有的 meta 查詢、查詢沒結果時隱藏、空的使用者設定', $e_wg, [ 'lisitng_id' => (string) $e_list, 'post_status' => [ 'publish' ], 'use_custom_post_types' => 'yes', 'custom_post_types' => [ 'page' ], 'posts_query' => [ [ '_id' => 'a1', 'type' => 'meta_query', 'meta_query_key' => 'ysmcp03_140e_plain', 'meta_query_val' => 'ysmcp03' ] ], 'hide_widget_if' => 'empty_query', 'users_role__in' => [], 'users_meta_query' => [] ] ],
+			[ 'Pro Post Info 公開分類法', $e_wp, [ 'icon_list' => [ [ 'type' => 'terms', 'taxonomy' => 'category' ] ] ] ],
+		];
+		$e_try(
+			'[13] 開放的寫法都通過（預設、文章欄位、JetEngine 文章欄位與媒體欄位、站上有的 meta 鍵、白名單 callback 與巨集、公開分類法、listing 範本、公開狀態與類型）',
+			static function () use ( $e_json, $e_open ) {
+				$bad = [];
+				foreach ( $e_open as [ $label, $w, $s ] ) {
+					$errors = YSElementorDataSources::check( $w, $s, 'u2' );
+					if ( [] !== $errors ) {
+						$bad[ $label ] = $errors;
+					}
+				}
+				return [] === $bad ? true : $e_json( $bad );
+			}
+		);
+		$e_try(
+			'[13] callback 白名單每個都有原因、不含 do_shortcode／wp_oembed_get／讀使用者的；巨集白名單不含讀使用者、meta、option、網址參數、短代碼的',
+			static function () use ( $e_json ) {
+				$cb  = YSElementorDataSources::CALLBACKS;
+				$mac = YSElementorDataSources::MACROS;
+				$ok  = [] === array_filter( $cb, static fn( string $why ): bool => '' === $why ) && [] === array_intersect( array_keys( $cb ), [ 'do_shortcode', 'wp_oembed_get', 'jet_engine_get_user_data_by_id', 'jet_engine_icon_html' ] )
+					&& [] === array_intersect( array_keys( $mac ), [ 'current_user_id', 'current_user_meta', 'current_meta', 'current_meta_string', 'option_value', 'query_var', 'shortcode_result', 'queried_user_id' ] );
+				return $ok ? true : $e_json( [ array_keys( $cb ), array_keys( $mac ) ] );
+			}
+		);
+
+		// 頁面上原本就有的（管理員自己在編輯器設的，含不合規則的舊設定）。
+		$e_dsp     = $e_new_post( [ 'post_title' => 'ysmcp03-140e 資料來源頁' ] );
+		$e_ds_old1 = [ 'dynamic_field_source' => 'query_var', 'dynamic_field_var_name' => 'ysmcp03_q' ];
+		$e_ds_kids = [
+			[ 'id' => 'e140s1', 'elType' => 'widget', 'widgetType' => $e_wf, 'settings' => $e_ds_old1, 'elements' => [] ],
+			[ 'id' => 'e140s2', 'elType' => 'widget', 'widgetType' => $e_wf, 'settings' => $e_cb( 'do_shortcode' ) + [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_plain' ], 'elements' => [] ],
+			[ 'id' => 'e140s3', 'elType' => 'widget', 'widgetType' => $e_wf, 'settings' => [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_plain' ], 'elements' => [] ],
+			[ 'id' => 'e140s4', 'elType' => 'widget', 'widgetType' => $e_wg, 'settings' => [ 'lisitng_id' => (string) $e_list ] + $e_pq( [ 'type' => 'meta_query', 'meta_query_key' => 'ysmcp03_140e_plain', 'meta_query_request_val' => 'ysmcp03_r' ] ), 'elements' => [] ],
+		];
+		if ( YSElementorRules::widget_type( $e_wp ) ) {
+			$e_ds_kids[] = [ 'id' => 'e140s5', 'elType' => 'widget', 'widgetType' => $e_wp, 'settings' => [ 'icon_list' => [ [ '_id' => 'p1', 'type' => 'terms', 'taxonomy' => 'ysmcp03_140e_tax' ] ] ], 'elements' => [] ];
+		}
+		$e_ds_data = 'container' === $e_container
+			? [ [ 'id' => 'e140s0', 'elType' => 'container', 'settings' => [], 'elements' => $e_ds_kids ] ]
+			: [ [ 'id' => 'e140s0', 'elType' => 'section', 'settings' => [], 'elements' => [ [ 'id' => 'e140sk', 'elType' => 'column', 'settings' => [ '_column_size' => 100 ], 'elements' => $e_ds_kids ] ] ] ];
+		update_post_meta( $e_dsp, '_elementor_edit_mode', 'builder' );
+		update_post_meta( $e_dsp, '_elementor_template_type', 'wp-page' );
+		update_post_meta( $e_dsp, '_elementor_data', wp_slash( (string) wp_json_encode( $e_ds_data ) ) );
+		clean_post_cache( $e_dsp );
+		$e_ds_parent = 'container' === $e_container ? 'e140s0' : 'e140sk';
+		$e_set       = static fn( string $eid, array $settings ): array => $e_call( 'element-set-content', [ 'post_id' => $e_dsp, 'element_id' => $eid, 'settings' => $settings ] + $e_lock( $e_dsp ) );
+
+		$e_try(
+			'[13] 原樣保留：set-content 只改 Dynamic Field 的標籤（field_tag），原本的 query_var 來源與參數名稱照留、寫入成功',
+			static function () use ( $e_set, $e_node, $e_json, $e_dsp ) {
+				$r = $e_set( 'e140s1', [ 'field_tag' => 'h3' ] );
+				$s = (array) ( $e_node( $e_dsp, 'e140s1' )['settings'] ?? [] );
+				return ! $r['error'] && 'h3' === ( $s['field_tag'] ?? '' ) && 'query_var' === ( $s['dynamic_field_source'] ?? '' ) && 'ysmcp03_q' === ( $s['dynamic_field_var_name'] ?? '' ) ? true : $e_json( [ $r['code'], $r['text'], $s ] );
+			}
+		);
+		$e_try(
+			'[13] set-content 改網址參數名稱 → datasource_denied，頁面沒動',
+			static function () use ( $e_set, $e_raw, $e_json, $e_dsp ) {
+				$before = $e_raw( $e_dsp );
+				$r      = $e_set( 'e140s1', [ 'dynamic_field_var_name' => 'ysmcp03_other' ] );
+				return $r['error'] && 'datasource_denied' === $r['code'] && false !== strpos( $r['text'], 'dynamic_field_var_name' ) && $before === $e_raw( $e_dsp ) ? true : $e_json( [ $r['code'], $r['text'] ] );
+			}
+		);
+		$e_try(
+			'[13] 原樣保留：set-content 只改標籤，原本的 do_shortcode callback 照留；改 callback 成 wp_oembed_get → datasource_denied、頁面沒動',
+			static function () use ( $e_set, $e_raw, $e_node, $e_json, $e_dsp ) {
+				$a      = $e_set( 'e140s2', [ 'field_tag' => 'h4' ] );
+				$keep   = 'do_shortcode' === ( $e_node( $e_dsp, 'e140s2' )['settings']['filter_callback'] ?? '' );
+				$before = $e_raw( $e_dsp );
+				$b      = $e_set( 'e140s2', [ 'filter_callback' => 'wp_oembed_get' ] );
+				return ! $a['error'] && $keep && $b['error'] && 'datasource_denied' === $b['code'] && $before === $e_raw( $e_dsp ) ? true : $e_json( [ $a['code'], $a['text'], $keep, $b['code'], $b['text'] ] );
+			}
+		);
+		$e_try(
+			'[13] 改了資料來源就整組重新檢查：只把 meta 鍵改成合法的，原本的 do_shortcode 也會被擋（datasource_denied、頁面沒動）；連 callback 一起換成 date 才寫得進去',
+			static function () use ( $e_set, $e_raw, $e_node, $e_json, $e_dsp ) {
+				$before = $e_raw( $e_dsp );
+				$a      = $e_set( 'e140s2', [ 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_jet' ] );
+				$same   = $before === $e_raw( $e_dsp );
+				$b      = $e_set( 'e140s2', [ 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_jet', 'filter_callback' => 'date' ] );
+				$s      = (array) ( $e_node( $e_dsp, 'e140s2' )['settings'] ?? [] );
+				return $a['error'] && 'datasource_denied' === $a['code'] && false !== strpos( $a['text'], 'do_shortcode' ) && $same && ! $b['error'] && 'date' === ( $s['filter_callback'] ?? '' ) && 'ysmcp03_140e_jet' === ( $s['dynamic_field_post_meta_custom'] ?? '' )
+					? true : $e_json( [ $a['code'], $a['text'], $same, $b['code'], $b['text'] ] );
+			}
+		);
+		$e_try(
+			'[13] set-content 改成站上有的一般 meta 鍵 → 寫入、讀得回；改成私有鍵 → datasource_field_not_found、頁面沒動',
+			static function () use ( $e_set, $e_raw, $e_node, $e_json, $e_dsp ) {
+				$a      = $e_set( 'e140s3', [ 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_jet' ] );
+				$got    = $e_node( $e_dsp, 'e140s3' )['settings']['dynamic_field_post_meta_custom'] ?? '';
+				$before = $e_raw( $e_dsp );
+				$b      = $e_set( 'e140s3', [ 'dynamic_field_post_meta_custom' => '_ysmcp03_140e_text' ] );
+				return ! $a['error'] && 'ysmcp03_140e_jet' === $got && $b['error'] && 'datasource_field_not_found' === $b['code'] && $before === $e_raw( $e_dsp ) ? true : $e_json( [ $a['code'], $a['text'], $got, $b['code'], $b['text'] ] );
+			}
+		);
+		$e_try(
+			'[13] 驗證階段（開核准單前）就擋：validate_set_content 回 datasource_denied',
+			static function () use ( $e_json, $e_lock, $e_dsp ) {
+				$r = YSElementorWriteTools::validate_set_content( [ 'post_id' => $e_dsp, 'element_id' => 'e140s3', 'settings' => [ 'dynamic_field_source' => 'query_var' ] ] + $e_lock( $e_dsp ) );
+				return is_wp_error( $r ) && 'datasource_denied' === $r->get_error_code() ? true : $e_json( $r );
+			}
+		);
+		$e_try(
+			'[13] insert 新的 Dynamic Field（query_var）、Listing Grid（使用者角色查詢）、跟舊元件一模一樣的設定 → 都 datasource_denied（insert 沒有原本的可比），頁面沒動',
+			static function () use ( $e_call, $e_lock, $e_raw, $e_json, $e_dsp, $e_ds_parent, $e_wf, $e_wg, $e_list, $e_ds_old1 ) {
+				$before = $e_raw( $e_dsp );
+				$out    = [];
+				foreach (
+					[
+						'query_var' => [ $e_wf, [ 'dynamic_field_source' => 'query_var', 'dynamic_field_var_name' => 'ysmcp03_q2' ] ],
+						'users'     => [ $e_wg, [ 'lisitng_id' => (string) $e_list, 'users_role__in' => [ 'administrator' ] ] ],
+						'clone'     => [ $e_wf, $e_ds_old1 ],
+					] as $k => [ $w, $s ]
+				) {
+					$r         = $e_call( 'element-insert', [ 'post_id' => $e_dsp, 'parent_id' => $e_ds_parent, 'element' => [ 'elType' => 'widget', 'widgetType' => $w, 'settings' => $s ] ] + $e_lock( $e_dsp ) );
+					$out[ $k ] = $r['error'] ? $r['code'] : 'written';
+				}
+				return [ 'query_var' => 'datasource_denied', 'users' => 'datasource_denied', 'clone' => 'datasource_denied' ] === $out && $before === $e_raw( $e_dsp ) ? true : $e_json( $out );
+			}
+		);
+		$e_try(
+			'[13] 原樣保留：page-write 把整頁原樣帶回（含 query_var、do_shortcode 時代的舊設定、使用網址參數的 Listing Grid、不公開分類法的 Post Info）→ 寫入成功、舊設定都在',
+			static function () use ( $e_tree, $e_lock, $e_node, $e_json, $e_dsp ) {
+				$r  = YSElementorWriteTools::page_write( [ 'post_id' => $e_dsp, 'elements' => $e_tree( $e_dsp ) ] + $e_lock( $e_dsp ) );
+				$s1 = (array) ( $e_node( $e_dsp, 'e140s1' )['settings'] ?? [] );
+				$s4 = (array) ( $e_node( $e_dsp, 'e140s4' )['settings'] ?? [] );
+				$ok = is_array( $r ) && ! is_wp_error( $r ) && 'query_var' === ( $s1['dynamic_field_source'] ?? '' ) && 'ysmcp03_r' === ( $s4['posts_query'][0]['meta_query_request_val'] ?? '' );
+				return $ok ? true : $e_json( [ $r, $s1, $s4 ] );
+			}
+		);
+		$e_try(
+			'[13] page-write 在舊的 Listing Grid 加上使用者搜尋 → datasource_denied、頁面沒動',
+			static function () use ( $e_tree, $e_lock, $e_raw, $e_json, $e_dsp ) {
+				$before = $e_raw( $e_dsp );
+				$tree   = $e_tree( $e_dsp );
+				$path   = YSElementorTree::resolve_one( $tree, 'e140s4' );
+				if ( ! is_array( $path ) ) {
+					return '找不到 e140s4';
+				}
+				YSElementorTree::apply_at(
+					$tree,
+					$path,
+					static function ( array &$node ) {
+						$node['settings']['users_search_query'] = 'ysmcp03';
+						return true;
+					}
+				);
+				$r = YSElementorWriteTools::page_write( [ 'post_id' => $e_dsp, 'elements' => $tree ] + $e_lock( $e_dsp ) );
+				return is_wp_error( $r ) && 'datasource_denied' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'users_search_query' ) && $before === $e_raw( $e_dsp ) ? true : $e_json( $r );
+			}
+		);
+		$e_try(
+			'[13] page-write 新元素的資料來源設定跟頁面上某個同類元件一模一樣 → 放行（跟 __dynamic__ 同一套指紋，等同複製）；不一樣就檢查',
+			static function () use ( $e_tree, $e_lock, $e_node, $e_json, $e_dsp, $e_ds_parent, $e_wf, $e_ds_old1 ) {
+				$tree = $e_tree( $e_dsp );
+				$old  = (array) ( $e_node( $e_dsp, 'e140s1' )['settings'] ?? [] );
+				$path = YSElementorTree::resolve_one( $tree, $e_ds_parent );
+				if ( ! is_array( $path ) ) {
+					return '找不到上層';
+				}
+				$bad = $tree;
+				YSElementorTree::apply_at(
+					$tree,
+					$path,
+					static function ( array &$node ) use ( $e_wf, $old ) {
+						$node['elements'][] = [ 'id' => 'e140s9', 'elType' => 'widget', 'widgetType' => $e_wf, 'settings' => $old, 'elements' => [] ];
+						return true;
+					}
+				);
+				YSElementorTree::apply_at(
+					$bad,
+					$path,
+					static function ( array &$node ) use ( $e_wf, $e_ds_old1 ) {
+						$node['elements'][] = [ 'id' => 'e140s8', 'elType' => 'widget', 'widgetType' => $e_wf, 'settings' => [ 'dynamic_field_var_name' => 'ysmcp03_new' ] + $e_ds_old1, 'elements' => [] ];
+						return true;
+					}
+				);
+				$b = YSElementorWriteTools::page_write( [ 'post_id' => $e_dsp, 'elements' => $bad ] + $e_lock( $e_dsp ) );
+				$a = YSElementorWriteTools::page_write( [ 'post_id' => $e_dsp, 'elements' => $tree ] + $e_lock( $e_dsp ) );
+				$s = (array) ( $e_node( $e_dsp, 'e140s9' )['settings'] ?? [] );
+				return is_wp_error( $b ) && 'datasource_denied' === $b->get_error_code() && is_array( $a ) && ! is_wp_error( $a ) && 'query_var' === ( $s['dynamic_field_source'] ?? '' ) ? true : $e_json( [ $b, $a ] );
+			}
+		);
+		$e_try(
+			'[13] 管理員允許寫死樣式（ys_mcp_elementor_allow_literal）時：寫死的顏色照寫（轉成警告），原始 __dynamic__ 與不開放的資料來源照樣拒收',
+			static function () use ( $e_call, $e_lock, $e_raw, $e_json, $e_dsp, $e_ds_parent, $e_wf ) {
+				add_filter( 'ys_mcp_elementor_allow_literal', '__return_true' );
+				try {
+					$before = $e_raw( $e_dsp );
+					$raw    = $e_call( 'element-insert', [ 'post_id' => $e_dsp, 'parent_id' => $e_ds_parent, 'element' => [ 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => [ 'title' => 'ysmcp03 原始', '__dynamic__' => [ 'title' => '[elementor-tag id="c3d4e5f" name="post-title" settings="%7B%7D"]' ] ] ] ] + $e_lock( $e_dsp ) );
+					$src    = $e_call( 'element-insert', [ 'post_id' => $e_dsp, 'parent_id' => $e_ds_parent, 'element' => [ 'elType' => 'widget', 'widgetType' => $e_wf, 'settings' => [ 'dynamic_field_source' => 'query_var' ] ] ] + $e_lock( $e_dsp ) );
+					$same   = $before === $e_raw( $e_dsp );
+					$color  = $e_call( 'element-insert', [ 'post_id' => $e_dsp, 'parent_id' => $e_ds_parent, 'element' => [ 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => [ 'title' => 'ysmcp03 寫死顏色', 'title_color' => '#123456' ] ] ] + $e_lock( $e_dsp ) );
+				} finally {
+					remove_filter( 'ys_mcp_elementor_allow_literal', '__return_true' );
+				}
+				$ok = $raw['error'] && 'dynamic_tag_rejected' === $raw['code'] && $src['error'] && 'datasource_denied' === $src['code'] && $same && ! $color['error'];
+				return $ok ? true : $e_json( [ $raw['code'], $src['code'], $same, $color['code'], $color['text'] ] );
+			}
+		);
+	}
 } catch ( \Throwable $e ) {
 	$e_check( '執行中斷（例外 ' . get_class( $e ) . '：' . mb_substr( $e->getMessage(), 0, 300 ) . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() . '）', false );
 } finally {
@@ -1311,6 +1658,10 @@ try {
 		jet_engine()->meta_boxes->meta_fields = $e_jet_keep[0];
 		$e_ctx_prop->setValue( jet_engine()->meta_boxes, $e_jet_keep[1] );
 	}
+	remove_shortcode( 'ysmcp03_140e_sc' );
+	unregister_taxonomy( 'ysmcp03_140e_tax' );
+	unregister_post_type( 'ysmcp03_140e_hidden' );
+	remove_filter( 'ys_mcp_elementor_allow_literal', '__return_true' );
 	$e_opt_after   = (array) $wpdb->get_col( $e_opt_sql ); // phpcs:ignore WordPress.DB
 	$e_left_posts  = (int) $wpdb->get_var( $e_left_sql ); // phpcs:ignore WordPress.DB
 	$e_left_meta   = (int) $wpdb->get_var( $e_meta_sql ); // phpcs:ignore WordPress.DB

@@ -104,7 +104,8 @@ final class YSElementorWriteTools {
 	}
 
 	/**
-	 * 寫死樣式的檢查：允許時轉成警告，不允許時回 WP_Error。
+	 * 新寫入內容的守門（原本就有的照指紋放行）：寫死的顏色與字型（管理員允許時轉成警告）、原始 __dynamic__、
+	 * 1.4.0 起會自己取資料的元件的資料來源設定（YSElementorDataSources）。後兩種不管管理員允不允許寫死樣式都拒收。
 	 *
 	 * @param array<int, mixed>                             $nodes    要寫的元素。
 	 * @param array<string, array{id: string, key: string}> $allowed  原本就有的指紋。
@@ -112,17 +113,24 @@ final class YSElementorWriteTools {
 	 * @return true|\WP_Error
 	 */
 	private static function literal_gate( array $nodes, array $allowed, array &$warnings ) {
-		$errors = YSElementorRules::new_literals( $nodes, $allowed );
-		if ( [] === $errors ) {
-			return true;
+		$literal = YSElementorRules::new_literals( $nodes, $allowed );
+		$hard    = YSElementorDataSources::violations( $nodes, $allowed );
+		$soft    = [];
+		foreach ( $literal as $e ) {
+			if ( in_array( $e['code'], [ 'literal_color_rejected', 'literal_font_rejected' ], true ) ) {
+				$soft[] = $e;
+			} else {
+				$hard[] = $e;
+			}
 		}
-		if ( YSElementorRules::literal_allowed() ) {
-			foreach ( $errors as $e ) {
+		if ( [] !== $soft && YSElementorRules::literal_allowed() ) {
+			foreach ( $soft as $e ) {
 				$warnings[] = '（管理員已允許，照寫）' . $e['message'];
 			}
-			return true;
+			$soft = [];
 		}
-		return YSElementorRules::to_error( $errors );
+		$errors = array_merge( $hard, $soft );
+		return [] === $errors ? true : YSElementorRules::to_error( $errors );
 	}
 
 	/**
