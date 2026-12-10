@@ -40,6 +40,10 @@
 - `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
 - JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
 
+**修正（1.0.0 起就有）**
+
+- YS CART：用後台商品編輯表單送出的工具（改商品、改價、庫存、上下架、商品頁籤…）會把這次沒改的多行欄位（描述、短描述等）讀成純文字再送回，原本的 HTML 標籤被拿掉。現在照瀏覽器的規則讀原始內容。描述的讀回改跟資料庫比，只差寫法或 `<p>` 包裝不算不同。
+
 **其他**
 
 - 新增操作指引：自訂欄位、文章匯入、WooCommerce 匯入、JetEngine、Elementor 動態標籤。
