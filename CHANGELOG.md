@@ -36,7 +36,7 @@
 
 **安全性**
 
-- 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告；照字面顯示請寫 `&#91;`（兩層括號 `[[…]]` 不算跳脫，Elementor 文字編輯器會再執行一次）；用 HTML 標籤、`%xx`、反斜線把名稱拆開的也擋（看存檔過濾後的樣子）；JetEngine 會跑短代碼的欄位，`[` 後面名稱夾了標籤、`%`、反斜線的也擋；外掛可用 `ys_mcp_data_shortcodes` 再加。
+- 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告；照字面顯示請寫 `&#91;`（兩層括號 `[[…]]` 不算跳脫，Elementor 文字編輯器會再執行一次）；用 HTML 標籤、`%xx`、反斜線把名稱拆開的也擋（看存檔過濾後的樣子）；JetEngine 會跑短代碼的欄位，`[` 後面名稱夾了標籤、`%`、反斜線的也擋；沒有閉合的開頭（例：標題「新品 [jet_engine」）也擋，純文字標題、meta、選項都一樣；已知限制：JetEngine 巨集換成的是站上既有資料，不是透過 MCP 寫入的資料不在檢查範圍；外掛可用 `ys_mcp_data_shortcodes` 再加。
 - `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
 - JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
 
