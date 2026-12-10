@@ -49,6 +49,9 @@ final class YSWooImportFileRunner {
 	/** 程序中斷後不重試的那一列的訊息。 */
 	public const INTERRUPTED = '上次處理這一列時程序中斷（可能逾時或記憶體不足），為了不重複寫入沒有重試。';
 
+	/** 上一段處理這一列時工作的鎖被拿走而停下（不是中斷）的訊息開頭。 */
+	public const LOCK_LOST = '上次處理這一列時，資料庫放掉了匯入工作的鎖、又被別的程序拿走（拿不回來），那一段停在這一列，為了不重複寫入沒有重試。';
+
 	/**
 	 * 跑一段。
 	 *
@@ -82,7 +85,11 @@ final class YSWooImportFileRunner {
 			try {
 				YSWooImportTerms::forget(); // 別的程序可能改過分類。
 				YSWooImportPartial::clean();
-				return self::run_locked( $job_id, $job );
+				// 清半成品時會拿列鎖：舊版資料庫可能放掉工作的鎖，拿不回來（別的程序接手了）就不做。
+				if ( ! self::keep_lock( $lock_name, $token ) ) {
+					return false;
+				}
+				return self::run_locked( $job_id, $job, $lock_name, $token );
 			} finally {
 				if ( $purge ) {
 					YSCachePurger::end( true );
@@ -99,10 +106,12 @@ final class YSWooImportFileRunner {
 	/**
 	 * run() 的本體（拿著鎖、已經是工作帳號）。
 	 *
-	 * @param string               $job_id 工作 id。
-	 * @param array<string, mixed> $job    工作紀錄。
+	 * @param string               $job_id    工作 id。
+	 * @param array<string, mixed> $job       工作紀錄。
+	 * @param string               $lock_name 工作的鎖（run_<工作 id>）。
+	 * @param string               $token     （傳址）工作的鎖的代號（拿回來時換新的）。
 	 */
-	private static function run_locked( string $job_id, array $job ): bool {
+	private static function run_locked( string $job_id, array $job, string $lock_name, string &$token ): bool {
 		$state = YSImportJobs::part( $job_id, 's' );
 		if ( ! is_array( $state ) ) {
 			YSImportJobs::mark_finished( $job_id, YSImportJobs::STATUS_FAILED, '工作的進度資料不見了。' );
@@ -178,6 +187,12 @@ final class YSWooImportFileRunner {
 				'errors'     => [ '這一列的資料不見了。' ],
 				'warnings'   => [],
 			];
+			// 這一列拿鎖時，舊版資料庫可能放掉了工作的鎖（YSImportLock::FAIL_LOST，那一列已經當失敗、訊息照實說）：拿得回來就照常記結果、
+			// 繼續；拿不回來（別的程序拿走、接手這個工作）就停下，不再寫進度（免得兩個程序同時寫），只把這一列當時的結果留給下一段照實說。
+			if ( ! self::keep_lock( $lock_name, $token ) ) {
+				self::note_lock_lost( $job_id, $item, $result );
+				return false;
+			}
 			$spent   += microtime( true ) - $t;
 			$objects += self::objects_in( $item );
 			++$done;
@@ -291,7 +306,16 @@ final class YSWooImportFileRunner {
 		$x       = YSImportJobs::part( $job_id, YSWooImportPartial::outcome_part( $line ) );
 		$trashed = is_array( $x ) ? array_map( 'intval', (array) ( $x['trashed'] ?? [] ) ) : [];
 		$kept    = is_array( $x ) ? array_map( 'intval', (array) ( $x['kept'] ?? [] ) ) : [];
-		$msg     = self::INTERRUPTED;
+		$lock    = is_array( $x ) ? array_values( array_filter( array_map( 'strval', (array) ( $x['lock'] ?? [] ) ), 'strlen' ) ) : [];
+		if ( [] !== $lock ) {
+			// 上一段不是中斷，是工作的鎖被拿走而停下（note_lock_lost()）：照當時這一列的結果說。
+			$msg = self::LOCK_LOST . '當時這一列的結果：' . implode( ' ', $lock );
+			if ( [] !== $trashed ) {
+				$msg .= '這一列新建到一半的商品或變體已移到垃圾桶：#' . implode( '、#', $trashed ) . '。';
+			}
+			return $msg . '請到後台確認後，再把這一列單獨匯入。';
+		}
+		$msg = self::INTERRUPTED;
 		if ( [] !== $trashed ) {
 			$msg .= '這一列新建到一半的商品或變體已移到垃圾桶：#' . implode( '、#', $trashed ) . '。';
 		}
@@ -302,6 +326,44 @@ final class YSWooImportFileRunner {
 			$msg .= '不確定寫到哪裡：可能還沒開始寫，也可能寫了一部分。';
 		}
 		return $msg . '如果這一列是更新既有商品，可能沒改或只改了一部分；請到後台確認後，再把這一列單獨匯入。';
+	}
+
+	/**
+	 * 確認還拿著工作的鎖；拿別的鎖時被舊版資料庫放掉了（YSImportLock::FAIL_LOST）就馬上拿回來（不等）。
+	 *
+	 * @param string $lock_name 工作的鎖。
+	 * @param string $token     （傳址）代號；拿回來時換新的，拿不回來時變空字串。
+	 * @return bool 還拿著（或拿回來了）。
+	 */
+	private static function keep_lock( string $lock_name, string &$token ): bool {
+		if ( YSImportLock::refresh( $lock_name, $token ) ) {
+			return true;
+		}
+		$token = YSImportLock::acquire( $lock_name );
+		if ( '' === $token ) {
+			return false;
+		}
+		YSImportImageJob::log( '匯入工作的鎖被資料庫放掉後拿回來了（' . $lock_name . '），繼續。' );
+		return true;
+	}
+
+	/**
+	 * 工作的鎖被拿走、這一段停在這一列：把這一列當時的結果記在工作紀錄（x<行號> 的 lock），下一段照實說（interrupted_message()）。
+	 * 只寫這一列自己的附屬資料，不碰進度（s、w）：接手的程序會自己寫。
+	 *
+	 * @param string               $job_id 工作 id。
+	 * @param mixed                $item   這一列（{line, row}）。
+	 * @param array<string, mixed> $result 這一列的結果。
+	 */
+	private static function note_lock_lost( string $job_id, $item, array $result ): void {
+		$line = is_array( $item ) ? (int) ( $item['line'] ?? 0 ) : 0;
+		$part = YSWooImportPartial::outcome_part( $line );
+		$x    = YSImportJobs::part( $job_id, $part );
+		$x    = is_array( $x ) ? $x : [];
+		$errs = array_values( array_filter( array_map( 'strval', (array) ( $result['errors'] ?? [] ) ), 'strlen' ) );
+		$x['lock'] = [] !== $errs ? $errs : [ YSWooImportWriter::LOCK_LOST ];
+		YSImportJobs::set_part( $job_id, $part, $x );
+		YSImportImageJob::log( "匯入工作 {$job_id}：第 {$line} 行拿鎖時，資料庫放掉了工作的鎖、又被別的程序拿走，這一段停在這一列。" );
 	}
 
 	/**

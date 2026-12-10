@@ -335,6 +335,9 @@ final class YSRestTools {
 		}
 		// 1.4.0：本外掛自己的 meta（_ys_mcp_ 開頭，例：匯入的半成品標記、匯入鍵）不能從 REST 通道寫。
 		$internal = 'GET' === $plan['method'] ? '' : self::internal_meta( self::params( $input ) );
+		if ( self::TOO_DEEP === $internal ) {
+			return new \WP_Error( 'ys_mcp_rest_too_deep', 'params 巢狀超過 10 層，看不完裡面有沒有不能從這裡寫的 meta 鍵，不收。請把資料攤平一點再送。' );
+		}
 		if ( '' !== $internal ) {
 			return new \WP_Error( 'ys_mcp_rest_internal_meta', 'params 裡有 YS MCP 內部用的 meta 鍵（' . $internal . '，_ys_mcp_ 開頭），不能透過 rest-request 寫。' );
 		}
@@ -347,22 +350,25 @@ final class YSRestTools {
 		return is_wp_error( $blocks ) ? $blocks : true;
 	}
 
+	/** internal_meta() 的回傳值：巢狀超過 10 層、看不完（拒收）。 */
+	public const TOO_DEEP = '(too deep)';
+
 	/**
-	 * 1.4.0：參數裡有沒有本外掛內部用的 meta 鍵（_ys_mcp_ 開頭；不分大小寫、忽略前後空白：資料庫比對 meta_key 不分大小寫、
-	 * 也不看結尾空白）。看任何深度（批次的 create／update／requests[].body）的 meta（鍵＝meta key）、meta_data（每項的 key）
-	 * 與 meta_key。
+	 * 1.4.0：參數裡有沒有本外掛內部用的 meta 鍵（_ys_mcp_ 開頭）。鍵名先正規化再比（meta_key_hits()：資料庫比對 meta_key
+	 * 不分大小寫、不分全形半形與重音、忽略零寬與控制字元、也不看結尾空白）。看任何深度（批次的 create／update／requests[].body）的
+	 * meta（鍵＝meta key）、meta_data（每項的 key）與 meta_key；巢狀超過 10 層看不完，回 TOO_DEEP（拒收，不放行）。
 	 * 1.4.0 審查 E10：前綴可以換（_elementor_：Elementor 自己的 meta 也不能從 REST 通道寫）。
 	 *
 	 * @param array<mixed> $params 參數。
 	 * @param int          $depth  第幾層。
 	 * @param string       $prefix 要找的前綴（小寫）。
-	 * @return string 第一個找到的鍵（空字串＝沒有）。
+	 * @return string 第一個找到的鍵；TOO_DEEP＝太深看不完；空字串＝沒有。
 	 */
 	public static function internal_meta( array $params, int $depth = 0, string $prefix = '_ys_mcp_' ): string {
 		if ( $depth > 10 ) {
-			return '';
+			return self::TOO_DEEP;
 		}
-		$bad = static fn( $key ): bool => is_string( $key ) && 0 === stripos( trim( $key ), $prefix );
+		$bad = static fn( $key ): bool => is_string( $key ) && self::meta_key_hits( $key, $prefix );
 		foreach ( $params as $key => $value ) {
 			$key = strtolower( (string) $key );
 			if ( 'meta' === $key && is_array( $value ) ) {
@@ -390,6 +396,85 @@ final class YSRestTools {
 			}
 		}
 		return '';
+	}
+
+	/**
+	 * 1.4.0 複審：meta 鍵名在資料庫比對時會不會等於 $prefix 開頭的鍵（寧嚴）。
+	 * 資料庫（utf8mb4_unicode_ci、unicode_520_ci、0900_ai_ci）比對 meta_key 時不分大小寫、全形半形與重音，圈字、數學字母等相容字元
+	 * 當成一般字母，零寬與控制字元當成沒有，結尾空白不算；寫 meta 時用的是這種比對（update_metadata 先查有沒有這個鍵再改值），
+	 * 變形的鍵名會改到正式鍵名那一筆。所以先正規化再比前綴：拿掉不合法的 UTF-8 → NFKC（有 intl 時）→ 全形英數符號與全形空白轉半形
+	 * （沒有 intl 也做）→ remove_accents → 拿掉控制字元、格式字元（零寬）與附加符號 → 小寫 → 去前後空白。
+	 * 正規化之後還有非 ASCII 字元的（沒有 intl、或正規化沒處理到的字）也算：去掉非 ASCII 後含前綴的每個字（ys 與 mcp；elementor），
+	 * 或開頭是前綴少一兩個字（那一兩個字可能就是被換掉的）。
+	 *
+	 * @param string    $key    meta 鍵。
+	 * @param string    $prefix 前綴（例 _ys_mcp_、_elementor_）。
+	 * @param bool|null $intl   測具用：false＝當成沒有 intl。
+	 */
+	public static function meta_key_hits( string $key, string $prefix = '_ys_mcp_', ?bool $intl = null ): bool {
+		$prefix = strtolower( $prefix );
+		if ( '' === $prefix ) {
+			return false;
+		}
+		$k = $key;
+		if ( ! mb_check_encoding( $k, 'UTF-8' ) ) {
+			// 資料庫寫入時會拿掉不合法的位元組，這裡也拿掉。
+			$sub = mb_substitute_character();
+			mb_substitute_character( 'none' );
+			$k = (string) mb_convert_encoding( $k, 'UTF-8', 'UTF-8' );
+			mb_substitute_character( $sub );
+		}
+		if ( false !== $intl && class_exists( '\Normalizer' ) ) {
+			$n = \Normalizer::normalize( $k, \Normalizer::FORM_KC );
+			$k = is_string( $n ) ? $n : $k;
+		}
+		$k = (string) preg_replace_callback( '/[\x{FF01}-\x{FF5E}]/u', static fn( array $m ): string => chr( mb_ord( $m[0], 'UTF-8' ) - 0xFEE0 ), $k );
+		$k = str_replace( "\u{3000}", ' ', $k );
+		if ( function_exists( 'remove_accents' ) ) {
+			$k = remove_accents( $k );
+		}
+		$k = trim( strtolower( (string) preg_replace( '/[\x00-\x1F\x7F]|[\p{Cf}\p{Mn}\p{Me}]/u', '', $k ) ) );
+		if ( 0 === strpos( $k, $prefix ) ) {
+			return true;
+		}
+		if ( ! preg_match( '/[^\x00-\x7F]/', $k ) ) {
+			return false;
+		}
+		$ascii = (string) preg_replace( '/[^\x00-\x7F]/u', '', $k );
+		$words = array_filter( explode( '_', trim( $prefix, '_' ) ), 'strlen' );
+		if ( [] !== $words && [] === array_filter( $words, static fn( string $w ): bool => false === strpos( $ascii, $w ) ) ) {
+			return true;
+		}
+		foreach ( self::prefix_variants( $prefix ) as $v ) {
+			if ( 0 === strpos( $ascii, $v ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 前綴少一個或兩個字的各種寫法（meta_key_hits() 用；短於 4 字的不算，太短會誤擋）。
+	 *
+	 * @param string $prefix 前綴。
+	 * @return string[]
+	 */
+	private static function prefix_variants( string $prefix ): array {
+		static $cache = [];
+		if ( isset( $cache[ $prefix ] ) ) {
+			return $cache[ $prefix ];
+		}
+		$out = [];
+		$len = strlen( $prefix );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$one         = substr( $prefix, 0, $i ) . substr( $prefix, $i + 1 );
+			$out[ $one ] = true;
+			for ( $j = $i; $j < $len - 1; $j++ ) {
+				$out[ substr( $one, 0, $j ) . substr( $one, $j + 1 ) ] = true;
+			}
+		}
+		$cache[ $prefix ] = array_values( array_filter( array_keys( $out ), static fn( string $v ): bool => strlen( $v ) >= 4 ) );
+		return $cache[ $prefix ];
 	}
 
 	/**

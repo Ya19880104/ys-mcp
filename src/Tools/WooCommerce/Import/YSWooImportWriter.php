@@ -31,6 +31,9 @@ final class YSWooImportWriter {
 	/** 快照時記下的文章欄位。 */
 	private const POST_FIELDS = [ 'post_title', 'post_content', 'post_excerpt', 'post_status', 'post_name', 'menu_order', 'comment_status', 'post_parent', 'post_password', 'post_modified', 'post_modified_gmt' ];
 
+	/** 拿鎖時資料庫放掉了先前拿著的鎖、又拿不回來（YSImportLock::FAIL_LOST）的訊息。 */
+	public const LOCK_LOST = '拿鎖時資料庫放掉了先前拿著的鎖，而且拿不回來（同一條連線不能同時拿多把具名鎖，要 MySQL 5.7.5 或 MariaDB 10.0.2 以上），已經全部放掉；這一列沒有寫入。';
+
 	/** 寫回後要重算 WooCommerce 查詢表（wc_product_meta_lookup）的 meta 鍵。 */
 	private const LOOKUP_META = [ '_sku', '_global_unique_id', '_regular_price', '_sale_price', '_price', '_sale_price_dates_from', '_sale_price_dates_to', 'total_sales', '_wc_average_rating', '_wc_rating_count', '_stock', '_stock_status', '_manage_stock', '_downloadable', '_virtual', '_tax_status', '_tax_class' ];
 
@@ -524,11 +527,15 @@ final class YSWooImportWriter {
 	}
 
 	/**
-	 * 拿不到鎖的訊息：碰到舊版資料庫（同一條連線不能同時拿多把具名鎖）時照實說，不說成「別人在寫」。
+	 * 拿不到鎖的訊息：碰到舊版資料庫（同一條連線不能同時拿多把具名鎖）時照實說，不說成「別人在寫」；
+	 * 先前拿著的鎖（背景工作的 run_、這一列的 part_）拿不回來、已經全部放掉時也照說。
 	 *
 	 * @param string $default 一般情況的訊息。
 	 */
 	private static function busy( string $default ): string {
+		if ( YSImportLock::FAIL_LOST === YSImportLock::last_failure() ) {
+			return self::LOCK_LOST;
+		}
 		return YSImportLock::nesting_broken() ? '資料庫版本太舊：同一條連線不能同時拿多把具名鎖（要 MySQL 5.7.5 或 MariaDB 10.0.2 以上），這一列沒有寫入。' : $default;
 	}
 
