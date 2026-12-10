@@ -19,7 +19,8 @@
  * 寫入工具經 YSHtmlGuard::check_document()／check_value() 自動套用；Elementor 寫入工具用元素指紋
  * （YSElementorRules::literal_fingerprints() 的 shortcode: 指紋），YS CART 商品描述另外呼叫 check_document()。
  * 1.4.0 複審：兩層括號 [[jet_engine …]] 不算跳脫（Elementor 文字編輯器先執行一次短代碼，輸出進 the_content 又執行一次），
- * 照字面顯示要寫 &#91;；存檔前會被過濾（wp_kses_post、拿掉標籤、%xx、反斜線）的內容，過濾後的樣子也看。
+ * 照字面顯示要寫 &#91;；存檔前會被過濾（wp_kses_post、拿掉標籤、%xx、反斜線）的內容，過濾後的樣子也看；
+ * 沒有閉合的開頭（「標題 [jet_engine」）也算（JetEngine 巨集換成站上資料後可以補成完整的短代碼）。
  *
  * @package YangSheep\MCP\Security
  */
@@ -165,7 +166,8 @@ final class YSShortcodeGuard {
 			. '與不公開文章的 elementor-template；不看 unfiltered_html、不能核准）：它們在前台執行時直接讀任意文章、選項頁或使用者的資料，'
 			. '繞過 Elementor／JetEngine 工具的資料來源規則。要顯示欄位請用 Elementor 動態標籤或 JetEngine 元件（elementor-dynamic 指引）；'
 			. '要照字面顯示短代碼，開頭的 [ 請寫成 &#91;（例：&#91;jet_engine …]）。兩層括號 [[…]] 不算跳脫（Elementor 文字編輯器先執行一次短代碼，'
-			. '[[x]] 變成 [x]，頁面輸出時又執行一次）；用 HTML 標籤、%xx、反斜線把名稱拆開也一樣不收（檢查看存檔過濾後的樣子）。';
+			. '[[x]] 變成 [x]，頁面輸出時又執行一次）；用 HTML 標籤、%xx、反斜線把名稱拆開也一樣不收（檢查看存檔過濾後的樣子）；'
+			. '沒有閉合的開頭（例「標題 [jet_engine」）也不收：JetEngine 會把巨集換成這段文字，接上後面的設定就是完整的短代碼。';
 	}
 
 	/**
@@ -338,6 +340,36 @@ final class YSShortcodeGuard {
 			if ( isset( $one[5] ) && '' !== $one[5] ) {
 				self::scan_text( (string) $one[5], $path, $view, $depth + 1, $out );
 			}
+		}
+		self::scan_openers( $text, $path, $view, $out );
+	}
+
+	/**
+	 * 1.4.0 複審：沒有閉合的開頭（「標題 [jet_engine」「前綴 [acf」）也算。JetEngine 會跑短代碼的欄位先把巨集換成站上的資料再執行：
+	 * 文章標題是「[jet_engine」時，「%title% component=option …]」換完就是完整的短代碼。名稱後面接的不是英數字、底線、連字號
+	 * （空白、]、/、引號、字串結尾…，跟 WordPress 短代碼正則一樣）就算開頭。
+	 * 後面還有 ] 的開頭都已經被上面的短代碼正則整段對到（屬性可以是 ] 以外的任何字），這裡只看最後一個 ] 之後的部分。
+	 *
+	 * @param string                            $text 文字。
+	 * @param string                            $path 鍵路徑。
+	 * @param string                            $view 掃法。
+	 * @param array<int, array<string, string>> $out  發現。
+	 */
+	private static function scan_openers( string $text, string $path, string $view, array &$out ): void {
+		$end  = strrpos( $text, ']' );
+		$tail = false === $end ? $text : substr( $text, $end + 1 );
+		if ( false === strpos( $tail, '[' ) ) {
+			return;
+		}
+		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
+		$alt   = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $names ) );
+		if ( ! preg_match_all( '/\[(' . $alt . ')(?![\w-])/', $tail, $m, PREG_SET_ORDER ) ) {
+			return;
+		}
+		foreach ( $m as $one ) {
+			$tag   = (string) $one[1];
+			$why   = self::$names[ $tag ] ?? '輸出任意 Elementor 文章，判斷不了 id';
+			$out[] = self::finding( $tag, $why . '；這是沒有閉合的開頭，後面接上的文字（例如 JetEngine 把巨集換成這段文字）就能補成完整的短代碼', $one[0], $path, $view );
 		}
 	}
 

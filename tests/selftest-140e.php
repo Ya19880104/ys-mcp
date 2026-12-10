@@ -2913,6 +2913,72 @@ try {
 			return $r['error'] && YSShortcodeGuard::CODE === $r['code'] && $same ? true : $e_json( [ 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
 		}
 	);
+
+	// 沒有閉合的開頭：JetEngine 會跑短代碼的欄位把 %title% 換成「[jet_engine」再接上「 component=option …]」就是完整的短代碼。
+	$e_try(
+		'[16] 沒閉合的開頭 共用檢查：標題「ysmcp03 [jet_engine」、「前綴 [acf」、meta「x [jet-engine_data」、選項「[elementor-element」、「[jet_engine\"」→ ys_mcp_data_shortcode；[acfx、[jet_engine_note（別的名稱）、&#91;acf 照收；舊值本來就有的開頭照收並警告，再多一個就擋',
+		static function () use ( $e_json ) {
+			$deny = [
+				'title-jet' => YSHtmlGuard::check_document( 'ysmcp03 [jet_engine', '', 'title' ),
+				'title-acf' => YSHtmlGuard::check_document( '前綴 [acf', '', 'title' ),
+				'meta'      => YSHtmlGuard::check_value( [ 'ysmcp03_note' => 'x [jet-engine_data' ], null, 'meta', false, 1 ),
+				'option'    => YSHtmlGuard::check_value( '[elementor-element', null, 'option', false, 0 ),
+				'quote'     => YSHtmlGuard::check_document( '說明 [jet_engine"', '', 'title' ),
+				'after'     => YSHtmlGuard::check_document( '[注意] 前綴 [acf', '', 'title' ),
+				'more'      => YSHtmlGuard::check_document( '舊 [acf 又一個 [acf', '舊 [acf', 'title' ),
+			];
+			$miss = array_keys( array_filter( $deny, static fn( $r ): bool => ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() ) );
+			$open = [
+				'other'   => YSHtmlGuard::check_document( '說明 [acfx 與 [jet_engine_note', '', 'title' ),
+				'literal' => YSHtmlGuard::check_document( '說明 &#91;acf', '', 'title' ),
+			];
+			$legacy = YSHtmlGuard::check_document( '新標題 [acf', '舊標題 [acf', 'title' );
+			$ok     = [] === $miss && [] === $open['other'] && [] === $open['literal'] && is_array( $legacy ) && false !== strpos( implode( ' ', $legacy ), '既有內容含會讀資料的短代碼' );
+			return $ok ? true : $e_json( [ 'passed' => $miss, 'open' => $open, 'legacy' => is_wp_error( $legacy ) ? $legacy->get_error_code() : $legacy ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 post-create 標題「ysmcp03-140e 前綴 [acf」→ ys_mcp_data_shortcode、沒有建立',
+		static function () use ( $e_json, &$e_posts, $wpdb ) {
+			$title = 'ysmcp03-140e 前綴 [acf';
+			$r     = YSPostTools::create_post( [ 'post_type' => 'page', 'title' => $title, 'content' => '<!-- wp:paragraph --><p>ysmcp03</p><!-- /wp:paragraph -->' ] );
+			$made  = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_title = %s", $title ) ) ); // phpcs:ignore WordPress.DB
+			foreach ( $made as $id ) {
+				$e_posts[] = $id; // 舊版建立了也要清掉。
+			}
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && [] === $made ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'created', $made ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 post-update 標題「ysmcp03-140e [jet_engine」→ ys_mcp_data_shortcode、標題沒動',
+		static function () use ( $e_json, $e15legacy ) {
+			$before = (string) get_post_field( 'post_title', $e15legacy );
+			$r      = YSPostTools::update_post( [ 'post_id' => $e15legacy, 'title' => 'ysmcp03-140e [jet_engine' ] );
+			clean_post_cache( $e15legacy );
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && get_post_field( 'post_title', $e15legacy ) === $before ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'written', get_post_field( 'post_title', $e15legacy ) ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 post-meta-update 一般 meta（show_in_rest）寫「x [jet_engine」→ ys_mcp_data_shortcode、沒寫入',
+		static function () use ( $e_json, $e15legacy ) {
+			$key = 'ysmcp03_140e_note';
+			register_post_meta( 'page', $key, [ 'show_in_rest' => true, 'single' => true, 'type' => 'string' ] );
+			try {
+				$r = YSPostMetaTools::update_meta( [ 'post_id' => $e15legacy, 'meta' => [ $key => 'x [jet_engine' ] ] );
+			} finally {
+				unregister_post_meta( 'page', $key );
+			}
+			$stored = get_post_meta( $e15legacy, $key, true );
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && '' === $stored ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'written', $stored ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 element-insert 標題元件 title「ysmcp03 [acf」→ ys_mcp_data_shortcode、頁面沒動',
+		static function () use ( $e15ins, $e15w, $e_json ) {
+			[ $r, $same ] = $e15ins( $e15w( 'heading', [ 'title' => 'ysmcp03 [acf' ] ) );
+			return $r['error'] && YSShortcodeGuard::CODE === $r['code'] && $same ? true : $e_json( [ 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
+		}
+	);
 } catch ( \Throwable $e ) {
 	$e_check( '執行中斷（例外 ' . get_class( $e ) . '：' . mb_substr( $e->getMessage(), 0, 300 ) . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() . '）', false );
 } finally {

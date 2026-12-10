@@ -45,7 +45,7 @@
 - **會讀資料的短代碼一律拒收**（`ys_mcp_data_shortcode`）：這些短代碼照參數讀任意文章的 meta、網站選項或使用者資料，或輸出任意範本，放進內容等於把那些資料印在頁面上。
   - 擋的有：`[jet_engine]`（也擋 `[jet-engine]` 寫法）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；Elementor Pro 的 `[elementor-template id="…"]` 只收已發布、沒有密碼的範本（或綁定帳號能編輯的）；`[elementor-tag]` 會解開裡面的設定再看。外掛可以用 filter `ys_mcp_data_shortcodes` 再加（只能加，不能拿掉內建的）。
   - 範圍跟不安全 HTML 一樣：文章、頁面、區塊屬性、GreenShift、Elementor 元件設定（例 text-editor、shortcode 元件）、WooCommerce 與 YS CART 的商品描述、選項、meta、`rest-request` 的參數，以及第三方工具的輸入。區塊註解裡的屬性 JSON、字串裡的 JSON 也查。
-  - 錯誤的 `details` 寫哪個短代碼、為什麼、在哪個位置。要顯示欄位值，請用各編輯器的動態欄位功能（例如 Elementor 的動態標籤、JetEngine 的 Dynamic Field 元件），不要寫短代碼。要顯示短代碼的字面，開頭的 `[` 寫成 `&#91;`（例：`&#91;jet_engine]`）。兩層括號 `[[jet_engine]]` 不算跳脫，一樣擋：Elementor 文字編輯器會先執行一次短代碼把它變成 `[jet_engine]`，頁面輸出時又執行一次。用 HTML 標籤、`%xx`、反斜線把名稱拆開（例 `[jet<x></x>_engine]`）也擋：檢查看的是存檔過濾後的樣子。
+  - 錯誤的 `details` 寫哪個短代碼、為什麼、在哪個位置。要顯示欄位值，請用各編輯器的動態欄位功能（例如 Elementor 的動態標籤、JetEngine 的 Dynamic Field 元件），不要寫短代碼。要顯示短代碼的字面，開頭的 `[` 寫成 `&#91;`（例：`&#91;jet_engine]`）。兩層括號 `[[jet_engine]]` 不算跳脫，一樣擋：Elementor 文字編輯器會先執行一次短代碼把它變成 `[jet_engine]`，頁面輸出時又執行一次。用 HTML 標籤、`%xx`、反斜線把名稱拆開（例 `[jet<x></x>_engine]`）也擋：檢查看的是存檔過濾後的樣子。沒有閉合的開頭（例：標題寫「新品 [jet_engine」、「前綴 [acf」）也擋，純文字的標題、摘要、meta、選項都一樣：JetEngine 會把巨集（例 `%title%`）換成這段文字，接上後面的設定就是完整的短代碼。
   - 原本就有、這次沒動到的照收，只回警告「既有內容含會讀資料的短代碼」；新寫或改動的才擋。
 - Elementor 自己的資料（`_elementor_` 開頭的 meta，例 `_elementor_data`、`_elementor_page_settings`）不能用 `post-meta-update` 或 `rest-request` 的 `meta`／`meta_data` 直接寫（`ys_mcp_meta_builder_owned`）：直接寫會跳過 Elementor 工具的元件、資料來源與短代碼檢查。元素請用 elementor 工具，頁面設定請用 Elementor 官方的 update-page-settings，或請使用者在 Elementor 編輯器修改。
 ## 區塊（任何區塊，逐塊編輯）

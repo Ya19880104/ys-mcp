@@ -98,6 +98,7 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 - `element-insert` 插入的是新元素，沒有「原本就有的」可以比，整組都照規則檢查。
 - 任何元件的文字設定（例 `text-editor` 的 `editor`、`shortcode` 元件的 `shortcode`）都不能寫會讀資料的短代碼：`[jet_engine]`、`[jet_engine_data]`、`[jet_engine_condition]`、`[acf]`、`[elementor-element]`，以及未發布範本的 `[elementor-template]`（回 `ys_mcp_data_shortcode`，規則見 `core.md`）。頁面上原本就有、沒動到的照收，回應附警告。
 - `repeater_field` 來源（目前 repeater 項目）的子欄位名稱，跟使用者 meta box、ACF 使用者群組或帳號不能讀的選項頁 repeater 的子欄位同名時不開放（看不出列的是哪個 repeater）。
+- 已知限制：會跑巨集或短代碼的文字裡，巨集（例 `%title%`）換成的是站上既有的資料。MCP 寫入的標題、摘要、欄位、選項都會先擋會讀資料的短代碼（含沒有閉合的開頭），但站上原本就有、或其他帳號在後台寫的資料不在檢查範圍；那種資料含短代碼時，JetEngine 換完巨集照樣會執行。
 - 需要的資料來源不在開放範圍時，請使用者在 Elementor 編輯器自己設定。
 
 ### listing 範本的頁面設定（Elementor 官方 `update-page-settings`）
