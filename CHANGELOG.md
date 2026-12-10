@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.4.0（2026-12-10）
+
+### 批次上架與匯入、自訂欄位、JetEngine、ACF、Elementor 動態標籤
+
+升級影響：新增資料表 `ys_mcp_jobs`（資料表版本 10，放商品匯入的背景工作）；降回 1.3.0 不會刪這張表，可以直接降。
+
+**WooCommerce 批次上架（取代匯入外掛）**
+
+- 新工具 `woocommerce-products-import-preview`、`woocommerce-products-import`：一次最多 50 列，簡單、可變、外部商品；規格與屬性、分類路徑（「父 > 子」，可自動建）、品牌、標籤、相關商品、圖片網址（背景下載）、庫存、運送、Rank Math、自訂欄位一起寫。用 ID、SKU、GTIN 或匯入鍵比對既有商品，`on_existing` 決定更新或略過，`update_fields` 只改指定的欄位群組（取代「匯出→改價→匯回」）。只建草稿自動執行；會上架或改到已上架商品要網站管理員核准。
+- 新工具 `woocommerce-products-import-file`：WooCommerce 匯出格式、`meta:`／`tax:` 欄的 CSV、或自訂欄位對應；先 `dry_run` 看前幾列解析結果與總列數，正式執行一律核准，背景分段跑。`woocommerce-import-job-get`、`woocommerce-import-job-cancel` 查進度、取消。
+- 新工具 `woocommerce-products-bulk-status`：最多 200 個商品改狀態（上架、草稿、待審、私人、垃圾桶）；會上架或動到已上架的商品時要網站管理員核准。
+
+**文章批次匯入**
+
+- 新工具 `posts-import-preview`、`posts-import`：任何可寫的文章類型，一次最多 20 篇；分類與標籤、主圖網址、內文外部圖片下載進媒體庫並換網址、Rank Math、自訂欄位。用 ID、網址代稱或匯入鍵比對，可安全重送；圖片下載有時間預算，沒做完的列下次再送。全是草稿自動執行；發佈、排程或改到已上線文章要核准。
+
+**YS CART 批次上架**
+
+- 新工具 `yscart-products-import-preview`、`yscart-products-import`：一次最多 20 件，含規格、庫存、圖片與商品頁籤（新增商品可直接帶頁籤）；用 ID 或 SKU 比對。上架、改已上架商品要核准；改價格或規格只限網站管理員核准。
+
+**自訂欄位（欄位層）**
+
+- 新工具 `fields-schema`、`fields-get`、`fields-update`：文章、商品、分類、使用者、選項頁的自訂欄位，來源包含已註冊的 meta、ACF、JetEngine meta box，以及外掛用 `ys_mcp_register` 的 `fields` 宣告的欄位（可宣告計算規則，例如由輸入算出售價）。草稿自動執行；已上線的物件要核准；清空欄位或項目變少只限網站管理員核准。模組契約更新到 0.6。
+
+**JetEngine**
+
+- 新的 JetEngine 工具包（JetEngine 啟用時才有）：自訂內容類型（CCT）的列表、讀、存、刪；選項頁讀寫；關聯的查詢與連結；Query Builder 與 listing 範本列表。寫入預設要核准，刪除永遠要核准。
+
+**Elementor 動態標籤**
+
+- `element-set-content`、`element-insert`、`page-write` 可以用 `dynamic` 綁定動態標籤（文章欄位、ACF、JetEngine）；伺服器檢查標籤、控制項、設定與欄位後才寫入，原始 `__dynamic__` 字串仍不接受。會執行程式、讀網址參數或使用者資料的標籤與設定不開放。
+- 新工具 `elementor-dynamic-tags-list`：列出可用標籤、設定與可選欄位。
+- JetEngine 的 listing 範本可以用 Elementor 工具編輯；Dynamic Field 等會自己取資料的元件，資料來源照同一套規則檢查。
+
+**其他**
+
+- 新增操作指引：自訂欄位、文章匯入、WooCommerce 匯入、JetEngine、Elementor 動態標籤。
+- 解除安裝時清掉匯入的背景工作與排程；有開清除資料時一併清掉匯入鍵與圖片來源的 meta。
+- YS CART 描述與商品頁籤：HTML 只差寫法（屬性順序、自閉合斜線、引號、實體寫法）時，不再警告「被安全過濾調整過」。
+
 ## 1.3.0（2026-12-08）
 
 ### Rank Math：補齊 SEO 功能

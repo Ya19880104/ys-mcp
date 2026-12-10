@@ -9,7 +9,7 @@
  * - post meta：圖片下載計畫 _ys_mcp_import_image_plan、寫到一半的商品標記 _ys_mcp_import_partial。
  * 鎖是資料庫具名鎖（GET_LOCK），不留任何資料。
  * purge_meta()：設定打開時才清（這些是內容的一部分，重新安裝後比對還用得到）：
- * - 商品的匯入鍵 _ys_mcp_import_key、附件的來源網址與雜湊 _ys_mcp_image_source_url／_ys_mcp_image_source_hash。
+ * - 商品與文章的匯入鍵 _ys_mcp_import_key、附件的來源網址與雜湊 _ys_mcp_image_source_url／_ys_mcp_image_source_hash、文章匯入記的附件來源網址 _ys_mcp_source_url。
  *
  * @package YangSheep\MCP\Import
  */
