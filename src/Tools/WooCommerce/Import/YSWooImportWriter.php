@@ -654,7 +654,8 @@ final class YSWooImportWriter {
 		);
 		$keys = array_map( 'strval', array_keys( (array) ( $touched['meta'] ?? [] ) ) );
 		foreach ( $keys as $key ) {
-			$wpdb->delete( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key ], [ '%d', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key
+			// 只刪這個鍵名本身（BINARY：資料庫比對不分大小寫與全形半形，變形鍵名的 meta 不是這一列寫的，不能跟著刪）。
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND BINARY meta_key = %s", $id, $key, $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			foreach ( (array) $snap['meta'] as $row ) {
 				if ( (string) $row['meta_key'] !== $key ) {
 					continue;

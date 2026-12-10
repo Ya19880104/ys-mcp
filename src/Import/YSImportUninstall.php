@@ -107,7 +107,7 @@ final class YSImportUninstall {
 		global $wpdb;
 		$deleted = 0;
 		foreach ( $keys as $key ) {
-			$deleted += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$deleted += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s AND BINARY meta_key = %s", $key, $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
 		if ( $deleted > 0 && function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
 			wp_cache_flush_group( 'post_meta' );

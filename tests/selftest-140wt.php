@@ -10,8 +10,9 @@
  * T2 鍵名變形（全形、重音、組合附加符號、相容字元、數學字母、零寬字元、控制字元、結尾空白、大小寫）：
  *    資料庫比對時會等於 _ys_mcp_／_elementor_ 開頭的，一律拒收（有 intl 與模擬沒有 intl 都要擋）；一般鍵（含中文、全形的一般字）照收。
  *    另外用這個站 postmeta.meta_key 的實際定序核對：資料庫認為等於正式鍵名的變形都要拒收。
- * T3 標記只認正式鍵名（BINARY meta_key）：大小寫或全形的變形 meta 不會被讀成標記、拿掉標記不會刪到它、clean() 不會挑到它；
- *    原始碼裡標記與解除安裝的查詢都帶 BINARY meta_key = %s。
+ * T3 商品匯入的 meta 查詢只認正式鍵名（BINARY meta_key）：大小寫或全形的變形 meta 不會被讀成標記、拿掉標記不會刪到它、
+ *    clean() 不會挑到它；不會被當成匯入鍵、圖片來源雜湊；寫入退回只刪寫過的鍵名，變形鍵名的 meta 留著；
+ *    原始碼裡標記、匯入鍵、圖片雜湊、退回、解除安裝的 meta_key 條件都帶 BINARY。
  * T4 具名鎖（模擬舊版資料庫：同一條連線拿新鎖會放掉前一把）：
  *    舊鎖拿不全（多把）或拿不回來（被別的連線拿走）：全部放掉、last_failure() 照實回 lost、refresh() 回 false；拿得回來的照舊（nesting）。
  *    背景匯入：那一列當失敗、訊息照實說；工作的鎖拿得回來就繼續下一列，拿不回來就停下、不再寫進度，下一段那一列的訊息照實說。
@@ -23,6 +24,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
+use YangSheep\MCP\Import\YSImportImageFetcher;
 use YangSheep\MCP\Import\YSImportJobs;
 use YangSheep\MCP\Import\YSImportLock;
 use YangSheep\MCP\Import\YSImportPartialMark;
@@ -31,6 +33,8 @@ use YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportCsv;
 use YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportFileRunner;
 use YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportFileTools;
 use YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportPartial;
+use YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportPlanner;
+use YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportWriter;
 
 $t_pass = 0;
 $t_fail = 0;
@@ -342,20 +346,75 @@ try {
 	$t_ok( '[T3] remove()：只刪正式鍵名，變形鍵名的 meta 留著', 2 === $t_look(), (string) $t_look() );
 	$cl = YSWooImportPartial::clean( $fake );
 	$t_ok( '[T3] clean()：不會挑到變形鍵名的 meta（不拿掉、不動商品）', 2 === $t_look() && [] === $cl['kept'] && [] === $cl['trashed'] && 'draft' === get_post_status( $p3 ), $t_js( $cl ) . ' left=' . $t_look() );
+	// 匯入鍵：變形鍵名不會被當成匯入鍵（不會把這一列對到別的商品）。
+	$p3k = $t_plain( $t_sku( 't3k' ) );
+	$kv  = $t_T . '-key';
+	foreach ( [ '_YS_MCP_IMPORT_KEY', "_\u{FF59}s_mcp_import_key" ] as $k ) {
+		$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $p3k, 'meta_key' => $k, 'meta_value' => $kv ], [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+		$t_metas[] = (int) $wpdb->insert_id;
+	}
+	$by_look = YSWooImportPlanner::ids_by_import_key( $kv );
+	$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $p3k, 'meta_key' => YSWooImportPlanner::META_IMPORT_KEY, 'meta_value' => $kv ], [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+	$t_metas[] = (int) $wpdb->insert_id;
+	$by_real   = YSWooImportPlanner::ids_by_import_key( $kv );
+	$t_ok( '[T3] 匯入鍵：變形鍵名不會被當成匯入鍵；正式鍵名照常找得到', [] === $by_look && [ $p3k ] === $by_real, $t_js( [ $by_look, $by_real ] ) );
+	// 圖片來源雜湊：變形鍵名不會被當成「同網址下載過」。
+	$url = 'https://example.invalid/' . $t_T . '.png';
+	$img = (int) wp_insert_attachment(
+		[
+			'post_title'     => $t_T . '-img',
+			'post_mime_type' => 'image/png',
+			'post_status'    => 'inherit',
+		],
+		$t_T . '-img.png'
+	);
+	$t_atts[] = $img;
+	foreach ( [ '_YS_MCP_IMAGE_SOURCE_HASH', "_\u{FF59}s_mcp_image_source_hash" ] as $k ) {
+		$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $img, 'meta_key' => $k, 'meta_value' => YSImportImageFetcher::hash( $url ) ], [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+		$t_metas[] = (int) $wpdb->insert_id;
+	}
+	$f_look = YSImportImageFetcher::find_existing( $url );
+	$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $img, 'meta_key' => YSImportImageFetcher::META_HASH, 'meta_value' => YSImportImageFetcher::hash( $url ) ], [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+	$t_metas[] = (int) $wpdb->insert_id;
+	$f_real    = YSImportImageFetcher::find_existing( $url );
+	$t_ok( '[T3] 圖片來源雜湊：變形鍵名不會被當成下載過；正式鍵名照常認得', $img > 0 && 0 === $f_look && $img === $f_real, $t_js( [ $img, $f_look, $f_real ] ) );
+	// 寫入失敗退回（restore）：只刪寫過的那個鍵名，變形鍵名的 meta 留著。
+	$p3r = $t_plain( $t_sku( 't3r' ) );
+	$rk  = '_ysmcp03_wt_x';
+	$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $p3r, 'meta_key' => $rk, 'meta_value' => 'old' ], [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+	$rid       = (int) $wpdb->insert_id;
+	$t_metas[] = $rid;
+	$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $p3r, 'meta_key' => strtoupper( $rk ), 'meta_value' => 'other' ], [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+	$t_metas[] = (int) $wpdb->insert_id;
+	$snap      = YSWooImportWriter::snapshot( $p3r );
+	$wpdb->update( $wpdb->postmeta, [ 'meta_value' => 'new' ], [ 'meta_id' => $rid ] ); // phpcs:ignore WordPress.DB
+	YSWooImportWriter::restore( $p3r, $snap, [ 'meta' => [ $rk => true ] ] );
+	$r_real = (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND BINARY meta_key = %s", $p3r, $rk ) ); // phpcs:ignore WordPress.DB
+	$r_look = (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND BINARY meta_key = %s", $p3r, strtoupper( $rk ) ) ); // phpcs:ignore WordPress.DB
+	$t_ok( '[T3] 寫入退回：寫過的鍵名寫回原值，變形鍵名的 meta 留著', 'old' === $r_real && 'other' === $r_look, $t_js( [ $r_real, $r_look ] ) );
+
 	$src  = static fn( string $rel ): string => (string) file_get_contents( YS_MCP_PLUGIN_DIR . $rel ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	$bad  = [];
-	foreach ( [ 'src/Import/YSImportPartialMark.php', 'src/Tools/WooCommerce/Import/YSWooImportPartial.php', 'src/Import/YSImportUninstall.php' ] as $rel ) {
+	$scan = [
+		'src/Import/YSImportPartialMark.php',
+		'src/Import/YSImportUninstall.php',
+		'src/Import/YSImportImageFetcher.php',
+		'src/Tools/WooCommerce/Import/YSWooImportPartial.php',
+		'src/Tools/WooCommerce/Import/YSWooImportPlanner.php',
+		'src/Tools/WooCommerce/Import/YSWooImportWriter.php',
+	];
+	foreach ( $scan as $rel ) {
 		$code = $src( $rel );
 		foreach ( explode( "\n", $code ) as $n => $line ) {
-			if ( false !== strpos( $line, 'postmeta' ) && false !== strpos( $line, 'meta_key' ) && false !== stripos( $line, 'SELECT' ) && false === strpos( $line, 'BINARY meta_key = %s' ) ) {
+			if ( false !== strpos( $line, 'postmeta' ) && preg_match( '/\bmeta_key\s*=\s*%s/', $line ) && preg_match( '/\b(SELECT|DELETE|UPDATE)\b/', $line ) && ! preg_match( '/BINARY\s+(\w+\.)?meta_key\s*=\s*%s/', $line ) ) {
 				$bad[] = basename( $rel ) . ':' . ( $n + 1 );
 			}
 		}
-		if ( false !== strpos( $code, '$wpdb->delete( $wpdb->postmeta' ) ) {
-			$bad[] = basename( $rel ) . '：$wpdb->delete 刪 postmeta（不分大小寫）';
+		if ( preg_match( '/\$wpdb->(delete|update)\(\s*\$wpdb->postmeta,[^;]*meta_key/', $code ) ) {
+			$bad[] = basename( $rel ) . '：$wpdb->delete／update 用 meta_key 當條件（不分大小寫）';
 		}
 	}
-	$t_ok( '[T3] 原始碼：標記與解除安裝的查詢都帶 BINARY meta_key = %s', [] === $bad, implode( '、', $bad ) );
+	$t_ok( '[T3] 原始碼：標記、匯入鍵、圖片雜湊、退回、解除安裝的 meta_key 條件都帶 BINARY', [] === $bad, implode( '、', $bad ) );
 
 	/* ───── T4 具名鎖拿不回來 ───── */
 	$t_other = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
