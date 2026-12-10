@@ -293,7 +293,7 @@ final class YSCartProductTools {
 		$payload             = self::payload( $id );
 		$payload['changed']  = array_keys( $changes );
 		$payload['readback'] = $result['readback'];
-		$payload['warnings'] = self::redirect_warnings( $result['query'] );
+		$payload['warnings'] = array_merge( (array) ( $plan['warnings'] ?? [] ), self::redirect_warnings( $result['query'] ) );
 		$payload['media']    = self::media_report( $media );
 		self::log( $id, '修改商品', [ 'fields' => array_keys( $changes ) ] );
 		return $payload;
@@ -890,10 +890,11 @@ final class YSCartProductTools {
 			}
 			// 1.4.0：會讀資料的短代碼（jet_engine、acf…）：新出現的拒收（修改時原本描述裡就有的照收）。
 			$before = $update ? self::fresh_product( (int) ( $input['product_id'] ?? 0 ) ) : null;
-			$data   = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( (string) $changes['description'], $before ? (string) ( $before->description ?? '' ) : '', 'description' );
-			if ( is_wp_error( $data ) ) {
-				return $data;
+			$sc     = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( (string) $changes['description'], $before ? (string) ( $before->description ?? '' ) : '', 'description' );
+			if ( is_wp_error( $sc ) ) {
+				return $sc;
 			}
+			$sc_warnings = array_values( array_map( 'strval', (array) $sc ) );
 		}
 		// 0.3.0-beta.9：描述以外的欄位（名稱、短描述、SEO、fields 裡的其他欄位）也跑不安全 HTML 檢查（YSHtmlGuard，一律嚴格）。
 		// 0.3.0-beta.12：每個欄位（第 1 層）不管鍵名都看危險網址（url_depth 1），只有 TEXT_FIELDS 不看（依據見常數）。
@@ -901,7 +902,10 @@ final class YSCartProductTools {
 		if ( is_wp_error( $unsafe ) ) {
 			return $unsafe;
 		}
-		return [ 'changes' => $changes ];
+		return [
+			'changes'  => $changes,
+			'warnings' => $sc_warnings ?? [], // 原本描述就有的會讀資料短代碼（照收並警告）。
+		];
 	}
 
 	/**

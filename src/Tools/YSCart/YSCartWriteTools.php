@@ -270,11 +270,11 @@ final class YSCartWriteTools {
 				return new \WP_Error( 'ys_mcp_yscart_html_rejected', '描述含有不收的 HTML（' . implode( '、', $bad ) . '）：不能有 script、style 標籤、iframe 等嵌入、事件屬性（onclick…）或 javascript: 網址。排版用一般標籤與 style 屬性即可。' );
 			}
 			// 1.4.0：會讀資料的短代碼（jet_engine、acf…）：新出現的拒收，原本描述裡就有的照收並警告。
-			$data = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( $html, (string) ( $product->description ?? '' ), 'description' );
-			if ( is_wp_error( $data ) ) {
-				return $data;
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( $html, (string) ( $product->description ?? '' ), 'description' );
+			if ( is_wp_error( $sc ) ) {
+				return $sc;
 			}
-			$warnings = array_merge( $warnings, $data );
+			$warnings = array_merge( $warnings, $sc );
 			$clean = wp_kses_post( $html );
 			if ( ! \YangSheep\MCP\Security\YSHtmlEquivalence::same( $html, $clean ) ) { // 只差寫法（屬性順序、自閉合斜線…）不警告。
 				$warnings[] = '描述裡有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同），請用 yscart-product-get 確認結果。';

@@ -396,6 +396,9 @@ final class YSCartImportPlanner {
 			foreach ( $upd['changes'] as $field => $value ) {
 				$plan['changes'][] = self::label( (string) $field ) . '：' . YSCartFormOps::show( self::current( $product, (string) $field ) ) . ' → ' . YSCartFormOps::show( $value );
 			}
+			foreach ( (array) ( $upd['warnings'] ?? [] ) as $w ) {
+				$plan['notes'][] = (string) $w;
+			}
 		}
 		if ( ! self::check_media( $plan, $err ) ) {
 			return;
