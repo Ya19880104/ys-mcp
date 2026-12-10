@@ -292,7 +292,7 @@ final class YSCartProductTools {
 		}
 		$payload             = self::payload( $id );
 		$payload['changed']  = array_keys( $changes );
-		$payload['readback'] = $result['readback'];
+		$payload['readback'] = YSCartDescriptionReadback::apply( is_array( $result['readback'] ?? null ) ? $result['readback'] : null, $id, $changes ); // 描述看資料庫（表單顯示值不準）。
 		$payload['warnings'] = array_merge( (array) ( $plan['warnings'] ?? [] ), self::redirect_warnings( $result['query'] ) );
 		$payload['media']    = self::media_report( $media );
 		self::log( $id, '修改商品', [ 'fields' => array_keys( $changes ) ] );
