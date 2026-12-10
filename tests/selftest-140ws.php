@@ -362,7 +362,7 @@ try {
 		'meta_data（WooCommerce）'      => [ 'PUT', '/wc/v3/products/' . $pid, [ 'meta_data' => [ [ 'key' => '_ys_mcp_import_partial', 'value' => $mark ] ] ] ],
 		'大小寫、前後空白'              => [ 'PUT', '/wc/v3/products/' . $pid, [ 'meta_data' => [ [ 'key' => ' _YS_MCP_Import_Partial', 'value' => 'x' ] ] ] ],
 		'meta 物件（WordPress 核心）'   => [ 'POST', '/wp/v2/posts', [ 'title' => 'x', 'meta' => [ '_ys_mcp_import_key' => 'x' ] ] ],
-		'批次（巢狀）'                  => [ 'POST', '/wc/v3/products/batch', [ 'update' => [ [ 'id' => $pid, 'meta_data' => [ [ 'key' => '_ys_mcp_import_partial', 'value' => 'x' ] ] ] ] ] ],
+		'巢狀（訂單項目的 meta_data）'  => [ 'PUT', '/wc/v3/orders/999999999', [ 'line_items' => [ [ 'id' => 1, 'meta_data' => [ [ 'key' => '_ys_mcp_x', 'value' => 'x' ] ] ] ] ] ],
 	];
 	$all = true;
 	$why = [];
@@ -379,7 +379,9 @@ try {
 			$why[] = $label . '：' . $t_msg( $v );
 		}
 	}
-	$t_ok( '[W1] rest-request：請求內容有 _ys_mcp_ 開頭的 meta 鍵就拒收（meta、meta_data、批次、不分大小寫）', $all, implode( '｜', $why ) );
+	$t_ok( '[W1] rest-request：請求內容有 _ys_mcp_ 開頭的 meta 鍵就拒收（meta、meta_data、巢狀、不分大小寫）', $all, implode( '｜', $why ) );
+	$nested = YSRestTools::internal_meta( [ 'requests' => [ [ 'body' => [ 'update' => [ [ 'meta_data' => [ [ 'key' => '_ys_mcp_import_partial' ] ] ] ] ] ] ] ] );
+	$t_ok( '[W1] internal_meta()：批次的 requests[].body 也看得到（批次路由本身另外整條擋）', '_ys_mcp_import_partial' === $nested && '' === YSRestTools::internal_meta( [ 'meta' => [ 'ys_mcp_x' => 1, 'x_ys_mcp_' => 1 ] ] ), $nested );
 	$v = YSRestTools::validate(
 		[
 			'method' => 'PUT',
