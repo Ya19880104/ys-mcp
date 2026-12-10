@@ -255,7 +255,7 @@ final class YSApprovalPreview {
 	}
 
 	/**
-	 * 1.4.0：存檔 JSON 加上「系統依核准規則代為核准」的標記（BY_RULE_KEY）；沒有預覽（空字串、解不開）時補一份只有標記的。純函式。
+	 * 1.4.0：存檔 JSON 加上「系統依核准規則代為核准」的標記（BY_RULE_KEY）；沒有預覽（空字串、解不開）時補一份只有標記與說明的。純函式。
 	 *
 	 * @param string $json build() 的 json。
 	 */
@@ -267,7 +267,7 @@ final class YSApprovalPreview {
 				'rows'     => [],
 				'warnings' => [],
 				'error'    => '',
-				'notes'    => [],
+				'notes'    => [ '依核准規則不用核准，由系統代為核准。' ],
 			];
 		}
 		$data[ self::BY_RULE_KEY ] = true;
