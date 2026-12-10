@@ -506,6 +506,14 @@ try {
 	// ─── 4 草稿（頁首按鈕＋社群、調色盤、頁尾版權）───
 	$v1a_add_to_header = static function ( array $hp, array $ids ): array {
 		$section = $hp['sections'][0];
+		// 站上的頁首已經擺了的元件不再加（同一個裝置擺兩次會被拒收）；沒擺的才加到中間列開頭。
+		$placed = [];
+		foreach ( $section['desktop'] as $row ) {
+			foreach ( (array) ( $row['placements'] ?? [] ) as $pl ) {
+				$placed = array_merge( $placed, array_map( 'strval', (array) ( $pl['items'] ?? [] ) ) );
+			}
+		}
+		$ids = array_values( array_diff( $ids, $placed ) );
 		foreach ( $section['desktop'] as $ri => $row ) {
 			if ( 'middle-row' !== ( $row['id'] ?? '' ) ) {
 				continue;

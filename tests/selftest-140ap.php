@@ -512,15 +512,16 @@ try {
 			'[6] 前提：測試帳號的核准規則是不用核准（訂閱者角色 none、管理員 self → 取最寬）',
 			static fn() => 'none' === YSApprovalRules::rule_for_user( $ap_adm ) && YSApprovalRules::skips_approval( $ap_adm ) && YSApprovalRules::can_self_approve( $ap_adm ) ? true : wp_json_encode( YSApprovalRules::rules() )
 		);
-		// 直接執行：沒有開單、執行了一次、稽核一筆成功並標「依核准規則不用核准」。
-		$ap_direct = static function ( string $short, array $args = [] ) use ( $ap_call, $ap_calls, $ap_appr_n, $ap_audit, $ap_agent, $ap_ns ) {
+		// 直接執行：沒有開單、執行了一次、稽核一筆成功。$by_rule＝true：本來要核准、是核准規則讓它直接執行，稽核要標「依核准規則不用核准」；
+		// false：授權本來就是自動（規則沒有改變什麼），稽核不能標這句。
+		$ap_direct = static function ( string $short, array $args = [], bool $by_rule = true ) use ( $ap_call, $ap_calls, $ap_appr_n, $ap_audit, $ap_agent, $ap_ns ) {
 			$n0 = $ap_calls( $short );
 			$a0 = $ap_appr_n( $ap_agent );
 			$r  = $ap_call( $ap_ns . $short, $args );
 			$au = $ap_audit( $ap_agent );
 			$ok = ! $r['error'] && $n0 + 1 === $ap_calls( $short ) && $a0 === $ap_appr_n( $ap_agent )
 				&& 'success' === ( $au['result'] ?? '' ) && $ap_ns . $short === ( $au['ability'] ?? '' )
-				&& false !== mb_strpos( (string) ( $au['message'] ?? '' ), '依核准規則不用核准' ) && 0 === (int) ( $au['approval_id'] ?? -1 );
+				&& $by_rule === ( false !== mb_strpos( (string) ( $au['message'] ?? '' ), '依核准規則不用核准' ) ) && 0 === (int) ( $au['approval_id'] ?? -1 );
 			return $ok ? true : wp_json_encode( [ $r, 'calls' => $ap_calls( $short ) - $n0, 'tickets' => $ap_appr_n( $ap_agent ) - $a0, 'audit' => $au ], JSON_UNESCAPED_UNICODE );
 		};
 		// 照樣開單：沒有執行、回 approval_required、有核准單；只限網站管理員（$admin_only）。
@@ -535,16 +536,16 @@ try {
 		$ap_try( '[6] 授權設要核准的寫入工具：直接執行、不開單，稽核標「依核准規則不用核准」', static fn() => $ap_direct( 'write', [ 'n' => 1 ] ) );
 		$ap_try( '[6] 授權設要核准的破壞性工具：直接執行、不開單', static fn() => $ap_direct( 'destroy', [ 'n' => 1 ] ) );
 		$ap_try(
-			'[6] 破壞性工具的自動授權（不是管理員設的）：核准鎖不鎖、直接執行',
+			'[6] 破壞性工具的自動授權（不是管理員設的）：核准鎖不鎖、直接執行（授權本來就是自動，稽核不標核准規則）',
 			static function () use ( $ap_direct, $ap_ns ) {
 				if ( YSToolCaller::approval_locked( $ap_ns . 'destroy-auto', YSAbilityPolicy::RISK_DESTRUCTIVE ) ) {
 					return '核准鎖還是鎖住';
 				}
-				return $ap_direct( 'destroy-auto', [ 'n' => 1 ] );
+				return $ap_direct( 'destroy-auto', [ 'n' => 1 ], false );
 			}
 		);
 		$ap_try( '[6] 條件核准（ys_approval_when 回 true）：直接執行', static fn() => $ap_direct( 'cond', [ 'n' => 1 ] ) );
-		$ap_try( '[6] 依輸入升級的工具、這次輸入不算破壞性：直接執行', static fn() => $ap_direct( 'escalate', [ 'danger' => false ] ) );
+		$ap_try( '[6] 依輸入升級的工具、這次輸入不算破壞性：直接執行（授權本來就是自動，稽核不標核准規則）', static fn() => $ap_direct( 'escalate', [ 'danger' => false ], false ) );
 		$ap_try( '[6] 依輸入算破壞性（ys_risk_when）：照樣開單、只限網站管理員、沒有執行', static fn() => $ap_ticket( 'escalate', [ 'danger' => true ], true ) );
 		$ap_try( '[6] 永遠要核准（meta ys_always_approval）：照樣開單、只限網站管理員、沒有執行', static fn() => $ap_ticket( 'always', [ 'n' => 1 ], true ) );
 		$ap_try( '[6] 永遠要核准（filter 加的）：照樣開單、只限網站管理員、沒有執行', static fn() => $ap_ticket( 'listed', [ 'n' => 1 ], true ) );
