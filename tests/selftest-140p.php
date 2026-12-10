@@ -55,6 +55,7 @@ use YangSheep\MCP\Approvals\YSApprovalRepository;
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Database\YSSettings;
 use YangSheep\MCP\Database\YSTableMaker;
+use YangSheep\MCP\Import\YSImportJobs;
 use YangSheep\MCP\Import\YSImportUninstall;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Security\YSReadOnlyGuard;
@@ -1160,6 +1161,52 @@ try {
 			} else {
 				$t_ok( '[14] 第三次更新已發佈的文章：開核准單', false, $m1['code'] . ' ' . $m1['text'] );
 			}
+
+			// 複審 F-D 小缺口：核准之後只改了欄位的值（修改時間、標題內文都沒動）→ 擋，欄位不被覆寫。
+			$mod_of = static fn( int $id ): string => (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_modified_gmt FROM {$wpdb->posts} WHERE ID = %d", $id ) ); // phpcs:ignore WordPress.DB
+			update_post_meta( $p_live->ID, $t_meta, $t_tag . ' 核准前欄位' );
+			$args_g = [ 'rows' => [ [ 'import_key' => $t_key( 'e2' ), 'fields' => [ $t_meta => $t_tag . ' 核准後欄位' ] ] ], 'on_existing' => 'update' ];
+			$g1     = $t_call( 'ys-mcp/posts-import', $args_g );
+			if ( $g1['approval_id'] > 0 ) {
+				$ag1     = YSApprovalRepository::find( $g1['approval_id'] );
+				$g_state = is_array( $ag1 ) ? YSApprovalPreview::tool_state( (string) $ag1['human_preview'] ) : null;
+				YSApprovalRepository::approve( $g1['approval_id'], $t_admin, 24 );
+				$mod_g = $mod_of( $p_live->ID );
+				update_post_meta( $p_live->ID, $t_meta, $t_tag . ' 別人改的欄位' );
+				$g2 = $t_call( 'ys-mcp/posts-import', $args_g + [ '_ys_approval_id' => $g1['approval_id'] ] );
+				clean_post_cache( $p_live->ID );
+				$t_ok(
+					'[14] 核准單記下每列的現值雜湊；核准之後只改了自訂欄位的值（修改時間沒動）：整批中止、欄位沒被覆寫、提示重新預覽',
+					is_array( $g_state['x'][0] ?? null ) && '' !== (string) ( $g_state['x'][0]['s'] ?? '' ) && [] === ( $g_state['x'][0]['d'] ?? null )
+						&& true === $g2['error'] && YSPostImportApproval::CODE === $g2['code'] && false !== strpos( $g2['text'], '自訂欄位在核准之後被改過' ) && false !== strpos( $g2['text'], '重新預覽' )
+						&& $t_tag . ' 別人改的欄位' === get_post_meta( $p_live->ID, $t_meta, true ) && $mod_g === $mod_of( $p_live->ID ),
+					$g2['code'] . ' ' . $g2['text'] . ' ' . wp_json_encode( $g_state['x'] ?? null )
+				);
+			} else {
+				$t_ok( '[14] 核准更新欄位：開核准單', false, $g1['code'] . ' ' . $g1['text'] );
+			}
+
+			// 核准時不是破壞性（清單從空變一項），核准之後有人把清單加到兩項 → 現在會縮短：整批中止，清單不動。
+			delete_post_meta( $p_live->ID, $t_list );
+			$args_h = [ 'rows' => [ [ 'import_key' => $t_key( 'e2' ), 'fields' => [ $t_list => [ 'a' ] ] ] ], 'on_existing' => 'update' ];
+			$h1     = $t_call( 'ys-mcp/posts-import', $args_h );
+			$ah1    = $h1['approval_id'] > 0 ? YSApprovalRepository::find( $h1['approval_id'] ) : null;
+			if ( is_array( $ah1 ) ) {
+				YSApprovalRepository::approve( $h1['approval_id'], $t_admin, 24 );
+				add_post_meta( $p_live->ID, $t_list, 'a' );
+				add_post_meta( $p_live->ID, $t_list, 'b' );
+				$h2 = $t_call( 'ys-mcp/posts-import', $args_h + [ '_ys_approval_id' => $h1['approval_id'] ] );
+				clean_post_cache( $p_live->ID );
+				$t_ok(
+					'[14] 核准時不是破壞性、核准之後變成會縮短清單：整批中止（核准時不會清空，現在會清空或縮短）、清單沒被縮短',
+					false === strpos( (string) $ah1['human_preview'], '"ys_admin_only":true' )
+						&& true === $h2['error'] && YSPostImportApproval::CODE === $h2['code'] && false !== strpos( $h2['text'], '現在會清空或縮短 ' . $t_list ) && false !== strpos( $h2['text'], '重新預覽' )
+						&& [ 'a', 'b' ] === get_post_meta( $p_live->ID, $t_list ),
+					$h2['code'] . ' ' . $h2['text']
+				);
+			} else {
+				$t_ok( '[14] 核准更新清單欄位：開核准單', false, $h1['code'] . ' ' . $h1['text'] );
+			}
 		} else {
 			$t_skipf( '[14] 更新已發佈的文章（核准綁比對結果）', '[10] 的已發佈文章不在' );
 		}
@@ -1168,39 +1215,135 @@ try {
 	$t_ok( '[14] 沒有經核准執行（直接呼叫）不比對核准單', 0 === YSPostImportApproval::approval_id() && true === YSPostImportApproval::check( YSPostImportPlan::build( $rw( [ $t_meta => 'x' ] ) ) ) );
 	YSPostImportPlan::flush();
 
-	// 中斷留下的半成品：新建時帶標記、發佈時還在、整列寫完才拿掉。
+	// 中斷留下的半成品：新建時帶簽過的標記、發佈時還在、整列寫完才拿掉；這一批的工作紀錄也刪掉。
+	$mark_on1 = isset( $mine[0] ) ? YSPostImportPartial::parse( (string) $mine[0]['part'] ) : null;
 	$t_ok(
-		'[14] 新建的列：建立當下就帶半成品標記、發佈當下還在、整列寫完才拿掉',
-		isset( $mine[0], $pub[0] ) && '' !== $mine[0]['part'] && '' !== $pub[0]['part'] && $on1 && ! metadata_exists( 'post', $on1->ID, YSPostImportPartial::META ),
+		'[14] 新建的列：建立當下就帶簽過的半成品標記、發佈當下還在、整列寫完才拿掉，這一批的工作紀錄也刪掉',
+		isset( $pub[0] ) && null !== $mark_on1 && 'post' === $mark_on1['type'] && $mine[0]['part'] === $pub[0]['part'] && $on1 && '' === YSPostImportPartial::value_of( $on1->ID ) && null === YSImportJobs::get( $mark_on1['job'] ),
 		(string) wp_json_encode( $mine, JSON_UNESCAPED_UNICODE )
 	);
-	// 模擬中斷：帶標記的草稿（還沒寫完）與帶標記但已發佈（最後一步之後才中斷）。
-	$half  = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 中斷半成品', 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'half' ), YSPostImportPartial::META => 'p:test:0' ] ] );
-	$halfl = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 中斷但已發佈', 'post_status' => 'publish', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'half2' ), YSPostImportPartial::META => 'p:test:1' ] ] );
-	$in_h  = [
+	$t_ok(
+		'[14] 標記格式：沒簽章、簽章不對、改了任何一段都解不出來',
+		null === YSPostImportPartial::parse( 'p:test:0' ) && null === YSPostImportPartial::parse( YSPostImportPartial::VERSION . '|imp_aaaaaaaaaaaa|0|post|' . str_repeat( 'a', 32 ) )
+			&& null === YSPostImportPartial::parse( str_replace( '|post|', '|page|', YSPostImportPartial::make( 'imp_aaaaaaaaaaaa', 0, 'post' ) ) )
+			&& null === YSPostImportPartial::parse( str_replace( '|0|', '|1|', YSPostImportPartial::make( 'imp_aaaaaaaaaaaa', 0, 'post' ) ) )
+			&& [ 'job' => 'imp_aaaaaaaaaaaa', 'index' => 0, 'type' => 'post' ] === YSPostImportPartial::parse( YSPostImportPartial::make( 'imp_aaaaaaaaaaaa', 0, 'post' ) )
+	);
+
+	// 這一批的工作紀錄（只看 posts-import 建的）。
+	$t_pjobs = static fn(): array => array_map( 'strval', (array) $wpdb->get_col( $wpdb->prepare( 'SELECT job_id FROM ' . YSImportJobs::table() . " WHERE part = '' AND part_value LIKE %s", '%' . $wpdb->esc_like( '"source":"posts-import"' ) . '%' ) ) ); // phpcs:ignore WordPress.DB
+	$jobs0   = $t_pjobs();
+	// 模擬中斷：用類別自己的函式做出簽過的標記與認領（等於匯入寫到一半）。
+	$sim  = static function ( string $title, string $status, string $type, string $key, int $index, string $job ) use ( $t_tag ): int {
+		$meta = [ YSPostImportPartial::META => YSPostImportPartial::make( $job, $index, $type ) ];
+		if ( '' !== $key ) {
+			$meta[ YSPostImportPlan::KEY_META ] = $key;
+		}
+		$id = (int) wp_insert_post( [ 'post_title' => $t_tag . ' ' . $title, 'post_status' => $status, 'post_type' => $type, 'meta_input' => $meta ] );
+		YSPostImportPartial::claim( $job, $index, $id );
+		return $id;
+	};
+	$job  = YSPostImportPartial::start();
+	$half  = $sim( '中斷半成品', 'draft', 'post', $t_key( 'half' ), 0, $job );
+	$halfl = $sim( '中斷但已發佈', 'publish', 'post', $t_key( 'half2' ), 1, $job );
+	// 偽造、核對不過的標記（複審 D）：沒簽章的舊格式、工作紀錄不在、中斷之後被改過、抄別篇的有效標記、全形變形的 meta key。
+	$draft   = static fn( string $title, string $key, array $meta ): int => (int) wp_insert_post( [ 'post_title' => $t_tag . ' ' . $title, 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $key ] + $meta ] );
+	$f_raw   = $draft( '偽造標記', $t_key( 'f1' ), [ YSPostImportPartial::META => 'p:test:0' ] );
+	$f_nojob = $draft( '工作不在', $t_key( 'f2' ), [ YSPostImportPartial::META => YSPostImportPartial::make( 'imp_' . str_repeat( 'z', 12 ), 0, 'post' ) ] );
+	$job3    = YSPostImportPartial::start();
+	$f_late  = $sim( '中斷之後被改過', 'draft', 'post', $t_key( 'f3' ), 0, $job3 );
+	$later   = gmdate( 'Y-m-d H:i:s', time() + 600 );
+	$wpdb->update( $wpdb->posts, [ 'post_modified_gmt' => $later, 'post_modified' => get_date_from_gmt( $later ) ], [ 'ID' => $f_late ], [ '%s', '%s' ], [ '%d' ] ); // phpcs:ignore WordPress.DB
+	clean_post_cache( $f_late );
+	$f_copy  = $draft( '抄來的標記', $t_key( 'f5' ), [ YSPostImportPartial::META => YSPostImportPartial::value_of( $half ) ] );
+	$variant = '_ｙs_mcp_post_import_partial';
+	$f_var   = $draft( '全形變形鍵', $t_key( 'f4' ), [] );
+	$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $f_var, 'meta_key' => $variant, 'meta_value' => YSPostImportPartial::make( $job, 7, 'post' ) ], [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+	YSPostImportPartial::claim( $job, 7, $f_var ); // 連簽章、認領都對，變形的鍵也不算。
+	wp_cache_delete( $f_var, 'post_meta' );
+	$ci_same = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $f_var, YSPostImportPartial::META ) ); // phpcs:ignore WordPress.DB
+	$f_page  = $sim( '別的類型半成品', 'draft', 'page', '', 2, $job );
+	$why     = [
+		'raw'   => YSPostImportPartial::verify( $f_raw ),
+		'nojob' => YSPostImportPartial::verify( $f_nojob ),
+		'late'  => YSPostImportPartial::verify( $f_late ),
+		'copy'  => YSPostImportPartial::verify( $f_copy ),
+		'var'   => YSPostImportPartial::verify( $f_var ),
+		'half'  => YSPostImportPartial::verify( $half ),
+	];
+	$t_ok(
+		'[14] 核對：只有簽章、認領、建立與修改時間都對的才算半成品；偽造、工作不在、中斷後被改過、抄來的、變形的鍵都不算',
+		[ 'raw' => '標記格式或簽章不對', 'nojob' => '工作紀錄不在', 'late' => '中斷之後被改過', 'copy' => '工作沒有認領這一篇', 'var' => '標記格式或簽章不對', 'half' => '' ] === $why
+			&& YSPostImportPartial::is_partial( $half ) && ! YSPostImportPartial::is_partial( $halfl ) && ! YSPostImportPartial::is_partial( $f_raw ) && ! YSPostImportPartial::is_partial( $f_var ) && ! YSPostImportPartial::is_partial( $f_copy ),
+		(string) wp_json_encode( $why, JSON_UNESCAPED_UNICODE ) . ' 資料庫把全形鍵當成同一個鍵：' . $ci_same
+	);
+	$in_h = [
 		'rows' => [
 			[ 'import_key' => $t_key( 'half' ), 'title' => $t_tag . ' 中斷後重送' ],
 			[ 'import_key' => $t_key( 'half2' ), 'title' => $t_tag . ' 中斷但已發佈' ],
+			[ 'import_key' => $t_key( 'f1' ), 'title' => 'x' ],
+			[ 'import_key' => $t_key( 'f2' ), 'title' => 'x' ],
+			[ 'import_key' => $t_key( 'f3' ), 'title' => 'x' ],
+			[ 'import_key' => $t_key( 'f4' ), 'title' => 'x' ],
+			[ 'import_key' => $t_key( 'f5' ), 'title' => 'x' ],
 		],
 	];
 	YSPostImportPlan::flush();
-	$hp = YSPostImportTools::preview_tool( $in_h );
-	$t_ok( '[14] 預覽：帶標記的草稿當成不存在（新建）、帶標記但已發佈的照常對到（略過）', 'create' === ( $hp['rows'][0]['action'] ?? '' ) && 'skip' === ( $hp['rows'][1]['action'] ?? '' ) && $halfl === (int) ( $hp['rows'][1]['post_id'] ?? 0 ), $t_msg( $hp ) );
+	$hp      = YSPostImportTools::preview_tool( $in_h );
+	$hp_acts = array_map( static fn( $r ) => (string) ( $r['action'] ?? '' ) . '#' . (int) ( $r['post_id'] ?? 0 ), (array) ( $hp['rows'] ?? [] ) );
+	$t_ok(
+		'[14] 預覽：核對通過的草稿當成不存在（新建）；已發佈的、偽造或核對不過的標記照常對到原文章（略過，不會重複新建）',
+		[ 'create#0', 'skip#' . $halfl, 'skip#' . $f_raw, 'skip#' . $f_nojob, 'skip#' . $f_late, 'skip#' . $f_var, 'skip#' . $f_copy ] === $hp_acts,
+		$t_msg( $hp ) . ' ' . implode( ',', $hp_acts )
+	);
 	YSPostImportPlan::flush();
 	$hr   = $t_imp( $in_h );
 	$hnew = $t_post( $t_key( 'half' ) );
-	clean_post_cache( $half );
-	clean_post_cache( $halfl );
+	foreach ( [ $half, $halfl, $f_raw, $f_nojob, $f_late, $f_var, $f_copy, $f_page ] as $one ) {
+		clean_post_cache( $one );
+	}
+	$untouched = static fn( int $id, string $title ): bool => 'draft' === get_post_status( $id ) && $t_tag . ' ' . $title === get_post( $id )->post_title && '' === YSPostImportPartial::value_of( $id );
 	$t_ok(
-		'[14] 執行：半成品丟到垃圾桶（不是永久刪除）、拿掉標記、重新建立一篇；已發佈的只拿掉標記',
+		'[14] 執行：核對通過的半成品移到垃圾桶（不是永久刪除）、重新建立一篇；已發佈的只拿掉標記',
 		'ok' === ( $hr['status'] ?? '' ) && 'created' === ( $hr['results'][0]['status'] ?? '' ) && 'skipped' === ( $hr['results'][1]['status'] ?? '' )
-			&& 'trash' === get_post_status( $half ) && ! metadata_exists( 'post', $half, YSPostImportPartial::META ) && [ $half ] === ( $hr['cleaned_partial'] ?? null ) && false !== strpos( (string) $hr['message'], '垃圾桶' )
-			&& $hnew && $hnew->ID !== $half && ! metadata_exists( 'post', $hnew->ID, YSPostImportPartial::META )
-			&& 'publish' === get_post_status( $halfl ) && ! metadata_exists( 'post', $halfl, YSPostImportPartial::META ),
+			&& 'trash' === get_post_status( $half ) && '' === YSPostImportPartial::value_of( $half ) && [ $half ] === ( $hr['cleaned_partial'] ?? null ) && false !== strpos( (string) $hr['message'], '垃圾桶' )
+			&& $hnew && $hnew->ID !== $half && '' === YSPostImportPartial::value_of( $hnew->ID )
+			&& 'publish' === get_post_status( $halfl ) && '' === YSPostImportPartial::value_of( $halfl ),
 		$t_msg( $hr )
 	);
+	$t_ok(
+		'[14] 執行：偽造、工作不在、中斷後被改過、抄來的標記只拿掉標記，文章不動（不進垃圾桶、標題不變）；結果說明有幾篇只拿掉標記',
+		$untouched( $f_raw, '偽造標記' ) && $untouched( $f_nojob, '工作不在' ) && $untouched( $f_late, '中斷之後被改過' ) && $untouched( $f_copy, '抄來的標記' )
+			&& [ 'skipped', 'skipped', 'skipped', 'skipped', 'skipped' ] === array_column( array_slice( (array) ( $hr['results'] ?? [] ), 2 ), 'status' )
+			&& false !== strpos( (string) $hr['message'], '5 篇帶著半成品標記' ), // 已發佈的 1 篇＋核對不過的 4 篇。
+		$t_msg( $hr )
+	);
+	$var_left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND BINARY meta_key = %s", $f_var, $variant ) ); // phpcs:ignore WordPress.DB
+	$t_ok( '[14] 全形變形的 meta key：不認、不刪、文章不動', 'draft' === get_post_status( $f_var ) && 1 === $var_left, "var_left={$var_left} ci_same={$ci_same}" );
+	$t_ok( '[14] 只清這次匯入的文章類型：別的類型（頁面）的半成品不動', 'draft' === get_post_status( $f_page ) && '' !== YSPostImportPartial::value_of( $f_page ) );
+	$pg_clean = YSPostImportPartial::clean( [ 'page' ] );
+	clean_post_cache( $f_page );
+	$t_ok( '[14] 匯入頁面時才清頁面的半成品（移到垃圾桶）', [ $f_page ] === $pg_clean['trashed'] && 'trash' === get_post_status( $f_page ), (string) wp_json_encode( $pg_clean ) );
+	if ( post_type_exists( 'product' ) ) {
+		// 商品這類交易資料：就算標記、簽章、認領都對也不算（posts-import 不能寫的類型），只拿掉標記。
+		$f_prod   = $sim( '商品草稿', 'draft', 'product', '', 3, $job );
+		$why_prod = YSPostImportPartial::verify( $f_prod );
+		$pr_clean = YSPostImportPartial::clean( [ 'product' ] );
+		clean_post_cache( $f_prod );
+		$t_ok( '[14] 商品草稿帶著有效標記也不會被移到垃圾桶（類型不對，只拿掉標記）', '文章類型不對' === $why_prod && [] === $pr_clean['trashed'] && [ $f_prod ] === $pr_clean['kept'] && 'draft' === get_post_status( $f_prod ) && '' === YSPostImportPartial::value_of( $f_prod ), $why_prod . ' ' . wp_json_encode( $pr_clean ) );
+	} else {
+		$t_skipf( '[14] 商品草稿帶著有效標記', '這個站沒有商品類型' );
+	}
+	// 變形鍵那篇的認領只能自己拿掉（清理認不出變形的鍵）；拿掉後工作紀錄沒有認領就刪。
+	YSPostImportPartial::release( $job, 7 );
+	YSPostImportPartial::finish( $job );
+	$jobs_left = array_values( array_diff( $t_pjobs(), $jobs0 ) );
+	$t_ok( '[14] 匯入與清理結束後，這次建的工作紀錄都刪掉了（沒有留下認領）', [] === $jobs_left && null === YSImportJobs::get( $job ) && null === YSImportJobs::get( $job3 ), (string) wp_json_encode( $jobs_left ) );
+	foreach ( $jobs_left as $jl ) {
+		YSImportJobs::delete( $jl );
+	}
 	$t_ok( '[14] 解除安裝會清文章匯入的半成品標記', in_array( YSPostImportPartial::META, YSImportUninstall::RUNTIME_META, true ) );
-	$left_part = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s", YSPostImportPartial::META ) ); // phpcs:ignore WordPress.DB
+	$left_part = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE BINARY meta_key = %s", YSPostImportPartial::META ) ); // phpcs:ignore WordPress.DB
 	$t_ok( '[14] 跑完之後站上沒有留下半成品標記（失敗還原、時間用完的列也沒有）', 0 === $left_part, (string) $left_part );
 	YSPostImportPlan::flush();
 } catch ( \Throwable $e ) {

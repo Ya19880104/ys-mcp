@@ -10,6 +10,9 @@
  *
  * 指紋：新建＝c；略過＝s<id>；更新＝u<id>@<修改時間 GMT>#<內容 hash 前 12 碼>；不合格＝e。
  * 修改時間與內容直接查資料表（別的程序剛改的也看得到；同一秒內改了狀態、標題、內文也比得出來）。
+ * 更新的列另外記（複審 F-D）：這一列會動到的現值雜湊（作者、這一列給的分類法現在的分類、主圖、Rank Math 各鍵與主要分類、
+ * 匯入鍵、fields 各欄位的現值；這些改了不會動到修改時間），與 fields 會清空或縮短的欄位（F-C 的判斷）。
+ * 執行時重算：現值雜湊不同、或多了核准時沒有的清空或縮短欄位（原本不是破壞性、現在是）→ 整批不寫。
  *
  * @package YangSheep\MCP\Tools\Core
  */
@@ -19,6 +22,7 @@ namespace YangSheep\MCP\Tools\Core;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Approvals\YSApprovalRepository;
 use YangSheep\MCP\Server\YSToolCaller;
+use YangSheep\MCP\Tools\RankMath\YSRankMathImport;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -41,7 +45,63 @@ final class YSPostImportApproval {
 	 * @return array<string, mixed>
 	 */
 	public static function state( array $plan ): array {
-		return [ 'fp' => self::fingerprints( $plan ) ];
+		return [
+			'fp' => self::fingerprints( $plan ),
+			'x'  => self::extras( $plan ),
+		];
+	}
+
+	/**
+	 * 每列（依列索引）會動到的現值雜湊與會清空或縮短的欄位。
+	 *
+	 * @param array<string, mixed> $plan YSPostImportPlan::build()。
+	 * @return array<int, array{s: string, d: string[]}>
+	 */
+	public static function extras( array $plan ): array {
+		$out = [];
+		foreach ( $plan['rows'] as $r ) {
+			$out[ (int) $r['index'] ] = [
+				's' => self::target_state( $r ),
+				'd' => array_values( array_map( 'strval', YSPostImportPlan::cleared_fields( $r ) ) ),
+			];
+		}
+		ksort( $out );
+		return array_values( $out );
+	}
+
+	/**
+	 * 更新的列會動到的現值雜湊（作者、分類、主圖、Rank Math、匯入鍵、fields 現值）；不是更新回空字串。
+	 *
+	 * @param array<string, mixed> $r 列的規劃。
+	 */
+	public static function target_state( array $r ): string {
+		if ( 'update' !== (string) $r['action'] || ! $r['post'] instanceof \WP_Post ) {
+			return '';
+		}
+		$id  = (int) $r['post']->ID;
+		$row = self::row( $id );
+		$now = [
+			'author' => null !== $row ? (int) $row->post_author : 0,
+			'fields' => $r['fields_before'],
+			'terms'  => [],
+			'thumb'  => is_array( $r['featured'] ) ? (int) get_post_thumbnail_id( $id ) : null,
+			'rm'     => [],
+			'pt'     => [],
+			'key'    => (string) get_post_meta( $id, YSPostImportPlan::KEY_META, true ),
+		];
+		foreach ( array_keys( $r['taxonomies'] ) as $tax ) {
+			$ids = wp_get_object_terms( $id, (string) $tax, [ 'fields' => 'ids' ] );
+			$ids = is_array( $ids ) ? array_map( 'intval', $ids ) : [];
+			sort( $ids );
+			$now['terms'][ (string) $tax ] = $ids;
+		}
+		foreach ( array_keys( $r['rank_math'] ) as $key ) {
+			$now['rm'][ (string) $key ] = YSRankMathImport::current( $id, (string) $key );
+		}
+		foreach ( array_keys( $r['primary'] ) as $tax ) {
+			$now['pt'][ (string) $tax ] = YSRankMathImport::current_primary( $id, (string) $tax );
+		}
+		return substr( md5( (string) wp_json_encode( $now ) ), 0, 16 );
 	}
 
 	/**
@@ -88,12 +148,36 @@ final class YSPostImportApproval {
 	 * @return string[]|null
 	 */
 	public static function approved( int $approval_id ): ?array {
+		$state = self::approved_state( $approval_id );
+		return null !== $state ? $state['fp'] : null;
+	}
+
+	/**
+	 * 核准單記的整份紀錄（指紋與每列的現值雜湊、清空欄位）；沒有或不完整回 null。
+	 *
+	 * @param int $approval_id 核准單號。
+	 * @return array{fp: string[], x: array<int, array{s: string, d: string[]}>}|null
+	 */
+	public static function approved_state( int $approval_id ): ?array {
 		if ( $approval_id <= 0 ) {
 			return null;
 		}
 		$row   = YSApprovalRepository::find( $approval_id );
 		$state = is_array( $row ) ? YSApprovalPreview::tool_state( (string) ( $row['human_preview'] ?? '' ) ) : null;
-		return is_array( $state ) && is_array( $state['fp'] ?? null ) ? array_values( array_map( 'strval', $state['fp'] ) ) : null;
+		if ( ! is_array( $state ) || ! is_array( $state['fp'] ?? null ) || ! is_array( $state['x'] ?? null ) ) {
+			return null;
+		}
+		$x = [];
+		foreach ( array_values( $state['x'] ) as $one ) {
+			$x[] = [
+				's' => is_array( $one ) ? (string) ( $one['s'] ?? '' ) : '',
+				'd' => is_array( $one ) && is_array( $one['d'] ?? null ) ? array_values( array_map( 'strval', $one['d'] ) ) : [],
+			];
+		}
+		return [
+			'fp' => array_values( array_map( 'strval', $state['fp'] ) ),
+			'x'  => $x,
+		];
 	}
 
 	/**
@@ -107,25 +191,36 @@ final class YSPostImportApproval {
 		if ( $approval <= 0 ) {
 			return true;
 		}
-		$want = self::approved( $approval );
-		if ( null === $want ) {
+		$state = self::approved_state( $approval );
+		if ( null === $state ) {
 			return new \WP_Error( self::CODE, '整批中止，沒有寫入：核准單沒有記下開單時每一列比對到的文章（預覽產生失敗）。請先用 posts-import-preview 重新預覽，再送一次（會開新的核准單）。' );
 		}
+		$want  = $state['fp'];
 		$now   = self::fingerprints( $plan );
+		$extra = self::extras( $plan );
 		$lines = [];
 		if ( count( $want ) !== count( $now ) ) {
 			$lines[] = '列數不同（核准時 ' . count( $want ) . ' 列，現在 ' . count( $now ) . ' 列）。';
 		}
 		foreach ( $now as $i => $fp ) {
 			$old = $want[ $i ] ?? '';
-			if ( $old === $fp ) {
+			if ( $old !== $fp ) {
+				$then    = self::describe( $old );
+				$current = self::describe( $fp );
+				$lines[] = $then === $current
+					? '第 ' . ( $i + 1 ) . ' 列（' . $current . '：標題、內文、摘要、代稱或狀態在核准之後被改過）。'
+					: '第 ' . ( $i + 1 ) . ' 列（核准時：' . $then . '；現在：' . $current . '）。';
 				continue;
 			}
-			$then    = self::describe( $old );
-			$current = self::describe( $fp );
-			$lines[] = $then === $current
-				? '第 ' . ( $i + 1 ) . ' 列（' . $current . '：標題、內文、摘要、代稱或狀態在核准之後被改過）。'
-				: '第 ' . ( $i + 1 ) . ' 列（核准時：' . $then . '；現在：' . $current . '）。';
+			$was = $state['x'][ $i ] ?? null;
+			$cur = $extra[ $i ] ?? [ 's' => '', 'd' => [] ];
+			// 核准時沒有清空、現在會清空或縮短的欄位（原本不是破壞性的寫入變成破壞性）。
+			$new_danger = array_values( array_diff( $cur['d'], is_array( $was ) ? $was['d'] : [] ) );
+			if ( [] !== $new_danger ) {
+				$lines[] = '第 ' . ( $i + 1 ) . ' 列（' . self::describe( $fp ) . '）：核准時不會清空，現在會清空或縮短 ' . implode( '、', $new_danger ) . '（破壞性）。';
+			} elseif ( ! is_array( $was ) || $was['s'] !== $cur['s'] ) {
+				$lines[] = '第 ' . ( $i + 1 ) . ' 列（' . self::describe( $fp ) . '）：作者、分類、主圖、Rank Math、匯入鍵或自訂欄位在核准之後被改過。';
+			}
 		}
 		if ( [] === $lines ) {
 			return true;
