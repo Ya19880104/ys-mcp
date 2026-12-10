@@ -258,6 +258,11 @@ final class YSTableMaker {
 		}
 
 		// v10（1.4.0）：從 10 以前升上來時，Blocksy 發布的既有授權由「要核准」改成「自動」（跑一次）。失敗就不寫版本，下次載入再試。
+		// 同一個程序裡檔案被換成沒有這個類別的版本（例：wp-cli 以 --force 降版後啟用，記憶體裡還是這一版的程式）：
+		// 不跑、也不寫版本，讓換上去的那一版下次載入時照它自己的規則處理（class_exists 走自動載入，檔案不在就回 false，不會致命錯誤）。
+		if ( ! class_exists( \YangSheep\MCP\Policy\YSBlocksyPublishMigration::class ) ) {
+			return false;
+		}
 		if ( ! \YangSheep\MCP\Policy\YSBlocksyPublishMigration::migrate( $from ) ) {
 			return false;
 		}
