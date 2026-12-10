@@ -7,7 +7,7 @@
  * - 權限：物件層（edit_post／edit_term／edit_user／選項頁的 capability）＋提供者逐欄檢查；include_pii 要 manage_options。
  * - fields-update：要帶 fields-get 的 hash（expected_hash，樂觀鎖）；先全部驗證，有一個不過就整批不寫；寫入失敗會還原已寫的。
  *   已上線的物件（文章是 publish、private、future；已存在的分類項目、使用者；選項頁）要核准（approval_when；誰能核准照核准規則），草稿、待審照授權；
- *   清空欄位、清單類（repeater、flexible、相簿、多選…）項目變少、group 子欄位清空時升成破壞性（risk_when：一定要核准，而且只有網站管理員能核准）。
+ *   清空欄位、清單類（repeater、flexible、相簿、多選…）項目變少、group 或列裡的子欄位清空、整個換掉的物件少了有值的鍵時升成破壞性（risk_when：一定要核准，而且只有網站管理員能核准）。
  *   模組 compute 回的 props（WooCommerce 商品價格、重量、尺寸）在欄位寫完後套到商品上；失敗時欄位也還原。
  *
  * @package YangSheep\MCP\Tools\Core
@@ -109,7 +109,7 @@ final class YSFieldTools {
 			],
 			'fields-update' => [
 				'label'         => '修改欄位值',
-				'description'   => '修改一個物件的自訂欄位：values 是 { 名稱: 新值 }（名稱照 fields-schema，null＝清空），要帶 fields-get 的 hash（expected_hash；讀取後被改過就拒絕）。先全部驗證，有一個不過就整批不寫；寫到一半失敗會把已寫的還原。只送要改的欄位；ACF group 只寫有送的子欄位，repeater、flexible、相簿、多選是整組換掉。模組宣告了計算（compute）的欄位群組，送了任何一個欄位或輸入就重算整組，可能連帶改商品價格。已上線的物件（已發佈、私密、排程的文章與其變體、已存在的分類項目與使用者、選項頁）要核准（誰能核准照網站的核准規則，角色設成本人核准的可以自己核准），草稿、待審照授權（自動就直接寫）；清空有值的欄位、清單類（repeater、flexible、相簿、多選、多篇文章…）項目變少、group 的子欄位清空，算破壞性操作：不管授權怎麼設都要核准，而且只有網站管理員能核准。',
+				'description'   => '修改一個物件的自訂欄位：values 是 { 名稱: 新值 }（名稱照 fields-schema，null＝清空），要帶 fields-get 的 hash（expected_hash；讀取後被改過就拒絕）。先全部驗證，有一個不過就整批不寫；寫到一半失敗會把已寫的還原。只送要改的欄位；ACF group 只寫有送的子欄位；repeater、flexible 的列照位置對應（每列沒送的子欄位保留原值，少送的列刪掉）；相簿、多選是整組換掉；ACF 雙向關聯加入、移除的對方都要能編輯。模組宣告了計算（compute）的欄位群組，送了任何一個欄位或輸入就重算整組，可能連帶改商品價格。已上線的物件（已發佈、私密、排程的文章與其變體、已存在的分類項目與使用者、選項頁）要核准（誰能核准照網站的核准規則，角色設成本人核准的可以自己核准），草稿、待審照授權（自動就直接寫）；清空有值的欄位、清單類（repeater、flexible、相簿、多選、多篇文章…）項目變少、group 或列裡的子欄位清空、整個換掉的物件值少了原本有值的鍵，算破壞性操作：不管授權怎麼設都要核准，而且只有網站管理員能核准。',
 				'risk'          => YSAbilityPolicy::RISK_WRITE,
 				'capability'    => 'edit_posts',
 				'idempotent'    => true,
@@ -284,7 +284,7 @@ final class YSFieldTools {
 	}
 
 	/**
-	 * fields-update 依輸入升級風險：清空有值的欄位、清單類（repeater、flexible、相簿、關聯、多選、checkbox、陣列）項目變少 → 破壞性。
+	 * fields-update 依輸入升級風險：清空有值的欄位、清單類（repeater、flexible、相簿、關聯、多選、checkbox、陣列）項目變少、列或 group 裡的子欄位清空、整個換掉的物件少了有值的鍵 → 破壞性（見 loses()）。
 	 *
 	 * @param mixed $input 輸入。
 	 */
@@ -470,18 +470,12 @@ final class YSFieldTools {
 		$out     = [];
 		foreach ( $plan['prep']['after'] as $name => $after ) {
 			$before = $plan['prep']['before'][ $name ] ?? null;
-			if ( self::is_empty( $after ) && ! self::is_empty( $before ) ) {
-				$out[] = (string) $name;
-				continue;
-			}
-			// 整組換掉的清單類（repeater、flexible、相簿、多選、多篇文章／分類／使用者、schema 是陣列的 meta）：項目變少也算。
 			$schema = is_array( $schemas[ $name ] ?? null ) ? $schemas[ $name ] : [];
-			if ( ( in_array( $types[ $name ] ?? '', self::LIST_TYPES, true ) || 'array' === ( $schema['type'] ?? '' ) ) && is_array( $after ) && is_array( $before ) && count( $after ) < count( $before ) ) {
-				$out[] = (string) $name;
-				continue;
+			// 清單類（repeater、flexible、相簿、多選、多篇文章／分類／使用者）就算 schema 沒寫 array 也當清單比。
+			if ( in_array( $types[ $name ] ?? '', self::LIST_TYPES, true ) && ! isset( $schema['type'] ) ) {
+				$schema['type'] = 'array';
 			}
-			// group 只寫有送的子欄位：任何子欄位（含巢狀）從有值變成空、或子欄位裡的列變少，也算。
-			if ( 'group' === ( $types[ $name ] ?? '' ) && is_array( $after ) && is_array( $before ) && self::clears_part( is_array( $schemas[ $name ] ?? null ) ? $schemas[ $name ] : [], $after, $before, 0 ) ) {
+			if ( self::loses( $schema, $after, $before, 0 ) ) {
 				$out[] = (string) $name;
 			}
 		}
@@ -494,35 +488,80 @@ final class YSFieldTools {
 	}
 
 	/**
-	 * 部分寫入的物件值（group）有沒有清掉東西：送了的子欄位從有值變成空（遮蔽後的個資也算有值），
-	 * 子物件往下比，陣列（repeater、flexible 的列，相簿、多選、多篇文章這類清單）變短。
+	 * 部分寫入的物件值（group）有沒有清掉東西（只看送了的子欄位；細節見 loses()）。
 	 *
 	 * @param array<string, mixed> $schema 這一層的 JSON schema（看 properties）。
 	 * @param array<string, mixed> $after  送來的值。
 	 * @param array<string, mixed> $before 目前的值。
 	 */
 	private static function clears_part( array $schema, array $after, array $before, int $depth ): bool {
-		if ( $depth > 8 ) {
+		return self::loses( [ YSAcfFieldProvider::PARTIAL => true ] + $schema, $after, $before, $depth );
+	}
+
+	/**
+	 * 寫入之後會不會丟掉原本有的值（破壞性）：
+	 * - 有值的變成空（null、""、[]；遮蔽後的個資也算有值）；
+	 * - 清單（陣列）項目變少；每一項再往下比（repeater、flexible 的列）；flexible 同一位置換了版型而原本那列有值；
+	 * - 物件：schema 標了 YSAcfFieldProvider::PARTIAL 的（ACF group、repeater／flexible 的每一列）只比送了的鍵，沒送的保留原值；
+	 *   沒標的（整個換掉：link、物件型 meta、模組的 json）原本有值的鍵沒送也算丟掉。
+	 *
+	 * @param array<string, mixed> $schema 這一層的 JSON schema。
+	 * @param mixed                $after  送來的值。
+	 * @param mixed                $before 目前的值。
+	 */
+	private static function loses( array $schema, $after, $before, int $depth ): bool {
+		if ( self::is_empty( $after ) ) {
+			return ! self::is_empty( $before );
+		}
+		if ( $depth > 8 || ! is_array( $after ) || ! is_array( $before ) ) {
 			return false;
 		}
-		$props = is_array( $schema['properties'] ?? null ) ? $schema['properties'] : [];
-		foreach ( $after as $key => $sub_after ) {
-			$sub_before = $before[ $key ] ?? null;
-			if ( self::is_empty( $sub_after ) ) {
-				if ( ! self::is_empty( $sub_before ) ) {
-					return true;
-				}
-				continue;
-			}
-			if ( ! is_array( $sub_after ) || ! is_array( $sub_before ) ) {
-				continue;
-			}
-			$sub_schema = is_array( $props[ $key ] ?? null ) ? $props[ $key ] : [];
-			$kind       = $sub_schema['type'] ?? '';
-			if ( 'object' === $kind && self::clears_part( $sub_schema, $sub_after, $sub_before, $depth + 1 ) ) {
+		$kind = is_string( $schema['type'] ?? null ) ? $schema['type'] : '';
+		if ( '' === $kind ) {
+			// PHP 8.0 沒有 array_is_list：鍵是 0..n-1 才當清單。
+			$list = static fn( array $a ): bool => array_keys( $a ) === range( 0, count( $a ) - 1 ) || [] === $a;
+			$kind = $list( $before ) && $list( $after ) ? 'array' : 'object';
+		}
+		if ( 'array' === $kind ) {
+			if ( count( $after ) < count( $before ) ) {
 				return true;
 			}
-			if ( 'array' === $kind && count( $sub_after ) < count( $sub_before ) ) {
+			$items = is_array( $schema['items'] ?? null ) ? $schema['items'] : [];
+			foreach ( array_values( $after ) as $i => $item_after ) {
+				$item_before = array_values( $before )[ $i ] ?? null;
+				if ( ! is_array( $item_after ) || ! is_array( $item_before ) ) {
+					continue;
+				}
+				$item_schema = $items;
+				if ( is_array( $items['oneOf'] ?? null ) ) {
+					// flexible：照這一列的版型挑 schema；同一位置換了版型，原本那列的值會被清掉。
+					$layout = (string) ( $item_after['acf_fc_layout'] ?? '' );
+					if ( $layout !== (string) ( $item_before['acf_fc_layout'] ?? '' ) ) {
+						$rest = $item_before;
+						unset( $rest['acf_fc_layout'] );
+						if ( [] !== array_filter( $rest, static fn( $v ): bool => ! self::is_empty( $v ) ) ) {
+							return true;
+						}
+						continue;
+					}
+					foreach ( $items['oneOf'] as $one ) {
+						if ( is_array( $one ) && $layout === (string) ( $one['properties']['acf_fc_layout']['const'] ?? '' ) ) {
+							$item_schema = $one;
+						}
+					}
+				}
+				if ( self::loses( $item_schema, $item_after, $item_before, $depth + 1 ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		$props   = is_array( $schema['properties'] ?? null ) ? $schema['properties'] : [];
+		$partial = ! empty( $schema[ YSAcfFieldProvider::PARTIAL ] );
+		$keys    = $partial ? array_keys( $after ) : array_unique( array_merge( array_keys( $before ), array_keys( $after ) ) );
+		foreach ( $keys as $key ) {
+			$sub_schema = is_array( $props[ $key ] ?? null ) ? $props[ $key ] : [];
+			if ( self::loses( $sub_schema, $after[ $key ] ?? null, $before[ $key ] ?? null, $depth + 1 ) ) {
 				return true;
 			}
 		}

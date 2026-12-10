@@ -7,10 +7,12 @@
  *   選項頁只列綁定帳號有該頁 capability 的。
  * - 寫入照 ACF 的 field key（acf_update_value），值先照欄位類型驗證並轉成 ACF 的格式：
  *   日期 YYYY-MM-DD ↔ Ymd；是非 true/false ↔ 1/0；選項只收 choices 裡的值（允許自訂的例外）；圖片、檔案、相簿、文章、分類、使用者收 ID 並檢查存在、類型、分類法、角色；
- *   group 是 { 子欄位名稱: 值 }（只寫有送的子欄位）；repeater 是列的陣列（整組換掉）；flexible 每列帶 acf_fc_layout。
+ *   group 是 { 子欄位名稱: 值 }（只寫有送的子欄位）；repeater 是列的陣列（照位置對應，每列沒送的子欄位保留原值，少送的列刪掉）；flexible 每列帶 acf_fc_layout。
  * - clone、icon_picker 只讀；message、tab、accordion 這類沒有值的不列。password 類型是秘密（一律遮蔽）。
- * - taxonomy 欄位開了 save_terms 時，ACF 會同時改文章的分類（還原只還原欄位值，不還原分類）。
- * - 還原：寫入前拍下欄位名稱（含 _名稱 參照與 名稱_ 開頭的子欄位）的原始 meta 或 option，失敗時整組放回。
+ * - taxonomy 欄位開了 save_terms 時，ACF 會同時改文章的分類（快照記下原本的分類，還原時放回）。
+ * - 雙向關聯（relationship、post_object、user、taxonomy 開 bidirectional）：ACF 也改對方的反向欄位。加入、移除的對方都要能編輯；
+ *   對方的反向欄位一起快照還原；子欄位裡的雙向關聯、對方欄位還原不了的設成只讀。寫入期間開 ACF 的 acf_saving_submitted_values（跟後台存檔一樣檢查）。
+ * - 還原：寫入前拍下這次會寫的鍵（欄位、_參照鍵、group 子欄位、repeater／flexible 新舊列）的原始 meta 或 option，失敗時整組放回。
  *
  * @package YangSheep\MCP
  */
@@ -35,6 +37,23 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 	/** repeater、flexible 的列數上限、巢狀深度上限。 */
 	private const MAX_ROWS  = 200;
 	private const MAX_DEPTH = 6;
+
+	/**
+	 * schema 標記：這個物件只寫有送的鍵（ACF group、repeater 與 flexible 的每一列），沒送的保留原值。
+	 * 沒有這個標記的物件值是整個換掉（link、google_map、其他提供者的物件 meta），少送的鍵算清掉。
+	 */
+	public const PARTIAL = 'x-ys-partial';
+
+	/** 雙向關聯一次最多牽動的對方物件數（新舊值合計；每個都要快照）。 */
+	private const MAX_BIDI_TARGETS = 200;
+
+	/** 雙向關聯欄位類型 => 對方物件的類型。 */
+	private const BIDI_KINDS = [
+		'relationship' => 'post',
+		'post_object'  => 'post',
+		'user'         => 'user',
+		'taxonomy'     => 'term',
+	];
 
 	/** ACF 有沒有載入。 */
 	public static function available(): bool {
@@ -97,6 +116,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		}
 		$out    = [];
 		$target = self::target( $object_type, $subtype, $object_id );
+		$origin = self::origin_type( $object_type, $target );
 		foreach ( $this->visible( $object_type, $subtype, $object_id ) as $name => $field ) {
 			$desc     = $this->describe( $field, 0 );
 			$pii      = YSModulePii::is_pii_name( (string) $name ) || YSModulePii::is_pii_name( (string) ( $field['label'] ?? '' ) );
@@ -118,7 +138,13 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 				$desc['writable'] = false;
 				$desc['reason']   = self::unsupported_target( $subtype );
 			}
+			$bidi = self::bidi_problem( $field, $origin );
+			if ( '' !== $bidi && $desc['writable'] ) {
+				$desc['writable'] = false;
+				$desc['reason']   = $bidi;
+			}
 			$note  = trim( wp_strip_all_tags( (string) ( $field['instructions'] ?? '' ) ) );
+			$note .= self::bidi_on( $field ) ? ( '' !== $note ? ' ' : '' ) . '（ACF 雙向關聯：寫入時也會改對方的反向欄位，加入或移除的對方你都要有編輯權限）' : '';
 			$out[] = [
 				'name'            => (string) $name,
 				'provider'        => 'acf',
@@ -163,7 +189,9 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		$prepared = [];
 		$errors   = [];
 		// 選項頁的 post_id 存在 ACF 的 block、woo_order 這類位置：沒辦法快照還原，不寫。
-		$blocked = 'option' === $object_type && null === self::target( $object_type, $subtype, $object_id ) ? self::unsupported_target( $subtype ) : '';
+		$target  = self::target( $object_type, $subtype, $object_id );
+		$blocked = 'option' === $object_type && null === $target ? self::unsupported_target( $subtype ) : '';
+		$origin  = self::origin_type( $object_type, $target );
 		foreach ( $values as $name => $value ) {
 			$name = (string) $name;
 			if ( '' !== $blocked && isset( $fields[ $name ] ) ) {
@@ -178,6 +206,11 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 			$desc  = $this->describe( $field, 0 );
 			if ( ! $desc['writable'] ) {
 				$errors[] = self::error( $name, 'ys_mcp_fields_readonly', '欄位 ' . $name . ' 只能讀：' . $desc['reason'] );
+				continue;
+			}
+			$bidi = self::bidi_problem( $field, $origin );
+			if ( '' !== $bidi ) {
+				$errors[] = self::error( $name, 'ys_mcp_fields_readonly', '欄位 ' . $name . ' 只能讀：' . $bidi );
 				continue;
 			}
 			if ( self::is_empty( $value ) && ! empty( $field['required'] ) ) {
@@ -196,6 +229,12 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 			$why = self::acf_validate( $field, null === $conv ? self::empty_value( $field ) : $conv );
 			if ( '' !== $why ) {
 				$errors[] = self::error( $name, 'ys_mcp_fields_invalid', '欄位 ' . $name . '：' . $why );
+				continue;
+			}
+			// 雙向關聯：ACF 也會改對方的反向欄位，加入、移除的對方都要能編輯。
+			$denied = self::bidi_on( $field ) ? $this->bidi_denied( $object_type, $subtype, $object_id, $field, $conv ) : '';
+			if ( '' !== $denied ) {
+				$errors[] = self::error( $name, 'ys_mcp_fields_invalid', '欄位 ' . $name . ' 是 ACF 雙向關聯（寫入時也會改對方的反向欄位）：' . $denied );
 				continue;
 			}
 			$prepared[ $name ] = [
@@ -310,6 +349,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 			return new \WP_Error( 'ys_mcp_fields_readonly', self::unsupported_target( $pid ) );
 		}
 		$fields = $this->visible( $object_type, $subtype, $object_id );
+		$origin = self::origin_type( $object_type, self::target( $object_type, $subtype, $object_id ) );
 		foreach ( $prepared as $name => $item ) {
 			$name  = (string) $name;
 			$field = $fields[ $name ] ?? null;
@@ -317,14 +357,216 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 				self::flush();
 				return new \WP_Error( 'ys_mcp_fields_changed', 'ACF 欄位 ' . $name . ' 在驗證之後變了（欄位群組或位置規則被改過），沒有寫入。' );
 			}
-			if ( null === $item['value'] ) {
-				acf_delete_value( $pid, $field );
-			} else {
-				acf_update_value( $item['value'], $pid, $field );
+			// 雙向關聯寫入前再查一次（驗證之後對方或權限可能變了）：還原不了或有對方不能編輯就整批不寫。
+			$why = self::bidi_problem( $field, $origin );
+			if ( '' === $why && self::bidi_on( $field ) ) {
+				$why = $this->bidi_denied( $object_type, $subtype, $object_id, $field, $item['value'] );
+			}
+			if ( '' !== $why ) {
+				return new \WP_Error( 'ys_mcp_forbidden', 'ACF 欄位 ' . $name . ' 是雙向關聯：' . $why . '。沒有寫入。' );
 			}
 		}
-		self::flush();
+		// 跟後台存檔一樣讓 ACF 自己的檢查生效（acf_saving_submitted_values：新加的文章要讀得到、雙向關聯要能編輯對方），
+		// 另外雙向關聯的每個對方（加入、移除都算）都照這裡的權限再擋一次。寫完還原 ACF 的這兩個狀態。
+		$guard = static function ( $can, $target_id, $post_id = 0, $field = [], $action = 'add' ) {
+			unset( $post_id, $action );
+			$decoded = function_exists( 'acf_decode_post_id' ) ? (array) acf_decode_post_id( $target_id ) : [
+				'type' => 'post',
+				'id'   => $target_id,
+			];
+			return (bool) $can && self::bidi_can( (string) ( $decoded['type'] ?? '' ), (int) ( $decoded['id'] ?? 0 ), is_array( $field ) ? $field : [] );
+		};
+		$has_data      = function_exists( 'acf_get_data' ) && function_exists( 'acf_set_data' );
+		$was_submitted = $has_data ? acf_get_data( 'acf_saving_submitted_values' ) : null;
+		$was_snapshots = $has_data ? acf_get_data( 'acf_stored_post_ids_snapshots' ) : null;
+		add_filter( 'acf/bidirectional/can_update_target', $guard, PHP_INT_MAX, 5 );
+		if ( $has_data ) {
+			acf_set_data( 'acf_saving_submitted_values', true );
+		}
+		try {
+			foreach ( $prepared as $name => $item ) {
+				$field = $fields[ (string) $name ];
+				if ( null === $item['value'] && ! self::bidi_on( $field ) ) {
+					acf_delete_value( $pid, $field );
+				} else {
+					// 雙向關聯清空也走 update（ACF 才會把對方的反向參照拿掉）。
+					acf_update_value( null === $item['value'] ? self::empty_value( $field ) : $item['value'], $pid, $field );
+				}
+			}
+		} finally {
+			remove_filter( 'acf/bidirectional/can_update_target', $guard, PHP_INT_MAX );
+			if ( $has_data ) {
+				acf_set_data( 'acf_saving_submitted_values', $was_submitted );
+				acf_set_data( 'acf_stored_post_ids_snapshots', $was_snapshots );
+			}
+			self::flush();
+		}
 		return true;
+	}
+
+	/**
+	 * 這個物件在 ACF 的類型（post、term、user、comment、option；雙向關聯照這個挑對方欄位）。新物件照 object_type。
+	 *
+	 * @param array{kind: string, type: string, id: int|string}|null $target target()。
+	 */
+	private static function origin_type( string $object_type, ?array $target ): string {
+		if ( null !== $target ) {
+			return (string) $target['type'];
+		}
+		return in_array( $object_type, [ 'post', 'term', 'user' ], true ) ? $object_type : '';
+	}
+
+	/**
+	 * 這個欄位本身是不是 ACF 的雙向關聯（relationship、post_object、user、taxonomy 開了 bidirectional、選了對方欄位，而且網站沒關掉雙向關聯）。
+	 *
+	 * @param array<string, mixed> $field ACF 欄位。
+	 */
+	private static function bidi_on( array $field ): bool {
+		if ( ! function_exists( 'acf_update_bidirectional_values' ) || ( function_exists( 'acf_get_setting' ) && ! acf_get_setting( 'enable_bidirection' ) ) ) {
+			return false;
+		}
+		return isset( self::BIDI_KINDS[ (string) ( $field['type'] ?? '' ) ] ) && ! empty( $field['bidirectional'] ) && ! empty( $field['bidirectional_target'] );
+	}
+
+	/**
+	 * 雙向關聯沒辦法跟著快照還原的原因（空字串＝可以寫）：子欄位裡有雙向關聯、對方欄位沒有名稱、對方是開了 save_terms 的分類欄位。
+	 *
+	 * @param array<string, mixed> $field  ACF 欄位。
+	 * @param string               $origin origin_type()。
+	 */
+	private static function bidi_problem( array $field, string $origin ): string {
+		if ( self::nested_bidi( $field, 0 ) ) {
+			return '子欄位裡有 ACF 雙向關聯（寫入時會改到對方物件，沒辦法一起快照還原），請在後台編輯';
+		}
+		if ( ! self::bidi_on( $field ) ) {
+			return '';
+		}
+		$names = self::bidi_fields( $field, $origin );
+		return is_wp_error( $names ) ? $names->get_error_message() : '';
+	}
+
+	/**
+	 * group、repeater、flexible 的子欄位（往下找）有沒有雙向關聯。
+	 *
+	 * @param array<string, mixed> $field ACF 欄位。
+	 */
+	private static function nested_bidi( array $field, int $depth ): bool {
+		if ( $depth > self::MAX_DEPTH ) {
+			return false;
+		}
+		$subs = (array) ( $field['sub_fields'] ?? [] );
+		foreach ( (array) ( $field['layouts'] ?? [] ) as $layout ) {
+			$subs = array_merge( $subs, is_array( $layout ) ? (array) ( $layout['sub_fields'] ?? [] ) : [] );
+		}
+		foreach ( $subs as $sub ) {
+			if ( is_array( $sub ) && ( self::bidi_on( $sub ) || self::nested_bidi( $sub, $depth + 1 ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 雙向關聯在對方物件上會寫的欄位名稱（照 ACF：bidirectional_target 裡、類型跟這個物件類型對得上的；對不上的 ACF 也不寫）。
+	 *
+	 * @param array<string, mixed> $field  ACF 欄位。
+	 * @param string               $origin origin_type()。
+	 * @return string[]|\WP_Error 沒辦法快照還原時回錯。
+	 */
+	private static function bidi_fields( array $field, string $origin ) {
+		$valid = function_exists( 'acf_get_valid_bidirectional_target_types' ) ? (array) acf_get_valid_bidirectional_target_types( $origin ) : [];
+		$names = [];
+		foreach ( (array) ( $field['bidirectional_target'] ?? [] ) as $key ) {
+			$other = is_string( $key ) && '' !== $key && function_exists( 'acf_get_field' ) ? acf_get_field( $key ) : null;
+			if ( ! is_array( $other ) || ! in_array( (string) ( $other['type'] ?? '' ), $valid, true ) ) {
+				continue;
+			}
+			$name = (string) ( $other['name'] ?? '' );
+			if ( '' === $name ) {
+				return new \WP_Error( 'ys_mcp_fields_readonly', 'ACF 雙向關聯的對方欄位 ' . mb_substr( (string) $key, 0, 60 ) . ' 沒有名稱，沒辦法快照還原，請在後台編輯' );
+			}
+			if ( 'taxonomy' === (string) ( $other['type'] ?? '' ) && ! empty( $other['save_terms'] ) ) {
+				return new \WP_Error( 'ys_mcp_fields_readonly', 'ACF 雙向關聯的對方欄位 ' . $name . ' 開了 save_terms（會改對方物件的分類），沒辦法完整還原，請在後台編輯' );
+			}
+			$names[] = $name;
+		}
+		return array_values( array_unique( $names ) );
+	}
+
+	/**
+	 * 雙向關聯這次牽動的對方：目前的值、新的值（ID）、對方物件類型與要寫的欄位名稱。
+	 *
+	 * @param int|string           $object_id 物件 ID（0＝新物件）。
+	 * @param array<string, mixed> $field     ACF 欄位（bidi_on）。
+	 * @param mixed                $value     ACF 格式的新值（null＝清空）。
+	 * @return array{kind: string, names: string[], old: int[], new: int[]}|\WP_Error
+	 */
+	private function bidi_plan( string $object_type, string $subtype, $object_id, array $field, $value ) {
+		$target = self::target( $object_type, $subtype, $object_id );
+		$names  = self::bidi_fields( $field, self::origin_type( $object_type, $target ) );
+		if ( is_wp_error( $names ) ) {
+			return $names;
+		}
+		$pid = self::acf_post_id( $object_type, $subtype, $object_id );
+		$old = null !== $pid && null !== $target ? self::ints( acf_get_value( $pid, $field ) ) : [];
+		$new = self::ints( $value );
+		if ( count( array_unique( array_merge( $old, $new ) ) ) > self::MAX_BIDI_TARGETS ) {
+			return new \WP_Error( 'ys_mcp_fields_invalid', '新舊值合計超過 ' . self::MAX_BIDI_TARGETS . ' 個對方（每個都要快照），請分批改' );
+		}
+		return [
+			'kind'  => self::BIDI_KINDS[ (string) $field['type'] ],
+			'names' => $names,
+			'old'   => $old,
+			'new'   => $new,
+		];
+	}
+
+	/**
+	 * 雙向關聯這次加入、移除的對方，綁定帳號都要能編輯（回問題，空字串＝可以）。
+	 *
+	 * @param int|string           $object_id 物件 ID。
+	 * @param array<string, mixed> $field     ACF 欄位（bidi_on）。
+	 * @param mixed                $value     ACF 格式的新值（null＝清空）。
+	 */
+	private function bidi_denied( string $object_type, string $subtype, $object_id, array $field, $value ): string {
+		$plan = $this->bidi_plan( $object_type, $subtype, $object_id, $field, $value );
+		if ( is_wp_error( $plan ) ) {
+			return $plan->get_error_message();
+		}
+		if ( [] === $plan['names'] ) {
+			return ''; // 這個物件類型沒有對得上的對方欄位：ACF 不會改別人。
+		}
+		$labels = [
+			'post' => '文章',
+			'user' => '使用者',
+			'term' => '分類項目',
+		];
+		foreach ( array_unique( array_merge( array_diff( $plan['new'], $plan['old'] ), array_diff( $plan['old'], $plan['new'] ) ) ) as $id ) {
+			if ( ! self::bidi_can( $plan['kind'], (int) $id, $field ) ) {
+				return $labels[ $plan['kind'] ] . ' #' . (int) $id . ' 不存在或你沒有編輯權限，不能加入或移除';
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 綁定帳號能不能改這個對方（文章 edit_post；使用者 edit_user；分類項目 assign_term 而且 edit_term）。
+	 *
+	 * @param array<string, mixed> $field 這一端的 ACF 欄位（分類項目用它的 taxonomy 找）。
+	 */
+	private static function bidi_can( string $kind, int $id, array $field ): bool {
+		if ( $id <= 0 ) {
+			return false;
+		}
+		switch ( $kind ) {
+			case 'post':
+				return get_post( $id ) instanceof \WP_Post && current_user_can( 'edit_post', $id );
+			case 'user':
+				return get_userdata( $id ) instanceof \WP_User && current_user_can( 'edit_user', $id );
+			case 'term':
+				return get_term( $id, (string) ( $field['taxonomy'] ?? '' ) ) instanceof \WP_Term && current_user_can( 'assign_term', $id ) && current_user_can( 'edit_term', $id );
+		}
+		return false;
 	}
 
 	/** {@inheritDoc} */
@@ -341,10 +583,30 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		$fields = $this->visible( $object_type, $subtype, $object_id );
 		$old    = static fn( string $base ) => self::stored( $target, $base );
 		$bases  = [];
+		$bidi   = [];
 		foreach ( $prepared as $name => $item ) {
 			$field = $fields[ (string) $name ] ?? null;
-			if ( is_array( $field ) ) {
-				$bases = array_merge( $bases, $this->bases( $field, (string) $field['name'], is_array( $item ) ? ( $item['value'] ?? null ) : null, $old, 0 ) );
+			if ( ! is_array( $field ) ) {
+				continue;
+			}
+			$value = is_array( $item ) ? ( $item['value'] ?? null ) : null;
+			$bases = array_merge( $bases, $this->bases( $field, (string) $field['name'], $value, $old, 0 ) );
+			// 雙向關聯：ACF 會改對方物件的反向欄位，新舊值裡的每個對方都拍下來（write() 對拍不了的不寫）。
+			$plan = self::bidi_on( $field ) ? $this->bidi_plan( $object_type, $subtype, $object_id, $field, $value ) : null;
+			if ( is_array( $plan ) && [] !== $plan['names'] ) {
+				foreach ( array_unique( array_merge( $plan['old'], $plan['new'] ) ) as $id ) {
+					$other  = [
+						'kind' => 'meta',
+						'type' => $plan['kind'],
+						'id'   => (int) $id,
+					];
+					$okeys  = self::store_keys( $other, $plan['names'] );
+					$bidi[] = [
+						'target' => $other,
+						'keys'   => $okeys,
+						'rows'   => self::raw_rows( $other, $okeys ),
+					];
+				}
 			}
 		}
 		$keys = self::store_keys( $target, $bases );
@@ -354,6 +616,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 			'keys'   => $keys,
 			'rows'   => self::raw_rows( $target, $keys ),
 			'terms'  => $this->object_terms( $object_type, $subtype, $object_id, $names, $target ),
+			'bidi'   => $bidi,
 		];
 	}
 
@@ -550,31 +813,19 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 			// 快照時就沒有存放位置（沒有物件或不支援的 post_id）：write() 對這種物件一律不寫，沒有東西要還原。
 			return true;
 		}
-		$keys = array_map( 'strval', (array) ( $snapshot['keys'] ?? [] ) );
-		$rows = (array) ( $snapshot['rows'] ?? [] );
-		$now  = self::raw_rows( $target, $keys );
-		$id   = 'meta' === $target['kind'] ? (int) $target['id'] : 0;
-		if ( 'option' === $target['kind'] ) {
-			$autoload = function_exists( 'acf_get_setting' ) ? (bool) acf_get_setting( 'autoload' ) : null;
-			foreach ( array_keys( $now ) as $option ) {
-				delete_option( (string) $option );
+		$id = 'meta' === $target['kind'] ? (int) $target['id'] : 0;
+		$ok = self::put_rows( $target, array_map( 'strval', (array) ( $snapshot['keys'] ?? [] ) ), (array) ( $snapshot['rows'] ?? [] ) );
+		// 雙向關聯改到的對方物件：反向欄位放回原本的。
+		$bad_bidi = [];
+		foreach ( (array) ( $snapshot['bidi'] ?? [] ) as $one ) {
+			if ( ! is_array( $one ) || ! is_array( $one['target'] ?? null ) ) {
+				continue;
 			}
-			foreach ( $rows as $option => $value ) {
-				update_option( (string) $option, $value, $autoload );
-			}
-		} else {
-			foreach ( array_keys( $now ) as $key ) {
-				delete_metadata( $target['type'], $id, (string) $key );
-			}
-			foreach ( $rows as $key => $values ) {
-				foreach ( (array) $values as $value ) {
-					add_metadata( $target['type'], $id, (string) $key, wp_slash( $value ) );
-				}
+			if ( ! self::put_rows( $one['target'], array_map( 'strval', (array) ( $one['keys'] ?? [] ) ), (array) ( $one['rows'] ?? [] ) ) ) {
+				$bad_bidi[] = $one['target']['type'] . ' #' . $one['target']['id'];
 			}
 		}
 		self::flush();
-		$after = self::raw_rows( $target, $keys );
-		$ok    = self::rows_same( $after, $rows );
 		// save_terms 改過的分類放回原本的（快照沒有 terms＝不用還原）。
 		$bad_taxes = [];
 		foreach ( (array) ( $snapshot['terms'] ?? [] ) as $tax => $ids ) {
@@ -591,10 +842,41 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 				$bad_taxes[] = $tax;
 			}
 		}
-		if ( $ok && [] === $bad_taxes ) {
+		if ( $ok && [] === $bad_taxes && [] === $bad_bidi ) {
 			return true;
 		}
-		return new \WP_Error( 'ys_mcp_fields_restore_failed', 'ACF 欄位沒能完整還原：' . implode( '、', $names ) . ( [] !== $bad_taxes ? '（分類：' . implode( '、', $bad_taxes ) . '）' : '' ) . '。' );
+		return new \WP_Error( 'ys_mcp_fields_restore_failed', 'ACF 欄位沒能完整還原：' . implode( '、', $names ) . ( [] !== $bad_taxes ? '（分類：' . implode( '、', $bad_taxes ) . '）' : '' ) . ( [] !== $bad_bidi ? '（雙向關聯的對方：' . implode( '、', array_slice( $bad_bidi, 0, 20 ) ) . '）' : '' ) . '。' );
+	}
+
+	/**
+	 * 把這些鍵放回快照的原始值（先刪掉現在的，再照快照加回去），讀回核對。
+	 *
+	 * @param array{kind: string, type: string, id: int|string} $target target() 或雙向關聯的對方。
+	 * @param string[]                                          $keys   鍵（meta 鍵或 option 名）。
+	 * @param array<string, mixed>                              $rows   raw_rows() 拍的值。
+	 */
+	private static function put_rows( array $target, array $keys, array $rows ): bool {
+		$now = self::raw_rows( $target, $keys );
+		if ( 'option' === $target['kind'] ) {
+			$autoload = function_exists( 'acf_get_setting' ) ? (bool) acf_get_setting( 'autoload' ) : null;
+			foreach ( array_keys( $now ) as $option ) {
+				delete_option( (string) $option );
+			}
+			foreach ( $rows as $option => $value ) {
+				update_option( (string) $option, $value, $autoload );
+			}
+		} else {
+			$id = (int) $target['id'];
+			foreach ( array_keys( $now ) as $key ) {
+				delete_metadata( $target['type'], $id, (string) $key );
+			}
+			foreach ( $rows as $key => $values ) {
+				foreach ( (array) $values as $value ) {
+					add_metadata( $target['type'], $id, (string) $key, wp_slash( $value ) );
+				}
+			}
+		}
+		return self::rows_same( self::raw_rows( $target, $keys ), $rows );
 	}
 
 	/**
@@ -839,6 +1121,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 					'properties'           => $this->sub_schemas( (array) ( $field['sub_fields'] ?? [] ), $depth ),
 					'additionalProperties' => false,
 					'description'          => '只寫有送的子欄位',
+					self::PARTIAL          => true,
 				];
 				$out['writable'] = $depth < self::MAX_DEPTH;
 				$out['reason']   = $out['writable'] ? '' : '巢狀太深';
@@ -851,9 +1134,10 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 						'type'                 => 'object',
 						'properties'           => $this->sub_schemas( (array) ( $field['sub_fields'] ?? [] ), $depth ),
 						'additionalProperties' => false,
+						self::PARTIAL          => true,
 					],
 					'maxItems'    => self::MAX_ROWS,
-					'description' => '列的陣列，整組換掉（送比原本少的列＝刪掉多的列）',
+					'description' => '列的陣列，照位置對應：每列沒送的子欄位保留同一位置原本的值（新增的列是空的），必填子欄位每列都要送；送比原本少的列＝刪掉多的列',
 				];
 				$out['writable'] = $depth < self::MAX_DEPTH;
 				$out['reason']   = $out['writable'] ? '' : '巢狀太深';
@@ -867,6 +1151,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 							'properties'           => [ 'acf_fc_layout' => [ 'const' => (string) $layout['name'] ] ] + $this->sub_schemas( (array) ( $layout['sub_fields'] ?? [] ), $depth ),
 							'required'             => [ 'acf_fc_layout' ],
 							'additionalProperties' => false,
+							self::PARTIAL          => true,
 						];
 					}
 				}
@@ -879,7 +1164,7 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 						'oneOf' => array_values( $layouts ),
 					],
 					'maxItems'    => self::MAX_ROWS,
-					'description' => '列的陣列，每列的 acf_fc_layout 是版型名稱（整組換掉）',
+					'description' => '列的陣列，每列的 acf_fc_layout 是版型名稱；照位置對應：版型相同的列，沒送的子欄位保留原本的值，換了版型的列原本的值會清掉；送比原本少的列＝刪掉多的列',
 				];
 				$out['writable'] = $depth < self::MAX_DEPTH;
 				$out['reason']   = $out['writable'] ? '' : '巢狀太深';
@@ -1242,10 +1527,11 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 
 	/**
 	 * group、repeater 列、flexible 列的子欄位值：名稱 => 值 轉成 field key => ACF 值。
+	 * 沒送的子欄位不放進去：ACF 寫入時跳過，保留同一列位置原本的值（新增的列就是空的）。
 	 *
 	 * @param array<int, mixed>    $subs   子欄位。
 	 * @param array<string, mixed> $value  AI 給的 { 名稱: 值 }。
-	 * @param bool                 $full   整列（repeater、flexible：沒送的子欄位寫空值）。
+	 * @param bool                 $full   整列（repeater、flexible：必填的子欄位每列都要送）。
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	private function sub_values( array $subs, array $value, string $path, int $depth, bool $full ) {
@@ -1281,11 +1567,8 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 		}
 		if ( $full ) {
 			foreach ( $by as $name => $sub ) {
-				if ( ! array_key_exists( (string) $sub['key'], $out ) ) {
-					if ( ! empty( $sub['required'] ) ) {
-						return new \WP_Error( 'ys_mcp_fields_required', '欄位 ' . $path . '.' . $name . ' 是必填。' );
-					}
-					$out[ (string) $sub['key'] ] = in_array( (string) $sub['type'], [ 'repeater', 'flexible_content', 'gallery', 'relationship', 'checkbox' ], true ) ? [] : '';
+				if ( ! array_key_exists( (string) $sub['key'], $out ) && ! empty( $sub['required'] ) ) {
+					return new \WP_Error( 'ys_mcp_fields_required', '欄位 ' . $path . '.' . $name . ' 是必填（每一列都要送）。' );
 				}
 			}
 		}
