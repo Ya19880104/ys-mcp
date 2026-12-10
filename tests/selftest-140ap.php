@@ -17,12 +17,15 @@
  * 7 執行前備份：決策（純函式）；站上沒有 UpdraftPlus 時，實際「系統代為核准、先備份」的流程記 SKIP。
  *   系統代為核准的單：標成系統代核（含代核既有的待核准單）；核准規則改掉後帶單號重送或不帶單號重送都失效（拒絕、不執行、照現在的規則開新單）；
  *   這一路開單失敗、備份失敗的稽核標「依核准規則不用核准」。
+ *   第四次審查 C：綁定帳號是網站管理員、規則不用核准，系統代核單重送時這次的輸入升級成破壞性（ys_risk_when 或條件判斷出錯）
+ *   → 拒絕、單沒有消耗、沒有執行；不帶單號重送 → 開只限網站管理員的新單。
  * 6 另：條件核准的判斷出錯（回呼拋例外）fail closed：開單、只限網站管理員核准，不用核准與自己核准的帳號都一樣。
  * 5b 另：核准規則頁某角色是「不用核准」時，那一列提醒多個角色取最寬（其他列收起來；ys-mcp-admin.js 依選單切換）。
  * 9 升級遷移（資料表版本 10）：版本 9 存下的授權列（直接寫入模擬）→ Blocksy 發布由「要核准」改「自動」；已是自動的不動；
  *   greenshift-class-upsert 與其他工具不動；冪等（記號在就不再跑、稽核只一筆）；只在從 <10 升上來時跑。
  *   經 create_tables() 的整段升級只在站上沒有別人的連線把發布設成要核准時跑（會改到全站的授權列），否則記 SKIP。
  *   中斷：改授權時程序中斷（模擬例外），記號沒有寫，下次升級照樣跑完。
+ *   記號寫不進去（模擬）：照樣寫回版本 10、稽核一筆數字照實；之後管理員改回要核准，再跑升級不會又改掉、稽核不重複。
  * 8 清理：帳號、代理、核准單、稽核；設定（approval_rules、access_policy、updraft_pre_backup、_db_version、遷移記號）照原始列還原；讀回沒有 ysmcp03- 殘留。
  * 對外 HTTP 一律擋（pre_http_request）。每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
@@ -457,6 +460,19 @@ try {
 		// 核准條件判斷出錯（回呼拋例外）：授權自動、授權要核准各一支。
 		'cond-boom'    => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [ 'ys_approval_when' => static function ( $input ) { throw new \RuntimeException( 'ysmcp03 條件判斷出錯' ); } ] ],
 		'cond-boom2'   => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [ 'ys_approval_when' => static function ( $input ) { throw new \RuntimeException( 'ysmcp03 條件判斷出錯' ); } ] ],
+		// 第四次審查 C：同樣的輸入，開單後才變成破壞性（模擬「開單後目標變成全站區塊」）：測具設 $GLOBALS['ysmcp03_ap_flag'] 時升級或判斷出錯。
+		'esc-flag'     => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [ 'ys_risk_when' => static fn( $input ) => ! empty( $GLOBALS['ysmcp03_ap_flag'] ) ? 'destructive' : 'write' ] ],
+		'cond-flag'    => [
+			'ann'  => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ],
+			'meta' => [
+				'ys_approval_when' => static function ( $input ) {
+					if ( ! empty( $GLOBALS['ysmcp03_ap_flag'] ) ) {
+						throw new \RuntimeException( 'ysmcp03 條件判斷出錯' );
+					}
+					return false;
+				},
+			],
+		],
 	];
 	if ( '' !== $ap_cat && function_exists( 'wp_register_ability' ) ) {
 		$wp_current_filter[] = 'wp_abilities_api_init'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 只在註冊測試 ability 時模擬 hook 中
@@ -526,6 +542,8 @@ try {
 				$ap_ns . 'cond'         => 'auto',
 				$ap_ns . 'cond-boom'    => 'auto',
 				$ap_ns . 'cond-boom2'   => 'approval',
+				$ap_ns . 'esc-flag'     => 'approval',
+				$ap_ns . 'cond-flag'    => 'approval',
 			],
 			YSGrantRepository::SET_BY_SELF
 		);
@@ -766,6 +784,42 @@ try {
 				return $ok ? true : wp_json_encode( [ is_array( $g ) ? 'array' : $g, $au ], JSON_UNESCAPED_UNICODE );
 			}
 		);
+		// 第四次審查 C：綁定帳號是網站管理員（代核單的核准者記成本人）、規則不用核准、要先備份的破壞性呼叫開了代核單；
+		// 重送時同樣的輸入升級成破壞性 → 代核單不能當成網站管理員親自核准的：拒絕、不消耗、不執行；不帶單號重送開只限網站管理員的新單。
+		$ap_c = static function ( string $short, int $n ) use ( $ap_rules, $ap_ctx, $ap_call, $ap_calls, $ap_ticket, $ap_status, $ap_agent, $ap_adm, $ap_ns ) {
+			$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'none' ] );
+			$ap_ctx();
+			if ( ! user_can( $ap_adm, 'manage_options' ) ) {
+				return '前提：綁定帳號不是網站管理員';
+			}
+			$input = [ 'n' => $n ];
+			$m     = new \ReflectionMethod( YSToolCaller::class, 'rule_ticket' );
+			$m->setAccessible( true );
+			$tid = $m->invoke( null, wp_get_ability( $ap_ns . $short ), YSAbilityPolicy::RISK_DESTRUCTIVE, $input, \YangSheep\MCP\Security\YSCanonicalJson::hash( $input ), $ap_agent, $ap_adm );
+			$row = is_int( $tid ) ? YSApprovalRepository::find( $tid ) : null;
+			if ( ! is_array( $row ) || YSApprovalRepository::STATUS_APPROVED !== (string) $row['status'] || $ap_adm !== (int) $row['decided_by'] ) {
+				return '前提：代核單沒有開成（核准者是本人）：' . wp_json_encode( [ $tid, is_array( $row ) ? [ $row['status'], $row['decided_by'] ] : null ] );
+			}
+			$GLOBALS['ysmcp03_ap_flag'] = true;
+			try {
+				$n0  = $ap_calls( $short );
+				$r   = $ap_call( $ap_ns . $short, $input + [ YSToolCatalog::APPROVAL_ARG => $tid ] );
+				$mid = $r['error'] && 'approval_invalid' === $r['code'] && $n0 === $ap_calls( $short ) && YSApprovalRepository::STATUS_APPROVED === $ap_status( $tid )
+					&& false !== mb_strpos( $r['text'], '代為核准' ) && false !== mb_strpos( $r['text'], '破壞性' );
+				if ( ! $mid ) {
+					return '帶代核單重送：' . wp_json_encode( [ $r, 'calls' => $ap_calls( $short ) - $n0, 'status' => $ap_status( $tid ) ], JSON_UNESCAPED_UNICODE );
+				}
+				$a0  = $ap_calls( $short );
+				$new = $ap_ticket( $short, $input, true );
+				$r2  = $ap_call( $ap_ns . $short, $input );
+				$ok  = true === $new && $r2['approval'] > 0 && $r2['approval'] !== $tid && YSApprovalRepository::STATUS_APPROVED === $ap_status( $tid ) && $a0 === $ap_calls( $short );
+				return $ok ? true : '不帶單號重送：' . wp_json_encode( [ $new, $r2, 'old' => $ap_status( $tid ) ], JSON_UNESCAPED_UNICODE );
+			} finally {
+				unset( $GLOBALS['ysmcp03_ap_flag'] );
+			}
+		};
+		$ap_try( '[7] 審查 C：管理員＋不用核准的代核單，重送時依輸入升級成破壞性（ys_risk_when）→ 拒絕、單沒消耗、沒有執行；不帶單號重送開只限網站管理員的新單', static fn() => $ap_c( 'esc-flag', 41 ) );
+		$ap_try( '[7] 審查 C：管理員＋不用核准的代核單，重送時條件核准的判斷出錯 → 拒絕、單沒消耗、沒有執行；不帶單號重送開只限網站管理員的新單', static fn() => $ap_c( 'cond-flag', 42 ) );
 		$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'admin' ] );
 	}
 
@@ -956,6 +1010,54 @@ try {
 				return $ok ? true : wp_json_encode( [ $again, $ap_mig::done(), $ap_g( $ap_m1, $ap_pub ), count( $ap_mig_audit() ) - $before ], JSON_UNESCAPED_UNICODE );
 			}
 		);
+		$ap_try(
+			'[9] 記號寫不進去（模擬）：授權改好了照樣寫回版本 10、稽核一筆數字照實；之後管理員改回要核准，再跑升級（create_tables）不會又改掉、稽核不重複',
+			static function () use ( $ap_mig, $ap_put, $ap_g, $ap_m1, $ap_pub, $ap_mig_done, $ap_settings, $ap_mig_audit, $wpdb ) {
+				$wpdb->delete( $ap_settings, [ 'setting_key' => $ap_mig_done ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+				$ap_put( $ap_m1, $ap_pub, 'approval' );
+				$before = count( $ap_mig_audit() );
+				if ( ! YSTableMaker::store_version( '9' ) ) {
+					return '版本 9 寫不進去';
+				}
+				// 只擋「已跑過」記號那一列的寫入（REPLACE INTO 設定表、鍵是記號）；版本號照常寫。
+				$drop = static fn( $q ) => is_string( $q ) && 0 === strpos( ltrim( $q ), 'REPLACE INTO `' . $ap_settings . '`' ) && false !== strpos( $q, $ap_mig_done ) ? '' : $q;
+				add_filter( 'query', $drop );
+				try {
+					$ct = YSTableMaker::create_tables();
+				} finally {
+					remove_filter( 'query', $drop );
+				}
+				$audit = $ap_mig_audit();
+				$first = [ $ct, YSTableMaker::stored_version(), $ap_mig::done(), (string) ( $ap_g( $ap_m1, $ap_pub )['mode'] ?? '' ), count( $audit ) - $before ];
+				if ( [ true, YSTableMaker::DB_VERSION, false, 'auto', 1 ] !== $first || false === mb_strpos( (string) end( $audit ), '1 個連線' ) ) {
+					return '記號寫不進去那次（create_tables、版本、記號、授權、新稽核）：' . wp_json_encode( [ $first, end( $audit ) ], JSON_UNESCAPED_UNICODE );
+				}
+				$ap_put( $ap_m1, $ap_pub, 'approval' );
+				$ct2 = YSTableMaker::create_tables();
+				$ok  = true === $ct2 && 'approval' === ( $ap_g( $ap_m1, $ap_pub )['mode'] ?? '' ) && $before + 1 === count( $ap_mig_audit() );
+				return $ok ? true : '之後再升級：' . wp_json_encode( [ $ct2, $ap_g( $ap_m1, $ap_pub ), count( $ap_mig_audit() ) - $before ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+		$ap_try(
+			'[9] 稽核數字照實：這次一列都沒改、記號又寫不進去時不寫「沒有改任何授權」；這次沒改但第一次完成（記號寫成）時寫一筆',
+			static function () use ( $ap_mig, $ap_put, $ap_m1, $ap_pub, $ap_mig_done, $ap_settings, $ap_mig_audit, $wpdb ) {
+				$wpdb->delete( $ap_settings, [ 'setting_key' => $ap_mig_done ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+				$ap_put( $ap_m1, $ap_pub, 'auto' );
+				$before = count( $ap_mig_audit() );
+				$drop   = static fn( $q ) => is_string( $q ) && 0 === strpos( ltrim( $q ), 'REPLACE INTO `' . $ap_settings . '`' ) && false !== strpos( $q, $ap_mig_done ) ? '' : $q;
+				add_filter( 'query', $drop );
+				try {
+					$r1 = $ap_mig::migrate( '9' );
+				} finally {
+					remove_filter( 'query', $drop );
+				}
+				$n1 = count( $ap_mig_audit() ) - $before;
+				$r2 = $ap_mig::migrate( '9' );
+				$a  = $ap_mig_audit();
+				$ok = true === $r1 && 0 === $n1 && true === $r2 && $ap_mig::done() && $before + 1 === count( $a ) && false !== mb_strpos( (string) end( $a ), '沒有改任何授權' );
+				return $ok ? true : wp_json_encode( [ $r1, $n1, $r2, $ap_mig::done(), count( $a ) - $before, end( $a ) ], JSON_UNESCAPED_UNICODE );
+			}
+		);
 	}
 } catch ( \Throwable $e ) {
 	$ap_ok( '測具中斷：' . get_class( $e ) . '：' . $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine(), false );
@@ -987,7 +1089,7 @@ try {
 			}
 		}
 	}
-	unset( $GLOBALS['ysmcp03_ap_calls'] );
+	unset( $GLOBALS['ysmcp03_ap_calls'], $GLOBALS['ysmcp03_ap_flag'] );
 	// 遷移測項的系統稽核（agent_id 0，本輪新增、事件代碼對得上才刪）。
 	$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE id > %d AND agent_id = 0 AND error_code = %s', $ap_mig_mark, 'system_publish_default_auto' ) ); // phpcs:ignore WordPress.DB
 	// 設定：照原始列還原（逐列）。
