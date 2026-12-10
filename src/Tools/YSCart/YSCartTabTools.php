@@ -1581,7 +1581,7 @@ final class YSCartTabTools {
 		$clean = (string) wp_kses_post( $value );
 		return [
 			'html'     => $clean,
-			'adjusted' => $clean !== $value,
+			'adjusted' => ! \YangSheep\MCP\Security\YSHtmlEquivalence::same( $value, $clean ), // 只差寫法（屬性順序、自閉合斜線…）不算調整。
 		];
 	}
 
