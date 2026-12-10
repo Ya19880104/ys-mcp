@@ -505,8 +505,17 @@ final class YSElementorRules {
 				}
 				// 1.4.0：設定裡會讀資料的短代碼（文字編輯器、短代碼元件、按鈕文字…任何字串；YSShortcodeGuard）。指紋只看短代碼本身：
 				// 頁面上原本就有的同一個短代碼照收（換到別的元素也算原本的），新的拒收。
+				// 1.4.0 第三次審查：沒有閉合的開頭（「[acf」）不分後面接什麼指紋都一樣，頁面上有一個就不限數量照收不行：
+				// 這種指紋綁元素、設定路徑與第幾個，數量變多（或換到別的元素）就算新的。
+				$open = [];
 				foreach ( \YangSheep\MCP\Security\YSShortcodeGuard::scan_value( $settings ) as $f ) {
-					$out[ self::SHORTCODE_FP . $f['sig'] ] = [
+					$fp = self::SHORTCODE_FP . $f['sig'];
+					if ( '1' === ( $f['open'] ?? '' ) ) {
+						$slot          = $id . '|' . $f['path'] . '|' . $f['sig'];
+						$open[ $slot ] = ( $open[ $slot ] ?? 0 ) + 1;
+						$fp            = self::SHORTCODE_FP . 'open|' . $slot . '#' . $open[ $slot ];
+					}
+					$out[ $fp ] = [
 						'id'   => $id,
 						'key'  => '' !== $f['path'] ? $f['path'] : 'settings',
 						'what' => \YangSheep\MCP\Security\YSShortcodeGuard::describe_one( $f ),

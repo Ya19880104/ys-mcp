@@ -19,7 +19,7 @@
  * 寫入工具經 YSHtmlGuard::check_document()／check_value() 自動套用；Elementor 寫入工具用元素指紋
  * （YSElementorRules::literal_fingerprints() 的 shortcode: 指紋），YS CART 商品描述另外呼叫 check_document()。
  * 1.4.0 複審：兩層括號 [[jet_engine …]] 不算跳脫（Elementor 文字編輯器先執行一次短代碼，輸出進 the_content 又執行一次），
- * 照字面顯示要寫 &#91;；存檔前會被過濾（wp_kses_post、拿掉標籤、%xx、反斜線）的內容，過濾後的樣子也看；
+ * 照字面顯示要寫十六進位 &#x5B;（十進位 &#91; 出現在短代碼輸出裡會被 WordPress 換回 [）；存檔前會被過濾或解析時會換掉的（wp_kses_post、拿掉標籤、%xx、反斜線、&#91;、\x5b）內容，換完的樣子也看；
  * 沒有閉合的開頭（「標題 [jet_engine」）也算（JetEngine 巨集換成站上資料後可以補成完整的短代碼）。
  *
  * @package YangSheep\MCP\Security
@@ -165,9 +165,10 @@ final class YSShortcodeGuard {
 		return 'MCP 寫入不收會依參數讀資料的短代碼（jet_engine、jet_engine_data、jet_engine_condition、acf、elementor-element，'
 			. '與不公開文章的 elementor-template；不看 unfiltered_html、不能核准）：它們在前台執行時直接讀任意文章、選項頁或使用者的資料，'
 			. '繞過 Elementor／JetEngine 工具的資料來源規則。要顯示欄位請用 Elementor 動態標籤或 JetEngine 元件（elementor-dynamic 指引）；'
-			. '要照字面顯示短代碼，開頭的 [ 請寫成 &#91;（例：&#91;jet_engine …]）。兩層括號 [[…]] 不算跳脫（Elementor 文字編輯器先執行一次短代碼，'
-			. '[[x]] 變成 [x]，頁面輸出時又執行一次）；用 HTML 標籤、%xx、反斜線把名稱拆開也一樣不收（檢查看存檔過濾後的樣子）；'
-			. '沒有閉合的開頭（例「標題 [jet_engine」）也不收：JetEngine 會把巨集換成這段文字，接上後面的設定就是完整的短代碼。';
+			. '要照字面顯示短代碼，開頭的 [ 請寫成十六進位實體 &#x5B;（例：&#x5B;jet_engine …]）。十進位 &#91;、兩層括號 [[…]] 都不算跳脫：'
+			. '短代碼輸出裡的 &#91; 會被 WordPress 換回 [、[[x]] 會變成 [x]，Elementor 文字編輯器執行一次、頁面輸出又執行一次就生效；'
+			. '用 HTML 標籤、%xx、反斜線（\x5b）把名稱拆開也一樣不收（檢查看存檔、解析後的樣子）；'
+			. '沒有閉合的開頭（例「標題 [jet_engine」「標題 [jet_e」）也不收：JetEngine 會把巨集換成這段文字，接上後面的設定就是完整的短代碼。';
 	}
 
 	/**
@@ -228,7 +229,8 @@ final class YSShortcodeGuard {
 	 */
 	private static function scan_string( string $text, string $path, int $depth, array &$out ): void {
 		// 沒有 [ 也沒有 JSON 跳脫的 [（區塊屬性解開後會變成 [）就不用看。
-		if ( false === strpos( $text, '[' ) && false === stripos( $text, '\\u005b' ) ) {
+		// 1.4.0 複審：實體（&#91;）與反斜線跳脫（\x5b、\133）也會變回 [，有這兩種的也要看。
+		if ( false === strpos( $text, '[' ) && false === stripos( $text, '\\u005b' ) && false === strpos( $text, '&#' ) && false === strpos( $text, '\\' ) ) {
 			return;
 		}
 		self::scan_text( $text, $path, 'o', $depth, $out );
@@ -267,20 +269,34 @@ final class YSShortcodeGuard {
 	 * - t：strip_tags（標題、摘要存檔的 kses 只留很少的標籤；拿掉全部標籤涵蓋它）。
 	 * - x：sanitize_textarea_field（純文字欄位：拿掉標籤、%xx 編碼，例如 YS CART 短描述）。
 	 * - u：拿掉反斜線（meta、選項存檔前 wp_unslash）。
-	 * 原文沒有 <、%、反斜線、控制字元時這幾種都跟原文一樣，不用算。
+	 * - e：實體換回括號（&#91;、&#093;…）：WordPress do_shortcode 結尾的 unescape_invalid_shortcodes() 把 &#91;／&#93; 換回 [／]。
+	 *   原文裡的 &#91; 執行前會先被改成 &#091;（不換回），但短代碼輸出裡的會換回（例 [caption caption="\x26#91;jet_engine …"]），
+	 *   Elementor 文字編輯器先跑一次 do_shortcode，頁面輸出再跑一次就執行；原文直接寫的也一起擋（求保守）。
+	 * - c：stripcslashes（短代碼屬性解析會做：caption="\x5bjet_engine …\x5d" 經 [caption] 原樣輸出就是 [jet_engine …]）。
+	 * - ce、ke、kc、kce：上面幾種串起來（過 wp_kses_post 之後再換實體、再拿掉跳脫）。
+	 * 原文沒有 <、%、&、反斜線、控制字元時這幾種都跟原文一樣，不用算。十六進位實體（&#x5B;）WordPress 不會換回，是照字面顯示的寫法。
 	 *
 	 * @param string $text 文字。
 	 * @return array<string, string>
 	 */
 	private static function filtered_views( string $text ): array {
-		if ( 1 !== preg_match( '/[<%\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text ) ) {
+		if ( 1 !== preg_match( '/[<%&\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text ) ) {
 			return [];
 		}
+		$kses  = (string) wp_kses_post( $text );
+		$slash = stripcslashes( $text );
+		$kc    = stripcslashes( $kses );
 		$views = [
-			'k' => (string) wp_kses_post( $text ),
-			't' => strip_tags( $text ), // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
-			'x' => sanitize_textarea_field( $text ),
-			'u' => stripslashes( $text ),
+			'k'   => $kses,
+			't'   => strip_tags( $text ), // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+			'x'   => sanitize_textarea_field( $text ),
+			'u'   => stripslashes( $text ),
+			'e'   => self::unescape_brackets( $text ),
+			'c'   => $slash,
+			'ce'  => self::unescape_brackets( $slash ),
+			'ke'  => self::unescape_brackets( $kses ),
+			'kc'  => $kc,
+			'kce' => self::unescape_brackets( $kc ),
 		];
 		$seen = [ $text => true ];
 		$out  = [];
@@ -292,6 +308,18 @@ final class YSShortcodeGuard {
 			$out[ $view ] = $one;
 		}
 		return $out;
+	}
+
+	/**
+	 * 十進位實體 &#91;、&#93;（可以多寫幾個 0）換回 [、]（WordPress unescape_invalid_shortcodes() 換的是 &#91;／&#93;，多換前導 0 的寫法求保守）。
+	 *
+	 * @param string $text 文字。
+	 */
+	public static function unescape_brackets( string $text ): string {
+		if ( false === strpos( $text, '&#' ) ) {
+			return $text;
+		}
+		return (string) preg_replace( [ '/&#0*91;/', '/&#0*93;/' ], [ '[', ']' ], $text );
 	}
 
 	/**
@@ -311,8 +339,10 @@ final class YSShortcodeGuard {
 			$out[] = self::finding( '?', '短代碼包太多層，沒辦法逐一檢查', $text, $path, $view );
 			return;
 		}
-		$tags  = array_merge( array_keys( self::$names ), [ self::TEMPLATE, self::TAG ] );
-		$found = preg_match_all( '/' . get_shortcode_regex( $tags ) . '/', $text, $m, PREG_SET_ORDER );
+		// 1.4.0 複審：第一輪只用被拒的名稱對全文。以前 elementor-tag、elementor-template 跟被拒的名稱放在同一個正則裡，
+		// 「[elementor-tag [jet_engine …]」整段被對成 elementor-tag（被拒的短代碼變成它的屬性）；網站沒註冊 elementor-tag 時，
+		// WordPress 跳過它、照樣執行裡面的 [jet_engine …]。分開對，任何包裝都吞不掉。
+		$found = preg_match_all( '/' . get_shortcode_regex( array_keys( self::$names ) ) . '/', $text, $m, PREG_SET_ORDER );
 		if ( false === $found ) {
 			// 正則跑不完（很長的內容）：當作有發現，鍵含整段文字（沒變才算舊的）。
 			$out[] = self::finding( '?', '內容太大，沒辦法檢查短代碼', $text, $path, $view );
@@ -320,7 +350,20 @@ final class YSShortcodeGuard {
 		}
 		foreach ( $m as $one ) {
 			// 1.4.0 複審 A：[[tag]] 不再當跳脫。Elementor 文字編輯器先 do_shortcode 一次把 [[x]] 變 [x]，輸出再進 the_content
-			// （priority 11 的 do_shortcode）就執行；舊內容本來就有的照指紋照收。照字面顯示請寫 &#91;。
+			// （priority 11 的 do_shortcode）就執行；舊內容本來就有的照指紋照收。照字面顯示請寫 &#x5B;。
+			$tag   = (string) $one[2];
+			$out[] = self::finding( $tag, self::$names[ $tag ] ?? '會讀資料', $one[0], $path, $view );
+			if ( isset( $one[5] ) && '' !== $one[5] ) {
+				self::scan_text( (string) $one[5], $path, $view, $depth + 1, $out );
+			}
+		}
+		// 第二輪：elementor-template（id 要公開或能編輯）、elementor-tag（解開 settings）；屬性與包起來的內容再掃一次（巢狀的包裝）。
+		$found = preg_match_all( '/' . get_shortcode_regex( [ self::TEMPLATE, self::TAG ] ) . '/', $text, $m, PREG_SET_ORDER );
+		if ( false === $found ) {
+			$out[] = self::finding( '?', '內容太大，沒辦法檢查短代碼', $text, $path, $view );
+			return;
+		}
+		foreach ( $m as $one ) {
 			$tag  = (string) $one[2];
 			$atts = shortcode_parse_atts( (string) $one[3] );
 			$atts = is_array( $atts ) ? $atts : [];
@@ -329,16 +372,16 @@ final class YSShortcodeGuard {
 				if ( is_array( $settings ) ) {
 					self::scan_tree( $settings, $path . '|elementor-tag', $depth + 1, $out );
 				}
-			} elseif ( self::TEMPLATE === $tag ) {
+			} else {
 				$why = self::template_problem( $atts );
 				if ( null !== $why ) {
 					$out[] = self::finding( $tag, $why, $one[0], $path, $view );
 				}
-			} else {
-				$out[] = self::finding( $tag, self::$names[ $tag ] ?? '會讀資料', $one[0], $path, $view );
 			}
-			if ( isset( $one[5] ) && '' !== $one[5] ) {
-				self::scan_text( (string) $one[5], $path, $view, $depth + 1, $out );
+			foreach ( [ 3, 5 ] as $part ) {
+				if ( isset( $one[ $part ] ) && false !== strpos( (string) $one[ $part ], '[' ) ) {
+					self::scan_text( (string) $one[ $part ], $path, $view, $depth + 1, $out );
+				}
 			}
 		}
 		self::scan_openers( $text, $path, $view, $out );
@@ -363,13 +406,24 @@ final class YSShortcodeGuard {
 		}
 		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
 		$alt   = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $names ) );
-		if ( ! preg_match_all( '/\[(' . $alt . ')(?![\w-])/', $tail, $m, PREG_SET_ORDER ) ) {
-			return;
+		if ( preg_match_all( '/\[(' . $alt . ')(?![\w-])/', $tail, $m, PREG_SET_ORDER ) ) {
+			foreach ( $m as $one ) {
+				$tag   = (string) $one[1];
+				$why   = self::$names[ $tag ] ?? '輸出任意 Elementor 文章，判斷不了 id';
+				$out[] = self::finding( $tag, $why . '；這是沒有閉合的開頭，後面接上的文字（例如 JetEngine 把巨集換成這段文字）就能補成完整的短代碼', $one[0], $path, $view, true );
+			}
 		}
-		foreach ( $m as $one ) {
-			$tag   = (string) $one[1];
-			$why   = self::$names[ $tag ] ?? '輸出任意 Elementor 文章，判斷不了 id';
-			$out[] = self::finding( $tag, $why . '；這是沒有閉合的開頭，後面接上的文字（例如 JetEngine 把巨集換成這段文字）就能補成完整的短代碼', $one[0], $path, $view );
+		// 1.4.0 複審：字串最後是「[」加某個被拒名稱的開頭幾個字（「[jet_e」「[ac」；至少一個名稱字元，只有「[」不算）：
+		// 巨集換成這段文字，後面接上「ngine component=option …]」就拼成完整的短代碼。
+		if ( 1 === preg_match( '/\[([\w-]+)$/', $tail, $end_m ) ) {
+			$prefix = (string) $end_m[1];
+			foreach ( $names as $tag ) {
+				if ( $prefix !== $tag && 0 === strpos( $tag, $prefix ) ) {
+					$why   = '短代碼名稱只寫了開頭（可以補成 [' . $tag . ']：' . ( self::$names[ $tag ] ?? '輸出任意 Elementor 文章' ) . '）；接上後面的文字（例如 JetEngine 把巨集換成這段文字）就是完整的短代碼';
+					$out[] = self::finding( $tag, $why, $end_m[0], $path, $view, true );
+					break;
+				}
+			}
 		}
 	}
 
@@ -404,9 +458,10 @@ final class YSShortcodeGuard {
 	 * @param string $text 短代碼原文（鍵用；說明截短）。
 	 * @param string $path 鍵路徑。
 	 * @param string $view 掃法。
+	 * @param bool   $open 1.4.0 複審：沒有閉合的開頭（「[acf」這種指紋不分內容都一樣；Elementor 的指紋要照數量比，見 YSElementorRules）。
 	 * @return array<string, string>
 	 */
-	private static function finding( string $tag, string $why, string $text, string $path, string $view ): array {
+	private static function finding( string $tag, string $why, string $text, string $path, string $view, bool $open = false ): array {
 		$norm = (string) preg_replace( '/\s+/u', ' ', trim( $text ) );
 		$sig  = $tag . '|' . md5( $norm );
 		return [
@@ -417,6 +472,7 @@ final class YSShortcodeGuard {
 			'path' => ltrim( $path, '/' ),
 			'sig'  => $sig,
 			'key'  => $view . '|' . $path . '|' . $sig,
+			'open' => $open ? '1' : '',
 		];
 	}
 
