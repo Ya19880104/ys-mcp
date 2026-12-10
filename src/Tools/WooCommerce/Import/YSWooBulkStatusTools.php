@@ -5,6 +5,9 @@
  * 權限逐個商品查：edit_product；改成上架或私人要 publish_products；移到垃圾桶要 delete_product。
  * 只收商品本身（變體的啟用與停用在 woocommerce-products-import 的 variations.enabled）。
  * 已經是目標狀態的略過；垃圾桶裡的商品改成其他狀態＝先還原再改。核准單列出每個商品的前 → 後。
+ * 改成上架或私人、或任何一個商品原本是上架、私人、排程（YSWooImportPlanner::LIVE）：一定要核准（approval_when，
+ * 授權設自動也一樣），而且依輸入算破壞性、只有網站管理員能核准（risk_when）——不然可以「先建草稿、再批次上架」繞過上架核准。
+ * 其他情況（草稿、待審、垃圾桶之間）照破壞性工具的授權規則。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
  */
@@ -42,7 +45,8 @@ final class YSWooBulkStatusTools {
 		return [
 			'products-bulk-status' => [
 				'label'        => '批次改商品狀態',
-				'description'  => '一次把最多 ' . self::MAX_IDS . ' 個商品改成 publish（上架）、draft（草稿）、pending（待審）、private（私人）或 trash（移到垃圾桶，可以在後台還原）。已經是這個狀態的略過；垃圾桶裡的商品改成其他狀態會先還原。只收商品本身，不收變體。要網站管理員核准，核准單列出每個商品改之前 → 之後。',
+				'description'  => '一次把最多 ' . self::MAX_IDS . ' 個商品改成 publish（上架）、draft（草稿）、pending（待審）、private（私人）或 trash（移到垃圾桶，可以在後台還原）。已經是這個狀態的略過；垃圾桶裡的商品改成其他狀態會先還原。只收商品本身，不收變體。'
+					. '改成 publish、private，或任何一個商品原本是上架、私人、排程：一定要核准，而且只有網站管理員能核准（「我的核准單」不能核准）；其他情況照授權設定（預設要核准）。核准單列出每個商品改之前 → 之後。',
 				'risk'         => YSAbilityPolicy::RISK_DESTRUCTIVE,
 				'capability'   => 'edit_products',
 				'idempotent'   => true,
@@ -62,10 +66,43 @@ final class YSWooBulkStatusTools {
 				),
 				'execute'      => [ self::class, 'execute' ],
 				'permission'   => [ self::class, 'permission' ],
-				'validate'     => [ self::class, 'validate' ],
-				'preview'      => [ self::class, 'preview' ],
+				'validate'      => [ self::class, 'validate' ],
+				'preview'       => [ self::class, 'preview' ],
+				'approval_when' => [ self::class, 'touches_live' ],
+				'risk_when'     => [ self::class, 'risk_when' ],
 			],
 		];
+	}
+
+	/**
+	 * 會不會上架或動到已上架的商品：目標是 publish、private，或任何一個商品原本是 publish、private、future。
+	 * 輸入不合格時回 true（保守；validate 會先擋下）。
+	 *
+	 * @param mixed $input 輸入。
+	 */
+	public static function touches_live( $input = null ): bool {
+		$plan = self::plan( $input );
+		if ( is_wp_error( $plan ) ) {
+			return true;
+		}
+		if ( in_array( $plan['status'], [ 'publish', 'private' ], true ) ) {
+			return true;
+		}
+		foreach ( $plan['items'] as $it ) {
+			if ( in_array( $it['before'], YSWooImportPlanner::LIVE, true ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 依輸入升級風險：上架或動到已上架的商品 → 破壞性（只有網站管理員能核准）；其他維持工具本身的風險。
+	 *
+	 * @param mixed $input 輸入。
+	 */
+	public static function risk_when( $input = null ): string {
+		return self::touches_live( $input ) ? YSAbilityPolicy::RISK_DESTRUCTIVE : YSAbilityPolicy::RISK_WRITE;
 	}
 
 	/**
@@ -246,7 +283,9 @@ final class YSWooBulkStatusTools {
 			$product->save();
 			return '';
 		} catch ( \Throwable $e ) {
-			return '改狀態時出錯：' . ( $e instanceof \WC_Data_Exception ? wp_strip_all_tags( $e->getMessage() ) : get_class( $e ) );
+			// 例外原文只寫 PHP 錯誤紀錄，不回給 AI（只給錯誤碼）。
+			error_log( 'YS MCP：批次改商品狀態 #' . $id . ' ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return '改狀態時出錯（' . ( $e instanceof \WC_Data_Exception ? 'WooCommerce 錯誤碼 ' . sanitize_key( (string) $e->getErrorCode() ) : '例外 ' . get_class( $e ) ) . '；詳情在網站的 PHP 錯誤紀錄）。';
 		}
 	}
 

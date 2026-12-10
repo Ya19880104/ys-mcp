@@ -10,11 +10,17 @@
  *   rank_math_onpage_advanced。
  * - facebook_title、facebook_description、facebook_image_id、twitter_use_facebook、twitter_title、twitter_description、twitter_image_id、
  *   twitter_card_type：rank_math_onpage_social。
+ * - rich_snippet（Rank Math 的「Schema 類型」舊欄 rank_math_rich_snippet：off、product、article…，照 Helper::choices_rich_snippet_types）、
+ *   schema（結構化資料，存成 rank_math_schema_<類型>，例 rank_math_schema_WooCommerceProduct）：rank_math_onpage_snippet（審查 16）。
+ *   schema 收 { 類型: schema 物件或 null } 或 schema 物件的陣列；每個 schema 要有 @type（字串或字串陣列）與 metadata（物件），
+ *   照 Rank Math 的 REST 存法（Rest\Shared::update_schemas）：Rest\Sanitize 的 rank_math_schema 清理 → @type 只留英數 → wp_kses_post_deep，
+ *   meta key 取第一個 @type；同類型既有的 schema 整個換掉（null＝刪掉這個類型），有 metadata.shortcode 的另存捷徑 meta
+ *   rank_math_shortcode_schema_<shortcode>＝meta id。schema: null＝刪掉這個商品所有 Rank Math schema。
  * 值給 null 或空字串＝清掉（回到 Rank Math 的模板或預設）；robots、advanced_robots 給空陣列也是清掉。
  * Rank Math 沒啟用：整個 rank_math 略過、回警告（不擋這一列）。
  *
- * 檔案匯入的 meta 欄（rank_math_title、rank_math_robots…）由 from_meta() 轉成這裡的鍵；Rank Math 自己算的
- *（rank_math_seo_score、rank_math_og_content_image、rank_math_schema_*、rank_math_rich_snippet…）略過並警告。
+ * 檔案匯入的 meta 欄（rank_math_title、rank_math_robots、rank_math_rich_snippet、rank_math_schema_<類型>…）由 from_meta() 轉成這裡的鍵；
+ * Rank Math 自己算的（rank_math_seo_score、rank_math_og_content_image、rank_math_shortcode_schema_*…）略過並警告。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
  */
@@ -45,7 +51,19 @@ final class YSWooImportRankMath {
 	];
 
 	/** 收的鍵（input schema 也用）。 */
-	public const KEYS = [ 'title', 'description', 'focus_keywords', 'breadcrumb_title', 'pillar_content', 'primary_category', 'robots', 'advanced_robots', 'canonical_url', 'facebook_title', 'facebook_description', 'facebook_image_id', 'twitter_use_facebook', 'twitter_title', 'twitter_description', 'twitter_image_id', 'twitter_card_type' ];
+	public const KEYS = [ 'title', 'description', 'focus_keywords', 'breadcrumb_title', 'pillar_content', 'primary_category', 'robots', 'advanced_robots', 'canonical_url', 'facebook_title', 'facebook_description', 'facebook_image_id', 'twitter_use_facebook', 'twitter_title', 'twitter_description', 'twitter_image_id', 'twitter_card_type', 'rich_snippet', 'schema' ];
+
+	/** schema 在 set 裡的鍵（write() 另外處理）。 */
+	public const SCHEMA_SET = '__schemas';
+
+	/** schema 的 meta key 前綴（Rank Math DB::get_schemas 用 LIKE 'rank_math_schema%' 讀）。 */
+	public const SCHEMA_PREFIX = 'rank_math_schema_';
+
+	/** schema 捷徑 meta 的前綴。 */
+	public const SHORTCUT_PREFIX = 'rank_math_shortcode_schema_';
+
+	/** 一個 schema 編成 JSON 的上限（字元）。 */
+	private const MAX_SCHEMA = 20000;
 
 	/** 寫入可能動到的所有 meta（快照用）。 */
 	public const META_KEYS = [
@@ -74,10 +92,21 @@ final class YSWooImportRankMath {
 		'rank_math_twitter_description'  => 'twitter_description',
 		'rank_math_twitter_image_id'     => 'twitter_image_id',
 		'rank_math_twitter_card_type'    => 'twitter_card_type',
+		'rank_math_rich_snippet'         => 'rich_snippet',
 	];
 
-	/** 檔案匯入時略過的 Rank Math meta（Rank Math 自己算、或跟著另一欄走）。 */
-	public const COMPUTED_META = [ 'rank_math_seo_score', 'rank_math_og_content_image', 'rank_math_rich_snippet', 'rank_math_facebook_image', 'rank_math_twitter_image', 'rank_math_internal_links_processed', 'rank_math_contentai_score', 'rank_math_analytic_object_id', 'rank_math_facebook_enable_image_overlay', 'rank_math_facebook_image_overlay', 'rank_math_twitter_enable_image_overlay', 'rank_math_twitter_image_overlay', 'rank_math_news_sitemap_robots', 'rank_math_lock_modified_date' ];
+	/** 檔案匯入時略過的 Rank Math meta（Rank Math 自己算、或跟著另一欄走）；rank_math_shortcode_schema_* 也略過（meta id 捷徑，寫 schema 時重建）。 */
+	public const COMPUTED_META = [ 'rank_math_seo_score', 'rank_math_og_content_image', 'rank_math_facebook_image', 'rank_math_twitter_image', 'rank_math_internal_links_processed', 'rank_math_contentai_score', 'rank_math_analytic_object_id', 'rank_math_facebook_enable_image_overlay', 'rank_math_facebook_image_overlay', 'rank_math_twitter_enable_image_overlay', 'rank_math_twitter_image_overlay', 'rank_math_news_sitemap_robots', 'rank_math_lock_modified_date' ];
+
+	/**
+	 * 檔案匯入的 meta 欄是不是 Rank Math 的（由 from_meta() 處理或略過）。
+	 *
+	 * @param string $meta meta key。
+	 */
+	public static function is_meta( string $meta ): bool {
+		return isset( self::FROM_META[ $meta ] ) || in_array( $meta, self::COMPUTED_META, true )
+			|| 0 === strpos( $meta, self::SCHEMA_PREFIX ) || 0 === strpos( $meta, self::SHORTCUT_PREFIX );
+	}
 
 	public const CARD_TYPES = [ 'summary', 'summary_large_image' ];
 
@@ -132,6 +161,10 @@ final class YSWooImportRankMath {
 			return $out;
 		}
 		foreach ( $out['set'] as $meta => $v ) {
+			if ( self::SCHEMA_SET === $meta ) {
+				self::schema_changes( (array) $v, $product_id, $out );
+				continue;
+			}
 			$old                   = $product_id > 0 ? get_post_meta( $product_id, $meta, true ) : '';
 			$out['before'][ $meta ] = self::show( $old );
 			$out['after'][ $meta ]  = null === $v ? '（清除）' : self::show( $v );
@@ -280,9 +313,295 @@ final class YSWooImportRankMath {
 					return null;
 				}
 				return [ 'rank_math_twitter_card_type' => (string) $value ];
+			case 'rich_snippet':
+				if ( $clear ) {
+					return [ 'rank_math_rich_snippet' => null ];
+				}
+				$choices = self::rich_snippet_choices();
+				$type    = is_scalar( $value ) ? strtolower( trim( (string) $value ) ) : '';
+				if ( ! in_array( $type, $choices, true ) ) {
+					$out['errors'][] = 'rank_math.rich_snippet 只能是 ' . implode( '、', $choices ) . '（off＝不輸出）。';
+					return null;
+				}
+				return [ 'rank_math_rich_snippet' => $type ];
+			case 'schema':
+				return self::plan_schemas( $value, $clear, $out );
 		}
 		$out['errors'][] = 'rank_math 不認得 ' . mb_substr( $key, 0, 40 ) . '（可用：' . implode( '、', self::KEYS ) . '）。';
 		return null;
+	}
+
+	/**
+	 * rich_snippet 可用的值（Rank Math 的 Helper::choices_rich_snippet_types( true, 'product' ) 的鍵，含 off）。
+	 *
+	 * @return string[]
+	 */
+	public static function rich_snippet_choices(): array {
+		if ( class_exists( '\RankMath\Helper' ) && method_exists( '\RankMath\Helper', 'choices_rich_snippet_types' ) ) {
+			return array_values( array_map( 'strval', array_keys( (array) \RankMath\Helper::choices_rich_snippet_types( true, 'product' ) ) ) );
+		}
+		return [ 'off', 'article', 'book', 'course', 'event', 'jobposting', 'music', 'product', 'recipe', 'restaurant', 'video', 'person', 'service', 'software' ];
+	}
+
+	/**
+	 * schema：{ 類型: schema 物件或 null } 或 schema 物件的陣列；null（或空字串）＝刪掉全部。
+	 *
+	 * @param mixed                $value 值。
+	 * @param bool                 $clear 是清除。
+	 * @param array<string, mixed> $out   （傳址）錯誤、警告。
+	 * @return array<string, mixed>|null [ SCHEMA_SET => { all: bool, types: { 類型: schema|null } } ]；錯誤回 null。
+	 */
+	private static function plan_schemas( $value, bool $clear, array &$out ): ?array {
+		if ( $clear && ! is_array( $value ) ) {
+			return [
+				self::SCHEMA_SET => [
+					'all'   => true,
+					'types' => [],
+				],
+			];
+		}
+		if ( ! is_array( $value ) || [] === $value ) {
+			$out['errors'][] = 'rank_math.schema 要是 { 類型: schema 物件 } 或 schema 物件的陣列（null＝刪掉這個商品所有 Rank Math schema）。';
+			return null;
+		}
+		if ( array_key_exists( '@type', $value ) ) {
+			$value = [ $value ]; // 只給一個 schema 物件。
+		}
+		$types = [];
+		if ( self::is_list( $value ) ) {
+			foreach ( $value as $i => $s ) {
+				$r = self::schema_value( $s, "rank_math.schema[{$i}]", $out );
+				if ( null === $r ) {
+					return null;
+				}
+				if ( array_key_exists( $r[0], $types ) ) {
+					$out['errors'][] = "rank_math.schema 有兩個 {$r[0]}（同類型只能一個）。";
+					return null;
+				}
+				$types[ $r[0] ] = $r[1];
+			}
+		} else {
+			foreach ( $value as $t => $s ) {
+				$type = (string) preg_replace( '/[^a-zA-Z0-9]/', '', (string) $t );
+				if ( '' === $type ) {
+					$out['errors'][] = 'rank_math.schema 的鍵要是 schema 類型（英數，例 WooCommerceProduct）。';
+					return null;
+				}
+				if ( null === $s || '' === $s ) {
+					$types[ $type ] = null; // 刪掉這個類型。
+					continue;
+				}
+				$r = self::schema_value( $s, "rank_math.schema.{$type}", $out );
+				if ( null === $r ) {
+					return null;
+				}
+				if ( $r[0] !== $type ) {
+					$out['errors'][] = "rank_math.schema.{$type} 的 @type 是 {$r[0]}，跟鍵對不上。";
+					return null;
+				}
+				$types[ $type ] = $r[1];
+			}
+		}
+		return [
+			self::SCHEMA_SET => [
+				'all'   => false,
+				'types' => $types,
+			],
+		];
+	}
+
+	/**
+	 * 一個 schema：驗型別，照 Rank Math 的 REST 存法清理（Rest\Sanitize 的 rank_math_schema → @type 只留英數 → wp_kses_post_deep）。
+	 *
+	 * @param mixed                $value 值。
+	 * @param string               $where 訊息前綴。
+	 * @param array<string, mixed> $out   （傳址）錯誤。
+	 * @return array{0: string, 1: array<string, mixed>}|null [ 類型（第一個 @type）, 清理後的 schema ]；錯誤回 null。
+	 */
+	private static function schema_value( $value, string $where, array &$out ): ?array {
+		if ( ! is_array( $value ) || [] === $value || self::is_list( $value ) ) {
+			$out['errors'][] = "{$where} 要是 schema 物件（有 @type 與 metadata，Rank Math 匯出的格式）。";
+			return null;
+		}
+		if ( ! self::plain_data( $value, 0, 12 ) ) {
+			$out['errors'][] = "{$where} 太深（超過 12 層）或含不支援的值。";
+			return null;
+		}
+		$json = wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+		if ( ! is_string( $json ) || mb_strlen( $json ) > self::MAX_SCHEMA ) {
+			$out['errors'][] = "{$where} 太大（上限 " . self::MAX_SCHEMA . ' 字）。';
+			return null;
+		}
+		$raw  = $value['@type'] ?? null;
+		$list = is_string( $raw ) ? [ $raw ] : ( is_array( $raw ) && self::is_list( $raw ) ? $raw : [] );
+		foreach ( $list as $t ) {
+			if ( ! is_string( $t ) || '' === preg_replace( '/[^a-zA-Z0-9]/', '', $t ) ) {
+				$list = [];
+				break;
+			}
+		}
+		if ( [] === $list ) {
+			$out['errors'][] = "{$where}.@type 要是 schema 類型的字串或字串陣列（例 WooCommerceProduct）。";
+			return null;
+		}
+		if ( ! is_array( $value['metadata'] ?? null ) || ( [] !== $value['metadata'] && self::is_list( $value['metadata'] ) ) ) {
+			$out['errors'][] = "{$where}.metadata 要是物件（Rank Math 的 schema 都有 metadata：title、type、isPrimary…）。";
+			return null;
+		}
+		$short = $value['metadata']['shortcode'] ?? null;
+		if ( null !== $short && ( ! is_string( $short ) || ! preg_match( '/^[A-Za-z0-9_-]{1,100}$/', $short ) ) ) {
+			$out['errors'][] = "{$where}.metadata.shortcode 只能是英數、底線、連字號（最多 100 字）。";
+			return null;
+		}
+		$clean = class_exists( '\RankMath\Rest\Sanitize' ) && method_exists( '\RankMath\Rest\Sanitize', 'get' )
+			? \RankMath\Rest\Sanitize::get()->sanitize( 'rank_math_schema', $value )
+			: self::sanitize_deep( $value );
+		if ( ! is_array( $clean ) ) {
+			$out['errors'][] = "{$where} 清理後不是物件。";
+			return null;
+		}
+		if ( is_array( $clean['@type'] ?? null ) ) {
+			$clean['@type'] = array_values( array_map( static fn( $t ): string => (string) preg_replace( '/[^a-zA-Z0-9]/', '', (string) $t ), $clean['@type'] ) );
+		} else {
+			$clean['@type'] = (string) preg_replace( '/[^a-zA-Z0-9]/', '', (string) ( $clean['@type'] ?? '' ) );
+		}
+		$clean = wp_kses_post_deep( $clean );
+		$type  = is_array( $clean['@type'] ) ? (string) ( $clean['@type'][0] ?? '' ) : (string) $clean['@type'];
+		if ( '' === $type ) {
+			$out['errors'][] = "{$where}.@type 清理後是空的。";
+			return null;
+		}
+		return [ $type, $clean ];
+	}
+
+	/**
+	 * Rank Math 不在時的清理（同 Rank Math：鍵與純量值都當純文字）。
+	 *
+	 * @param array<mixed> $value 值。
+	 * @return array<mixed>
+	 */
+	private static function sanitize_deep( array $value ): array {
+		$out = [];
+		foreach ( $value as $k => $v ) {
+			$out[ is_int( $k ) ? $k : sanitize_text_field( (string) $k ) ] = is_array( $v ) ? self::sanitize_deep( $v ) : sanitize_text_field( is_scalar( $v ) ? (string) $v : '' );
+		}
+		return $out;
+	}
+
+	/**
+	 * schema 的前 → 後（核准預覽標出：每個類型一行，另加一則警告）。
+	 *
+	 * @param array<string, mixed> $plan       { all, types }。
+	 * @param int                  $product_id 商品（0＝新商品）。
+	 * @param array<string, mixed> $out        （傳址）before、after、warnings。
+	 */
+	private static function schema_changes( array $plan, int $product_id, array &$out ): void {
+		$existing = $product_id > 0 ? self::existing_schemas( $product_id ) : [];
+		if ( ! empty( $plan['all'] ) ) {
+			foreach ( $existing as $type => $values ) {
+				$out['before'][ self::SCHEMA_PREFIX . $type ] = self::show( $values[0] ?? '' );
+				$out['after'][ self::SCHEMA_PREFIX . $type ]  = '（刪除）';
+			}
+			if ( [] !== $existing ) {
+				$out['warnings'][] = 'rank_math.schema：會刪掉這個商品所有 Rank Math 結構化資料（' . implode( '、', array_keys( $existing ) ) . '）。';
+			}
+			return;
+		}
+		$set  = [];
+		$drop = [];
+		foreach ( (array) ( $plan['types'] ?? [] ) as $type => $schema ) {
+			$type = (string) $type;
+			$out['before'][ self::SCHEMA_PREFIX . $type ] = isset( $existing[ $type ] ) ? self::show( $existing[ $type ][0] ?? '' ) : '';
+			$out['after'][ self::SCHEMA_PREFIX . $type ]  = null === $schema ? '（刪除）' : self::show( $schema );
+			if ( null === $schema ) {
+				$drop[] = $type;
+			} else {
+				$set[] = $type . ( isset( $existing[ $type ] ) ? '（換掉現有的）' : '（新增）' );
+			}
+		}
+		$msg = [];
+		if ( [] !== $set ) {
+			$msg[] = '寫入 ' . implode( '、', $set );
+		}
+		if ( [] !== $drop ) {
+			$msg[] = '刪掉 ' . implode( '、', $drop );
+		}
+		if ( [] !== $msg ) {
+			$out['warnings'][] = 'rank_math.schema：Rank Math 結構化資料' . implode( '；', $msg ) . '。';
+		}
+	}
+
+	/**
+	 * 商品現有的 Rank Math schema（類型 => 值的清單）。
+	 *
+	 * @param int $product_id 商品。
+	 * @return array<string, array<int, mixed>>
+	 */
+	private static function existing_schemas( int $product_id ): array {
+		global $wpdb;
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s ORDER BY meta_id", $product_id, $wpdb->esc_like( self::SCHEMA_PREFIX ) . '%' ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$out  = [];
+		foreach ( (array) $rows as $r ) {
+			$out[ substr( (string) $r['meta_key'], strlen( self::SCHEMA_PREFIX ) ) ][] = maybe_unserialize( (string) $r['meta_value'] );
+		}
+		return $out;
+	}
+
+	/**
+	 * 寫 schema（同 Rank Math 的 REST 存法：同類型既有的整個換掉、捷徑 meta 跟著換）。
+	 *
+	 * @param int                  $product_id 商品。
+	 * @param array<string, mixed> $plan       { all, types }。
+	 * @return true|\WP_Error
+	 */
+	private static function write_schemas( int $product_id, array $plan ) {
+		global $wpdb;
+		$types = (array) ( $plan['types'] ?? [] );
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s ORDER BY meta_id", $product_id, $wpdb->esc_like( self::SCHEMA_PREFIX ) . '%' ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		foreach ( (array) $rows as $r ) {
+			$type = substr( (string) $r['meta_key'], strlen( self::SCHEMA_PREFIX ) );
+			if ( empty( $plan['all'] ) && ! array_key_exists( $type, $types ) ) {
+				continue;
+			}
+			$old = maybe_unserialize( (string) $r['meta_value'] );
+			if ( is_array( $old ) && is_string( $old['metadata']['shortcode'] ?? null ) && '' !== $old['metadata']['shortcode'] ) {
+				delete_post_meta( $product_id, self::SHORTCUT_PREFIX . $old['metadata']['shortcode'] );
+			}
+			delete_metadata_by_mid( 'post', (int) $r['meta_id'] );
+		}
+		foreach ( $types as $type => $schema ) {
+			if ( null === $schema ) {
+				continue;
+			}
+			$mid = add_post_meta( $product_id, self::SCHEMA_PREFIX . $type, wp_slash( $schema ) );
+			if ( ! $mid ) {
+				return new \WP_Error( 'ys_mcp_import_rm_schema', "rank_math.schema：{$type} 寫不進去。" );
+			}
+			if ( is_string( $schema['metadata']['shortcode'] ?? null ) && '' !== $schema['metadata']['shortcode'] ) {
+				update_post_meta( $product_id, self::SHORTCUT_PREFIX . $schema['metadata']['shortcode'], (int) $mid );
+			}
+		}
+		wp_cache_delete( $product_id, 'post_meta' );
+		$now = self::existing_schemas( $product_id );
+		foreach ( $types as $type => $schema ) {
+			$got = $now[ (string) $type ] ?? [];
+			if ( null === $schema ? [] !== $got : ( 1 !== count( $got ) || ! self::same( $got[0], $schema ) ) ) {
+				return new \WP_Error( 'ys_mcp_import_rm_readback', 'rank_math.schema：' . $type . ' 寫入後讀回不一致（可能被其他外掛改寫）。' );
+			}
+		}
+		if ( ! empty( $plan['all'] ) && [] !== $now ) {
+			return new \WP_Error( 'ys_mcp_import_rm_readback', 'rank_math.schema：刪除後還有 ' . implode( '、', array_keys( $now ) ) . '。' );
+		}
+		return true;
+	}
+
+	/**
+	 * 陣列是不是清單（0、1、2… 連號）。
+	 *
+	 * @param array<mixed> $value 值。
+	 */
+	private static function is_list( array $value ): bool {
+		return [] === $value || array_keys( $value ) === range( 0, count( $value ) - 1 );
 	}
 
 	/**
@@ -291,6 +610,9 @@ final class YSWooImportRankMath {
 	 * @param string $key 鍵。
 	 */
 	public static function cap_of( string $key ): string {
+		if ( in_array( $key, [ 'rich_snippet', 'schema' ], true ) ) {
+			return 'rank_math_onpage_snippet';
+		}
 		if ( in_array( $key, [ 'robots', 'advanced_robots', 'canonical_url' ], true ) ) {
 			return 'rank_math_onpage_advanced';
 		}
@@ -308,6 +630,13 @@ final class YSWooImportRankMath {
 	 * @return true|\WP_Error
 	 */
 	public static function write( int $product_id, array $set ) {
+		if ( isset( $set[ self::SCHEMA_SET ] ) ) {
+			$done = self::write_schemas( $product_id, (array) $set[ self::SCHEMA_SET ] );
+			if ( is_wp_error( $done ) ) {
+				return $done;
+			}
+			unset( $set[ self::SCHEMA_SET ] );
+		}
 		foreach ( $set as $meta => $value ) {
 			if ( null === $value ) {
 				delete_post_meta( $product_id, $meta );
@@ -337,6 +666,13 @@ final class YSWooImportRankMath {
 		$skipped = [];
 		foreach ( $meta as $key => $raw ) {
 			$key = (string) $key;
+			// rank_math_schema_<類型>：一欄一個 schema（PHP 序列化或 JSON）；空的＝刪掉這個類型（empty_cells: clear 時才會進來）。
+			if ( 0 === strpos( $key, self::SCHEMA_PREFIX ) ) {
+				$type  = substr( $key, strlen( self::SCHEMA_PREFIX ) );
+				$value = self::decode_cell( (string) $raw );
+				$out['schema'][ $type ] = '' === $value ? null : $value;
+				continue;
+			}
 			if ( isset( self::FROM_META[ $key ] ) ) {
 				$target = self::FROM_META[ $key ];
 				$value  = self::decode_cell( (string) $raw );
@@ -372,9 +708,9 @@ final class YSWooImportRankMath {
 		if ( '' === $raw ) {
 			return '';
 		}
-		if ( strlen( $raw ) <= 20000 && preg_match( '/^a:\d+:\{/', $raw ) ) {
+		if ( strlen( $raw ) <= 40000 && preg_match( '/^a:\d+:\{/', $raw ) ) {
 			$v = @unserialize( $raw, [ 'allowed_classes' => false ] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize,WordPress.PHP.NoSilencedErrors.Discouraged -- 只收陣列與純量，不建立物件
-			if ( is_array( $v ) && self::plain_data( $v ) ) {
+			if ( is_array( $v ) && self::plain_data( $v, 0, 12 ) ) {
 				return $v;
 			}
 			return '';
@@ -389,17 +725,18 @@ final class YSWooImportRankMath {
 	}
 
 	/**
-	 * 陣列裡只有陣列與純量（沒有物件）。
+	 * 陣列裡只有陣列與純量（沒有物件），而且不超過 $max 層。
 	 *
 	 * @param array<mixed> $value 值。
 	 * @param int          $depth 深度。
+	 * @param int          $max   最多幾層。
 	 */
-	private static function plain_data( array $value, int $depth = 0 ): bool {
-		if ( $depth > 5 ) {
+	private static function plain_data( array $value, int $depth = 0, int $max = 5 ): bool {
+		if ( $depth > $max ) {
 			return false;
 		}
 		foreach ( $value as $v ) {
-			if ( is_object( $v ) || ( is_array( $v ) && ! self::plain_data( $v, $depth + 1 ) ) ) {
+			if ( is_object( $v ) || ( is_array( $v ) && ! self::plain_data( $v, $depth + 1, $max ) ) ) {
 				return false;
 			}
 		}

@@ -4,8 +4,13 @@
  *
  * 順序：（更新）拿圖片鎖、拍快照 → 分類與屬性選項（需要時新增）→ 屬性、預設屬性、一般欄位、關聯、現有圖片 → 存檔 →
  * 品牌、圖片計畫 → 變體（逐個存、圖片、欄位層）→ 同步可變商品價格 → Rank Math → 欄位層 commit → 讀回核對。
- * 任何一步失敗：欄位層用快照還原；新增的商品與變體刪掉；既有的商品與變體用快照（文章列、全部 meta、分類）原樣寫回再存一次
- *（WooCommerce 的查詢表跟著更新）；這一列新增、沒有被用到的分類與屬性選項刪掉。
+ * 任何一步失敗：欄位層用快照還原；新增的商品與變體刪掉；既有的商品與變體只還原這一列真的寫過的東西（審查 8）：
+ * 寫入期間用 added／updated／deleted_post_meta、set_object_terms、post_updated 記下這個程序對它們寫了哪些 meta 鍵、分類法、文章欄位，
+ * 還原時只把這些鍵、分類法、欄位寫回快照的值（同時間別的程序改的庫存、銷量等沒被這一列寫過的鍵不動），
+ * 寫回的鍵有 WooCommerce 查詢表的欄位時重算查詢表那一列；這一列補上的圖片替代文字拿掉；
+ * 這一列新增、沒有任何物件掛著的分類與屬性選項刪掉（YSWooImportTerms::delete_unused）。
+ * 帶標記（$tag，YSWooImportPartial）時：新建的商品與變體第一次存檔就帶標記，整列成功才拿掉；寫的時候拿著標記的鎖。
+ * 程序在中途被砍掉時，下次匯入前 YSWooImportPartial::clean() 把半成品刪掉。
  * 關聯商品指到同一批後面才建的 SKU：先記著（deferred），整批寫完由呼叫端補（YSWooImportLinks::apply_deferred）。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
@@ -26,15 +31,25 @@ final class YSWooImportWriter {
 	/** 快照時記下的文章欄位。 */
 	private const POST_FIELDS = [ 'post_title', 'post_content', 'post_excerpt', 'post_status', 'post_name', 'menu_order', 'comment_status', 'post_parent', 'post_password', 'post_modified', 'post_modified_gmt' ];
 
+	/** 寫回後要重算 WooCommerce 查詢表（wc_product_meta_lookup）的 meta 鍵。 */
+	private const LOOKUP_META = [ '_sku', '_global_unique_id', '_regular_price', '_sale_price', '_price', '_sale_price_dates_from', '_sale_price_dates_to', 'total_sales', '_wc_average_rating', '_wc_rating_count', '_stock', '_stock_status', '_manage_stock', '_downloadable', '_virtual', '_tax_status', '_tax_class' ];
+
+	/** @var array<int, array{meta: array<string, bool>, tax: array<string, bool>, post: array<string, bool>}> 這一列寫入期間，既有物件被寫到的 meta 鍵、分類法、文章欄位。 */
+	private static array $touched = [];
+
+	/** @var bool 追蹤用的 hook 掛了沒。 */
+	private static bool $hooked = false;
+
 	/**
 	 * 寫一列。
 	 *
 	 * @param array<string, mixed> $p         YSWooImportPlanner 的一列。
 	 * @param callable             $image_job 回傳圖片工作 id（第一次需要時才建立）：fn(): string。
+	 * @param string               $tag       半成品標記（YSWooImportPartial；空字串＝不標）。
 	 * @return array<string, mixed> 結果：row、index、action（created／updated／skipped／failed）、product_id、sku、name、errors、warnings、
 	 *                              image_objects（要背景下載圖片的物件）、deferred（延後的關聯）。
 	 */
-	public static function write( array $p, callable $image_job ): array {
+	public static function write( array $p, callable $image_job, string $tag = '' ): array {
 		$out = [
 			'row'           => (int) $p['line'],
 			'index'         => (int) $p['index'],
@@ -56,21 +71,35 @@ final class YSWooImportWriter {
 		}
 		$update = 'update' === $p['action'];
 		$id     = (int) $p['product_id'];
-		$lock   = '';
+		$part   = '';
+		if ( '' !== $tag ) {
+			$part = YSWooImportPartial::begin( $tag );
+			if ( '' === $part ) {
+				$out['errors'][] = '這一列正在由另一個請求寫入，請稍後再試。';
+				return $out;
+			}
+		}
+		$lock = '';
 		if ( $update ) {
 			$lock = YSImportLock::wait( YSImportImageJob::lock_name( $id ), YSImportImageJob::LOCK_TTL, YSImportImageJob::LOCK_WAIT );
 			if ( '' === $lock ) {
+				if ( '' !== $part ) {
+					YSWooImportPartial::end( $tag, $part );
+				}
 				$out['errors'][] = "商品 #{$id} 正在掛背景下載的圖片，請稍後再匯入這一列。";
 				return $out;
 			}
 			YSImportImageJob::flush( $id );
 		}
 		$state = [
+			'tag'                => $tag,
 			'created_product'    => 0,
 			'created_variations' => [],
 			'snapshots'          => [],
+			'touched'            => [],
 			'field_snaps'        => [],
 			'created_terms'      => [],
+			'alts'               => [],
 		];
 		try {
 			$done = self::write_row( $p, $image_job, $state, $out );
@@ -78,7 +107,11 @@ final class YSWooImportWriter {
 			$done            = false;
 			$out['errors'][] = '寫入時出錯：' . self::message( $e );
 		}
-		if ( ! $done ) {
+		$state['touched'] = self::$touched;
+		self::$touched    = [];
+		if ( $done ) {
+			YSWooImportPartial::unmark( array_merge( [ (int) $state['created_product'] ], (array) $state['created_variations'] ) );
+		} else {
 			self::rollback( $state, $out );
 			$out['action']        = 'failed';
 			$out['image_objects'] = [];
@@ -90,7 +123,84 @@ final class YSWooImportWriter {
 		if ( '' !== $lock ) {
 			YSImportLock::release( YSImportImageJob::lock_name( $id ), $lock );
 		}
+		if ( '' !== $part ) {
+			YSWooImportPartial::end( $tag, $part );
+		}
 		return $out;
+	}
+
+	/**
+	 * 開始追蹤這一列寫到既有物件的哪些東西（拍完快照之後）。
+	 *
+	 * @param int[] $ids 既有的商品與變體。
+	 */
+	private static function track( array $ids ): void {
+		if ( ! self::$hooked ) {
+			self::$hooked = true;
+			add_action( 'added_post_meta', [ self::class, 'on_meta' ], 10, 3 );
+			add_action( 'updated_post_meta', [ self::class, 'on_meta' ], 10, 3 );
+			add_action( 'deleted_post_meta', [ self::class, 'on_meta' ], 10, 3 );
+			add_action( 'set_object_terms', [ self::class, 'on_terms' ], 10, 4 );
+			add_action( 'post_updated', [ self::class, 'on_post' ], 10, 3 );
+		}
+		self::$touched = [];
+		foreach ( $ids as $id ) {
+			self::$touched[ (int) $id ] = [
+				'meta' => [],
+				'tax'  => [],
+				'post' => [],
+			];
+		}
+	}
+
+	/**
+	 * hook：meta 新增、修改、刪除（只記追蹤中的物件）。
+	 *
+	 * @param mixed  $meta_id   meta id（刪除時是陣列）。
+	 * @param int    $object_id 物件。
+	 * @param string $meta_key  鍵。
+	 */
+	public static function on_meta( $meta_id, $object_id = 0, $meta_key = '' ): void {
+		unset( $meta_id );
+		$oid = (int) $object_id;
+		if ( isset( self::$touched[ $oid ] ) ) {
+			self::$touched[ $oid ]['meta'][ (string) $meta_key ] = true;
+		}
+	}
+
+	/**
+	 * hook：設定物件的分類。
+	 *
+	 * @param int    $object_id 物件。
+	 * @param mixed  $terms     詞。
+	 * @param mixed  $tt_ids    term_taxonomy id。
+	 * @param string $taxonomy  分類法。
+	 */
+	public static function on_terms( $object_id, $terms = null, $tt_ids = null, $taxonomy = '' ): void {
+		unset( $terms, $tt_ids );
+		$oid = (int) $object_id;
+		if ( isset( self::$touched[ $oid ] ) ) {
+			self::$touched[ $oid ]['tax'][ (string) $taxonomy ] = true;
+		}
+	}
+
+	/**
+	 * hook：文章更新（記改到的欄位）。
+	 *
+	 * @param int      $post_id 文章。
+	 * @param \WP_Post $after   改之後。
+	 * @param \WP_Post $before  改之前。
+	 */
+	public static function on_post( $post_id, $after = null, $before = null ): void {
+		$oid = (int) $post_id;
+		if ( ! isset( self::$touched[ $oid ] ) || ! $after instanceof \WP_Post || ! $before instanceof \WP_Post ) {
+			return;
+		}
+		foreach ( self::POST_FIELDS as $field ) {
+			if ( (string) $after->{$field} !== (string) $before->{$field} ) {
+				self::$touched[ $oid ]['post'][ $field ] = true;
+			}
+		}
 	}
 
 	/**
@@ -116,12 +226,17 @@ final class YSWooImportWriter {
 					$state['snapshots'][ (int) $v['id'] ] = self::snapshot( (int) $v['id'] );
 				}
 			}
+			self::track( array_keys( $state['snapshots'] ) );
 		} else {
 			$class   = \WC_Product_Factory::get_product_classname( 0, (string) $p['type'] );
 			$product = new $class();
 			if ( ! $product instanceof \WC_Product ) {
 				$out['errors'][] = '不能建立 ' . $p['type'] . ' 類型的商品。';
 				return false;
+			}
+			// 半成品標記：第一次存檔就帶，整列成功才拿掉（審查 4）。
+			if ( '' !== (string) $state['tag'] ) {
+				$product->update_meta_data( YSWooImportPartial::META, (string) $state['tag'] );
 			}
 		}
 		$keep_old = $update && in_array( (string) $p['status_before'], YSWooImportPlanner::LIVE, true );
@@ -191,7 +306,7 @@ final class YSWooImportWriter {
 			}
 		}
 		if ( null !== $p['images'] ) {
-			YSWooImportImages::set_now( $product, $p['images'], $keep_old );
+			YSWooImportImages::set_now( $product, $p['images'], $keep_old, $state['alts'] );
 		}
 
 		// 存檔。
@@ -286,6 +401,9 @@ final class YSWooImportWriter {
 			$out['errors'][] = "{$label}：變體 #{$v['id']} 讀不到。";
 			return false;
 		}
+		if ( (int) $v['id'] <= 0 && '' !== (string) $state['tag'] ) {
+			$variation->update_meta_data( YSWooImportPartial::META, (string) $state['tag'] );
+		}
 		$variation->set_parent_id( $parent_id );
 		if ( ! empty( $v['set_values'] ) ) {
 			$stored = YSWooImportAttributes::stored( (array) $v['values'], $maps );
@@ -303,7 +421,7 @@ final class YSWooImportWriter {
 		$lock = '';
 		if ( null !== $v['image'] ) {
 			$live = $keep_old && (int) $v['id'] > 0;
-			YSWooImportImages::set_now( $variation, $v['image'], $live );
+			YSWooImportImages::set_now( $variation, $v['image'], $live, $state['alts'] );
 			if ( (int) $v['id'] > 0 ) {
 				$lock = YSImportLock::wait( YSImportImageJob::lock_name( (int) $v['id'] ), YSImportImageJob::LOCK_TTL, YSImportImageJob::LOCK_WAIT );
 				if ( '' === $lock ) {
@@ -426,11 +544,12 @@ final class YSWooImportWriter {
 		}
 		foreach ( (array) $state['snapshots'] as $oid => $snap ) {
 			try {
-				self::restore( (int) $oid, (array) $snap );
+				self::restore( (int) $oid, (array) $snap, (array) ( $state['touched'][ (int) $oid ] ?? [] ) );
 			} catch ( \Throwable $e ) {
 				$out['errors'][] = '#' . (int) $oid . ' 還原時出錯：' . self::message( $e ) . '（請到後台確認這個商品）';
 			}
 		}
+		YSWooImportImages::undo_alts( (array) ( $state['alts'] ?? [] ) );
 		foreach ( (array) $state['created_terms'] as $taxonomy => $ids ) {
 			if ( [] !== $ids ) {
 				YSWooImportTerms::delete_unused( (string) $taxonomy, array_map( 'intval', (array) $ids ) );
@@ -450,7 +569,7 @@ final class YSWooImportWriter {
 	public static function snapshot( int $id ): array {
 		global $wpdb;
 		$post  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$meta  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d ORDER BY meta_id", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$meta  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d ORDER BY meta_id", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$terms = [];
 		$type  = is_array( $post ) ? (string) $post['post_type'] : '';
 		foreach ( '' !== $type ? get_object_taxonomies( $type ) : [] as $taxonomy ) {
@@ -465,60 +584,101 @@ final class YSWooImportWriter {
 	}
 
 	/**
-	 * 用快照寫回，再讓 WooCommerce 存一次（更新查詢表與快取）。
+	 * 用快照寫回這一列寫過的東西（審查 8）：只寫回 $touched 記的 meta 鍵、分類法、文章欄位；修改時間一律改回快照的時間
+	 *（樂觀鎖用的 date_modified 不變）。寫回的鍵有查詢表的欄位時重算 wc_product_meta_lookup 那一列。
 	 *
-	 * @param int                  $id   商品或變體。
-	 * @param array<string, mixed> $snap snapshot()。
+	 * @param int                  $id      商品或變體。
+	 * @param array<string, mixed> $snap    snapshot()。
+	 * @param array<string, mixed> $touched 這一列寫過的：meta（鍵 => true）、tax（分類法 => true）、post（欄位 => true）。
 	 */
-	public static function restore( int $id, array $snap ): void {
+	public static function restore( int $id, array $snap, array $touched ): void {
 		global $wpdb;
 		if ( ! is_array( $snap['post'] ?? null ) ) {
 			return;
 		}
-		$wpdb->update( $wpdb->posts, $snap['post'], [ 'ID' => $id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$wpdb->delete( $wpdb->postmeta, [ 'post_id' => $id ], [ '%d' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		foreach ( (array) $snap['meta'] as $row ) {
-			$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-				$wpdb->postmeta,
-				[
+		$fields = array_intersect_key( $snap['post'], (array) ( $touched['post'] ?? [] ) );
+		$fields = array_merge(
+			$fields,
+			[
+				'post_modified'     => (string) $snap['post']['post_modified'],
+				'post_modified_gmt' => (string) $snap['post']['post_modified_gmt'],
+			]
+		);
+		$keys = array_map( 'strval', array_keys( (array) ( $touched['meta'] ?? [] ) ) );
+		foreach ( $keys as $key ) {
+			$wpdb->delete( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key ], [ '%d', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key
+			foreach ( (array) $snap['meta'] as $row ) {
+				if ( (string) $row['meta_key'] !== $key ) {
+					continue;
+				}
+				$data = [
 					'post_id'    => $id,
-					'meta_key'   => (string) $row['meta_key'], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key
+					'meta_key'   => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key
 					'meta_value' => (string) $row['meta_value'], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_value
-				],
-				[ '%d', '%s', '%s' ]
-			);
-		}
-		foreach ( (array) $snap['terms'] as $taxonomy => $ids ) {
-			if ( taxonomy_exists( (string) $taxonomy ) ) {
-				wp_set_object_terms( $id, array_map( 'intval', (array) $ids ), (string) $taxonomy, false );
+				];
+				$mid  = (int) ( $row['meta_id'] ?? 0 );
+				// 用原本的 meta_id 寫回（別的資料用 meta_id 指到這一列，例：Rank Math 的 rank_math_shortcode_schema_*）；
+				// 那個 id 已經被別列用掉才讓資料庫給新的。
+				if ( $mid > 0 && null === $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_id = %d", $mid ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					$wpdb->insert( $wpdb->postmeta, [ 'meta_id' => $mid ] + $data, [ '%d', '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				} else {
+					$wpdb->insert( $wpdb->postmeta, $data, [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				}
 			}
 		}
+		foreach ( array_keys( (array) ( $touched['tax'] ?? [] ) ) as $taxonomy ) {
+			if ( taxonomy_exists( (string) $taxonomy ) ) {
+				wp_set_object_terms( $id, array_map( 'intval', (array) ( $snap['terms'][ $taxonomy ] ?? [] ) ), (string) $taxonomy, false );
+			}
+		}
+		$wpdb->update( $wpdb->posts, $fields, [ 'ID' => $id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		YSImportImageJob::flush( $id );
-		$product = wc_get_product( $id );
-		if ( $product instanceof \WC_Product ) {
-			$product->save();
-			// 存檔會改修改時間：改回快照的時間（樂觀鎖用的 date_modified 不變）。
-			$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-				$wpdb->posts,
-				[
-					'post_modified'     => (string) $snap['post']['post_modified'],
-					'post_modified_gmt' => (string) $snap['post']['post_modified_gmt'],
-				],
-				[ 'ID' => $id ]
-			);
-			YSImportImageJob::flush( $id );
+		if ( class_exists( '\WC_Cache_Helper' ) ) {
+			\WC_Cache_Helper::invalidate_cache_group( 'object_' . $id ); // WooCommerce 物件的 meta 快取。
+		}
+		if ( [] !== array_intersect( $keys, self::LOOKUP_META ) ) {
+			self::refresh_lookup( $id );
 		}
 	}
 
 	/**
-	 * 例外訊息（WC_Data_Exception 的訊息給人看；其他只給類別名，不洩漏路徑）。
+	 * 重算 WooCommerce 查詢表（wc_product_meta_lookup）的一列（WooCommerce 只在存檔時有改到這些欄位才重算，
+	 * 直接寫回 meta 之後要自己叫；方法是 protected，用綁定的 closure 呼叫）。
+	 *
+	 * @param int $id 商品或變體。
+	 */
+	private static function refresh_lookup( int $id ): void {
+		if ( ! class_exists( '\WC_Product_Data_Store_CPT' ) || ! method_exists( '\WC_Product_Data_Store_CPT', 'update_lookup_table' ) ) {
+			return;
+		}
+		try {
+			$store = new \WC_Product_Data_Store_CPT();
+			$call  = \Closure::bind(
+				function ( int $object_id ): void {
+					wp_cache_delete( 'lookup_table', 'object_' . $object_id );
+					$this->update_lookup_table( $object_id, 'wc_product_meta_lookup' );
+				},
+				$store,
+				\WC_Product_Data_Store_CPT::class
+			);
+			if ( $call instanceof \Closure ) {
+				$call( $id );
+			}
+		} catch ( \Throwable $e ) {
+			self::message( $e );
+		}
+	}
+
+	/**
+	 * 例外訊息：原文只寫 PHP 錯誤紀錄，不回給 AI；回的是 WooCommerce 的錯誤碼或例外類別名。
 	 *
 	 * @param \Throwable $e 例外。
 	 */
-	private static function message( \Throwable $e ): string {
+	public static function message( \Throwable $e ): string {
+		error_log( 'YS MCP：商品匯入 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 		if ( $e instanceof \WC_Data_Exception ) {
-			return wp_strip_all_tags( $e->getMessage() );
+			return 'WooCommerce 錯誤碼 ' . sanitize_key( (string) $e->getErrorCode() ) . '（詳情在網站的 PHP 錯誤紀錄）';
 		}
-		return get_class( $e );
+		return '例外 ' . get_class( $e ) . '（詳情在網站的 PHP 錯誤紀錄）';
 	}
 }

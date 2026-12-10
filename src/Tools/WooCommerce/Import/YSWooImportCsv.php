@@ -15,7 +15,6 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
-use YangSheep\MCP\Fields\YSFieldRegistry;
 use YangSheep\MCP\Tools\Core\YSMediaUploader;
 
 defined( 'ABSPATH' ) || exit;
@@ -409,13 +408,21 @@ final class YSWooImportCsv {
 		rewind( $fh );
 		$header  = null;
 		$records = [];
-		$line    = 0;
+		// 行號用檔案裡的實體行（儲存格裡有換行時，一筆資料會跨好幾行；審查 17）：讀之前的位置之前有幾個換行 +1。
+		$next = 1;
+		$pos  = 0;
 		while ( true ) {
+			$at    = ftell( $fh );
+			$at    = false === $at ? $pos : (int) $at;
+			if ( $at > $pos ) {
+				$next += substr_count( $text, "\n", $pos, $at - $pos );
+			}
+			$pos   = $at;
+			$line  = $next;
 			$cells = fgetcsv( $fh, 0, $delim, '"', '' );
 			if ( false === $cells ) {
 				break;
 			}
-			++$line;
 			if ( null === $header ) {
 				$header = array_map( static fn( $h ): string => trim( (string) $h ), (array) $cells );
 				if ( count( $header ) > self::MAX_COLUMNS ) {
@@ -638,7 +645,7 @@ final class YSWooImportCsv {
 					$row['default_attributes'][ $name ] = trim( $a['attr_default'] );
 				}
 			}
-			self::apply_meta( $row, $meta, $meta_keys, $warnings );
+			self::apply_meta( $row, $meta, $meta_keys, (string) $kind, $warnings );
 			$items[] = self::item( $rec['line'], $kind, $row, $ref, $own, $error );
 		}
 		if ( $downloads ) {
@@ -835,7 +842,7 @@ final class YSWooImportCsv {
 					}
 				}
 			}
-			self::apply_meta( $row, $meta, $meta_keys, $warnings );
+			self::apply_meta( $row, $meta, $meta_keys, (string) $kind, $warnings );
 			$items[] = self::item( $rec['line'], $kind, $row, $ref, $own, $error );
 		}
 		if ( $downloads ) {
@@ -934,6 +941,12 @@ final class YSWooImportCsv {
 					continue;
 				}
 				if ( 'rank_math' === $key ) {
+					if ( 'schema' === $n ) {
+						// schema 儲存格：JSON 或 PHP 序列化的 { 類型: schema } 或 schema 陣列；空的＝刪掉全部。
+						$decoded                = YSWooImportRankMath::decode_cell( $v );
+						$row['rank_math'][ $n ] = '' === $decoded ? null : $decoded;
+						continue;
+					}
 					$row['rank_math'][ $n ] = in_array( $n, [ 'focus_keywords', 'robots' ], true ) ? self::split( $v, ',', false ) : ( in_array( $n, [ 'pillar_content', 'twitter_use_facebook' ], true ) ? self::bool_or_text( $v ) : ( in_array( $n, [ 'facebook_image_id', 'twitter_image_id' ], true ) ? self::int_or_text( $v ) : $v ) );
 					continue;
 				}
@@ -1241,70 +1254,95 @@ final class YSWooImportCsv {
 	}
 
 	/**
-	 * Meta 欄的去向：rank_math_* → rank_math；欄位層認得的 → fields；其他略過並警告。
+	 * Meta 欄的去向：Rank Math 的 → rank_math；欄位層用 storage 的 meta key 認得的 → fields（換成欄位名稱）；
+	 * 商品 ID 0 時對不上、但名稱是站上某個 ACF 欄位的 → later（逐列用商品與預計的分類再對一次，ACF 依商品分類／類型限定的欄位群組；審查 15）；其他略過並警告。
 	 *
 	 * @param array<int, array{0: string, 1: mixed}> $map      對應。
 	 * @param array<string, mixed>                   $columns  （傳址）。
 	 * @param string[]                               $warnings （傳址）。
-	 * @return array<string, string> meta 名稱 => rank_math、fields 或 skip。
+	 * @return array{targets: array<string, string>, keys: array<string, array<string, string>>} targets：meta key => rank_math、fields、later、import_key 或 skip；keys：product／product_variation 的 meta key => 欄位名稱。
 	 */
 	private static function meta_targets( array $map, array &$columns, array &$warnings ): array {
-		$known = [];
-		if ( class_exists( YSFieldRegistry::class ) ) {
-			foreach ( YSFieldRegistry::schema( 'post', 'product', 0 ) as $def ) {
-				foreach ( [ 'name', 'key' ] as $k ) {
-					if ( is_string( $def[ $k ] ?? null ) && '' !== $def[ $k ] ) {
-						$known[ $def[ $k ] ] = true;
-					}
-				}
+		$names = [];
+		foreach ( $map as [ $key, $n ] ) {
+			if ( 'meta' === $key ) {
+				$names[] = (string) $n;
 			}
 		}
+		$keys = [
+			'product'           => [],
+			'product_variation' => [],
+		];
+		if ( [] !== $names ) {
+			$keys['product']           = YSWooImportFields::meta_keys( 'product', 0 );
+			$keys['product_variation'] = YSWooImportFields::meta_keys( 'product_variation', 0 );
+		}
+		// 名稱是站上某個 ACF 欄位、只是新商品看不到（位置規則限定分類或類型）的，才逐列再對。
+		$acf     = [] !== $names && YSWooImportFields::available() ? YSWooImportFields::acf_names() : [];
 		$out     = [];
 		$skipped = [];
-		foreach ( $map as [ $key, $n ] ) {
-			if ( 'meta' !== $key ) {
-				continue;
-			}
-			$n = (string) $n;
-			if ( isset( YSWooImportRankMath::FROM_META[ $n ] ) || in_array( $n, YSWooImportRankMath::COMPUTED_META, true ) ) {
+		$pending = [];
+		foreach ( $names as $n ) {
+			if ( YSWooImportRankMath::is_meta( $n ) ) {
 				$out[ $n ] = 'rank_math';
-			} elseif ( isset( $known[ $n ] ) ) {
-				$out[ $n ] = 'fields';
 			} elseif ( YSWooImportPlanner::META_IMPORT_KEY === $n ) {
 				$out[ $n ] = 'import_key';
+			} elseif ( isset( $keys['product'][ $n ] ) || isset( $keys['product_variation'][ $n ] ) ) {
+				$out[ $n ] = 'fields';
+			} elseif ( isset( $acf[ $n ] ) ) {
+				$out[ $n ]  = 'later';
+				$pending[] = $n;
 			} else {
 				$out[ $n ]  = 'skip';
 				$skipped[] = $n;
 			}
 		}
 		foreach ( $out as $n => $t ) {
-			if ( 'skip' !== $t ) {
+			if ( 'fields' === $t ) {
+				$columns['used'][ 'meta:' . $n ] = 'fields.' . ( $keys['product'][ $n ] ?? $keys['product_variation'][ $n ] );
+			} elseif ( 'later' === $t ) {
+				$columns['used'][ 'meta:' . $n ] = 'fields（逐列照商品的分類再對）';
+			} elseif ( 'skip' !== $t ) {
 				$columns['used'][ 'meta:' . $n ] = $t;
 			}
+		}
+		if ( [] !== $pending ) {
+			$warnings[] = 'meta 欄位在新商品看不到對應的欄位，逐列照這個商品（與預計的分類、類型）再對一次，還是對不上的略過：' . implode( '、', array_slice( $pending, 0, 30 ) ) . ( count( $pending ) > 30 ? '…' : '' ) . '。';
 		}
 		if ( [] !== $skipped ) {
 			$columns['ignored'] = array_merge( $columns['ignored'], array_map( static fn( string $n ): string => 'meta:' . $n, $skipped ) );
 			$warnings[]         = 'meta 欄位不是欄位層認得的欄位，略過：' . implode( '、', array_slice( $skipped, 0, 30 ) ) . ( count( $skipped ) > 30 ? '…' : '' ) . '（要匯入請先註冊成 show_in_rest 的 meta，或在模組、ACF、JetEngine 宣告；用 fields-schema 查）。';
 		}
-		return $out;
+		return [
+			'targets' => $out,
+			'keys'    => $keys,
+		];
 	}
 
 	/**
-	 * 把一列的 meta 套到 rank_math、fields、import_key。
+	 * 把一列的 meta 套到 rank_math、fields（欄位名稱）、csv_meta（逐列再對）、import_key。
 	 *
 	 * @param array<string, mixed>  $row      （傳址）列。
-	 * @param array<string, string> $meta     meta 名稱 => 值。
-	 * @param array<string, string> $targets  meta_targets()。
+	 * @param array<string, string> $meta     meta key => 值。
+	 * @param array<string, mixed>  $plan     meta_targets()。
+	 * @param string                $kind     列的種類（variation＝變體列）。
 	 * @param string[]              $warnings （傳址）。
 	 */
-	private static function apply_meta( array &$row, array $meta, array $targets, array &$warnings ): void {
-		$rm = [];
+	private static function apply_meta( array &$row, array $meta, array $plan, string $kind, array &$warnings ): void {
+		$rm  = [];
+		$sub = 'variation' === $kind ? 'product_variation' : 'product';
 		foreach ( $meta as $n => $v ) {
-			$t = $targets[ $n ] ?? 'skip';
+			$n = (string) $n;
+			$t = $plan['targets'][ $n ] ?? 'skip';
 			if ( 'rank_math' === $t ) {
 				$rm[ $n ] = $v;
-			} elseif ( 'fields' === $t ) {
-				$row['fields'][ $n ] = YSWooImportRankMath::decode_cell( $v );
+			} elseif ( 'fields' === $t || 'later' === $t ) {
+				$name = $plan['keys'][ $sub ][ $n ] ?? '';
+				if ( '' !== $name ) {
+					$row['fields'][ $name ] = YSWooImportRankMath::decode_cell( $v );
+				} elseif ( 'product' === $sub ) {
+					$row[ YSWooImportPlanner::CSV_META ][ $n ] = YSWooImportRankMath::decode_cell( $v );
+				}
 			} elseif ( 'import_key' === $t && '' !== trim( $v ) && ! isset( $row['import_key'] ) ) {
 				$row['import_key'] = trim( $v );
 			}

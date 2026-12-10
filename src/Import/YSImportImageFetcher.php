@@ -112,7 +112,8 @@ final class YSImportImageFetcher {
 			)
 		);
 		foreach ( (array) $ids as $id ) {
-			if ( wp_attachment_is_image( (int) $id ) ) {
+			// 帳號要能讀這個附件（私人文章底下的媒體不重用，審查 10）。
+			if ( wp_attachment_is_image( (int) $id ) && current_user_can( 'read_post', (int) $id ) ) {
 				return (int) $id;
 			}
 		}
@@ -135,7 +136,10 @@ final class YSImportImageFetcher {
 		}
 		$reuse = self::find_existing( $url );
 		if ( $reuse > 0 ) {
-			self::maybe_alt( $reuse, $alt );
+			// 別人先下載的附件：帳號能編輯它才補替代文字（審查 11）。
+			if ( current_user_can( 'edit_post', $reuse ) ) {
+				self::maybe_alt( $reuse, $alt );
+			}
 			return $reuse;
 		}
 		$got = YSMediaUploader::fetch( $url );

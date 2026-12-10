@@ -26,7 +26,9 @@
 - 外部商品：`external_url`、`button_text`。
 - 圖片：`images: [ { url | attachment_id, alt, title } ]`，第一張是主圖；變體用 `image`。網址在背景下載（同一個網址下載過就重用）；已上架商品的舊圖會留到新圖下載完才換。
 - 自訂欄位：`fields { 名稱: 值 }`（欄位層：已註冊的 meta、模組宣告、ACF、JetEngine）。名稱用 `fields-schema`（`object_type=post`、`subtype=product`；變體用 `product_variation`）查。模組宣告的 compute 算出的價格會一起套到商品上（跟這一列自己給的價格衝突時是錯誤）。
-- SEO：`rank_math { title, description, focus_keywords, robots, advanced_robots, canonical_url, primary_category, breadcrumb_title, pillar_content, facebook_*, twitter_* }`（規則同 `rankmath`；Rank Math 沒啟用時略過並警告）。
+- SEO：`rank_math { title, description, focus_keywords, robots, advanced_robots, canonical_url, primary_category, breadcrumb_title, pillar_content, facebook_*, twitter_*, rich_snippet, schema }`（規則同 `rankmath`；Rank Math 沒啟用時略過並警告）。
+  - `rich_snippet`：Rank Math 的 Schema 類型舊欄（`off`、`product`、`article`…，照網站上 Rank Math 的選項）。
+  - `schema`：Rank Math 的結構化資料，`{ "WooCommerceProduct": { "@type": "WooCommerceProduct", "metadata": { … }, … } }` 或 schema 物件的陣列；每個要有 `@type` 與 `metadata`（Rank Math 匯出的格式）。照 Rank Math 的存法清理後存成 `rank_math_schema_<類型>`，同類型既有的整個換掉；類型給 `null` 刪掉那個類型，整個 `schema: null` 刪掉這個商品所有 Rank Math schema。核准單逐個類型列出前 → 後。需要 Rank Math 的「Schema」編輯權限。
 
 ## 比對與只更新部分欄位
 
@@ -37,18 +39,24 @@
 
 ## 核准
 
-- 任何一列會變成上架（publish、private）或改到已上架的商品 → 整批要網站管理員核准；只建或改草稿、待審 → 直接執行。
+- `products-import`：任何一列會變成上架（publish、private）或改到已上架（含排程）的商品 → 這一批算破壞性操作，要核准，而且**只有網站管理員能核准**（使用者在「連線 AI 助理 → 我的核准單」按核准會被拒，請他轉告管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准）；只建或改草稿、待審 → 直接執行。
 - 要核准時（或管理員把授權設成要核准）**有任何一列不合格就不開單**：先用 preview 修到沒有錯誤。不用核准時，不合格的列回錯誤、其他列照寫。
-- 每列各自成敗：一列寫到一半失敗會整列退回（商品、變體、分類、欄位、SEO 回到原樣，新建的刪掉），不影響其他列。
-- CSV 檔匯入的正式執行一律要核准（`dry_run` 不用）。`products-bulk-status` 是破壞性工具，授權預設要核准（管理員可以改成自動）。
+- 核准單綁的不只是參數，也記下預覽時每列的比對結果（新增或更新、更新哪個商品與變體、那時的修改時間）。核准後執行時重新比對，哪一列對不上（商品在核准後被改過、刪掉，或有別的商品用了同一個 SKU）那一列就不寫、回「核准之後這一列比對到的商品變了…請重新預覽並送核准」，其他列照寫。
+- 每列各自成敗：一列寫到一半失敗會整列退回（只退回這一列真的改過的欄位：商品、變體、分類、欄位、SEO 回到原樣，新建的刪掉；同時間顧客下單扣的庫存不會被蓋回去），不影響其他列。程序在寫一列時被中斷（逾時、記憶體不足），新建到一半的商品帶著標記，下次匯入前自動刪掉；改到一半的既有商品不會自動退回，結果會標失敗並請你檢查那個商品。
+- `products-import-file` 的正式執行一律要核准，而且只有網站管理員能核准（`dry_run` 不用）。背景執行時同樣逐列比對核准時的結果，對不上的列標失敗不寫。
+- `products-bulk-status`：改成上架（publish）、私人（private），或任何一個商品原本是上架、私人、排程 → 一定要核准，而且只有網站管理員能核准（授權設成自動也一樣，不能用「先建草稿、再批次上架」繞過）；只在草稿、待審、垃圾桶之間改 → 照授權設定（預設要核准）。
 
 ## CSV 檔匯入
 
 1. 檔案放進媒體庫（`attachment_id`）或給網址（`url`，只收公開網址）。編碼預設自動判斷（UTF-8，不是就當 Big5）。
 2. `dry_run: true`：回 `total_rows`（變體併進父商品之後的商品數）、`file_hash`、認得與略過的欄、整個檔案的預估（建立／更新／略過）、前 20 列的解析結果與前 → 後。**先把略過的欄與錯誤告訴使用者。**
 3. 正式執行：同樣的參數拿掉 `dry_run`，加 `expected_rows` 與 `file_hash` → 核准 → 回 `job_id`，在背景分段執行。前 20 列以外的列在執行時才逐列驗證，不合格的略過並記在結果裡。
-4. `woocommerce-import-job-get`：`status`（queued、running、done、cancelled、failed）、`progress`、圖片下載進度與失敗原因、每列結果。結果用 `cursor` 分頁，預設只列有錯誤或警告的列（`only: all` 列全部）；`next_cursor` 是 null 就到底了。圖片全部下載完工作才是 done。
+4. `woocommerce-import-job-get`：`status`（queued、running、done、cancelled、failed）、`progress`、圖片下載進度與失敗原因、每列結果。結果用 `cursor` 分頁，預設只列有錯誤或警告的列（`only: all` 列全部）；`next_cursor` 是 null 就到底了。圖片全部下載完工作才是 done（寫完、圖片也都處理完但狀態還沒變的，會顯示「收尾中」，由背景工作改成 done）。
 5. 要停：`woocommerce-import-job-cancel`（已寫好的商品留著）。
+
+- 每列結果與錯誤訊息的「第 N 行」是檔案裡的實體行號（儲存格裡有換行時，一筆資料會佔好幾行，算的是那筆資料開始的那一行），用文字編輯器打開就對得上。
+- 背景工作記著建立它的 AI 助理：那個助理被撤銷、停用或過期，工作在下一段開始時自動取消，結果裡寫原因。
+- 工作紀錄存在 YS MCP 自己的資料表（不放 WordPress 選項表），完成 7 天後清掉。
 
 空白儲存格預設＝不改（`empty_cells: clear` 才清掉）。可下載檔案的欄不支援。
 
@@ -75,8 +83,9 @@
 
 ### meta 欄的去向（woocommerce 與 webtoffee 格式）
 
-- `rank_math_*` → `rank_math`（Rank Math 自己算的分數、OG 圖等略過）。
-- 欄位層認得的（`fields-schema` 列得出來的）→ `fields`。
+- `rank_math_*` → `rank_math`：`rank_math_rich_snippet` → `rich_snippet`，`rank_math_schema_<類型>`（例 `rank_math_schema_WooCommerceProduct`，儲存格是 Rank Math 匯出的 PHP 序列化或 JSON）→ `schema.<類型>`，驗證型別後照 Rank Math 的存法寫入（Rank Math 自己算的分數、OG 圖、`rank_math_shortcode_schema_*` 等略過）。
+- 欄位層認得的 → `fields`：用欄位實際存的 meta key 比對（`fields-schema` 每個欄位的 `storage`），不是用欄位名稱，換成欄位名稱寫入。
+- ACF 依商品分類或類型才出現的欄位群組：新商品看不到，逐列照這個商品（與這一列預計的分類、類型）再比對一次。
 - `_ys_mcp_import_key` → `import_key`。
 - 其他略過並警告：要匯入請先把它註冊成 `show_in_rest` 的 meta，或在模組、ACF、JetEngine 宣告。
 
@@ -108,6 +117,8 @@
 | 回覆說 | 怎麼做 |
 |--------|--------|
 | 「有 N 列不合格，這批要核准，所以整批不開單」 | 照 `details.rows` 修正，或拿掉那幾列再送 |
+| 「核准之後這一列比對到的商品變了…」 | 商品在核准後被改過：重新預覽、把新的前 → 後給使用者看，再送核准 |
+| 「上次處理這一列時程序中斷…」 | 那一列寫到一半被中斷：新建的已自動清掉；更新的請用 `product-get` 檢查那個商品，再單獨重送那一列 |
 | 「找不到分類…（名稱相近：…）」 | 改成正確名稱，或加 `create_missing_terms: true`（先問使用者） |
 | 「站上沒有全域屬性…」 | 請使用者先在後台新增屬性，或拿掉 `global` 當自訂屬性 |
 | 「…已經被商品 #N 用了」 | SKU、GTIN、import_key 重複：換一個或改用比對更新 |

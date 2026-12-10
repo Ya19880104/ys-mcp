@@ -57,6 +57,12 @@ final class YSApprovalPreview {
 	public const REASON_KEY     = 'ys_escalation';
 
 	/**
+	 * 1.4.0：工具預覽回的伺服器端紀錄（例：商品匯入每列預覽時的比對結果），鍵 ys_state、值是陣列。
+	 * 不經 normalize()、不顯示（decode() 會丟掉），原樣存進核准單；執行時工具用 tool_state() 讀回比對。
+	 */
+	public const STATE_KEY = 'ys_state';
+
+	/**
 	 * 產生預覽（不會丟例外）。
 	 *
 	 * @param \WP_Ability $ability     ability。
@@ -96,6 +102,10 @@ final class YSApprovalPreview {
 		$keys = YSHtmlGuard::pending_keys();
 		if ( [] !== $keys ) {
 			$preview['raw_html_keys'] = $keys;
+		}
+		// 1.4.0：工具的伺服器端紀錄（STATE_KEY）原樣存，執行時 tool_state() 讀回。
+		if ( is_array( $raw ) && is_array( $raw[ self::STATE_KEY ] ?? null ) ) {
+			$preview[ self::STATE_KEY ] = $raw[ self::STATE_KEY ];
 		}
 		if ( $blocked > 0 ) {
 			$preview['notes'][] = '產生預覽時有 ' . $blocked . ' 個寫入被擋下（預覽只准讀，資料沒有變動）。';
@@ -345,6 +355,17 @@ final class YSApprovalPreview {
 		$data = null === $json || '' === $json ? null : json_decode( $json, true );
 		$keys = is_array( $data ) && isset( $data['raw_html_keys'] ) && is_array( $data['raw_html_keys'] ) ? $data['raw_html_keys'] : [];
 		return array_values( array_map( 'strval', array_filter( $keys, 'is_string' ) ) );
+	}
+
+	/**
+	 * 1.4.0：核准單記的工具伺服器端紀錄（build() 存的 STATE_KEY；沒有或壞掉回 null）。
+	 *
+	 * @param string|null $json human_preview。
+	 * @return array<mixed>|null
+	 */
+	public static function tool_state( ?string $json ): ?array {
+		$data = null === $json || '' === $json ? null : json_decode( $json, true );
+		return is_array( $data ) && is_array( $data[ self::STATE_KEY ] ?? null ) ? $data[ self::STATE_KEY ] : null;
 	}
 
 	/**

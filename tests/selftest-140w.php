@@ -21,7 +21,7 @@
  * 13 端到端（YSToolCaller）：草稿直接執行、上架開核准單→核准→重送、要核准時有不合格的列不開單、授權設成要核准、更新已上架商品、檔案 dry_run 與正式執行、批次改狀態。
  * 14 權限：shop_manager 可以、沒有 publish_products 不能上架、沒有 edit_product 不能改那個商品、不能新增分類、投稿者不能用、看不到別人的工作。
  * 15 批次改狀態：驗證、預覽、上架、垃圾桶、還原。
- * 16 解除安裝：清掉工作 option 與排程（站上原本就有匯入工作時不跑）。
+ * 16 解除安裝：清空工作資料表與排程（站上原本就有匯入工作時不跑）。
  *
  * 對外 HTTP 一律擋（pre_http_request），只有 example.com/ysmcp03-140w/ 回測具自己的 PNG 與 CSV（模擬 cURL 與實際連線位址）。
  * 自建資料一律 ysmcp03-140w- 前綴，結束時讀回後刪除。每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
@@ -329,7 +329,7 @@ try {
 		'products-import-file'    => [ 'write', true ],
 		'import-job-get'          => [ 'read', false ],
 		'import-job-cancel'       => [ 'write', false ],
-		'products-bulk-status'    => [ 'destructive', false ],
+		'products-bulk-status'    => [ 'destructive', true ],
 	];
 	$t_bad    = [];
 	foreach ( $t_expect as $action => [ $risk, $when ] ) {
@@ -1720,7 +1720,7 @@ try {
 		$dummy = YSImportJobs::create( YSImportJobs::TYPE_IMAGES, [ 'source' => $t_T ] );
 		YSImportJobs::later( YSImportJobs::HOOK_WATCH, [ $dummy ], 3600 );
 		YSImportUninstall::clear_runtime();
-		$left_opt = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( YSImportJobs::OPTION_PREFIX ) . '%' ) ); // phpcs:ignore WordPress.DB
+		$left_opt = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . YSImportJobs::table() ); // phpcs:ignore WordPress.DB
 		$left_as  = function_exists( 'as_get_scheduled_actions' ) ? count(
 			(array) as_get_scheduled_actions(
 				[
@@ -1731,7 +1731,7 @@ try {
 				'ids'
 			)
 		) : 0;
-		$t_ok( '[16] 解除安裝的清理：工作 option 與排程都清掉', 0 === $left_opt && 0 === $left_as && false === wp_next_scheduled( YSImportJobs::HOOK_WATCH, [ $dummy ] ), "opt={$left_opt} as={$left_as}" );
+		$t_ok( '[16] 解除安裝的清理：工作資料表清空、排程都清掉', 0 === $left_opt && 0 === $left_as && false === wp_next_scheduled( YSImportJobs::HOOK_WATCH, [ $dummy ] ), "opt={$left_opt} as={$left_as}" );
 	}
 } catch ( \Throwable $e ) {
 	$t_ok( '[例外] ' . get_class( $e ), false, $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() );

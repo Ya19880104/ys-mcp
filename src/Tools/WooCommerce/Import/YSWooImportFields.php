@@ -41,15 +41,148 @@ final class YSWooImportFields {
 	}
 
 	/**
+	 * 欄位定義存在哪個 meta key（同欄位層去重的規則：storage.meta_key，或 meta／jet 的 storage.key）；不是 meta 回空字串。
+	 *
+	 * @param array<string, mixed> $def 欄位定義。
+	 */
+	public static function meta_key( array $def ): string {
+		$storage = is_array( $def['storage'] ?? null ) ? $def['storage'] : [];
+		if ( isset( $storage['meta_key'] ) && '' !== (string) $storage['meta_key'] ) {
+			return (string) $storage['meta_key'];
+		}
+		return in_array( (string) ( $storage['kind'] ?? '' ), [ 'meta', 'jet' ], true ) ? (string) ( $storage['key'] ?? '' ) : '';
+	}
+
+	/**
+	 * 這個物件看得到的欄位：meta key => 欄位名稱（檔案匯入的 meta 欄用 storage 的 key 對，不用名稱；審查 15）。
+	 *
+	 * @param string                    $subtype   product 或 product_variation。
+	 * @param int                       $object_id 物件（0＝新的）。
+	 * @param array<string, array<int|string>> $terms 預計的分類（分類法 => id 或 slug；空＝照物件現有的）。
+	 * @return array<string, string>
+	 */
+	public static function meta_keys( string $subtype, int $object_id, array $terms = [] ): array {
+		if ( ! self::available() ) {
+			return [];
+		}
+		$defs = self::with_terms( $subtype, $object_id, $terms, static fn(): array => YSFieldRegistry::schema( 'post', $subtype, $object_id ) );
+		$out  = [];
+		foreach ( (array) $defs as $def ) {
+			$key = is_array( $def ) ? self::meta_key( $def ) : '';
+			if ( '' !== $key && ! isset( $out[ $key ] ) && is_string( $def['name'] ?? null ) ) {
+				$out[ $key ] = $def['name'];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 站上所有 ACF 欄位群組的欄位名稱（不看位置規則）：檔案匯入的 meta 欄在商品 ID 0 對不上、但名稱是某個 ACF 欄位的，才逐列再對。
+	 *
+	 * @return array<string, true>
+	 */
+	public static function acf_names(): array {
+		if ( ! function_exists( 'acf_get_field_groups' ) || ! function_exists( 'acf_get_fields' ) ) {
+			return [];
+		}
+		$out = [];
+		foreach ( (array) acf_get_field_groups() as $group ) {
+			foreach ( is_array( $group ) ? (array) acf_get_fields( $group ) : [] as $field ) {
+				$name = is_array( $field ) ? (string) ( $field['name'] ?? '' ) : '';
+				if ( '' !== $name ) {
+					$out[ $name ] = true;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 檔案匯入時欄位層（商品 ID 0）對不上的 meta 欄：用這個商品與預計的分類再對一次（ACF 依商品分類／類型限定的欄位群組）。
+	 *
+	 * @param int                              $object_id 商品（0＝新的）。
+	 * @param array<string, mixed>             $meta      meta key => 值。
+	 * @param array<string, array<int|string>> $terms     預計的分類。
+	 * @param string[]                         $warnings  （傳址）還是對不上的略過並警告。
+	 * @return array<string, mixed> 欄位名稱 => 值。
+	 */
+	public static function resolve_meta( int $object_id, array $meta, array $terms, array &$warnings ): array {
+		$keys    = self::meta_keys( 'product', $object_id, $terms );
+		$out     = [];
+		$unknown = [];
+		foreach ( $meta as $key => $value ) {
+			$key = (string) $key;
+			if ( isset( $keys[ $key ] ) ) {
+				$out[ $keys[ $key ] ] = $value;
+			} else {
+				$unknown[] = $key;
+			}
+		}
+		if ( [] !== $unknown ) {
+			$warnings[] = 'meta 欄位不是這個商品（照預計的分類、類型）看得到的欄位，略過：' . implode( '、', array_slice( $unknown, 0, 20 ) ) . ( count( $unknown ) > 20 ? '…' : '' ) . '。';
+		}
+		return $out;
+	}
+
+	/**
+	 * 用預計的分類跑 $fn：ACF 依商品分類／類型限定的欄位群組，新商品還沒有分類、更新時分類可能要改，
+	 * 用 ACF 位置規則的畫面參數（acf/location/screen 的 post_terms）帶預計的值；沒給的分類法照物件現有的。跑完就拿掉。
+	 *
+	 * @param string                           $subtype   文章類型。
+	 * @param int                              $object_id 物件（0＝新的）。
+	 * @param array<string, array<int|string>> $terms     分類法 => id 或 slug。
+	 * @param callable                         $fn        要跑的。
+	 * @return mixed $fn 的回傳。
+	 */
+	public static function with_terms( string $subtype, int $object_id, array $terms, callable $fn ) {
+		if ( [] === $terms || ! function_exists( 'acf_get_field_groups' ) ) {
+			return $fn();
+		}
+		$all  = [];
+		$rest = [];
+		foreach ( get_object_taxonomies( $subtype ) as $taxonomy ) {
+			if ( array_key_exists( $taxonomy, $terms ) ) {
+				$all[ $taxonomy ] = array_values( (array) $terms[ $taxonomy ] );
+			} else {
+				$all[ $taxonomy ] = [];
+				$rest[]           = $taxonomy;
+			}
+		}
+		if ( $object_id > 0 && [] !== $rest ) {
+			// 沒給的分類法照物件現有的（一次查完）。
+			$now = wp_get_object_terms( $object_id, $rest, [ 'update_term_meta_cache' => false ] );
+			foreach ( is_wp_error( $now ) ? [] : (array) $now as $t ) {
+				if ( $t instanceof \WP_Term ) {
+					$all[ $t->taxonomy ][] = (int) $t->term_id;
+				}
+			}
+		}
+		$filter = static function ( $screen ) use ( $subtype, $object_id, $all ) {
+			if ( is_array( $screen ) && $subtype === ( $screen['post_type'] ?? '' ) ) {
+				$screen['post_id']    = $screen['post_id'] ?? $object_id;
+				$screen['post_terms'] = $all;
+			}
+			return $screen;
+		};
+		add_filter( 'acf/location/screen', $filter, 20 );
+		try {
+			return $fn();
+		} finally {
+			remove_filter( 'acf/location/screen', $filter, 20 );
+		}
+	}
+
+	/**
 	 * 規劃（唯讀）。
 	 *
-	 * @param string               $subtype   product 或 product_variation。
-	 * @param int                  $object_id 物件（0＝新的）。
-	 * @param array<string, mixed> $values    fields。
-	 * @param string               $label     訊息前綴。
+	 * @param string                           $subtype   product 或 product_variation。
+	 * @param int                              $object_id 物件（0＝新的）。
+	 * @param array<string, mixed>             $values    fields。
+	 * @param string                           $label     訊息前綴。
+	 * @param array<string, array<int|string>> $terms     預計的分類（ACF 依分類限定的欄位群組用；空＝照物件現有的）。
 	 * @return array{prep: array<string, mixed>|null, props: array<string, mixed>, errors: string[], warnings: string[], before: array<string, mixed>, after: array<string, mixed>}
 	 */
-	public static function plan( string $subtype, int $object_id, array $values, string $label ): array {
+	public static function plan( string $subtype, int $object_id, array $values, string $label, array $terms = [] ): array {
 		$out = [
 			'prep'     => null,
 			'props'    => [],
@@ -65,7 +198,7 @@ final class YSWooImportFields {
 			$out['errors'][] = $label . '：這個版本沒有欄位層，不能寫 fields。';
 			return $out;
 		}
-		$prep = YSFieldRegistry::prepare( 'post', $subtype, $object_id, $values, [] );
+		$prep = self::with_terms( $subtype, $object_id, $terms, static fn(): array => YSFieldRegistry::prepare( 'post', $subtype, $object_id, $values, [] ) );
 		foreach ( (array) ( $prep['errors'] ?? [] ) as $e ) {
 			$name            = is_array( $e ) ? (string) ( $e['name'] ?? '' ) : '';
 			$msg             = is_array( $e ) ? (string) ( $e['message'] ?? '' ) : (string) $e;

@@ -287,6 +287,11 @@ final class YSWooImportSchema {
 				'twitter_description'  => $text( 1000 ),
 				'twitter_image_id'     => [ 'type' => 'integer', 'minimum' => 0 ],
 				'twitter_card_type'    => [ 'type' => 'string', 'enum' => YSWooImportRankMath::CARD_TYPES ],
+				'rich_snippet'         => [ 'type' => [ 'string', 'null' ], 'maxLength' => 40, 'description' => 'Rank Math 的 Schema 類型舊欄（rank_math_rich_snippet）：off、product、article…（照 Rank Math 的選項）；null 或空字串＝清掉。' ],
+				'schema'               => [
+					'type'        => [ 'object', 'array', 'null' ],
+					'description' => 'Rank Math 結構化資料：{ 類型: schema 物件（null＝刪掉這個類型）} 或 schema 物件的陣列；每個要有 @type 與 metadata（Rank Math 匯出的格式，例 WooCommerceProduct）。同類型既有的整個換掉；null＝刪掉這個商品所有 Rank Math schema。需要 Rank Math 的 onpage_snippet 權限。',
+				],
 			]
 		) + [ 'description' => 'Rank Math SEO（規則同 Rank Math 工具包；Rank Math 沒啟用時略過並警告）。空字串＝清掉、回到模板。' ];
 	}

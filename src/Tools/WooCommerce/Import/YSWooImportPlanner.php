@@ -45,9 +45,12 @@ final class YSWooImportPlanner {
 		'linked'      => [ 'upsell_skus', 'cross_sell_skus', 'grouped_skus' ],
 		'external'    => [ 'external_url', 'button_text' ],
 		'images'      => [ 'images' ],
-		'fields'      => [ 'fields' ],
+		'fields'      => [ 'fields', self::CSV_META ],
 		'rank_math'   => [ 'rank_math' ],
 	];
+
+	/** 檔案匯入時欄位層（商品 ID 0）還對不上的 meta 欄（meta key => 值）：逐列用商品與預計的分類再對一次（只有檔案轉出來的列有）。 */
+	public const CSV_META = 'csv_meta';
 
 	/** 變體的鍵 => 欄位群。 */
 	public const VARIATION_GROUPS = [
@@ -155,7 +158,8 @@ final class YSWooImportPlanner {
 	 *
 	 * @param array<int, mixed>    $rows 列。
 	 * @param array<string, mixed> $opts options()。
-	 * @return array{counts: array<string, int>, live: int, errors: array<int, string>}
+	 * @return array{counts: array<string, int>, live: int, errors: array<int, string>, fp: string[]}
+	 *         fp＝每列的比對指紋（只看商品本身，同 fingerprint( $p, false )）。
 	 */
 	public static function match_only( array $rows, array $opts ): array {
 		$batch  = self::batch_index( array_values( $rows ), $opts );
@@ -167,20 +171,29 @@ final class YSWooImportPlanner {
 		];
 		$live   = 0;
 		$errors = [];
+		$fp     = [];
+		$ids    = [];
 		foreach ( array_values( $rows ) as $i => $row ) {
 			$row = is_array( $row ) ? $row : [];
 			if ( isset( $batch['dup'][ $i ] ) ) {
 				++$counts['error'];
 				$errors[ $i ] = $batch['dup'][ $i ];
+				$fp[ $i ]     = 'e';
 				continue;
 			}
 			$m = self::match( $row, $opts );
 			if ( '' !== $m['error'] ) {
 				++$counts['error'];
 				$errors[ $i ] = $m['error'];
+				$fp[ $i ]     = 'e';
 				continue;
 			}
 			$action = null !== $m['product'] ? ( 'skip' === $opts['on_existing'] ? 'skip' : 'update' ) : ( 'skip' === $opts['on_missing'] ? 'skip' : 'create' );
+			$pid    = null !== $m['product'] ? (int) $m['product']->get_id() : 0;
+			$fp[ $i ] = [ 'create' => 'c', 'skip' => 's' . $pid, 'update' => 'u' . $pid ][ $action ];
+			if ( 'update' === $action ) {
+				$ids[ $i ] = $pid;
+			}
 			++$counts[ $action ];
 			$status = is_string( $row['status'] ?? null ) ? $row['status'] : '';
 			if ( null !== $opts['update_fields'] && 'update' === $action && ! in_array( 'status', $opts['update_fields'], true ) ) {
@@ -190,11 +203,96 @@ final class YSWooImportPlanner {
 				++$live;
 			}
 		}
+		$mod = self::modified( array_values( $ids ) );
+		foreach ( $ids as $i => $pid ) {
+			$fp[ $i ] .= '@' . ( $mod[ $pid ] ?? '' );
+		}
+		ksort( $fp );
 		return [
 			'counts' => $counts,
 			'live'   => $live,
 			'errors' => $errors,
+			'fp'     => array_values( $fp ),
 		];
+	}
+
+	/**
+	 * 一列的比對指紋（審查 3：核准單記下預覽時的值，執行時重新規劃再比，對不上那一列就不寫）。
+	 * 不合格＝e；建立＝c；略過＝s<商品 id>；更新＝u<商品 id>@<修改時間 GMT>，$with_variations 時再接「,<變體 id>@<修改時間>」（id 由小到大）。
+	 * 修改時間直接查資料表（別的程序剛改的也看得到）。檔案匯入只比商品本身（match_only() 的 fp）。
+	 *
+	 * @param array<string, mixed> $p               plan() 的一列。
+	 * @param bool                 $with_variations 連既有的變體一起比。
+	 */
+	public static function fingerprint( array $p, bool $with_variations = true ): string {
+		$pid = (int) ( $p['product_id'] ?? 0 );
+		switch ( (string) ( $p['action'] ?? '' ) ) {
+			case 'create':
+				return 'c';
+			case 'skip':
+				return 's' . $pid;
+			case 'update':
+				$vids = [];
+				if ( $with_variations ) {
+					foreach ( (array) ( $p['variations'] ?? [] ) as $v ) {
+						if ( (int) ( $v['id'] ?? 0 ) > 0 ) {
+							$vids[] = (int) $v['id'];
+						}
+					}
+					sort( $vids );
+				}
+				$mod = self::modified( array_merge( [ $pid ], $vids ) );
+				$out = 'u' . $pid . '@' . ( $mod[ $pid ] ?? '' );
+				foreach ( $vids as $vid ) {
+					$out .= ',' . $vid . '@' . ( $mod[ $vid ] ?? '' );
+				}
+				return $out;
+		}
+		return 'e';
+	}
+
+	/**
+	 * 指紋的說明（錯誤訊息用）。
+	 *
+	 * @param string $fp fingerprint()。
+	 */
+	public static function describe_fingerprint( string $fp ): string {
+		if ( 'c' === $fp ) {
+			return '建立新商品';
+		}
+		if ( 'e' === $fp || '' === $fp ) {
+			return '不合格';
+		}
+		if ( 's' === $fp[0] ) {
+			return '略過' . ( '0' !== substr( $fp, 1 ) ? ' #' . substr( $fp, 1 ) : '' );
+		}
+		$parts = explode( ',', substr( $fp, 1 ) );
+		$head  = explode( '@', (string) array_shift( $parts ), 2 );
+		$out   = '更新 #' . $head[0] . '（修改時間 ' . ( '' !== ( $head[1] ?? '' ) ? get_date_from_gmt( (string) $head[1], 'Y-m-d H:i:s' ) : '？' ) . '）';
+		if ( [] !== $parts ) {
+			$out .= '與既有變體 #' . implode( '、#', array_map( static fn( string $v ): string => (string) strtok( $v, '@' ), $parts ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * 文章的修改時間（GMT；直接查資料表）。
+	 *
+	 * @param int[] $ids 文章 id。
+	 * @return array<int, string>
+	 */
+	public static function modified( array $ids ): array {
+		global $wpdb;
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+		$out = [];
+		foreach ( array_chunk( $ids, 500 ) as $chunk ) {
+			$in   = implode( ',', array_map( 'intval', $chunk ) );
+			$rows = $wpdb->get_results( "SELECT ID, post_modified_gmt FROM {$wpdb->posts} WHERE ID IN ({$in})", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 全是整數
+			foreach ( (array) $rows as $r ) {
+				$out[ (int) $r['ID'] ] = (string) $r['post_modified_gmt'];
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -332,6 +430,11 @@ final class YSWooImportPlanner {
 		if ( 'auto-draft' === $post->post_status ) {
 			return $out;
 		}
+		// 上次匯入中斷留下的半成品：執行前會先刪掉（YSWooImportPartial::clean），這裡當成不存在。
+		if ( YSWooImportPartial::marked( $id ) ) {
+			$out['warning'] = "商品 #{$id} 是上次匯入中斷留下、寫到一半的商品，執行時會先刪掉，這一列當成新增。";
+			return $out;
+		}
 		$product = wc_get_product( $id );
 		if ( ! $product instanceof \WC_Product ) {
 			$out['error'] = "商品 #{$id} 讀不到。";
@@ -342,7 +445,7 @@ final class YSWooImportPlanner {
 	}
 
 	/**
-	 * 用匯入鍵找商品（不含垃圾桶與自動草稿）。
+	 * 用匯入鍵找商品（不含垃圾桶、自動草稿與中斷留下的半成品）。
 	 *
 	 * @param string $key 匯入鍵。
 	 * @return int[]
@@ -351,9 +454,10 @@ final class YSWooImportPlanner {
 		global $wpdb;
 		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'product' AND p.post_status NOT IN ('trash','auto-draft') ORDER BY pm.post_id LIMIT 3",
+				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'product' AND p.post_status NOT IN ('trash','auto-draft') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} hm WHERE hm.post_id = pm.post_id AND hm.meta_key = %s ) ORDER BY pm.post_id LIMIT 3",
 				self::META_IMPORT_KEY,
-				$key
+				$key,
+				YSWooImportPartial::META
 			)
 		);
 		return array_values( array_unique( array_map( 'intval', (array) $ids ) ) );
@@ -495,27 +599,9 @@ final class YSWooImportPlanner {
 			}
 		}
 
-		// 欄位層（含 compute 的 props）。
-		if ( array_key_exists( 'fields', $apply ) ) {
-			if ( ! is_array( $apply['fields'] ) || [] === $apply['fields'] ) {
-				$errors[] = 'fields 要是 { 欄位名稱: 值 }。';
-			} else {
-				$f = YSWooImportFields::plan( 'product', $p['product_id'], $apply['fields'], 'fields' );
-				$errors   = array_merge( $errors, $f['errors'] );
-				$warnings = array_merge( $warnings, $f['warnings'] );
-				if ( [] !== $f['props'] && 'variable' === $type && [] !== array_intersect_key( $f['props'], array_flip( [ 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to' ] ) ) ) {
-					$errors[] = 'fields：可變商品的價格要算在變體上（變體的 fields），父商品不能收 compute 的價格。';
-				}
-				$props       = YSWooImportFields::merge_props( $props, $f['props'], 'fields', $errors );
-				$p['fields'] = $f;
-				foreach ( $f['after'] as $name => $value ) {
-					$p['changes'][] = [ 'fields.' . $name, self::show( $f['before'][ $name ] ?? null ), self::show( $value ) ];
-				}
-			}
-		}
-
 		// 分類、標籤、品牌。
 		$cat_after = null !== $product ? array_map( 'intval', $product->get_category_ids( 'edit' ) ) : [];
+		$planned   = [];
 		foreach ( [ 'categories' => YSWooImportTerms::CAT, 'tags' => YSWooImportTerms::TAG, 'brands' => YSWooImportTerms::BRAND ] as $key => $taxonomy ) {
 			if ( ! array_key_exists( $key, $apply ) ) {
 				continue;
@@ -551,6 +637,39 @@ final class YSWooImportPlanner {
 			}
 			if ( YSWooImportTerms::CAT === $taxonomy ) {
 				$cat_after = $plan['ids'];
+			}
+			$planned[ $taxonomy ] = array_map( 'intval', $plan['ids'] );
+		}
+
+		// 欄位層（含 compute 的 props）：排在分類之後，ACF 依商品分類／類型限定的欄位群組照預計的分類、類型判斷（審查 15）。
+		$planned['product_type'] = [ $type ];
+		$fields_in               = array_key_exists( 'fields', $apply ) ? $apply['fields'] : null;
+		if ( isset( $apply[ self::CSV_META ] ) && is_array( $apply[ self::CSV_META ] ) && [] !== $apply[ self::CSV_META ] ) {
+			// 檔案匯入的 meta 欄（商品 ID 0 時欄位層對不上的）：用這個商品與預計的分類再對一次。
+			$resolved = YSWooImportFields::resolve_meta( $p['product_id'], $apply[ self::CSV_META ], $planned, $warnings );
+			if ( [] !== $resolved ) {
+				$fields_in = ( is_array( $fields_in ) ? $fields_in : [] ) + $resolved;
+			}
+		}
+		if ( null !== $fields_in ) {
+			if ( ! is_array( $fields_in ) || [] === $fields_in ) {
+				$errors[] = 'fields 要是 { 欄位名稱: 值 }。';
+			} else {
+				$f = YSWooImportFields::plan( 'product', $p['product_id'], $fields_in, 'fields', $planned );
+				$errors   = array_merge( $errors, $f['errors'] );
+				$warnings = array_merge( $warnings, $f['warnings'] );
+				if ( [] !== $f['props'] && 'variable' === $type && [] !== array_intersect_key( $f['props'], array_flip( [ 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to' ] ) ) ) {
+					$errors[] = 'fields：可變商品的價格要算在變體上（變體的 fields），父商品不能收 compute 的價格。';
+				}
+				$props       = YSWooImportFields::merge_props( $props, $f['props'], 'fields', $errors );
+				if ( [] !== $f['props'] ) {
+					// compute 算出的價格、庫存併進來之後再檢查一次（特價低於原價、特價期間、管理庫存；審查 12）。
+					YSWooImportProps::recheck( $props, $product, $type, '', $errors, $warnings );
+				}
+				$p['fields'] = $f;
+				foreach ( $f['after'] as $name => $value ) {
+					$p['changes'][] = [ 'fields.' . $name, self::show( $f['before'][ $name ] ?? null ), self::show( $value ) ];
+				}
 			}
 		}
 
@@ -798,7 +917,7 @@ final class YSWooImportPlanner {
 			}
 			if ( array_key_exists( 'sku', $props ) && '' !== $props['sku'] ) {
 				$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
-				if ( $other > 0 && ( null === $match || $other !== $match->get_id() ) ) {
+				if ( $other > 0 && ( null === $match || $other !== $match->get_id() ) && ! YSWooImportPartial::marked( $other ) ) {
 					$ve[] = "{$label}.sku {$props['sku']} 已經被商品 #{$other} 用了。";
 				}
 			}
@@ -816,6 +935,9 @@ final class YSWooImportPlanner {
 					$ve     = array_merge( $ve, $fields['errors'] );
 					$warnings = array_merge( $warnings, $fields['warnings'] );
 					$props  = YSWooImportFields::merge_props( $props, $fields['props'], $label . '.fields', $ve );
+					if ( [] !== $fields['props'] ) {
+						YSWooImportProps::recheck( $props, $match, 'variation', $label . '.', $ve, $warnings );
+					}
 				}
 			}
 			if ( null === $match && ! isset( $props['regular_price'] ) ) {
@@ -940,15 +1062,16 @@ final class YSWooImportPlanner {
 	 * @param string[]             $errors （傳址）。
 	 */
 	private static function check_unique( array $props, int $own_id, array &$errors ): void {
+		// 中斷留下的半成品（YSWooImportPartial）執行前會先刪掉，不算佔用。
 		if ( isset( $props['sku'] ) && '' !== $props['sku'] ) {
 			$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
-			if ( $other > 0 && $other !== $own_id ) {
+			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::marked( $other ) ) {
 				$errors[] = "sku {$props['sku']} 已經被商品 #{$other} 用了。";
 			}
 		}
 		if ( isset( $props['global_unique_id'] ) && '' !== $props['global_unique_id'] && function_exists( 'wc_get_product_id_by_global_unique_id' ) ) {
 			$other = (int) wc_get_product_id_by_global_unique_id( (string) $props['global_unique_id'] );
-			if ( $other > 0 && $other !== $own_id ) {
+			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::marked( $other ) ) {
 				$errors[] = "global_unique_id {$props['global_unique_id']} 已經被商品 #{$other} 用了。";
 			}
 		}

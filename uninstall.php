@@ -14,7 +14,7 @@
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 require_once __DIR__ . '/src/Database/YSUninstallCleaner.php';
-require_once __DIR__ . '/src/Import/YSImportUninstall.php'; // 1.4.0：匯入的排程、工作紀錄、鎖、圖片計畫。
+require_once __DIR__ . '/src/Import/YSImportUninstall.php'; // 1.4.0：匯入的排程、工作紀錄、圖片計畫。
 
 /**
  * 清一個站。

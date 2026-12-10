@@ -332,6 +332,7 @@ final class YSWooImportProps {
 
 	/**
 	 * 合併目前的值之後的檢查：特價低於原價、特價期間、管理庫存。
+	 * 欄位層 compute 算出的價格併進來之後，規劃要再跑一次（recheck()；審查 12）。
 	 *
 	 * @param array<string, mixed> $props    這次要設的。
 	 * @param \WC_Product|null     $product  既有。
@@ -339,7 +340,7 @@ final class YSWooImportProps {
 	 * @param string[]             $errors   （傳址）。
 	 * @param string[]             $warnings （傳址）。
 	 */
-	private static function cross_checks( array $props, ?\WC_Product $product, string $type, array &$errors, array &$warnings ): void {
+	public static function cross_checks( array $props, ?\WC_Product $product, string $type, array &$errors, array &$warnings ): void {
 		$regular = array_key_exists( 'regular_price', $props ) ? (string) $props['regular_price'] : ( $product ? (string) $product->get_regular_price( 'edit' ) : '' );
 		$sale    = array_key_exists( 'sale_price', $props ) ? (string) $props['sale_price'] : ( $product ? (string) $product->get_sale_price( 'edit' ) : '' );
 		if ( '' !== $sale && '' !== $regular && YSWooHelper::money_cmp( $sale, $regular ) >= 0 ) {
@@ -365,6 +366,32 @@ final class YSWooImportProps {
 		}
 		if ( 'variable' === $type && array_key_exists( 'stock_status', $props ) && ! $manage ) {
 			$warnings[] = 'stock_status：可變商品的庫存狀態由變體決定，父商品的值會被覆蓋。';
+		}
+	}
+
+	/**
+	 * 欄位層 compute 的 props 併進來之後再檢查一次；只加第一次沒有的訊息（審查 12）。
+	 *
+	 * @param array<string, mixed> $props    合併後的 props。
+	 * @param \WC_Product|null     $product  既有。
+	 * @param string               $type     類型（variation＝變體）。
+	 * @param string               $prefix   訊息前綴（變體用 variations[n].；商品空字串）。
+	 * @param string[]             $errors   （傳址）。
+	 * @param string[]             $warnings （傳址）。
+	 */
+	public static function recheck( array $props, ?\WC_Product $product, string $type, string $prefix, array &$errors, array &$warnings ): void {
+		$e = [];
+		$w = [];
+		self::cross_checks( $props, $product, $type, $e, $w );
+		foreach ( $e as $msg ) {
+			if ( ! in_array( $prefix . $msg, $errors, true ) ) {
+				$errors[] = $prefix . $msg;
+			}
+		}
+		foreach ( $w as $msg ) {
+			if ( ! in_array( $prefix . $msg, $warnings, true ) ) {
+				$warnings[] = $prefix . $msg;
+			}
 		}
 	}
 
