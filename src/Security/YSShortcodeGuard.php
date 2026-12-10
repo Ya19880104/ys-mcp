@@ -18,7 +18,8 @@
  * 舊內容本來就有的（同一把鍵、數量沒有變多）照收並警告，規則同 YSHtmlGuard 的新舊比對。
  * 寫入工具經 YSHtmlGuard::check_document()／check_value() 自動套用；Elementor 寫入工具用元素指紋
  * （YSElementorRules::literal_fingerprints() 的 shortcode: 指紋），YS CART 商品描述另外呼叫 check_document()。
- * 跳脫寫法 [[jet_engine …]] 前台照字面顯示，不算。
+ * 1.4.0 複審：兩層括號 [[jet_engine …]] 不算跳脫（Elementor 文字編輯器先執行一次短代碼，輸出進 the_content 又執行一次），
+ * 照字面顯示要寫 &#91;；存檔前會被過濾（wp_kses_post、拿掉標籤、%xx、反斜線）的內容，過濾後的樣子也看。
  *
  * @package YangSheep\MCP\Security
  */
@@ -163,7 +164,8 @@ final class YSShortcodeGuard {
 		return 'MCP 寫入不收會依參數讀資料的短代碼（jet_engine、jet_engine_data、jet_engine_condition、acf、elementor-element，'
 			. '與不公開文章的 elementor-template；不看 unfiltered_html、不能核准）：它們在前台執行時直接讀任意文章、選項頁或使用者的資料，'
 			. '繞過 Elementor／JetEngine 工具的資料來源規則。要顯示欄位請用 Elementor 動態標籤或 JetEngine 元件（elementor-dynamic 指引）；'
-			. '要照字面顯示短代碼請寫成 [[jet_engine …]]。';
+			. '要照字面顯示短代碼，開頭的 [ 請寫成 &#91;（例：&#91;jet_engine …]）。兩層括號 [[…]] 不算跳脫（Elementor 文字編輯器先執行一次短代碼，'
+			. '[[x]] 變成 [x]，頁面輸出時又執行一次）；用 HTML 標籤、%xx、反斜線把名稱拆開也一樣不收（檢查看存檔過濾後的樣子）。';
 	}
 
 	/**
@@ -228,6 +230,11 @@ final class YSShortcodeGuard {
 			return;
 		}
 		self::scan_text( $text, $path, 'o', $depth, $out );
+		// 1.4.0 複審 C：先檢查後過濾——存檔或輸出前被過濾掉的東西可以把名稱拆開（[jet<x></x>_engine …] 過 wp_kses_post 就是
+		// [jet_engine …]）；過濾後的幾種樣子也看。
+		foreach ( self::filtered_views( $text ) as $view => $filtered ) {
+			self::scan_text( $filtered, $path, $view, $depth, $out );
+		}
 		if ( false !== strpos( $text, '<!--' ) ) {
 			$segments = [];
 			$strip    = YSGsBlockText::strip_delimiters( $text, $segments );
@@ -250,6 +257,39 @@ final class YSShortcodeGuard {
 				self::scan_string( $decoded, $path . '|json', $depth + 1, $out );
 			}
 		}
+	}
+
+	/**
+	 * 1.4.0 複審 C：文字存檔或輸出前會被過濾成的樣子（跟原文、彼此不同的才回；掃法代號 => 文字）：
+	 * - k：wp_kses_post（沒有 unfiltered_html 的綁定帳號存文章內容；YS CART 描述、頁籤、WooCommerce 描述存檔前）。
+	 * - t：strip_tags（標題、摘要存檔的 kses 只留很少的標籤；拿掉全部標籤涵蓋它）。
+	 * - x：sanitize_textarea_field（純文字欄位：拿掉標籤、%xx 編碼，例如 YS CART 短描述）。
+	 * - u：拿掉反斜線（meta、選項存檔前 wp_unslash）。
+	 * 原文沒有 <、%、反斜線、控制字元時這幾種都跟原文一樣，不用算。
+	 *
+	 * @param string $text 文字。
+	 * @return array<string, string>
+	 */
+	private static function filtered_views( string $text ): array {
+		if ( 1 !== preg_match( '/[<%\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text ) ) {
+			return [];
+		}
+		$views = [
+			'k' => (string) wp_kses_post( $text ),
+			't' => strip_tags( $text ), // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+			'x' => sanitize_textarea_field( $text ),
+			'u' => stripslashes( $text ),
+		];
+		$seen = [ $text => true ];
+		$out  = [];
+		foreach ( $views as $view => $one ) {
+			if ( isset( $seen[ $one ] ) || false === strpos( $one, '[' ) ) {
+				continue;
+			}
+			$seen[ $one ] = true;
+			$out[ $view ] = $one;
+		}
+		return $out;
 	}
 
 	/**
@@ -277,9 +317,8 @@ final class YSShortcodeGuard {
 			return;
 		}
 		foreach ( $m as $one ) {
-			if ( '[' === $one[1] && ']' === $one[6] ) {
-				continue; // [[tag]]：前台照字面顯示。
-			}
+			// 1.4.0 複審 A：[[tag]] 不再當跳脫。Elementor 文字編輯器先 do_shortcode 一次把 [[x]] 變 [x]，輸出再進 the_content
+			// （priority 11 的 do_shortcode）就執行；舊內容本來就有的照指紋照收。照字面顯示請寫 &#91;。
 			$tag  = (string) $one[2];
 			$atts = shortcode_parse_atts( (string) $one[3] );
 			$atts = is_array( $atts ) ? $atts : [];
@@ -384,7 +423,16 @@ final class YSShortcodeGuard {
 			return $warnings;
 		}
 		$details = [];
-		foreach ( array_slice( $fresh, 0, 20 ) as $f ) {
+		$listed  = [];
+		foreach ( $fresh as $f ) {
+			// 同一個短代碼在原文與過濾後的樣子都找得到時只列一次。
+			if ( count( $details ) >= 20 ) {
+				break;
+			}
+			if ( isset( $listed[ $f['sig'] . '|' . $f['path'] ] ) ) {
+				continue;
+			}
+			$listed[ $f['sig'] . '|' . $f['path'] ] = true;
 			$item = [
 				'kind'      => 'shortcode',
 				'field'     => $field,
