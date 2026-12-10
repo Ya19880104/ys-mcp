@@ -34,11 +34,16 @@
 - 新工具 `elementor-dynamic-tags-list`：列出可用標籤、設定與可選欄位。
 - JetEngine 的 listing 範本可以用 Elementor 工具編輯；Dynamic Field 等會自己取資料的元件，資料來源照同一套規則檢查。
 
+**安全性**
+
+- 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告；`[[…]]` 照收；外掛可用 `ys_mcp_data_shortcodes` 再加。
+- `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
+- JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
+
 **其他**
 
 - 新增操作指引：自訂欄位、文章匯入、WooCommerce 匯入、JetEngine、Elementor 動態標籤。
 - 解除安裝時把寫到一半的匯入商品移到垃圾桶、清掉背景工作與排程；有開清除資料時一併清掉匯入鍵與圖片來源的 meta。
-- 受控 REST 通道（`rest-request`）不接受寫入 `_ys_mcp_` 開頭的 meta。
 - ACF repeater／flexible：每列沒送的子欄位保留原值；ACF 雙向關聯要能編輯對方物件，失敗時對方一起還原。
 - YS CART 描述與商品頁籤：HTML 只差寫法（屬性順序、自閉合斜線、引號、實體寫法）時，不再警告「被安全過濾調整過」。
 
@@ -71,6 +76,12 @@
 - 新工具 `rankmath-redirects-list`、`-get`、`-create`、`-update`、`-delete`（Redirections 模組開著才有）：多個來源、比對方式（完全相符、包含、開頭、結尾、正規表示式）、301／302／307／410／451、啟用或停用；透過 Rank Math 自己的程式寫入。目標等於來源會拒絕；正規表示式來源、會比對到首頁（含首頁帶查詢字串）、包含／開頭／結尾比對的字不到 4 個（範圍很廣）、轉到首頁或外部網站的要核准；刪除一律核准。正規表示式會先檢查語法與會不會拖慢網站。
 - 新工具 `rankmath-404-list`、`rankmath-404-delete`（404 Monitor 模組開著才有）：清空全部要核准。建立轉址可以帶 `from_404_id`，直接把某筆 404 轉走。
 - 新工具 `rankmath-indexnow-submit`（Instant Indexing 模組開著才有）：送本站網址給 IndexNow，最多 100 筆，一律核准；輸出不含 IndexNow 金鑰。
+
+**安全性**
+
+- 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告；`[[…]]` 照收；外掛可用 `ys_mcp_data_shortcodes` 再加。
+- `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
+- JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
 
 **其他**
 
