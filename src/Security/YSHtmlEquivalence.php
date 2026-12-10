@@ -66,7 +66,7 @@ final class YSHtmlEquivalence {
 					$attrs[ strtolower( (string) $attr ) ] = true === $value ? '' : (string) $value;
 				}
 				ksort( $attrs, SORT_STRING );
-				$out[] = $name . ' ' . wp_json_encode( $attrs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+				$out[] = $name . ' ' . wp_json_encode( $attrs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE );
 				continue;
 			}
 			if ( '#text' === $type || '#comment' === $type || '#cdata-section' === $type ) {
