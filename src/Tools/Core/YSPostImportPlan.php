@@ -4,7 +4,7 @@
  *
  * 權限、核准前驗證、核准條件、核准預覽、posts-import-preview、執行都用同一份規劃（build），判斷不會各寫一套：
  * - 比對：match_by=import_key（meta _ys_mcp_import_key，同一個類型裡唯一、不含垃圾桶，大小寫有分）／slug（同類型的代稱）／id；
- *   同一批裡同一個比對值、同一個類型的 import_key 都只能出現一次；
+ *   同一批裡同一個比對值、同一個類型的 import_key 都只能出現一次；上次中斷留下的半成品（YSPostImportPartial）當成不存在；
  * - 比對到的文章目前帳號不能編輯（edit_post）：一律回「找不到或沒有權限」，不回 ID、標題、狀態、hash、連結（略過的列也一樣）；
  * - 動作：找到 → on_existing=update 改、skip 略過；找不到 → 新建（match_by=id 找不到是錯誤）；
  * - 內文、標題、摘要的不安全 HTML 與區塊檢查：直接用 post-create／post-update 的驗證（YSPostTools::validate_create／validate_update）；
@@ -300,8 +300,8 @@ final class YSPostImportPlan {
 				}
 				$label = 'id #' . $id;
 				$post  = get_post( $id );
-				// 找不到、類型不開放、不能編輯：同一句話（match_by=id 只能改既有的）。
-				if ( ! $post instanceof \WP_Post || 'auto-draft' === $post->post_status || ! in_array( $post->post_type, YSPostTools::allowed_post_types(), true ) || ! current_user_can( 'edit_post', $post->ID ) ) {
+				// 找不到、類型不開放、不能編輯、中斷留下的半成品（下次匯入會丟垃圾桶）：同一句話（match_by=id 只能改既有的）。
+				if ( ! $post instanceof \WP_Post || 'auto-draft' === $post->post_status || ! in_array( $post->post_type, YSPostTools::allowed_post_types(), true ) || ! current_user_can( 'edit_post', $post->ID ) || YSPostImportPartial::is_partial( (int) $post->ID ) ) {
 					return self::no_access( $label ) . 'match_by=id 只能改既有的；要新建請用 import_key 或 slug 比對。';
 				}
 				return [
@@ -328,6 +328,8 @@ final class YSPostImportPlan {
 						'no_found_rows'    => true,
 					]
 				);
+				// 中斷留下的半成品當成不存在（YSPostImportPartial）。
+				$posts = array_values( array_filter( $posts, static fn( $p ): bool => $p instanceof \WP_Post && ! YSPostImportPartial::is_partial( (int) $p->ID ) ) );
 				if ( count( $posts ) > 1 ) {
 					return $label . '在 ' . $type . ' 有不只一篇' . self::editable_ids( $posts ) . '，請改用 id 或 import_key 比對。';
 				}
@@ -404,8 +406,8 @@ final class YSPostImportPlan {
 		);
 		$ids = [];
 		foreach ( (array) $rows as $row ) {
-			// 資料庫的定序不分大小寫、尾端空白也算相等：這裡逐字核對。
-			if ( isset( $row->meta_value ) && $key === (string) $row->meta_value ) {
+			// 資料庫的定序不分大小寫、尾端空白也算相等：這裡逐字核對。中斷留下的半成品當成不存在（YSPostImportPartial）。
+			if ( isset( $row->meta_value ) && $key === (string) $row->meta_value && ! YSPostImportPartial::is_partial( (int) $row->ID ) ) {
 				$ids[ (int) $row->ID ] = (int) $row->ID;
 			}
 		}

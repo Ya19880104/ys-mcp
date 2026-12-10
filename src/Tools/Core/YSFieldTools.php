@@ -297,6 +297,28 @@ final class YSFieldTools {
 	}
 
 	/**
+	 * 1.4.0：其他會寫欄位的工具（posts-import）沿用同一套「會清空或縮短」的判斷：給 YSFieldRegistry::prepare() 的 before、after。
+	 *
+	 * @param string               $type    物件類型（post…）。
+	 * @param string               $subtype 子類型（文章類型…）。
+	 * @param int|string           $id      物件 ID。
+	 * @param array<string, mixed> $prep    prepare() 的結果（用到 before、after）。
+	 * @return string[] 會清空或縮短的欄位名稱。
+	 */
+	public static function destructive_names( string $type, string $subtype, $id, array $prep ): array {
+		return self::destructive(
+			[
+				'schema' => YSFieldRegistry::schema( $type, $subtype, $id ),
+				'prep'   => [
+					'before' => is_array( $prep['before'] ?? null ) ? $prep['before'] : [],
+					'after'  => is_array( $prep['after'] ?? null ) ? $prep['after'] : [],
+				],
+				'props'  => [],
+			]
+		);
+	}
+
+	/**
 	 * fields-update 的核准單預覽（每個欄位 前 → 後）。
 	 *
 	 * @param mixed $input 輸入。

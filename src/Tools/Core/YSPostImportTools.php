@@ -8,9 +8,12 @@
  * 流程：
  * 1. 規劃（YSPostImportPlan，只讀）：比對、驗證、權限、要不要核准；權限回呼、核准前驗證、核准條件、核准預覽、預覽工具共用。
  *    驗證錯誤（任何一列）→ 整批不執行、不開核准單；錯誤訊息逐列列出。
- * 2. 執行：拿匯入鎖（資料庫 GET_LOCK，同一個站同時只跑一批）→ 拿到鎖後重新規劃，跟權限、驗證、核准時看到的不一樣就整批中止 →
- *    逐列：內文圖 → 主圖 → 文章（post-create／post-update 同一套寫入；新建先存草稿、匯入鍵一起寫，更新沿用原狀態）→
- *    作者 → 分類 → 主圖設定 → 匯入鍵 → Rank Math → 自訂欄位 → 附加圖片 → 最後才改成最終狀態（發佈、排程、私密）→ 讀回核對。
+ * 2. 執行：拿匯入鎖（資料庫 GET_LOCK，同一個站同時只跑一批）→ 清掉上次中斷留下的半成品（YSPostImportPartial，丟垃圾桶）→
+ *    拿到鎖後重新規劃，跟權限、驗證、核准時看到的不一樣就整批中止；經核准執行時每列的比對結果也要跟核准單記的一樣
+ *   （YSPostImportApproval）→
+ *    逐列：內文圖 → 主圖 → 文章（post-create／post-update 同一套寫入；新建先存草稿、匯入鍵與半成品標記一起寫，更新沿用原狀態）→
+ *    作者 → 分類 → 主圖設定 → 匯入鍵 → Rank Math → 自訂欄位 → 附加圖片 → 最後才改成最終狀態（發佈、排程、私密）→
+ *    拿掉半成品標記 → 讀回核對。
  *    某一列執行時失敗（下載主圖失敗、寫入被擋…）：這一列還原（新建的刪掉、改的放回原值、這一列新下載的圖與新建的分類刪掉），
  *    標「失敗」，繼續下一列。
  * 3. 時間預算（time_budget_seconds，預設 20 秒）：每列開始前與每張圖下載前檢查，用完就停：
@@ -19,12 +22,15 @@
  * 4. 分類計數延後到整批結束才算（wp_defer_term_counting）。
  *
  * 核准：任何一列（略過的不算）寫成發佈／排程／私密，或改到目前是發佈／排程／私密的文章 → 這一次要核准；全部是草稿、待審就照授權自動。
+ * 依輸入升級成破壞性（risk_when；一定要核准、只有網站管理員能核准）：任何一列的 fields 會清空有值的欄位、或讓清單類欄位項目變少
+ *（判斷沿用 fields-update 的 YSFieldTools::destructive_names）。Rank Math（含 robots 改成 noindex）不升級。
  *
  * @package YangSheep\MCP\Tools\Core
  */
 
 namespace YangSheep\MCP\Tools\Core;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Database\YSDbLock;
 use YangSheep\MCP\Tools\RankMath\YSRankMathImport;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
@@ -77,6 +83,8 @@ final class YSPostImportTools {
 					. '主圖（featured_image.url 下載到媒體庫或 attachment_id）、內文外部圖片下載並換網址（download_content_images，每列最多 10 張）、自訂欄位（fields）、Rank Math（rank_math）。'
 					. '用 import_key（來源的唯一編號）、slug 或 id 比對既有文章，on_existing=skip 略過（預設）或 update 更新，重送安全。'
 					. '任何一列驗證不過就整批不執行；執行時某列失敗只還原那一列。有列要發佈、排程、私密，或改到已上線的文章時要管理員核准；全部草稿自動。'
+					. 'fields 會清空既有文章有值的欄位、或讓清單類欄位（repeater、相簿、多選…）項目變少時算破壞性操作，一定要核准、只有網站管理員能核准。'
+					. '核准之後比對到的文章變了（例：先建了同 slug 的文章），整批不執行，要重新預覽再送。'
 					. '時間預算用完會停（status=partial、next_index），用剩下的列再呼叫一次。先用 posts-import-preview 試算；詳細用法讀指引 posts-import。',
 				'risk'          => YSAbilityPolicy::RISK_WRITE,
 				'capability'    => 'edit_posts',
@@ -86,6 +94,7 @@ final class YSPostImportTools {
 				'permission'    => [ self::class, 'can_import' ],
 				'validate'      => [ self::class, 'validate' ],
 				'approval_when' => [ self::class, 'approval_when' ],
+				'risk_when'     => [ self::class, 'risk_when' ],
 				'preview'       => [ self::class, 'approval_preview' ],
 			],
 		];
@@ -235,6 +244,47 @@ final class YSPostImportTools {
 	}
 
 	/**
+	 * 依輸入升級風險：任何一列的 fields 會清空既有文章有值的欄位、或讓清單類欄位項目變少 → 破壞性
+	 *（一定要核准、只有網站管理員能核准，YSToolCaller::input_escalation）。Rank Math（含 robots 改成 noindex）不升級。
+	 * 輸入不合格回 null（交給驗證擋）。
+	 *
+	 * @param mixed $input 輸入。
+	 */
+	public static function risk_when( $input = null ): ?string {
+		$plan = YSPostImportPlan::build( $input );
+		if ( true !== self::plan_errors( $plan, false ) ) {
+			return null;
+		}
+		foreach ( $plan['rows'] as $row ) {
+			if ( [] !== self::cleared_fields( $row ) ) {
+				return YSAbilityPolicy::RISK_DESTRUCTIVE;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 一列的 fields 會清空或縮短的欄位（只有更新既有文章會有；新建沒有舊值）。判斷沿用 fields-update（YSFieldTools::destructive_names）。
+	 *
+	 * @param array<string, mixed> $r 列的規劃。
+	 * @return string[]
+	 */
+	private static function cleared_fields( array $r ): array {
+		if ( 'update' !== $r['action'] || ! $r['post'] instanceof \WP_Post || [] === $r['fields_after'] ) {
+			return [];
+		}
+		return YSFieldTools::destructive_names(
+			'post',
+			(string) $r['post_type'],
+			(int) $r['post']->ID,
+			[
+				'before' => $r['fields_before'],
+				'after'  => $r['fields_after'],
+			]
+		);
+	}
+
+	/**
 	 * 規劃裡的錯誤（含權限）整理成一個 WP_Error。
 	 *
 	 * @param array<string, mixed> $plan      規劃。
@@ -288,6 +338,7 @@ final class YSPostImportTools {
 		$counts = [ 'create' => 0, 'update' => 0, 'skip' => 0, 'invalid' => 0 ];
 		$valid  = [] === $plan['batch_errors'];
 		$needs  = false;
+		$danger = false;
 		foreach ( $plan['rows'] as $r ) {
 			$problems = array_values( array_unique( array_merge( $r['errors'], $r['forbidden'] ) ) );
 			if ( [] !== $problems ) {
@@ -296,8 +347,13 @@ final class YSPostImportTools {
 			} else {
 				++$counts[ '' !== $r['action'] ? $r['action'] : 'invalid' ];
 			}
-			if ( 'skip' !== $r['action'] && ! empty( $r['needs_approval'] ) ) {
+			$cleared  = [] === $problems ? self::cleared_fields( $r ) : [];
+			$row_need = ( 'skip' !== $r['action'] && ! empty( $r['needs_approval'] ) ) || [] !== $cleared;
+			if ( $row_need ) {
 				$needs = true;
+			}
+			if ( [] !== $cleared ) {
+				$danger = true;
 			}
 			$post   = $r['post'];
 			$one    = [
@@ -309,7 +365,8 @@ final class YSPostImportTools {
 				'title'          => $r['title'],
 				'status_before'  => $post instanceof \WP_Post ? $post->post_status : '',
 				'status_after'   => 'skip' === $r['action'] || '' === $r['action'] ? ( $post instanceof \WP_Post ? $post->post_status : '' ) : $r['final_status'],
-				'needs_approval' => 'skip' !== $r['action'] && ! empty( $r['needs_approval'] ),
+				'needs_approval' => $row_need,
+				'clears_fields'  => $cleared,
 				'changes'        => 'skip' === $r['action'] || '' === $r['action'] ? [] : self::changes( $r ),
 				'errors'         => $problems,
 				'warnings'       => array_values( array_unique( $r['warnings'] ) ),
@@ -321,11 +378,13 @@ final class YSPostImportTools {
 			$rows[] = $one;
 		}
 		$message = '預覽 ' . count( $plan['rows'] ) . ' 列：新建 ' . $counts['create'] . '、更新 ' . $counts['update'] . '、略過 ' . $counts['skip'] . '、有問題 ' . $counts['invalid'] . '。'
-			. ( $valid ? ( $needs ? '可以匯入，這一批要管理員核准（有列會發佈、排程、私密，或改到已上線的文章）。' : '可以匯入，全部是草稿或待審，照授權執行。' ) : '有問題的列要先修正（整批要全部通過才會執行）。' );
+			. ( $valid ? ( $needs ? '可以匯入，這一批要管理員核准（有列會發佈、排程、私密，或改到已上線的文章，或會清空、縮短自訂欄位）。' : '可以匯入，全部是草稿或待審，照授權執行。' ) : '有問題的列要先修正（整批要全部通過才會執行）。' )
+			. ( $valid && $danger ? '有列的 fields 會清空或縮短既有的自訂欄位（看各列 clears_fields）：算破壞性操作，只有網站管理員能核准。' : '' );
 		return [
 			'message'        => $message,
 			'valid'          => $valid,
 			'needs_approval' => $valid && $needs,
+			'destructive'    => $valid && $danger,
 			'options'        => $plan['options'],
 			'counts'         => $counts,
 			'batch_errors'   => $plan['batch_errors'],
@@ -363,19 +422,26 @@ final class YSPostImportTools {
 			if ( 'skip' !== $r['action'] ) {
 				$value .= "\n" . implode( "\n", self::changes( $r ) );
 			}
+			$cleared = self::cleared_fields( $r );
+			if ( [] !== $cleared ) {
+				$value     .= "\n" . '會清空或縮短的欄位：' . implode( '、', $cleared );
+				$warnings[] = '第 ' . ( $r['index'] + 1 ) . ' 列的 fields 會清空或縮短 ' . implode( '、', $cleared ) . '（破壞性操作，只有網站管理員能核准）。';
+			}
 			$rows[] = [
 				'label' => '第 ' . ( $r['index'] + 1 ) . ' 列：' . self::ACTION_LABELS[ $r['action'] ],
 				'value' => $value,
-				'tone'  => $is_live ? 'warning' : 'normal',
+				'tone'  => [] !== $cleared ? 'danger' : ( $is_live ? 'warning' : 'normal' ),
 			];
 			foreach ( array_unique( $r['warnings'] ) as $warning ) {
 				$warnings[] = '第 ' . ( $r['index'] + 1 ) . ' 列：' . $warning;
 			}
 		}
 		return [
-			'summary'  => '批次匯入 ' . count( $plan['rows'] ) . ' 列：新建 ' . $counts['create'] . '、更新 ' . $counts['update'] . '、略過 ' . $counts['skip'] . '；其中 ' . $live . ' 列是上線內容（發佈、排程、私密）。',
-			'rows'     => $rows,
-			'warnings' => $warnings,
+			'summary'                    => '批次匯入 ' . count( $plan['rows'] ) . ' 列：新建 ' . $counts['create'] . '、更新 ' . $counts['update'] . '、略過 ' . $counts['skip'] . '；其中 ' . $live . ' 列是上線內容（發佈、排程、私密）。',
+			'rows'                       => $rows,
+			'warnings'                   => $warnings,
+			// 伺服器端紀錄（不顯示）：每列比對到的文章（動作、ID、修改時間、內容 hash），經核准執行時重新規劃再比（YSPostImportApproval）。
+			YSApprovalPreview::STATE_KEY => YSPostImportApproval::state( $plan ),
 		];
 	}
 
@@ -505,11 +571,17 @@ final class YSPostImportTools {
 		if ( '1' !== YSDbLock::get( $lock, self::LOCK_WAIT ) ) {
 			return new \WP_Error( 'ys_mcp_import_busy', '另一批 posts-import 正在執行（同一個網站一次只跑一批），這一批沒有執行。請等幾秒再呼叫。' );
 		}
-		$results = [];
-		$counts  = array_fill_keys( array_keys( self::STATUS_LABELS ), 0 );
-		$stopped = null;
+		$results    = [];
+		$counts     = array_fill_keys( array_keys( self::STATUS_LABELS ), 0 );
+		$stopped    = null;
 		$term_defer = false;
+		$cleaned    = [
+			'trashed'  => [],
+			'unmarked' => [],
+		];
 		try {
+			// 拿著鎖：還帶半成品標記的一定是上次中斷留下的（規劃已經把它們當成不存在），先丟垃圾桶。
+			$cleaned = YSPostImportPartial::clean();
 			// 拿到鎖之後重新規劃：等鎖的時候別的請求可能已經建了同一篇、改了狀態；動作、對象、要不要核准、內容 hash 有變就整批不做
 			// （防止重複建立，也防止核准時看到的跟實際做的不一樣）。
 			$plan = YSPostImportPlan::build( $input, true );
@@ -520,6 +592,11 @@ final class YSPostImportTools {
 			$drift = self::plan_drift( $seen, $plan );
 			if ( is_wp_error( $drift ) ) {
 				return $drift;
+			}
+			// 經核准執行：每列比對到的文章要跟開核准單時一樣（核准「新建」之後有人先建了同 slug、同匯入鍵的文章、或改了要更新的那篇 → 不做）。
+			$approved = YSPostImportApproval::check( $plan );
+			if ( is_wp_error( $approved ) ) {
+				return $approved;
 			}
 			$opt      = $plan['options'];
 			$deadline = microtime( true ) + (int) $opt['time_budget'];
@@ -535,7 +612,7 @@ final class YSPostImportTools {
 				} elseif ( microtime( true ) >= $deadline ) {
 					$one = self::result( $r, 'not_processed' );
 				} else {
-					$one = self::run_row( $r );
+					$one = self::run_row( $r, YSPostImportPartial::tag( $input, (int) $r['index'] ) );
 				}
 				if ( 'not_processed' === $one['status'] && null === $stopped ) {
 					$stopped = (int) $n;
@@ -569,7 +646,7 @@ final class YSPostImportTools {
 		if ( $counts['failed'] > 0 ) {
 			$message .= '失敗的列已還原，看 results 的 error 修正後再送那幾列。';
 		}
-		return [
+		$out = [
 			'message'    => $message,
 			'status'     => ( $complete && 0 === $counts['failed'] ) ? 'ok' : 'partial',
 			'complete'   => $complete,
@@ -577,6 +654,11 @@ final class YSPostImportTools {
 			'counts'     => $counts,
 			'results'    => $results,
 		];
+		if ( [] !== $cleaned['trashed'] ) {
+			$out['message']         .= '另外把上次匯入中斷留下的半成品丟到垃圾桶：#' . implode( '、#', $cleaned['trashed'] ) . '。';
+			$out['cleaned_partial'] = $cleaned['trashed'];
+		}
+		return $out;
 	}
 
 	/**
@@ -654,10 +736,11 @@ final class YSPostImportTools {
 	/**
 	 * 執行一列。失敗時還原這一列、回 failed；時間用完回 not_processed（也還原）。
 	 *
-	 * @param array<string, mixed> $r 列的規劃。
+	 * @param array<string, mixed> $r   列的規劃。
+	 * @param string               $tag 半成品標記（新建時跟文章一起寫入，整列寫完才拿掉；YSPostImportPartial）。
 	 * @return array<string, mixed>
 	 */
-	private static function run_row( array $r ): array {
+	private static function run_row( array $r, string $tag ): array {
 		$out      = self::result( $r, 'failed' );
 		$post     = $r['post'];
 		$is_new   = ! $post instanceof \WP_Post;
@@ -737,8 +820,13 @@ final class YSPostImportTools {
 			}
 		}
 		if ( $is_new ) {
-			// 匯入鍵跟文章同一次 wp_insert_post 寫入（meta_input）：程序在這之後被中斷，重送時也能用鍵找到這篇、不會重複建立。
-			$made = YSPostTools::create_post( [ 'post_type' => $r['post_type'] ] + $fields, '' !== $r['import_key'] ? [ YSPostImportPlan::KEY_META => $r['import_key'] ] : [] );
+			// 匯入鍵、半成品標記跟文章同一次 wp_insert_post 寫入（meta_input）：程序在這之後被中斷，這篇帶著標記，
+			// 重送時規劃把它當成不存在、拿到鎖後丟垃圾桶再重新建立（YSPostImportPartial），不會被當成已存在而略過，也不會重複。
+			$meta = [ YSPostImportPartial::META => $tag ];
+			if ( '' !== $r['import_key'] ) {
+				$meta[ YSPostImportPlan::KEY_META ] = $r['import_key'];
+			}
+			$made = YSPostTools::create_post( [ 'post_type' => $r['post_type'] ] + $fields, $meta );
 			if ( is_wp_error( $made ) ) {
 				return $fail( $made );
 			}
@@ -848,6 +936,10 @@ final class YSPostImportTools {
 			if ( is_wp_error( $done ) ) {
 				return $fail( $done );
 			}
+		}
+		// 整列寫完：拿掉半成品標記（新建的才有）。
+		if ( $is_new ) {
+			YSPostImportPartial::unmark( $post_id );
 		}
 
 		// 12. 讀回核對。
