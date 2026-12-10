@@ -210,7 +210,7 @@ try {
 		throw new \RuntimeException( '建立代理失敗' );
 	}
 	$t_agent = (int) $a[0];
-	foreach ( [ 'products-import' => 'auto', 'products-import-preview' => 'auto', 'product-tabs-get' => 'auto', 'product-get' => 'auto' ] as $tool => $mode ) {
+	foreach ( [ 'products-import' => 'auto', 'products-import-preview' => 'auto', 'product-tabs-get' => 'auto', 'product-get' => 'auto', 'product-content-update' => 'auto', 'product-update' => 'auto' ] as $tool => $mode ) {
 		YSGrantRepository::set( $t_agent, 'ys-mcp/yscart-' . $tool, $mode, YSGrantRepository::SET_BY_ADMIN );
 	}
 	YSRequestContext::set( (array) YSAgentRepository::find( $t_agent ), '127.0.0.1' );
@@ -866,6 +866,66 @@ try {
 			$row  = $t_row( $x, 1 );
 			return false !== mb_strpos( $n, 'SKU' ) && false !== mb_strpos( $n, '#' . (int) $t_ids['s1'] )
 				&& 'created' === ( $row['result'] ?? '' ) && false !== mb_strpos( (string) ( $row['retry'] ?? '' ), 'SKU' ) && '' !== (string) ( $x['data']['retry'] ?? '' ) ? true : $n . ' / ' . $x['text'];
+		}
+	);
+
+	/* ═══════ 13. 描述原本就有會讀資料的短代碼：照收並警告；新出現的仍拒收 ═══════ */
+	$t_je   = '[jet_engine component="meta_field" post_id="1" field="x"]';
+	$t_leg  = '既有內容含會讀資料的短代碼';
+	$t_jid  = 0;
+	$t_jh   = static fn( int $id ): string => YSCartEnv::product_hash( YSCartProductTools::fresh_product( $id ) );
+	$t_jd   = static fn( int $id ): string => (string) ( YSCartProductTools::fresh_product( $id )->description ?? '' );
+	$t_warn = static fn( array $r ): string => implode( ' ', (array) ( $r['data']['warnings'] ?? [] ) );
+	$t_try(
+		'[13] 準備：建一件草稿商品，直接用 YS CART 把描述設成含 [jet_engine …]（模擬後台原本就寫了）',
+		static function () use ( $t_call, $t_tag, $t_row, $t_je, $t_jd, &$t_jid ) {
+			$r     = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $t_tag . '-j1', 'title' => $t_tag . ' 舊短代碼' ] ] ] );
+			$t_jid = (int) ( $t_row( $r, 1 )['product_id'] ?? 0 );
+			if ( $t_jid <= 0 ) {
+				return $r['text'];
+			}
+			\YangSheep\Ecommerce\Models\YSProduct::update( $t_jid, [ 'description' => '<p>舊描述</p>' . $t_je ] );
+			return false !== strpos( $t_jd( $t_jid ), $t_je ) ? true : $t_jd( $t_jid );
+		}
+	);
+	$t_try(
+		'[13] product-content-update 改描述其他文字（保留原本的 jet_engine）：寫入成功、回舊短代碼警告、讀回一致',
+		static function () use ( $t_call, $t_je, $t_leg, $t_jh, $t_jd, $t_warn, &$t_jid ) {
+			$new = '<p>舊描述（content-update）</p>' . $t_je;
+			$r   = $t_call( 'product-content-update', [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => $new ] );
+			return ! $r['error'] && false !== mb_strpos( $t_warn( $r ), $t_leg ) && $new === $t_jd( $t_jid ) ? true : $r['text'] . ' 讀回 ' . $t_jd( $t_jid );
+		}
+	);
+	$t_try(
+		'[13] product-update 改描述（保留原本的 jet_engine）：寫入成功、回舊短代碼警告、讀回一致',
+		static function () use ( $t_call, $t_je, $t_leg, $t_jh, $t_jd, $t_warn, &$t_jid ) {
+			$new = '<p>舊描述（product-update）</p>' . $t_je;
+			$r   = $t_call( 'product-update', [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => $new ] );
+			return ! $r['error'] && false !== mb_strpos( $t_warn( $r ), $t_leg ) && $new === $t_jd( $t_jid ) ? true : $r['text'] . ' 讀回 ' . $t_jd( $t_jid );
+		}
+	);
+	$t_try(
+		'[13] products-import 更新列改描述（保留原本的 jet_engine）：預覽的 notes 有舊短代碼警告；執行 updated、讀回一致',
+		static function () use ( $t_call, $t_row, $t_je, $t_leg, $t_jh, $t_jd, &$t_jid ) {
+			$new  = '<p>舊描述（批次）</p>' . $t_je;
+			$args = [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => $new ] ] ];
+			$pv   = $t_call( 'products-import-preview', $args );
+			$n    = implode( ' ', (array) ( $t_row( $pv, 1 )['notes'] ?? [] ) );
+			$x    = $t_call( 'products-import', $args );
+			$res  = $t_row( $x, 1 );
+			return false !== mb_strpos( $n, $t_leg ) && ! $x['error'] && 'updated' === ( $res['result'] ?? '' ) && [ 'update' ] === ( $res['written'] ?? [] ) && $new === $t_jd( $t_jid )
+				? true : $n . ' / ' . $x['text'];
+		}
+	);
+	$t_try(
+		'[13] 多加一個新的 jet_engine：product-content-update 回 ys_mcp_data_shortcode、products-import 整批不執行，描述都沒變',
+		static function () use ( $t_call, $t_je, $t_jh, $t_jd, &$t_jid ) {
+			$before = $t_jd( $t_jid );
+			$a      = $t_call( 'product-content-update', [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => '<p>多一個</p>' . $t_je . $t_je ] );
+			$other  = '[jet_engine component="option" field="y"]';
+			$b      = $t_call( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => '<p>另一個</p>' . $t_je . $other ] ] ] );
+			return $a['error'] && 'ys_mcp_data_shortcode' === ( $a['data']['code'] ?? '' ) && $b['error'] && false !== mb_strpos( $b['text'], 'jet_engine' ) && $before === $t_jd( $t_jid )
+				? true : $a['text'] . ' / ' . $b['text'];
 		}
 	);
 } catch ( \Throwable $e ) {
