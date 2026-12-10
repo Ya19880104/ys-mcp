@@ -38,9 +38,13 @@
 
 - 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告（Elementor 元件裡沒有閉合的開頭照元素與數量比，變多就擋）；照字面顯示請寫十六進位 `&#x5B;`（十進位 `&#91;` 在短代碼輸出裡會被 WordPress 換回 `[`，兩層括號 `[[…]]` 也不算跳脫，Elementor 文字編輯器會再執行一次）；用 HTML 標籤、`%xx`、反斜線（`\x5b`、`\133`）把名稱拆開的也擋（看存檔過濾、解析後的樣子）；包在 `[elementor-tag …]`、`[elementor-template …]` 屬性裡的也擋；JetEngine 會跑短代碼的欄位，`[` 後面名稱夾了標籤、`%`、反斜線的也擋，巨集或 `%s` 的值補上 `[` 與名稱一部分拼得成的也擋（例 `%%title%%jet_engine …]%s`、`%title%ngine …]`）；沒有閉合的開頭（例：標題「新品 [jet_engine」、結尾「[jet_e」）也擋，純文字標題、meta、選項都一樣；已知限制：JetEngine 巨集換成的是站上既有資料，不是透過 MCP 寫入的資料不在檢查範圍；會跑兩次短代碼的地方，第一輪由其他短代碼或 oEmbed 產生的內容檢查不到；外掛可用 `ys_mcp_data_shortcodes` 再加。
 - 短代碼檢查補上分兩段寫的拼接：結尾單獨一個 `[`、開頭就是名稱加屬性（例：標題「jet_engine component=option …]」）都擋，純文字標題、meta、選項一樣；Elementor 動態標籤的 `before`、`after`、`fallback` 照同一套檢查，`before` 以 `[` 或 `[` 加名稱開頭結尾、`after` 以名稱或名稱結尾幾個字加屬性開頭的拒收（`ys_mcp_data_shortcode`）。舊內容本來就有、沒有變動的照收並警告。
-- JetEngine 會跑巨集的欄位：兩個巨集（或巨集與 `%s`）緊接或中間只有空白的拒收；Dynamic Field 欄位格式、Maps Listing 標記自訂輸出這類 sprintf 格式只收 `%s`、`%n$s`、`%%` 與開放的巨集，`%c`、`%d`、`%'[11s` 這類轉換拒收（`datasource_denied`）。
+- JetEngine 會跑巨集的欄位：兩個巨集（或巨集與 `%s`）緊接或中間只有空白的拒收；Dynamic Field 欄位格式、Maps Listing 標記自訂輸出這類 sprintf 格式的 `%` 只收 `%s`、`%n$s`、`%%`（巨集要寫成 `%%title%%`，原文 `%title%` 會被 sprintf 當成轉換），`%c`、`%d`、`%'[11s` 這類轉換拒收（`datasource_denied`）。
 - Listing Grid 的 Listing Injections（`injection_items`）納入資料來源規則：插入的範本跟 `lisitng_id` 同一套、依 meta 值的鍵跟自填 meta 鍵同一套、比對值跟會跑巨集與短代碼的文字同一套、靜態項目情境跟 `object_context` 同一套、分類法要公開。
 - `ys_mcp_data_shortcodes` filter 加的名稱照實際字元比對（可以有 `.`、`:` 這類字元）。
+- JetEngine 選項頁、CCT 的文字欄位（text、textarea 與所有字串型欄位，含 repeater 子欄位）也檢查會讀資料的短代碼（`ys_mcp_data_shortcode`），本來就有的照收並警告。
+- 開頭就是短代碼名稱、before／after 接成短代碼的檢查，也看拿掉標籤、反斜線、實體之後的樣子。
+- JetEngine 的 Gutenberg 區塊（`jet-engine/` 開頭）經文章、區塊工具寫入時一律不收新的，請改用 Elementor 或 JetEngine 工具；本來就有、屬性沒改的照收並警告。
+- Rank Math 的 SEO 欄位與全站設定、文章與商品匯入的文字欄位（SKU、屬性、新分類名稱、圖片替代文字、`rank_math`）、退款原因、優惠券代碼、新使用者姓名、選單名稱、Blocksy 設定字串、YS CART 修改原因、UpdraftPlus 備份標籤，也檢查會讀資料的短代碼。經過網址清理的欄位（`[`、`]` 會變成 `%5B`、`%5D`）不另外檢查。
 - `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
 - JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
 
