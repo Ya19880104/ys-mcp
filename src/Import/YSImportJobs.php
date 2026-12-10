@@ -42,6 +42,9 @@ final class YSImportJobs {
 	public const TYPE_IMAGES = 'images';
 	public const TYPE_FILE   = 'file';
 
+	/** 同步匯入（products-import）記寫到一半的商品用（YSWooImportPartial::sync_job()；沒有排程、建立就標完成）。 */
+	public const TYPE_SYNC = 'sync';
+
 	public const STATUS_QUEUED    = 'queued';
 	public const STATUS_RUNNING   = 'running';
 	public const STATUS_DONE      = 'done';
@@ -593,6 +596,11 @@ final class YSImportJobs {
 	 * @return string[] 刪掉的工作 id。
 	 */
 	public static function cleanup(): array {
+		// 先清匯入寫到一半被砍掉留下的半成品（核對要用到工作紀錄與認領，所以在刪舊工作之前；審查 4、W1）。
+		$partial = '\YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportPartial';
+		if ( class_exists( $partial ) && function_exists( 'wc_get_product' ) ) {
+			call_user_func( [ $partial, 'clean' ] );
+		}
 		$now     = time();
 		$deleted = [];
 		foreach ( self::all_ids() as $id ) {
@@ -608,11 +616,6 @@ final class YSImportJobs {
 				self::delete( $id );
 				$deleted[] = $id;
 			}
-		}
-		// 匯入寫到一半被砍掉留下的半成品商品（帶標記、標記的鎖沒人拿的；審查 4）。
-		$partial = '\YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportPartial';
-		if ( class_exists( $partial ) && function_exists( 'wc_get_product' ) ) {
-			call_user_func( [ $partial, 'clean' ] );
 		}
 		return $deleted;
 	}

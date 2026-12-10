@@ -1,14 +1,17 @@
 <?php
 /**
- * 商品匯入：寫到一半的商品標記與清理（審查 4）。
+ * 商品匯入：寫到一半的商品標記與清理（審查 4；發版前審查 W1）。
  *
- * 寫一列時（YSWooImportWriter），新建的商品與變體在第一次存檔前就帶 meta _ys_mcp_import_partial＝這一列的標記
- *（背景工作「job:<工作>:<行號>」、同步匯入「sync:<輸入雜湊>:<列索引>」），整列寫成功才拿掉；失敗時整列退回會刪掉它們。
- * 程序在寫到一半時被砍掉（逾時、記憶體不足），標記就留在商品上：下次匯入執行前（同步匯入開始、背景工作每段開始、每日清理）
- * clean() 把它們刪掉。
- * 寫的時候拿著資料庫具名鎖 part_<標記雜湊>（程序結束連線一斷鎖就放掉）：clean() 只刪鎖沒人拿的；
- * 刪之前自己先拿鎖、再直接查一次標記還在（寫完的那一方先拿掉標記才放鎖），不會刪到剛寫完或正在寫的商品。
- * 規劃（YSWooImportPlanner）比對時把帶標記的商品當成不存在（SKU 重複檢查也一樣），預覽不會把半成品當成要更新的商品。
+ * 寫一列時（YSWooImportWriter），新建的商品與變體在第一次存檔就帶簽過的標記（stamp()：YSImportPartialMark，
+ * 工作＋行號＋建立時間＋簽章，建立時間同時設成物件的 date_created），存檔之後在工作紀錄認領（claim()：這一列新建的物件與
+ * 最後一次存檔的時間）；整列寫成功拿掉標記與認領（unmark()），失敗時整列退回（release()）。
+ * 背景工作用自己的工作紀錄；同步匯入有要新建的物件時另建一筆 sync 工作紀錄（sync_job()），結束時沒有留下認領就刪掉（finish_sync()）。
+ * 程序在寫到一半時被砍掉（逾時、記憶體不足），標記與認領就留著：下次匯入執行前（同步匯入開始、背景工作每段開始、每日清理）
+ * clean() 核對（YSImportPartialMark::verify()：簽章、工作與認領、建立時間、之後沒被改過）通過的才移到垃圾桶（不永久刪除）；
+ * 沒通過的只拿掉標記、商品留著（從外面塞的標記、中斷之後被人接手編輯的商品都不會被刪）。
+ * 寫的時候拿著資料庫具名鎖 part_<代號雜湊>（程序結束連線一斷鎖就放掉）：clean() 只處理鎖沒人拿的那一列，
+ * 處理前自己先拿鎖，不會動到剛寫完或正在寫的商品。
+ * 規劃（YSWooImportPlanner）比對時只把能清的（cleanable()）當成不存在。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
  */
@@ -16,45 +19,66 @@
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
 use YangSheep\MCP\Import\YSImportImageJob;
+use YangSheep\MCP\Import\YSImportJobs;
 use YangSheep\MCP\Import\YSImportLock;
+use YangSheep\MCP\Import\YSImportPartialMark;
 
 defined( 'ABSPATH' ) || exit;
 
 final class YSWooImportPartial {
 
-	/** 標記的 meta key（解除安裝時一律清：YSImportUninstall::RUNTIME_META）。 */
-	public const META = '_ys_mcp_import_partial';
+	/** 標記的 meta key（解除安裝時先把有效的半成品移到垃圾桶再清：YSImportUninstall）。 */
+	public const META = YSImportPartialMark::META;
 
-	/** 一次最多清幾個物件。 */
+	/** 一次最多看幾個標記。 */
 	private const MAX_CLEAN = 200;
 
 	/** 寫的時候等鎖最多幾秒。 */
 	private const LOCK_WAIT = 5.0;
 
 	/**
-	 * 背景工作一列的標記。
+	 * 一列的代號（鎖名與認領用）。
 	 *
 	 * @param string $job_id 工作 id。
-	 * @param int    $line   檔案行號。
+	 * @param int    $line   行號（同步匯入是列索引）。
 	 */
 	public static function job_tag( string $job_id, int $line ): string {
-		return 'job:' . $job_id . ':' . $line;
+		return YSImportPartialMark::tag( $job_id, $line );
 	}
 
 	/**
-	 * 同步匯入一列的標記。
+	 * 同步匯入用的工作紀錄（只記寫到一半的商品；建立就標完成，每日清理照完成 7 天刪）。
 	 *
-	 * @param string $input_hash 輸入的雜湊。
-	 * @param int    $index      列索引。
+	 * @return string 工作 id；寫不進資料庫回空字串。
 	 */
-	public static function sync_tag( string $input_hash, int $index ): string {
-		return 'sync:' . substr( $input_hash, 0, 16 ) . ':' . $index;
+	public static function sync_job(): string {
+		$id = YSImportJobs::create( YSImportJobs::TYPE_SYNC, [ 'note' => '同步匯入：記錄寫到一半的商品，匯入結束就刪。' ] );
+		if ( '' !== $id ) {
+			YSImportJobs::mark_finished( $id, YSImportJobs::STATUS_DONE );
+		}
+		return $id;
+	}
+
+	/**
+	 * 同步匯入結束：沒有留下認領（每一列都寫完或退回了）就刪掉工作紀錄。
+	 *
+	 * @param string $job_id sync_job() 的工作 id。
+	 */
+	public static function finish_sync( string $job_id ): void {
+		global $wpdb;
+		if ( '' === $job_id ) {
+			return;
+		}
+		$left = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSImportJobs::table() . " WHERE job_id = %s AND part LIKE 'm%%'", $job_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名固定
+		if ( 0 === $left ) {
+			YSImportJobs::delete( $job_id );
+		}
 	}
 
 	/**
 	 * 寫這一列前拿鎖。
 	 *
-	 * @param string $tag 標記。
+	 * @param string $tag 代號。
 	 * @return string 鎖的代號；拿不到回空字串。
 	 */
 	public static function begin( string $tag ): string {
@@ -64,7 +88,7 @@ final class YSWooImportPartial {
 	/**
 	 * 寫完（不論成敗）放鎖。
 	 *
-	 * @param string $tag   標記。
+	 * @param string $tag   代號。
 	 * @param string $token begin() 的代號。
 	 */
 	public static function end( string $tag, string $token ): void {
@@ -72,125 +96,199 @@ final class YSWooImportPartial {
 	}
 
 	/**
-	 * 物件有沒有帶標記（直接查資料表，不看快取）。
+	 * 新建的物件第一次存檔前：建立時間設成現在、帶簽過的標記。
+	 *
+	 * @param \WC_Product $object 還沒存檔的商品或變體。
+	 * @param string      $tag    代號（job_tag()）。
+	 */
+	public static function stamp( \WC_Product $object, string $tag ): void {
+		$parsed = self::parse_tag( $tag );
+		if ( null === $parsed ) {
+			return;
+		}
+		$now = time();
+		$object->set_date_created( $now );
+		$object->update_meta_data( self::META, YSImportPartialMark::make( $parsed[0], $parsed[1], $now ) );
+	}
+
+	/**
+	 * 存檔之後認領：這一列新建的物件與最後一次存檔的時間（寫在工作紀錄，只有伺服器端寫得到）。
+	 *
+	 * @param string $tag 代號。
+	 * @param int[]  $ids 這一列到目前為止新建的商品與變體。
+	 * @return bool 寫進去了（寫不進去要停下來）。
+	 */
+	public static function claim( string $tag, array $ids ): bool {
+		$parsed = self::parse_tag( $tag );
+		if ( null === $parsed ) {
+			return false;
+		}
+		return YSImportJobs::set_part(
+			$parsed[0],
+			YSImportPartialMark::claim_part( $parsed[1] ),
+			[
+				'ids' => array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) ),
+				'at'  => time(),
+			]
+		);
+	}
+
+	/**
+	 * 物件有沒有帶標記（不管有效與否；直接查資料表）。
 	 *
 	 * @param int $id 商品或變體。
 	 */
 	public static function marked( int $id ): bool {
-		return '' !== self::tag_of( $id );
+		return '' !== YSImportPartialMark::value_of( $id );
 	}
 
 	/**
-	 * 物件帶的標記（直接查資料表）；沒有回空字串。
+	 * 物件是不是能清的半成品（標記有效、工作認領、之後沒被改過；不看鎖）。
 	 *
 	 * @param int $id 商品或變體。
 	 */
-	public static function tag_of( int $id ): string {
-		global $wpdb;
-		if ( $id <= 0 ) {
-			return '';
-		}
-		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $id, self::META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	public static function cleanable( int $id ): bool {
+		return self::marked( $id ) && '' === YSImportPartialMark::verify( $id );
 	}
 
 	/**
-	 * 寫成功：拿掉標記。
+	 * 寫成功：拿掉標記與認領。
 	 *
-	 * @param int[] $ids 商品與這一列新建的變體。
+	 * @param string $tag 代號。
+	 * @param int[]  $ids 商品與這一列新建的變體。
 	 */
-	public static function unmark( array $ids ): void {
+	public static function unmark( string $tag, array $ids ): void {
 		foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
 			if ( $id > 0 ) {
-				delete_post_meta( $id, self::META );
-				// WooCommerce 物件的 meta 另有快取（object_<id> 群組），一起作廢。
-				if ( class_exists( '\WC_Cache_Helper' ) ) {
-					\WC_Cache_Helper::invalidate_cache_group( 'object_' . $id );
-				}
+				YSImportPartialMark::remove( $id );
 			}
+		}
+		self::release( $tag );
+	}
+
+	/**
+	 * 拿掉這一列的認領（寫成功或整列退回之後）。
+	 *
+	 * @param string $tag 代號。
+	 */
+	public static function release( string $tag ): void {
+		$parsed = self::parse_tag( $tag );
+		if ( null !== $parsed ) {
+			YSImportJobs::delete_part( $parsed[0], YSImportPartialMark::claim_part( $parsed[1] ) );
 		}
 	}
 
 	/**
-	 * 清掉中斷留下的半成品：帶標記、而且標記的鎖沒人拿的商品與變體。
+	 * 清掉中斷留下的半成品：帶標記、這一列的鎖沒人拿的。核對通過的移到垃圾桶，沒通過的只拿掉標記。
 	 *
-	 * @param string $only 只清這個標記（空字串＝全部）。
-	 * @return int 刪掉幾個物件。
+	 * @param string $only_job 只看這個工作的（空字串＝全部）。
+	 * @return array{trashed: array<string, int[]>, kept: array<string, int[]>} 代號 => 物件（kept＝核對沒過、留著的）。
 	 */
-	public static function clean( string $only = '' ): int {
+	public static function clean( string $only_job = '' ): array {
 		global $wpdb;
+		$out  = [
+			'trashed' => [],
+			'kept'    => [],
+		];
 		$sql  = "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s";
 		$args = [ self::META ];
-		if ( '' !== $only ) {
-			$sql   .= ' AND meta_value = %s';
-			$args[] = $only;
+		if ( '' !== $only_job ) {
+			$sql   .= ' AND meta_value LIKE %s';
+			$args[] = $wpdb->esc_like( YSImportPartialMark::VERSION . '|' . $only_job . '|' ) . '%';
 		}
 		$rows = $wpdb->get_results( $wpdb->prepare( $sql . ' ORDER BY meta_id LIMIT %d', array_merge( $args, [ self::MAX_CLEAN ] ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 		$by   = [];
 		foreach ( (array) $rows as $r ) {
-			$by[ (string) $r['meta_value'] ][] = (int) $r['post_id'];
+			$id     = (int) $r['post_id'];
+			$parsed = YSImportPartialMark::parse( (string) $r['meta_value'] );
+			if ( null === $parsed ) {
+				// 格式或簽章不對（從外面塞的、舊版的）：只拿掉標記，商品不動。
+				YSImportPartialMark::remove( $id );
+				$out['kept']['?'][] = $id;
+				continue;
+			}
+			$by[ YSImportPartialMark::tag( $parsed['job'], $parsed['line'] ) ][] = $id;
 		}
-		$deleted = 0;
 		foreach ( $by as $tag => $ids ) {
-			$token = YSImportLock::acquire( self::lock_name( (string) $tag ) );
+			$tag   = (string) $tag;
+			$token = YSImportLock::acquire( self::lock_name( $tag ) );
 			if ( '' === $token ) {
 				continue; // 正在寫。
 			}
 			try {
+				$parsed = (array) self::parse_tag( $tag );
+				$claim  = YSImportPartialMark::read_part( (string) $parsed[0], YSImportPartialMark::claim_part( (int) $parsed[1] ) );
+				$ids    = array_values( array_unique( array_merge( $ids, is_array( $claim ) ? array_map( 'intval', (array) ( $claim['ids'] ?? [] ) ) : [] ) ) );
+				// 商品先、變體後（商品移到垃圾桶會連變體一起；先移變體的話同步父商品會改到它的修改時間）。
+				usort( $ids, static fn( int $a, int $b ): int => ( 'product_variation' === get_post_type( $a ) ) <=> ( 'product_variation' === get_post_type( $b ) ) );
 				foreach ( $ids as $id ) {
-					// 拿到鎖之後再查一次：寫完的那一方先拿掉標記才放鎖。
-					if ( self::tag_of( $id ) !== (string) $tag ) {
-						continue;
+					if ( ! self::marked( $id ) ) {
+						continue; // 已經處理過（隨商品移走的變體、寫完的那一方先拿掉標記才放鎖）。
 					}
-					$deleted += self::delete_object( $id );
+					$why = YSImportPartialMark::verify( $id );
+					if ( '' === $why ) {
+						$moved = YSImportPartialMark::trash( $id );
+						foreach ( $moved as $mid ) {
+							YSImportPartialMark::remove( $mid );
+						}
+						if ( [] !== $moved ) {
+							$out['trashed'][ $tag ] = array_merge( $out['trashed'][ $tag ] ?? [], $moved );
+							continue;
+						}
+						$why = '不能移到垃圾桶（站台關掉了垃圾桶）';
+					}
+					YSImportPartialMark::remove( $id );
+					$out['kept'][ $tag ][] = $id;
+					YSImportImageJob::log( '匯入半成品標記沒通過核對，只拿掉標記、商品留著（#' . $id . '，' . $tag . '）：' . $why );
+				}
+				self::release( $tag );
+				// 結果記在工作紀錄（x<行號>），背景工作接續時照實告訴使用者清了哪些（W4）。
+				if ( ( isset( $out['trashed'][ $tag ] ) || isset( $out['kept'][ $tag ] ) ) && null !== YSImportJobs::get( (string) $parsed[0] ) ) {
+					YSImportJobs::set_part(
+						(string) $parsed[0],
+						self::outcome_part( (int) $parsed[1] ),
+						[
+							'trashed' => $out['trashed'][ $tag ] ?? [],
+							'kept'    => $out['kept'][ $tag ] ?? [],
+						]
+					);
 				}
 			} finally {
-				YSImportLock::release( self::lock_name( (string) $tag ), $token );
+				YSImportLock::release( self::lock_name( $tag ), $token );
 			}
-			YSImportImageJob::log( '清掉匯入中斷留下的半成品（' . $tag . '）：#' . implode( '、#', $ids ) );
+			if ( isset( $out['trashed'][ $tag ] ) ) {
+				YSImportImageJob::log( '匯入中斷留下的半成品移到垃圾桶（' . $tag . '）：#' . implode( '、#', $out['trashed'][ $tag ] ) );
+			}
 		}
-		return $deleted;
+		return $out;
 	}
 
 	/**
-	 * 刪一個半成品（商品連同變體；變體刪完同步父商品的價格）。
+	 * clean() 處理一列的結果存在工作紀錄的哪個附屬資料。
 	 *
-	 * @param int $id 商品或變體。
-	 * @return int 刪掉幾個。
+	 * @param int $line 行號。
 	 */
-	private static function delete_object( int $id ): int {
-		$type = get_post_type( $id );
-		if ( 'product_variation' === $type ) {
-			$parent = (int) wp_get_post_parent_id( $id );
-			wp_delete_post( $id, true );
-			if ( $parent > 0 && 'product' === get_post_type( $parent ) && ! self::marked( $parent ) ) {
-				\WC_Product_Variable::sync( $parent );
-				YSImportImageJob::flush( $parent );
-			}
-			return 1;
-		}
-		if ( 'product' !== $type ) {
-			delete_post_meta( $id, self::META );
-			return 0;
-		}
-		$n = 0;
-		foreach ( get_children( [ 'post_parent' => $id, 'post_type' => 'product_variation', 'fields' => 'ids', 'post_status' => 'any' ] ) as $cid ) {
-			wp_delete_post( (int) $cid, true );
-			++$n;
-		}
-		$product = wc_get_product( $id );
-		if ( $product instanceof \WC_Product ) {
-			$product->delete( true );
-		}
-		if ( null !== get_post( $id ) ) {
-			wp_delete_post( $id, true );
-		}
-		return $n + 1;
+	public static function outcome_part( int $line ): string {
+		return 'x' . max( 0, $line );
 	}
 
 	/**
-	 * 標記的鎖名。
+	 * 代號拆成工作與行號。
 	 *
-	 * @param string $tag 標記。
+	 * @param string $tag 代號。
+	 * @return array{0: string, 1: int}|null
+	 */
+	private static function parse_tag( string $tag ): ?array {
+		if ( ! preg_match( '/^job:((?:img|imp)_[a-z0-9]{12}):(0|[1-9][0-9]{0,8})$/', $tag, $m ) ) {
+			return null;
+		}
+		return [ (string) $m[1], (int) $m[2] ];
+	}
+
+	/**
+	 * 代號的鎖名。
+	 *
+	 * @param string $tag 代號。
 	 */
 	private static function lock_name( string $tag ): string {
 		return 'part_' . md5( $tag );

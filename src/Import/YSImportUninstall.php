@@ -6,6 +6,7 @@
  * - Action Scheduler 群組 ys-mcp-import 裡還沒跑的動作（WooCommerce 沒啟用、Action Scheduler 不在時跳過）；
  * - WP-Cron 退路排的同名事件；
  * - 工作紀錄與附屬資料：資料表 {prefix}ys_mcp_jobs 的列（表本身在設定打開時由 YSUninstallCleaner::drop_tables() 刪）；
+ * - 寫到一半的商品：標記核對通過的（YSImportPartialMark::verify()，要用工作紀錄，所以在刪工作紀錄之前）先移到垃圾桶（W6）；
  * - post meta：圖片下載計畫 _ys_mcp_import_image_plan、寫到一半的商品標記 _ys_mcp_import_partial。
  * 鎖是資料庫具名鎖（GET_LOCK），不留任何資料。
  * purge_meta()：設定打開時才清（這些是內容的一部分，重新安裝後比對還用得到）：
@@ -52,6 +53,7 @@ final class YSImportUninstall {
 		foreach ( self::HOOKS as $hook ) {
 			wp_unschedule_hook( $hook );
 		}
+		self::trash_partials();
 		$deleted = 0;
 		$table   = $wpdb->prefix . 'ys_mcp_' . self::JOBS_TABLE;
 		$prev    = $wpdb->suppress_errors( true );
@@ -62,6 +64,28 @@ final class YSImportUninstall {
 		$wpdb->suppress_errors( $prev );
 		$deleted += self::delete_meta( self::RUNTIME_META );
 		return $deleted;
+	}
+
+	/**
+	 * 有效標記的半成品移到垃圾桶（不永久刪除；標記無效的商品不動，之後標記照常刪掉）。
+	 *
+	 * @return int 移到垃圾桶的物件數。
+	 */
+	public static function trash_partials(): int {
+		global $wpdb;
+		require_once __DIR__ . '/YSImportPartialMark.php';
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s ORDER BY post_id LIMIT 1000", YSImportPartialMark::META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$moved = 0;
+		// 商品先、變體後（商品移到垃圾桶會連變體一起；先移變體的話同步父商品會改到它的修改時間）。
+		$ids = array_map( 'intval', (array) $ids );
+		usort( $ids, static fn( int $a, int $b ): int => ( 'product_variation' === get_post_type( $a ) ) <=> ( 'product_variation' === get_post_type( $b ) ) );
+		foreach ( $ids as $id ) {
+			if ( 'trash' === get_post_status( $id ) || '' !== YSImportPartialMark::verify( $id ) ) {
+				continue;
+			}
+			$moved += count( YSImportPartialMark::trash( $id ) );
+		}
+		return $moved;
 	}
 
 	/**

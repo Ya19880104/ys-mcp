@@ -9,8 +9,8 @@
  * 還原時只把這些鍵、分類法、欄位寫回快照的值（同時間別的程序改的庫存、銷量等沒被這一列寫過的鍵不動），
  * 寫回的鍵有 WooCommerce 查詢表的欄位時重算查詢表那一列；這一列補上的圖片替代文字拿掉；
  * 這一列新增、沒有任何物件掛著的分類與屬性選項刪掉（YSWooImportTerms::delete_unused）。
- * 帶標記（$tag，YSWooImportPartial）時：新建的商品與變體第一次存檔就帶標記，整列成功才拿掉；寫的時候拿著標記的鎖。
- * 程序在中途被砍掉時，下次匯入前 YSWooImportPartial::clean() 把半成品刪掉。
+ * 帶代號（$tag，YSWooImportPartial）時：新建的商品與變體第一次存檔就帶簽過的標記（stamp），每次存檔後在工作紀錄認領（claim），
+ * 整列成功才拿掉；寫的時候拿著這一列的鎖。程序在中途被砍掉時，下次匯入前 YSWooImportPartial::clean() 核對通過的移到垃圾桶。
  * 關聯商品指到同一批後面才建的 SKU：先記著（deferred），整批寫完由呼叫端補（YSWooImportLinks::apply_deferred）。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
@@ -75,7 +75,7 @@ final class YSWooImportWriter {
 		if ( '' !== $tag ) {
 			$part = YSWooImportPartial::begin( $tag );
 			if ( '' === $part ) {
-				$out['errors'][] = '這一列正在由另一個請求寫入，請稍後再試。';
+				$out['errors'][] = self::busy( '這一列正在由另一個請求寫入，請稍後再試。' );
 				return $out;
 			}
 		}
@@ -86,7 +86,7 @@ final class YSWooImportWriter {
 				if ( '' !== $part ) {
 					YSWooImportPartial::end( $tag, $part );
 				}
-				$out['errors'][] = "商品 #{$id} 正在掛背景下載的圖片，請稍後再匯入這一列。";
+				$out['errors'][] = self::busy( "商品 #{$id} 正在掛背景下載的圖片，請稍後再匯入這一列。" );
 				return $out;
 			}
 			YSImportImageJob::flush( $id );
@@ -110,9 +110,12 @@ final class YSWooImportWriter {
 		$state['touched'] = self::$touched;
 		self::$touched    = [];
 		if ( $done ) {
-			YSWooImportPartial::unmark( array_merge( [ (int) $state['created_product'] ], (array) $state['created_variations'] ) );
+			YSWooImportPartial::unmark( $tag, array_merge( [ (int) $state['created_product'] ], (array) $state['created_variations'] ) );
 		} else {
 			self::rollback( $state, $out );
+			if ( '' !== $tag ) {
+				YSWooImportPartial::release( $tag ); // 退回時新建的已經刪掉，認領不再需要。
+			}
 			$out['action']        = 'failed';
 			$out['image_objects'] = [];
 			$out['deferred']      = [];
@@ -236,7 +239,7 @@ final class YSWooImportWriter {
 			}
 			// 半成品標記：第一次存檔就帶，整列成功才拿掉（審查 4）。
 			if ( '' !== (string) $state['tag'] ) {
-				$product->update_meta_data( YSWooImportPartial::META, (string) $state['tag'] );
+				YSWooImportPartial::stamp( $product, (string) $state['tag'] );
 			}
 		}
 		$keep_old = $update && in_array( (string) $p['status_before'], YSWooImportPlanner::LIVE, true );
@@ -317,6 +320,9 @@ final class YSWooImportWriter {
 		}
 		if ( ! $update ) {
 			$state['created_product'] = $id;
+			if ( ! self::claim( $state, $out ) ) {
+				return false;
+			}
 		}
 		$out['product_id'] = $id;
 		if ( isset( $term_ids[ YSWooImportTerms::BRAND ] ) ) {
@@ -338,6 +344,10 @@ final class YSWooImportWriter {
 				}
 			}
 			\WC_Product_Variable::sync( $id );
+			// 同步會再存一次父商品（修改時間變了）：新建的商品重新認領，記下最後存檔的時間。
+			if ( ! $update && ! self::claim( $state, $out ) ) {
+				return false;
+			}
 		}
 
 		// Rank Math。
@@ -402,7 +412,7 @@ final class YSWooImportWriter {
 			return false;
 		}
 		if ( (int) $v['id'] <= 0 && '' !== (string) $state['tag'] ) {
-			$variation->update_meta_data( YSWooImportPartial::META, (string) $state['tag'] );
+			YSWooImportPartial::stamp( $variation, (string) $state['tag'] );
 		}
 		$variation->set_parent_id( $parent_id );
 		if ( ! empty( $v['set_values'] ) ) {
@@ -425,7 +435,7 @@ final class YSWooImportWriter {
 			if ( (int) $v['id'] > 0 ) {
 				$lock = YSImportLock::wait( YSImportImageJob::lock_name( (int) $v['id'] ), YSImportImageJob::LOCK_TTL, YSImportImageJob::LOCK_WAIT );
 				if ( '' === $lock ) {
-					$out['errors'][] = "{$label}：變體 #{$v['id']} 正在掛背景下載的圖片，請稍後再匯入。";
+					$out['errors'][] = self::busy( "{$label}：變體 #{$v['id']} 正在掛背景下載的圖片，請稍後再匯入。" );
 					return false;
 				}
 			}
@@ -438,6 +448,9 @@ final class YSWooImportWriter {
 			}
 			if ( (int) $v['id'] <= 0 ) {
 				$state['created_variations'][] = $vid;
+				if ( ! self::claim( $state, $out ) ) {
+					return false;
+				}
 			}
 			if ( null !== $v['image'] && YSWooImportImages::store_plan( $vid, $v['image'], YSWooImportImages::pending( $v['image'] ) > 0 ? (string) $image_job() : '', $keep_old && (int) $v['id'] > 0 ) ) {
 				$out['image_objects'][] = $vid;
@@ -508,6 +521,34 @@ final class YSWooImportWriter {
 			}
 		}
 		return implode( '；', $bad );
+	}
+
+	/**
+	 * 拿不到鎖的訊息：碰到舊版資料庫（同一條連線不能同時拿多把具名鎖）時照實說，不說成「別人在寫」。
+	 *
+	 * @param string $default 一般情況的訊息。
+	 */
+	private static function busy( string $default ): string {
+		return YSImportLock::nesting_broken() ? '資料庫版本太舊：同一條連線不能同時拿多把具名鎖（要 MySQL 5.7.5 或 MariaDB 10.0.2 以上），這一列沒有寫入。' : $default;
+	}
+
+	/**
+	 * 新建的物件存檔之後在工作紀錄認領（半成品核對用；YSWooImportPartial::claim()）。
+	 *
+	 * @param array<string, mixed> $state 寫入時記下的。
+	 * @param array<string, mixed> $out   （傳址）結果。
+	 * @return bool 寫進去了（沒帶代號也回 true）。
+	 */
+	private static function claim( array $state, array &$out ): bool {
+		if ( '' === (string) $state['tag'] ) {
+			return true;
+		}
+		$ids = array_merge( [ (int) $state['created_product'] ], (array) $state['created_variations'] );
+		if ( YSWooImportPartial::claim( (string) $state['tag'], $ids ) ) {
+			return true;
+		}
+		$out['errors'][] = '匯入工作的資料寫不進資料庫（半成品認領），這一列沒有寫入。';
+		return false;
 	}
 
 	/**

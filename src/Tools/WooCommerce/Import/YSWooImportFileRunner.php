@@ -47,7 +47,7 @@ final class YSWooImportFileRunner {
 	private const DEFAULT_OBJECT_SECONDS = 0.5;
 
 	/** 程序中斷後不重試的那一列的訊息。 */
-	public const INTERRUPTED = '上次處理這一列時程序中斷（可能逾時或記憶體不足），為了不重複寫入沒有重試：新建到一半的商品與變體已經清掉；要更新的商品可能只改了一部分，請到後台確認，再把這一列單獨匯入。';
+	public const INTERRUPTED = '上次處理這一列時程序中斷（可能逾時或記憶體不足），為了不重複寫入沒有重試。';
 
 	/**
 	 * 跑一段。
@@ -255,11 +255,12 @@ final class YSWooImportFileRunner {
 		}
 		$inflight = $journal['inflight'] ?? null;
 		if ( null !== $inflight && (int) $inflight === (int) $run['state']['cursor'] && (int) $inflight < $run['total'] ) {
-			// 第 2 次碰到這一列：不重試，標失敗（半成品在 run() 開頭已經清掉）。
+			// 第 2 次碰到這一列：不重試，標失敗（半成品在 run() 開頭已經核對、通過的移到垃圾桶）。
 			if ( ! self::load_chunk( $run, intdiv( (int) $inflight, $run['chunk'] ) ) ) {
 				return false;
 			}
 			$item  = $run['rows'][ (int) $inflight - $run['loaded'] * $run['chunk'] ] ?? [];
+			$line  = (int) ( $item['line'] ?? 0 );
 			$entry = [
 				'i' => (int) $inflight,
 				'r' => [
@@ -268,7 +269,7 @@ final class YSWooImportFileRunner {
 					'product_id' => null,
 					'sku'        => is_string( $item['row']['sku'] ?? null ) ? $item['row']['sku'] : '',
 					'name'       => is_string( $item['row']['name'] ?? null ) ? mb_substr( $item['row']['name'], 0, 80 ) : '',
-					'errors'     => [ self::INTERRUPTED ],
+					'errors'     => [ self::interrupted_message( $run['job'], $line ) ],
 					'warnings'   => [],
 				],
 			];
@@ -277,6 +278,30 @@ final class YSWooImportFileRunner {
 			$touched = true;
 		}
 		return ! $touched || self::flush( $run );
+	}
+
+	/**
+	 * 中斷那一列的訊息（W4）：照 clean() 記在工作紀錄的結果說清了哪些；沒有紀錄就不說清了什麼
+	 *（中斷可能在這一列開始寫之前，也可能寫了一部分）。
+	 *
+	 * @param string $job_id 工作 id。
+	 * @param int    $line   行號。
+	 */
+	private static function interrupted_message( string $job_id, int $line ): string {
+		$x       = YSImportJobs::part( $job_id, YSWooImportPartial::outcome_part( $line ) );
+		$trashed = is_array( $x ) ? array_map( 'intval', (array) ( $x['trashed'] ?? [] ) ) : [];
+		$kept    = is_array( $x ) ? array_map( 'intval', (array) ( $x['kept'] ?? [] ) ) : [];
+		$msg     = self::INTERRUPTED;
+		if ( [] !== $trashed ) {
+			$msg .= '這一列新建到一半的商品或變體已移到垃圾桶：#' . implode( '、#', $trashed ) . '。';
+		}
+		if ( [] !== $kept ) {
+			$msg .= '#' . implode( '、#', $kept ) . ' 帶著這一列的半成品標記，但核對沒過（中斷之後被改過或紀錄不完整），留著沒動。';
+		}
+		if ( [] === $trashed && [] === $kept ) {
+			$msg .= '不確定寫到哪裡：可能還沒開始寫，也可能寫了一部分。';
+		}
+		return $msg . '如果這一列是更新既有商品，可能沒改或只改了一部分；請到後台確認後，再把這一列單獨匯入。';
 	}
 
 	/**
