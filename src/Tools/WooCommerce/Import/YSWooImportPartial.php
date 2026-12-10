@@ -190,8 +190,9 @@ final class YSWooImportPartial {
 			'trashed' => [],
 			'kept'    => [],
 		];
-		$sql  = "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s";
-		$args = [ self::META ];
+		// 只認正式鍵名（BINARY：變形鍵名的 meta 不是標記；前一個條件讓 meta_key 索引用得上）。
+		$sql  = "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND BINARY meta_key = %s";
+		$args = [ self::META, self::META ];
 		if ( '' !== $only_job ) {
 			$sql   .= ' AND meta_value LIKE %s';
 			$args[] = $wpdb->esc_like( YSImportPartialMark::VERSION . '|' . $only_job . '|' ) . '%';
