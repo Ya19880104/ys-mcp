@@ -2236,11 +2236,11 @@ try {
 		}
 	);
 	$e_try(
-		'[15] E1 照收：跳脫寫法 [[jet_engine …]]、已發布的 elementor-template、別的短代碼；舊內容本來就有的照收並警告，再加新的就拒收；網站用 ys_mcp_data_shortcodes 加的也擋',
+		'[15] E1 照收：實體寫法 &#91;jet_engine …]、已發布的 elementor-template、別的短代碼；舊內容本來就有的照收並警告，再加新的就拒收；網站用 ys_mcp_data_shortcodes 加的也擋',
 		static function () use ( $e_json, $e15pub ) {
 			$old = '<p>舊的 [acf field="ysmcp03_x" post_id="option"]</p>';
 			$out = [
-				'escaped' => YSHtmlGuard::check_document( '<p>[[jet_engine component="meta_field" post_id="1" field="ysmcp03_x"]]</p>', '', 'content' ),
+				'escaped' => YSHtmlGuard::check_document( '<p>&#91;jet_engine component="meta_field" post_id="1" field="ysmcp03_x"]</p>', '', 'content' ),
 				'tpl'     => YSHtmlGuard::check_document( '<p>[elementor-template id="' . $e15pub . '"]</p>', '', 'content' ),
 				'other'   => YSHtmlGuard::check_document( '<p>[ysmcp03_140e_sc] [gallery ids="1,2"]</p>', '', 'content' ),
 				'legacy'  => YSHtmlGuard::check_document( $old . '<p>ysmcp03 新段落</p>', $old, 'content' ),
@@ -2369,9 +2369,9 @@ try {
 		}
 	);
 	$e_try(
-		'[15] E1 element-insert 跳脫寫法 [[jet_engine …]]（前台照字面顯示）照收、寫入',
+		'[15] E1 element-insert 實體寫法 &#91;jet_engine …]（前台照字面顯示 [）照收、寫入',
 		static function () use ( $e15ins, $e15w, $e_json ) {
-			[ $r, $same ] = $e15ins( $e15w( 'text-editor', [ 'editor' => '<p>寫法範例：[[jet_engine component=meta_field field=ysmcp03_x]]</p>' ] ) );
+			[ $r, $same ] = $e15ins( $e15w( 'text-editor', [ 'editor' => '<p>寫法範例：&#91;jet_engine component=meta_field field=ysmcp03_x]</p>' ] ) );
 			return ! $r['error'] && ! $same ? true : $e_json( [ $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
 		}
 	);
@@ -2763,6 +2763,220 @@ try {
 			$ok = $hooked && [ 'meta' => [ 'ysmcp03' => 1 ] ] === $other && [ YSElementorListingSettings::class, 'validate' ] === ( $args['meta']['ys_validate'] ?? null ) && 1 === ( $args['meta']['ysmcp03'] ?? null )
 				&& is_wp_error( $first ) && 'ysmcp03_prev' === $first->get_error_code() && true === $pass;
 			return $ok ? true : $e_json( [ $hooked, $other, $args['meta'] ?? null, is_wp_error( $first ) ? $first->get_error_code() : $first, $pass ] );
+		}
+	);
+
+	// ═══════════════ 16. 複審：[[…]] 跳脫、拼出來的短代碼名稱、先檢查後過濾 ═══════════════
+	$e_use( $e_all( 'auto' ) );
+	$e16je = 'component="meta_field" post_id="1" field="_billing_phone"';
+	// A：[[x]] 不再豁免（Elementor 文字編輯器先 do_shortcode 一次把 [[x]] 變 [x]，輸出進 the_content 再跑一次就執行）。
+	$e_try(
+		'[16] A 示範：文字編輯器裡的 [[ysmcp03_140e_sc]]，Elementor 輸出後變成 [ysmcp03_140e_sc]，再跑一次 do_shortcode（the_content 的 priority 11）就執行',
+		static function () use ( $e_new_post, $e_render, $e_container, $e_json ) {
+			$pid  = $e_new_post( [ 'post_title' => 'ysmcp03-140e 跳脫示範', 'post_status' => 'publish' ] );
+			$kids = [ [ 'id' => 'e16t1', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => [ 'editor' => '<p>[[ysmcp03_140e_sc]]</p>' ], 'elements' => [] ] ];
+			update_post_meta( $pid, '_elementor_edit_mode', 'builder' );
+			update_post_meta( $pid, '_elementor_template_type', 'wp-page' );
+			update_post_meta(
+				$pid,
+				'_elementor_data',
+				wp_slash(
+					(string) wp_json_encode(
+						'container' === $e_container
+							? [ [ 'id' => 'e16c0', 'elType' => 'container', 'settings' => [], 'elements' => $kids ] ]
+							: [ [ 'id' => 'e16c0', 'elType' => 'section', 'settings' => [], 'elements' => [ [ 'id' => 'e16ck', 'elType' => 'column', 'settings' => [ '_column_size' => 100 ], 'elements' => $kids ] ] ] ]
+					)
+				)
+			);
+			clean_post_cache( $pid );
+			$html  = $e_render( $pid );
+			$twice = do_shortcode( $html );
+			return false !== strpos( $html, '[ysmcp03_140e_sc]' ) && false === strpos( $html, '[[ysmcp03_140e_sc]]' ) && false !== strpos( $twice, 'ysmcp03 短代碼輸出' )
+				? true : $e_json( [ mb_substr( wp_strip_all_tags( $html ), 0, 200 ), mb_substr( wp_strip_all_tags( $twice ), 0, 200 ) ] );
+		}
+	);
+	$e_try(
+		'[16] A 共用檢查：[[jet_engine ' . $e16je . ']] → ys_mcp_data_shortcode（訊息提示照字面顯示用 &#91;）；&#91;jet_engine …] 照收',
+		static function () use ( $e_json, $e16je ) {
+			$a = YSHtmlGuard::check_document( '<p>[[jet_engine ' . $e16je . ']]</p>', '', 'content' );
+			$b = YSHtmlGuard::check_document( '<p>[[acf field="ysmcp03_x" post_id="option"]]</p>', '', 'content' );
+			$c = YSHtmlGuard::check_document( '<p>&#91;jet_engine ' . $e16je . ']</p>', '', 'content' );
+			return is_wp_error( $a ) && YSShortcodeGuard::CODE === $a->get_error_code() && false !== strpos( $a->get_error_message(), '&#91;' ) && is_wp_error( $b ) && [] === $c
+				? true : $e_json( [ is_wp_error( $a ) ? $a->get_error_code() : $a, is_wp_error( $b ) ? $b->get_error_code() : $b, $c ] );
+		}
+	);
+	$e_try(
+		'[16] A element-insert 文字編輯器寫 [[jet_engine component=meta_field post_id=1 field=_billing_phone]] → ys_mcp_data_shortcode、頁面沒動（舊版會寫進去）',
+		static function () use ( $e15ins, $e15w, $e_json ) {
+			[ $r, $same ] = $e15ins( $e15w( 'text-editor', [ 'editor' => '<p>[[jet_engine component=meta_field post_id=1 field=_billing_phone]]</p>' ] ) );
+			return $r['error'] && YSShortcodeGuard::CODE === $r['code'] && $same ? true : $e_json( [ 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
+		}
+	);
+
+	// B：會跑巨集或短代碼的 JetEngine 欄位，用 HTML 標籤（wp_kses_post 會拿掉）或巨集（換成值）拼出短代碼名稱。[ 說明, 元件, 設定, 設定路徑 ]
+	foreach (
+		[
+			[ 'Multi-day Calendar event_content＝[jet<x></x>_engine …]（wp_kses_post 拿掉 <x></x> 再 do_shortcode）', $e15mc, [ 'event_content' => '[jet<x></x>_engine component=meta_field post_id=1 field=_billing_phone]' ], 'event_content' ],
+			[ 'Multi-day Calendar event_content＝[jet%title% …]（巨集換完拼成名稱）', $e15mc, [ 'event_content' => '[jet%title% component=meta_field post_id=1 field=_billing_phone]' ], 'event_content' ],
+			[ 'Multi-day Calendar event_content＝<x>[</x>jet_engine …]', $e15mc, [ 'event_content' => '<x>[</x>jet_engine component=meta_field post_id=1 field=_billing_phone]' ], 'event_content' ],
+			[ 'Multi-day Calendar event_content 巨集名稱用標籤隔開 %current_user<x></x>_meta%', $e15mc, [ 'event_content' => '<b>%current_user<x></x>_meta|nickname%</b>' ], 'event_content' ],
+			[ 'Multi-day Calendar dynamic_badge_color＝[jet<x></x>_engine component=option …]', $e15mc, [ 'use_dynamic_styles' => 'yes', 'dynamic_badge_color' => '[jet<x></x>_engine component=option field=ysmcp03]' ], 'dynamic_badge_color' ],
+			[ 'Multi-day Calendar dynamic_badge_bg_color＝[jet%title% …]', $e15mc, [ 'use_dynamic_styles' => 'yes', 'dynamic_badge_bg_color' => '[jet%title% component=option field=ysmcp03]' ], 'dynamic_badge_bg_color' ],
+			[ 'Maps Listing marker_label_custom_output＝[jet<x></x>_engine …]', $e15map, [ 'marker_label_custom' => 'yes', 'marker_label_custom_output' => '[jet<x></x>_engine component=meta_field post_id=1 field=_billing_phone]' ], 'marker_label_custom_output' ],
+			[ 'Dynamic Field 格式 [%s …]（欄位值當短代碼名稱）', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '<b>[%s component=meta_field post_id=1 field=_billing_phone]</b>' ], 'dynamic_field_format' ],
+		] as [ $e_l, $e_w, $e_s, $e_path ]
+	) {
+		$e_try(
+			'[16] B 拼出短代碼：' . $e_l . ' → datasource_denied（' . $e_path . '）',
+			static function () use ( $e_json, $e_w, $e_s, $e_path, $e_has_jet ) {
+				if ( ! $e_has_jet ) {
+					return [ 'skip' => '站上沒有 JetEngine' ];
+				}
+				$errors = YSElementorDataSources::check( $e_w, $e_s, 'g1' );
+				return 'datasource_denied' === ( $errors[0]['code'] ?? '' ) && $e_path === ( $errors[0]['path'] ?? '' ) ? true : $e_json( $errors );
+			}
+		);
+	}
+	$e_try(
+		'[16] B 照收：event_content 一般的 [文字]、白名單巨集、HTML；listing 範本頁面設定的連結網址寫 [jet<x></x>_engine …] → WP_Error',
+		static function () use ( $e_json, $e_has_jet, $e15mc, $e_list ) {
+			if ( ! $e_has_jet ) {
+				return [ 'skip' => '站上沒有 JetEngine' ];
+			}
+			$open = YSElementorDataSources::check( $e15mc, [ 'event_content' => '<p>[注意] <b>%title%</b> #%current_id%</p>' ], 'g2' );
+			$link = $e_list > 0 ? YSElementorListingSettings::validate( [ 'post_id' => $e_list, 'settings' => [ 'listing_link' => 'yes', 'listing_link_custom_url' => '[jet<x></x>_engine component=option field=ysmcp03]' ] ] ) : new \WP_Error( 'skip', '' );
+			return [] === $open && is_wp_error( $link ) ? true : $e_json( [ $open, $link ] );
+		}
+	);
+
+	// C：先檢查後過濾（存檔時 wp_kses_post、標題摘要的 kses、純文字欄位拿掉標籤與 %xx、meta 拿掉反斜線）。
+	$e_try(
+		'[16] C 共用檢查看過濾後的樣子：[jet<x></x>_engine …]（wp_kses_post）、[jet<span></span>_engine …]（拿掉標籤）、[jet%5F_engine …]（sanitize_textarea_field 拿掉 %xx）、[jet\_engine …]（拿掉反斜線）→ ys_mcp_data_shortcode',
+		static function () use ( $e_json, $e16je ) {
+			$miss = [];
+			foreach (
+				[
+					'kses'     => '<p>[jet<x></x>_engine ' . $e16je . ']</p>',
+					'tags'     => '[jet<span></span>_engine ' . $e16je . ']',
+					'octet'    => '[jet%5F_engine ' . $e16je . ']',
+					'slash'    => '[jet\_engine ' . $e16je . ']',
+					'acf-kses' => '<p>[ac<x></x>f field="ysmcp03_x" post_id="option"]</p>',
+				] as $label => $html
+			) {
+				$r = YSHtmlGuard::check_document( $html, '', 'content' );
+				if ( ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() ) {
+					$miss[ $label ] = is_wp_error( $r ) ? $r->get_error_code() : $r;
+				}
+			}
+			$plain = YSHtmlGuard::check_document( '<p><b>一般</b> 50% <span>[注意]</span></p>', '', 'content' );
+			return [] === $miss && [] === $plain ? true : $e_json( [ $miss, $plain ] );
+		}
+	);
+	$e_try(
+		'[16] C post-create（模擬沒有 unfiltered_html：存檔過 kses）內容寫 [jet<x></x>_engine …] → ys_mcp_data_shortcode、沒有建立（舊版存進去就是 [jet_engine …]）',
+		static function () use ( $e_json, &$e_posts, $wpdb, $e16je ) {
+			$title = 'ysmcp03-140e kses 文章';
+			$had   = false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+			if ( ! $had ) {
+				kses_init_filters(); // 跟沒有 unfiltered_html 的帳號一樣：存檔前過 kses。
+			}
+			try {
+				$r = YSPostTools::create_post( [ 'post_type' => 'page', 'title' => $title, 'content' => "<!-- wp:paragraph -->\n<p>[jet<x></x>_engine " . $e16je . "]</p>\n<!-- /wp:paragraph -->" ] );
+			} finally {
+				if ( ! $had ) {
+					kses_remove_filters();
+				}
+			}
+			$made   = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_title = %s", $title ) ) ); // phpcs:ignore WordPress.DB
+			$stored = '';
+			foreach ( $made as $id ) {
+				$e_posts[] = $id; // 舊版建立了也要清掉。
+				$stored    = (string) get_post_field( 'post_content', $id );
+			}
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && [] === $made ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'created', $made, '存進去的內容' => $stored ] );
+		}
+	);
+	$e_try(
+		'[16] C post-update 標題寫 [jet<span></span>_engine …]（標題存檔的 kses 會拿掉 span）→ ys_mcp_data_shortcode、標題沒動',
+		static function () use ( $e_json, $e15legacy ) {
+			$before = (string) get_post_field( 'post_title', $e15legacy );
+			// 標題保留測試前綴：舊版會寫進去，結尾清理照前綴找得到。
+			$r      = YSPostTools::update_post( [ 'post_id' => $e15legacy, 'title' => 'ysmcp03-140e [jet<span></span>_engine component=meta_field post_id=1 field=_billing_phone]' ] );
+			clean_post_cache( $e15legacy );
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && get_post_field( 'post_title', $e15legacy ) === $before ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'written', get_post_field( 'post_title', $e15legacy ) ] );
+		}
+	);
+	$e_try(
+		'[16] C element-insert 文字編輯器寫 [jet<x></x>_engine component=meta_field …] → ys_mcp_data_shortcode、頁面沒動（舊版會寫進去）',
+		static function () use ( $e15ins, $e15w, $e_json ) {
+			[ $r, $same ] = $e15ins( $e15w( 'text-editor', [ 'editor' => '<p>[jet<x></x>_engine component=meta_field post_id=1 field=_billing_phone]</p>' ] ) );
+			return $r['error'] && YSShortcodeGuard::CODE === $r['code'] && $same ? true : $e_json( [ 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
+		}
+	);
+
+	// 沒有閉合的開頭：JetEngine 會跑短代碼的欄位把 %title% 換成「[jet_engine」再接上「 component=option …]」就是完整的短代碼。
+	$e_try(
+		'[16] 沒閉合的開頭 共用檢查：標題「ysmcp03 [jet_engine」、「前綴 [acf」、meta「x [jet-engine_data」、選項「[elementor-element」、「[jet_engine\"」→ ys_mcp_data_shortcode；[acfx、[jet_engine_note（別的名稱）、&#91;acf 照收；舊值本來就有的開頭照收並警告，再多一個就擋',
+		static function () use ( $e_json ) {
+			$deny = [
+				'title-jet' => YSHtmlGuard::check_document( 'ysmcp03 [jet_engine', '', 'title' ),
+				'title-acf' => YSHtmlGuard::check_document( '前綴 [acf', '', 'title' ),
+				'meta'      => YSHtmlGuard::check_value( [ 'ysmcp03_note' => 'x [jet-engine_data' ], null, 'meta', false, 1 ),
+				'option'    => YSHtmlGuard::check_value( '[elementor-element', null, 'option', false, 0 ),
+				'quote'     => YSHtmlGuard::check_document( '說明 [jet_engine"', '', 'title' ),
+				'after'     => YSHtmlGuard::check_document( '[注意] 前綴 [acf', '', 'title' ),
+				'more'      => YSHtmlGuard::check_document( '舊 [acf 又一個 [acf', '舊 [acf', 'title' ),
+			];
+			$miss = array_keys( array_filter( $deny, static fn( $r ): bool => ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() ) );
+			$open = [
+				'other'   => YSHtmlGuard::check_document( '說明 [acfx 與 [jet_engine_note', '', 'title' ),
+				'literal' => YSHtmlGuard::check_document( '說明 &#91;acf', '', 'title' ),
+			];
+			$legacy = YSHtmlGuard::check_document( '新標題 [acf', '舊標題 [acf', 'title' );
+			$ok     = [] === $miss && [] === $open['other'] && [] === $open['literal'] && is_array( $legacy ) && false !== strpos( implode( ' ', $legacy ), '既有內容含會讀資料的短代碼' );
+			return $ok ? true : $e_json( [ 'passed' => $miss, 'open' => $open, 'legacy' => is_wp_error( $legacy ) ? $legacy->get_error_code() : $legacy ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 post-create 標題「ysmcp03-140e 前綴 [acf」→ ys_mcp_data_shortcode、沒有建立',
+		static function () use ( $e_json, &$e_posts, $wpdb ) {
+			$title = 'ysmcp03-140e 前綴 [acf';
+			$r     = YSPostTools::create_post( [ 'post_type' => 'page', 'title' => $title, 'content' => '<!-- wp:paragraph --><p>ysmcp03</p><!-- /wp:paragraph -->' ] );
+			$made  = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_title = %s", $title ) ) ); // phpcs:ignore WordPress.DB
+			foreach ( $made as $id ) {
+				$e_posts[] = $id; // 舊版建立了也要清掉。
+			}
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && [] === $made ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'created', $made ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 post-update 標題「ysmcp03-140e [jet_engine」→ ys_mcp_data_shortcode、標題沒動',
+		static function () use ( $e_json, $e15legacy ) {
+			$before = (string) get_post_field( 'post_title', $e15legacy );
+			$r      = YSPostTools::update_post( [ 'post_id' => $e15legacy, 'title' => 'ysmcp03-140e [jet_engine' ] );
+			clean_post_cache( $e15legacy );
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && get_post_field( 'post_title', $e15legacy ) === $before ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'written', get_post_field( 'post_title', $e15legacy ) ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 post-meta-update 一般 meta（show_in_rest）寫「x [jet_engine」→ ys_mcp_data_shortcode、沒寫入',
+		static function () use ( $e_json, $e15legacy ) {
+			$key = 'ysmcp03_140e_note';
+			register_post_meta( 'page', $key, [ 'show_in_rest' => true, 'single' => true, 'type' => 'string' ] );
+			try {
+				$r = YSPostMetaTools::update_meta( [ 'post_id' => $e15legacy, 'meta' => [ $key => 'x [jet_engine' ] ] );
+			} finally {
+				unregister_post_meta( 'page', $key );
+			}
+			$stored = get_post_meta( $e15legacy, $key, true );
+			return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && '' === $stored ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'written', $stored ] );
+		}
+	);
+	$e_try(
+		'[16] 沒閉合的開頭 element-insert 標題元件 title「ysmcp03 [acf」→ ys_mcp_data_shortcode、頁面沒動',
+		static function () use ( $e15ins, $e15w, $e_json ) {
+			[ $r, $same ] = $e15ins( $e15w( 'heading', [ 'title' => 'ysmcp03 [acf' ] ) );
+			return $r['error'] && YSShortcodeGuard::CODE === $r['code'] && $same ? true : $e_json( [ 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 300 ) ] );
 		}
 	);
 } catch ( \Throwable $e ) {

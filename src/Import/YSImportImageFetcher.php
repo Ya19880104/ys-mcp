@@ -106,7 +106,8 @@ final class YSImportImageFetcher {
 		global $wpdb;
 		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'attachment' AND p.post_status = 'inherit' ORDER BY pm.post_id LIMIT 5",
+				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND BINARY pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'attachment' AND p.post_status = 'inherit' ORDER BY pm.post_id LIMIT 5",
+				self::META_HASH,
 				self::META_HASH,
 				self::hash( $url )
 			)

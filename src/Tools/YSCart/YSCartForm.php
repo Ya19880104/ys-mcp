@@ -167,10 +167,32 @@ final class YSCartForm {
 		}
 		$dom      = new \DOMDocument();
 		$internal = libxml_use_internal_errors( true );
-		$ok       = $dom->loadHTML( '<?xml encoding="UTF-8"?>' . $html, LIBXML_NONET | LIBXML_COMPACT | LIBXML_NOWARNING | LIBXML_NOERROR );
+		$ok       = $dom->loadHTML( '<?xml encoding="UTF-8"?>' . self::textarea_rcdata( $html ), LIBXML_NONET | LIBXML_COMPACT | LIBXML_NOWARNING | LIBXML_NOERROR );
 		libxml_clear_errors();
 		libxml_use_internal_errors( $internal );
 		return $ok ? $dom : null;
+	}
+
+	/**
+	 * textarea 的內容照瀏覽器的規則當純文字（RCDATA：到第一個 </textarea 為止，只解實體、不拆標籤）。
+	 *
+	 * 1.4.0：libxml 的 HTML 解析器會把 textarea 裡沒轉義的 <p>、<strong> 拆成子元素，textContent 只剩文字。
+	 * YS CART 商品編輯頁的描述是 wp_editor，連線不是瀏覽器時（我們的 loopback）WordPress 不開視覺編輯器、內容不轉義，
+	 * 表單原樣送回去時描述的 HTML 會整個被拿掉。這裡先把 textarea 內容裡的 < 換成 &lt;（實體照留，交給 DOM 解碼，
+	 * 結果與瀏覽器相同）；script、style、註解裡出現的 <textarea 字串不動。
+	 *
+	 * @param string $html 頁面 HTML。
+	 */
+	private static function textarea_rcdata( string $html ): string {
+		if ( false === stripos( $html, '<textarea' ) ) {
+			return $html;
+		}
+		$out = preg_replace_callback(
+			'~<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->|(<textarea\b[^>]*>)(.*?)(</textarea\s*>)~is',
+			static fn( array $m ): string => isset( $m[1] ) && '' !== $m[1] ? $m[1] . str_replace( '<', '&lt;', (string) $m[2] ) . $m[3] : $m[0],
+			$html
+		);
+		return is_string( $out ) ? $out : $html;
 	}
 
 	/**

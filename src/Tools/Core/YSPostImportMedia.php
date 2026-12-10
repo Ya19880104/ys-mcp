@@ -232,12 +232,13 @@ final class YSPostImportMedia {
 		global $wpdb;
 		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT m.post_id, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_type = 'attachment' ORDER BY m.post_id DESC LIMIT 50",
+				"SELECT m.post_id, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND BINARY m.meta_key = %s AND m.meta_value = %s AND p.post_type = 'attachment' ORDER BY m.post_id DESC LIMIT 50",
+				self::SOURCE_META,
 				self::SOURCE_META,
 				$url
 			)
 		);
-		// 資料庫的定序不分大小寫（網址路徑分大小寫）：逐字核對，新的優先。
+		// 資料庫的定序不分大小寫、全形與重音的變形也算相等：meta key 用 BINARY 比對，網址（路徑分大小寫）逐字核對，新的優先。
 		foreach ( (array) $rows as $row ) {
 			$id = isset( $row->post_id ) ? (int) $row->post_id : 0;
 			if ( $id > 0 && $url === (string) ( $row->meta_value ?? '' ) && wp_attachment_is_image( $id ) ) {

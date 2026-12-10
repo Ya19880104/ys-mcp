@@ -348,6 +348,7 @@ final class YSCartImportRunner {
 			}
 			return YSCartFormOps::failure( $res['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::hint( $res['notices'] ) );
 		}
+		$res['readback'] = YSCartDescriptionReadback::apply( is_array( $res['readback'] ?? null ) ? $res['readback'] : null, $id, (array) $plan['form'] ); // 描述看資料庫（表單顯示值不準）。
 		if ( is_array( $res['readback'] ?? null ) && ! $res['readback']['verified'] ) {
 			$out['warnings'][] = '已儲存，但讀回這些欄位和送出的不同（YS CART 可能正規化或過濾了內容）：' . implode( '、', array_slice( (array) $res['readback']['differs'], 0, 10 ) ) . '。';
 		}

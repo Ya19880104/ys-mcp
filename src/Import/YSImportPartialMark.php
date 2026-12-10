@@ -95,6 +95,7 @@ final class YSImportPartialMark {
 
 	/**
 	 * 物件現在的標記（直接查資料表，不看快取）；沒有回空字串。
+	 * 只認正式鍵名（BINARY：資料庫比對 meta_key 不分大小寫、全形半形與重音，從外面寫進來的變形鍵名不算標記）。
 	 *
 	 * @param int $id 物件。
 	 */
@@ -103,7 +104,7 @@ final class YSImportPartialMark {
 		if ( $id <= 0 ) {
 			return '';
 		}
-		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id LIMIT 1", $id, self::META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND BINARY meta_key = %s ORDER BY meta_id LIMIT 1", $id, self::META, self::META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/**
@@ -181,13 +182,13 @@ final class YSImportPartialMark {
 	}
 
 	/**
-	 * 拿掉物件的標記（直接刪資料表、清快取）。
+	 * 拿掉物件的標記（直接刪資料表、清快取）。只刪正式鍵名那一筆（BINARY），變形鍵名的 meta 不動。
 	 *
 	 * @param int $id 物件。
 	 */
 	public static function remove( int $id ): void {
 		global $wpdb;
-		$wpdb->delete( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => self::META ], [ '%d', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND BINARY meta_key = %s", $id, self::META, self::META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		wp_cache_delete( $id, 'post_meta' );
 		if ( class_exists( '\WC_Cache_Helper' ) ) {
 			\WC_Cache_Helper::invalidate_cache_group( 'object_' . $id );

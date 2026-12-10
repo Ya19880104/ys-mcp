@@ -84,7 +84,7 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 | 圖片與連結來源 | 精選圖片、文章連結、檔案連結、選項頁、ACF、WooCommerce 商品圖與加入購物車 | `user_avatar`、`delete_post_link` |
 | `object_context` | `default_object`、`wp_object`、`parent_object` | 目前登入者、被查看的使用者、文章作者這類情境 |
 | `filter_callback` | 日期、數字、ID 轉標題或連結、選項值轉標籤這類 JetEngine 內建轉換（錯誤訊息會列出全部） | `do_shortcode`、`wp_oembed_get`、`jet_engine_icon_html`、讀使用者資料的、外掛或主題加的自訂函式 |
-| 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`、Calendar 的 `start_year_select`／`end_year_select`、Multi-day Calendar 的 `event_content` 與 `dynamic_badge_*` 顏色、Maps Listing 的 `custom_center`、`marker_icon_color_dynamic`、`marker_label_custom_output`、`multiple_markers[].field_value`…） | 一般文字、`%s`；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼（`[jet-engine` 寫法、加反斜線的寫法也算）、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定（藏在參數後面的也算，例 `%current_id\|[x%y]%{…}`） |
+| 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`、Calendar 的 `start_year_select`／`end_year_select`、Multi-day Calendar 的 `event_content` 與 `dynamic_badge_*` 顏色、Maps Listing 的 `custom_center`、`marker_icon_color_dynamic`、`marker_label_custom_output`、`multiple_markers[].field_value`…） | 一般文字、`%s`；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼（`[jet-engine` 寫法、加反斜線的寫法也算）、拼得出短代碼名稱的寫法（`[` 後面的名稱夾了 HTML 標籤、`%`、反斜線，例 `[jet<x></x>_engine …]`、`[jet%title% …]`、`[%s …]`；照字面顯示 `[` 請寫 `&#91;` 或在 `[` 後面空一格）、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定（藏在參數後面的也算，例 `%current_id\|[x%y]%{…}`） |
 | Listing Grid 的 `lisitng_id`、`custom_query_id` | 已發布、沒有密碼的 listing 範本（或綁定帳號能編輯的），來源是文章、分類（或它們的 repeater），列的文章類型、分類法要公開；文章、分類、WooCommerce 商品類型的 Query Builder 查詢 | 使用者、留言、SQL、CCT 的 listing 或查詢；草稿、私密、有密碼又不能編輯的範本；列不公開類型或分類法的 listing；列選項頁 repeater 但帳號沒有選項頁權限的 listing |
 | WooCommerce 商品查詢（`wc-product-query`，Listing Grid 與動態標籤的 `query_id` 都一樣） | 狀態只選 `publish`、可見度選 `visible`、`catalog` 或 `search`；Specific 只篩商品特性（`featured`、`virtual`…） | 沒選狀態（WooCommerce 會連草稿、私密一起查）、可見度空白或 `hidden`、動態參數改狀態或可見度 |
 | Listing Grid 的文章狀態、文章類型 | `publish`（附件 `inherit`）；公開的文章類型 | 草稿、私密、`any`；不公開的類型 |
@@ -98,6 +98,7 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 - `element-insert` 插入的是新元素，沒有「原本就有的」可以比，整組都照規則檢查。
 - 任何元件的文字設定（例 `text-editor` 的 `editor`、`shortcode` 元件的 `shortcode`）都不能寫會讀資料的短代碼：`[jet_engine]`、`[jet_engine_data]`、`[jet_engine_condition]`、`[acf]`、`[elementor-element]`，以及未發布範本的 `[elementor-template]`（回 `ys_mcp_data_shortcode`，規則見 `core.md`）。頁面上原本就有、沒動到的照收，回應附警告。
 - `repeater_field` 來源（目前 repeater 項目）的子欄位名稱，跟使用者 meta box、ACF 使用者群組或帳號不能讀的選項頁 repeater 的子欄位同名時不開放（看不出列的是哪個 repeater）。
+- 已知限制：會跑巨集或短代碼的文字裡，巨集（例 `%title%`）換成的是站上既有的資料。MCP 寫入的標題、摘要、欄位、選項都會先擋會讀資料的短代碼（含沒有閉合的開頭），但站上原本就有、或其他帳號在後台寫的資料不在檢查範圍；那種資料含短代碼時，JetEngine 換完巨集照樣會執行。
 - 需要的資料來源不在開放範圍時，請使用者在 Elementor 編輯器自己設定。
 
 ### listing 範本的頁面設定（Elementor 官方 `update-page-settings`）

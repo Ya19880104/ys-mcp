@@ -74,7 +74,8 @@ final class YSImportUninstall {
 	public static function trash_partials(): int {
 		global $wpdb;
 		require_once __DIR__ . '/YSImportPartialMark.php';
-		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s ORDER BY post_id LIMIT 1000", YSImportPartialMark::META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		// 只認正式鍵名（BINARY：變形鍵名的 meta 不是標記）。
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND BINARY meta_key = %s ORDER BY post_id LIMIT 1000", YSImportPartialMark::META, YSImportPartialMark::META ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$moved = 0;
 		// 商品先、變體後（商品移到垃圾桶會連變體一起；先移變體的話同步父商品會改到它的修改時間）。
 		$ids = array_map( 'intval', (array) $ids );
@@ -106,7 +107,7 @@ final class YSImportUninstall {
 		global $wpdb;
 		$deleted = 0;
 		foreach ( $keys as $key ) {
-			$deleted += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$deleted += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s AND BINARY meta_key = %s", $key, $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
 		if ( $deleted > 0 && function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
 			wp_cache_flush_group( 'post_meta' );
