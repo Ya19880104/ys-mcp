@@ -1030,7 +1030,7 @@ try {
 		}
 	);
 
-	/* ═══════ 15. 拆開寫法的短代碼照擋、[[…]] 不再豁免、&#91; 照收；舊短描述有 jet_engine 的商品照常修改 ═══════ */
+	/* ═══════ 15. 拆開寫法的短代碼照擋、[[…]] 不再豁免、&#91; 拒收、&#x5B; 照收；舊短描述有 jet_engine 的商品照常修改 ═══════ */
 	$t_split = '[jet<x></x>_engine component=meta_field post_id=1 field=x]';
 	$t_code  = static fn( array $r ): string => (string) ( $r['data']['code'] ?? '' );
 	$t_short = static fn( int $id ): string => (string) ( YSCartProductTools::fresh_product( $id )->short_description ?? '' );
@@ -1057,13 +1057,22 @@ try {
 		}
 	);
 	$t_try(
-		'[15] [[jet_engine …]] 不再豁免：描述回 ys_mcp_data_shortcode；&#91;jet_engine …] 照收（寫入成功、讀回只差寫法）',
+		'[15] &#91;jet_engine …]（十進位實體，換回括號就是短代碼）：描述回 ys_mcp_data_shortcode、描述沒變',
+		static function () use ( $t_call, $t_jh, $t_jd, $t_code, &$t_rid ) {
+			$d0 = $t_jd( $t_rid );
+			$r  = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'description' => '<p>十進位</p>&#91;jet_engine component=meta_field post_id=1 field=x]' ] );
+			return 'ys_mcp_data_shortcode' === $t_code( $r ) && $d0 === $t_jd( $t_rid ) ? true : $t_code( $r ) . ' / ' . $r['text'] . ' 讀回 ' . $t_jd( $t_rid );
+		}
+	);
+	$t_try(
+		'[15] [[jet_engine …]] 不再豁免：描述回 ys_mcp_data_shortcode；&#x5B;jet_engine …]（十六進位實體）照收（寫入成功、讀回只差寫法、沒有能執行的 [jet_engine）',
 		static function () use ( $t_call, $t_jh, $t_jd, $t_code, &$t_rid ) {
 			$a   = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'description' => '<p>兩層</p>[[jet_engine component="meta_field" post_id="1" field="x"]]' ] );
-			$new = '<p>照字面</p>&#91;jet_engine component="meta_field" post_id="1" field="x"]';
+			$new = '<p>照字面</p>&#x5B;jet_engine component="meta_field" post_id="1" field="x"]';
 			$b   = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'description' => $new ] );
-			return 'ys_mcp_data_shortcode' === $t_code( $a ) && ! $b['error'] && \YangSheep\MCP\Security\YSHtmlEquivalence::same( $new, $t_jd( $t_rid ) )
-				? true : $a['text'] . ' / ' . $b['text'] . ' 讀回 ' . $t_jd( $t_rid );
+			$d   = $t_jd( $t_rid );
+			return 'ys_mcp_data_shortcode' === $t_code( $a ) && ! $b['error'] && \YangSheep\MCP\Security\YSHtmlEquivalence::same( $new, $d ) && false === stripos( $d, '[jet_engine' )
+				? true : $a['text'] . ' / ' . $b['text'] . ' 讀回 ' . $d;
 		}
 	);
 	$t_sid = 0;
