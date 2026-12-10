@@ -63,6 +63,12 @@ final class YSApprovalPreview {
 	public const STATE_KEY = 'ys_state';
 
 	/**
+	 * 1.4.0：系統依核准規則「不用核准」代為核准的單（YSToolCaller::rule_ticket）：存檔 JSON 標 ys_by_rule＝true。
+	 * 只由 YS MCP 加（工具包的預覽經 normalize() 重建，帶不進這個鍵）；執行時綁定帳號的規則已經不是 none 就失效（by_rule() 讀回）。
+	 */
+	public const BY_RULE_KEY = 'ys_by_rule';
+
+	/**
 	 * 產生預覽（不會丟例外）。
 	 *
 	 * @param \WP_Ability $ability     ability。
@@ -246,6 +252,43 @@ final class YSApprovalPreview {
 			return '' !== $reason ? self::cut( self::one_line( $reason ), 300 ) : '依這次的輸入算破壞性操作';
 		}
 		return ! empty( $row[ self::ADMIN_ONLY_KEY ] ) ? '依這次的輸入算破壞性操作' : '';
+	}
+
+	/**
+	 * 1.4.0：存檔 JSON 加上「系統依核准規則代為核准」的標記（BY_RULE_KEY）；沒有預覽（空字串、解不開）時補一份只有標記與說明的。純函式。
+	 *
+	 * @param string $json build() 的 json。
+	 */
+	public static function with_by_rule( string $json ): string {
+		$data = '' !== $json ? json_decode( $json, true ) : null;
+		if ( ! is_array( $data ) ) {
+			$data = [
+				'summary'  => '',
+				'rows'     => [],
+				'warnings' => [],
+				'error'    => '',
+				'notes'    => [ '依核准規則不用核准，由系統代為核准。' ],
+			];
+		}
+		$data[ self::BY_RULE_KEY ] = true;
+		$out                       = wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		return is_string( $out ) ? $out : $json;
+	}
+
+	/**
+	 * 1.4.0：這張單是不是系統依核准規則「不用核准」代為核准的（human_preview 有 BY_RULE_KEY＝true）。
+	 * 列表的列沒有 human_preview 時用單號重讀整列。
+	 *
+	 * @param array<string, mixed> $row 核准單。
+	 */
+	public static function by_rule( array $row ): bool {
+		if ( ! array_key_exists( 'human_preview', $row ) && (int) ( $row['id'] ?? 0 ) > 0 ) {
+			$full = YSApprovalRepository::find( (int) $row['id'] );
+			$row  = is_array( $full ) ? $full : $row;
+		}
+		$json = (string) ( $row['human_preview'] ?? '' );
+		$data = '' !== $json ? json_decode( $json, true ) : null;
+		return is_array( $data ) && true === ( $data[ self::BY_RULE_KEY ] ?? null );
 	}
 
 	/**

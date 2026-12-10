@@ -34,11 +34,13 @@ $ys_mcp_policy = $ys_mcp['policy'];
 							<th scope="row"><label for="<?php echo esc_attr( 'ys-mcp-rule-' . $ys_mcp_role ); ?>"><?php echo esc_html( (string) $ys_mcp_label ); ?></label></th>
 							<td><?php echo YSAdminMenu::policy_badge( isset( $ys_mcp_policy['roles'][ $ys_mcp_role ] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?></td>
 							<td>
-								<select class="ysca-select ysca-select--sm" id="<?php echo esc_attr( 'ys-mcp-rule-' . $ys_mcp_role ); ?>" name="rules[<?php echo esc_attr( (string) $ys_mcp_role ); ?>]">
+								<select class="ysca-select ysca-select--sm" id="<?php echo esc_attr( 'ys-mcp-rule-' . $ys_mcp_role ); ?>" name="rules[<?php echo esc_attr( (string) $ys_mcp_role ); ?>]" data-ys-mcp-rule-select>
 									<?php foreach ( YSApprovalRules::LABELS as $ys_mcp_value => $ys_mcp_text ) : ?>
 										<option value="<?php echo esc_attr( (string) $ys_mcp_value ); ?>" <?php selected( $ys_mcp_rule, $ys_mcp_value ); ?>><?php echo esc_html( (string) $ys_mcp_text ); ?></option>
 									<?php endforeach; ?>
 								</select>
+								<?php // 選「不用核准」時才顯示（ys-mcp-admin.js 依選單切換）。 ?>
+								<p class="ysca-field__hint" data-ys-mcp-rule-none-hint<?php echo YSApprovalRules::NONE === $ys_mcp_rule ? '' : ' hidden'; ?>>帳號有多個角色時取最寬：這個角色的帳號其他角色的權限也一併不用核准。</p>
 							</td>
 						</tr>
 					<?php endforeach; ?>
@@ -49,7 +51,7 @@ $ys_mcp_policy = $ys_mcp['policy'];
 				<ul class="ys-mcp-notes">
 					<li>預設：管理員自己核准，其他角色只有管理員能核准。</li>
 					<li>不在存取政策裡的角色設了也不會生效，等加入政策後才套用。</li>
-					<li>「永遠要核准」的工具（例如改網站設定、AI 翻譯整篇文章），以及依這次輸入算破壞性的呼叫（例如 Elementor 刪元素、改頁首），不管規則如何都要網站管理員核准，「不用核准」也一樣：這些可能動到金額或清掉資料，做了還原不了。</li>
+					<li>「永遠要核准」的工具（例如改網站設定、AI 翻譯整篇文章），以及依這次輸入算破壞性的呼叫（例如 Elementor 刪元素、改頁首），不管規則如何都要網站管理員核准，「不用核准」也一樣：這些可能動到金額或清掉資料，做了還原不了。工具判斷這一次要不要核准時出錯，也照這樣處理。</li>
 					<li>設成「不用核准」時：寫入原始 HTML 的呼叫照樣開核准單，本人可以在「我的核准單」核准；要先備份資料庫的破壞性操作由系統代為核准，備份完成才執行。</li>
 				</ul>
 			</div>
