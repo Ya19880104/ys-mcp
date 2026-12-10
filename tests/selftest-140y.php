@@ -1103,6 +1103,125 @@ try {
 				? true : $n . ' / ' . $w . ' / ' . $x['text'];
 		}
 	);
+
+	/* ═══════ 16. 後台表單讀不到就拒收、不送出；修改時帶的舊值和表單欄位名對得上 ═══════ */
+	$t_unread = '讀不到';
+	$t_form_c = \YangSheep\MCP\Tools\YSCart\YSCartForm::class;
+	$t_try(
+		'[16] YSCartForm：textarea 前處理的正則跑不完（pcre.backtrack_limit 調小）回 ys_mcp_yscart_form_unreadable，不退回會拆掉 HTML 的解析；上限正常時照讀',
+		static function () use ( $t_unread, $t_form_c ) {
+			$body = '<p>' . str_repeat( '段', 4000 ) . ' <strong>粗</strong></p>';
+			$html = '<form id="f"><textarea name="a">' . $body . '</textarea><input name="d" value="x"></form>';
+			$lim  = (string) ini_get( 'pcre.backtrack_limit' );
+			$jit  = (string) ini_get( 'pcre.jit' );
+			ini_set( 'pcre.backtrack_limit', '100' );
+			ini_set( 'pcre.jit', '0' );
+			try {
+				$f = $t_form_c::from_html( $html, 'https://example.invalid/wp-admin/admin.php', [ 'has_field' => [ 'a', 'd' ] ] );
+			} finally {
+				ini_set( 'pcre.backtrack_limit', $lim );
+				ini_set( 'pcre.jit', $jit );
+			}
+			$ok = $t_form_c::from_html( $html, 'https://example.invalid/wp-admin/admin.php', [ 'has_field' => [ 'a', 'd' ] ] );
+			return is_wp_error( $f ) && 'ys_mcp_yscart_form_unreadable' === $f->get_error_code() && false !== mb_strpos( $f->get_error_message(), $t_unread )
+				&& $ok instanceof $t_form_c && $body === (string) $ok->value( 'a' )
+				? true : '上限 100：' . ( is_wp_error( $f ) ? $f->get_error_code() : ( is_object( $f ) ? 'textarea 讀成 ' . mb_substr( (string) $f->value( 'a' ), -30 ) : gettype( $f ) ) );
+		}
+	);
+	$t_uid  = 0;
+	$t_useo = '[jet_engine component="meta_field" post_id="1" field="x"]';
+	$t_uog  = 'OG [jet_engine component="meta_field" post_id="1" field="y"]';
+	$t_try(
+		'[16] 準備：草稿商品的描述設成含 HTML、SEO 標題與 OG 描述直接設成含 jet_engine（模擬原本就有）',
+		static function () use ( $t_call, $t_tag, $t_row, $t_rich, $t_jd, $t_useo, $t_uog, &$t_uid ) {
+			$r     = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $t_tag . '-u1', 'title' => $t_tag . ' 讀不到' ] ] ] );
+			$t_uid = (int) ( $t_row( $r, 1 )['product_id'] ?? 0 );
+			if ( $t_uid <= 0 ) {
+				return $r['text'];
+			}
+			\YangSheep\Ecommerce\Models\YSProduct::update( $t_uid, [ 'description' => $t_rich, 'seo_title' => $t_useo, 'og_description' => $t_uog ] );
+			$p = YSCartProductTools::fresh_product( $t_uid );
+			return $t_rich === $t_jd( $t_uid ) && $t_useo === (string) ( $p->seo_title ?? '' ) && $t_uog === (string) ( $p->og_description ?? '' ) ? true : (string) wp_json_encode( $p, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$t_try(
+		'[16] 修改時帶的舊值：短描述、SEO、OG 照同名欄位；category_ids[] 解 JSON、robots_directives[] 拆逗號；白名單與具名參數的每個表單欄位在站上 YS CART 的商品資料列都對得到',
+		static function () use ( &$t_uid ) {
+			$m = new \ReflectionMethod( YSCartProductTools::class, 'before_values' );
+			$m->setAccessible( true );
+			$o    = (object) [ 'title' => 'T', 'short_description' => 'S', 'seo_title' => 'ST', 'seo_description' => 'SD', 'og_title' => 'OT', 'og_description' => 'OD', 'og_image_url' => 'https://example.invalid/a.png', 'category_ids' => '[3,5]', 'robots_directives' => 'noindex,nofollow', 'sku' => 'K', 'is_featured' => '1' ];
+			$want = [ 'title' => 'T', 'short_description' => 'S', 'seo_title' => 'ST', 'seo_description' => 'SD', 'og_title' => 'OT', 'og_description' => 'OD', 'og_image_url' => 'https://example.invalid/a.png', 'category_ids[]' => [ '3', '5' ], 'robots_directives[]' => [ 'noindex', 'nofollow' ], 'sku' => 'K', 'is_featured' => '1' ];
+			$got  = $m->invoke( null, $o, array_keys( $want ) );
+			$none = $m->invoke( null, (object) [ 'category_ids' => null, 'robots_directives' => null ], [ 'category_ids[]', 'robots_directives[]' ] );
+			// 站上 YS CART 的商品資料列：表單欄位名（去掉 []）都要是資料列的欄位，對不到舊值就變 null。
+			$p      = YSCartProductTools::fresh_product( $t_uid );
+			$typed  = ( new \ReflectionClassConstant( YSCartProductTools::class, 'TYPED' ) )->getValue();
+			$miss   = [];
+			foreach ( array_unique( array_merge( YSCartProductTools::UPDATE_FIELDS, array_values( $typed ), [ 'stock_qty' ] ) ) as $field ) {
+				if ( ! is_object( $p ) || ! property_exists( $p, preg_replace( '/\[\]$/', '', $field ) ) ) {
+					$miss[] = $field;
+				}
+			}
+			return $want === $got && [ 'category_ids[]' => [], 'robots_directives[]' => [] ] === $none && [] === $miss
+				? true : (string) wp_json_encode( [ 'got' => $got, 'none' => $none, 'miss' => $miss ], JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$t_try(
+		'[16] SEO 標題、OG 描述原本就有 jet_engine：product-update 改名稱（帶原值）寫入成功、回舊短代碼警告、SEO 沒變；SEO 描述新寫 jet_engine 照擋',
+		static function () use ( $t_call, $t_tag, $t_jh, $t_leg, $t_warn, $t_code, $t_useo, $t_uog, &$t_uid ) {
+			$title = $t_tag . ' 讀不到改名';
+			$r     = $t_call( 'product-update', [ 'product_id' => $t_uid, 'expected_hash' => $t_jh( $t_uid ), 'title' => $title, 'seo_title' => $t_useo, 'og_description' => $t_uog ] );
+			$p     = YSCartProductTools::fresh_product( $t_uid );
+			$n     = $t_call( 'product-update', [ 'product_id' => $t_uid, 'expected_hash' => $t_jh( $t_uid ), 'seo_description' => '新 [jet_engine component="meta_field" post_id="1" field="z"]' ] );
+			$q     = YSCartProductTools::fresh_product( $t_uid );
+			return ! $r['error'] && false !== mb_strpos( $t_warn( $r ), $t_leg ) && $title === (string) ( $p->title ?? '' ) && $t_useo === (string) ( $p->seo_title ?? '' ) && $t_uog === (string) ( $p->og_description ?? '' )
+				&& $n['error'] && 'ys_mcp_data_shortcode' === $t_code( $n ) && '' === (string) ( $q->seo_description ?? '' )
+				? true : $r['text'] . ' / ' . $n['text'];
+		}
+	);
+	$t_try(
+		'[16] 後台商品頁讀不到（頁面多一個解析上限內跑不完的 textarea）：product-update 與批次更新列都拒收、說讀不到表單、沒有送出，描述 HTML 與名稱都沒變',
+		static function () use ( $t_call, $t_tag, $t_row, $t_jh, $t_jd, $t_unread, &$t_uid ) {
+			$posts = 0;
+			$lim   = (string) ini_get( 'pcre.backtrack_limit' );
+			$jit   = (string) ini_get( 'pcre.jit' );
+			$pad   = static function ( $response, $args, $url ) {
+				if ( is_array( $response ) && 'GET' === strtoupper( (string) ( $args['method'] ?? 'GET' ) ) && false !== strpos( (string) $url, 'page=ys-ec-products' ) ) {
+					$response['body'] = (string) $response['body'] . '<textarea name="ysmcp03_pad">' . str_repeat( 'x', 300000 ) . '</textarea>';
+					ini_set( 'pcre.backtrack_limit', '100000' );
+					ini_set( 'pcre.jit', '0' );
+				}
+				return $response;
+			};
+			$count = static function ( $pre, $args, $url ) use ( &$posts ) {
+				if ( 'POST' === strtoupper( (string) ( $args['method'] ?? '' ) ) && false !== strpos( (string) $url, '/wp-admin/' ) ) {
+					++$posts;
+				}
+				return $pre;
+			};
+			$d0 = $t_jd( $t_uid );
+			$n0 = (string) ( YSCartProductTools::fresh_product( $t_uid )->title ?? '' );
+			add_filter( 'http_response', $pad, 10, 3 );
+			add_filter( 'pre_http_request', $count, 5, 3 );
+			try {
+				$u = $t_call( 'product-update', [ 'product_id' => $t_uid, 'expected_hash' => $t_jh( $t_uid ), 'title' => $t_tag . ' 不該寫入' ] );
+				ini_set( 'pcre.backtrack_limit', $lim );
+				ini_set( 'pcre.jit', $jit );
+				$x = $t_call( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $t_uid, 'expected_hash' => $t_jh( $t_uid ), 'title' => $t_tag . ' 不該寫入批次' ] ] ] );
+			} finally {
+				remove_filter( 'http_response', $pad, 10 );
+				remove_filter( 'pre_http_request', $count, 5 );
+				ini_set( 'pcre.backtrack_limit', $lim );
+				ini_set( 'pcre.jit', $jit );
+			}
+			$res = $t_row( $x, 1 );
+			$xe  = $x['error'] ? $x['text'] : (string) ( $res['error'] ?? '' );
+			return $u['error'] && 'ys_mcp_yscart_form_unreadable' === (string) ( $u['data']['code'] ?? '' ) && false !== mb_strpos( $u['text'], $t_unread )
+				&& false !== mb_strpos( $xe, $t_unread ) && 'updated' !== ( $res['result'] ?? '' )
+				&& 0 === $posts && false !== strpos( $d0, '<strong>' ) && $d0 === $t_jd( $t_uid ) && $n0 === (string) ( YSCartProductTools::fresh_product( $t_uid )->title ?? '' )
+				? true : 'POST ' . $posts . ' / ' . $u['text'] . ' / ' . $xe . ' / ' . ( $res['result'] ?? '' ) . ' 讀回 ' . mb_substr( $t_jd( $t_uid ), 0, 60 );
+		}
+	);
 } catch ( \Throwable $e ) {
 	$t_ok( '測具中斷：' . $e->getMessage(), false );
 } finally {

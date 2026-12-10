@@ -901,14 +901,8 @@ final class YSCartProductTools {
 		// 0.3.0-beta.12：每個欄位（第 1 層）不管鍵名都看危險網址（url_depth 1），只有 TEXT_FIELDS 不看（依據見常數）。
 		// 1.4.0 複審：修改時帶舊值（比照 YSCartWriteTools 的短描述）——舊短描述、SEO 本來就有 jet_engine 的商品，
 		// 改別的欄位或批次上架重匯同樣的值不會整筆拒收；新出現的照擋。
-		$rest = array_diff_key( $changes, [ 'description' => true ] );
-		$prev = null;
-		if ( $before ) {
-			$prev = [];
-			foreach ( array_keys( $rest ) as $k ) {
-				$prev[ $k ] = $before->{$k} ?? null;
-			}
-		}
+		$rest   = array_diff_key( $changes, [ 'description' => true ] );
+		$prev   = $before ? self::before_values( $before, array_keys( $rest ) ) : null;
 		$unsafe = YSHtmlGuard::check_value( $rest, $prev, 'fields', false, 1, array_map( static fn( string $k ): array => [ $k ], self::TEXT_FIELDS ) );
 		if ( is_wp_error( $unsafe ) ) {
 			return $unsafe;
@@ -918,6 +912,33 @@ final class YSCartProductTools {
 			// 原本就有的會讀資料短代碼、不安全 HTML（照收並警告）。
 			'warnings' => array_values( array_unique( array_merge( $sc_warnings ?? [], array_map( 'strval', (array) $unsafe ) ) ) ),
 		];
+	}
+
+	/**
+	 * 修改前的舊值，鍵是表單欄位名（給不安全 HTML／短代碼檢查比對「原本就有」）。
+	 *
+	 * YSProduct::find() 回 ys_ec_products 的整列：名稱、短描述、SEO、OG、SKU 這些欄位名和表單相同。
+	 * 只有兩個多選欄位不同（依據：測試站 YS CART 3.0.2.1 YSProductAdmin 存檔）：表單 category_ids[] 存成 JSON 陣列欄 category_ids，
+	 * robots_directives[] 存成逗號串接的 robots_directives（sanitize_robots_directives()）。對不到的欄位回 null（＝沒有舊值，照新值嚴格檢查）。
+	 *
+	 * @param object             $before 商品資料列。
+	 * @param array<int, string> $fields 表單欄位名。
+	 * @return array<string, mixed>
+	 */
+	private static function before_values( object $before, array $fields ): array {
+		$out = [];
+		foreach ( $fields as $field ) {
+			if ( 'category_ids[]' === $field ) {
+				$ids           = json_decode( (string) ( $before->category_ids ?? '' ), true );
+				$out[ $field ] = is_array( $ids ) ? array_values( array_map( 'strval', $ids ) ) : [];
+			} elseif ( 'robots_directives[]' === $field ) {
+				$raw           = trim( (string) ( $before->robots_directives ?? '' ) );
+				$out[ $field ] = '' === $raw ? [] : array_values( array_map( 'trim', explode( ',', $raw ) ) );
+			} else {
+				$out[ $field ] = property_exists( $before, $field ) ? $before->{$field} : null;
+			}
+		}
+		return $out;
 	}
 
 	/**
