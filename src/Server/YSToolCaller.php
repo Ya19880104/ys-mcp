@@ -60,6 +60,17 @@ final class YSToolCaller {
 	/** @var string 1.1.0：這次消耗的核准單的執行前備份說明（稽核用）。 */
 	private static string $backup_note = '';
 
+	/** @var int 1.4.0：正在執行的工具消耗的核准單號（沒有核准＝0；只在 execute 期間有值）。 */
+	private static int $executing_approval = 0;
+
+	/**
+	 * 1.4.0：正在執行的工具是用哪張核准單放行的（工具讀回核准單預覽時記的伺服器端紀錄，YSApprovalPreview::tool_state）。
+	 * 不是經核准執行、或不在執行期間回 0。
+	 */
+	public static function executing_approval(): int {
+		return self::$executing_approval;
+	}
+
 	/**
 	 * 處理 tools/call。
 	 *
@@ -239,12 +250,15 @@ final class YSToolCaller {
 		if ( $writes ) {
 			YSCachePurger::begin();
 		}
-		$start = microtime( true );
+		$start                    = microtime( true );
+		self::$executing_approval = $approval_id;
 		try {
 			$result = $ability->execute( $input );
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $name . ' 拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			$result = new \WP_Error( 'tool_exception', '工具執行時發生未預期的錯誤。' );
+		} finally {
+			self::$executing_approval = 0;
 		}
 		$duration = (int) round( ( microtime( true ) - $start ) * 1000 );
 		// 1.2.0：工具回「成功」但結果頂層 status=error（Elementor 把整批失敗包在成功的結果裡）：當成失敗。

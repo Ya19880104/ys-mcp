@@ -5,8 +5,9 @@
  * clear_runtime()：一律清（跟「刪除外掛時一併刪除所有資料」設定無關，這些只是執行中的狀態）：
  * - Action Scheduler 群組 ys-mcp-import 裡還沒跑的動作（WooCommerce 沒啟用、Action Scheduler 不在時跳過）；
  * - WP-Cron 退路排的同名事件；
- * - option：工作紀錄與附屬資料 ys_mcp_import_job_*、鎖 ys_mcp_import_lock_*；
- * - post meta：圖片下載計畫 _ys_mcp_import_image_plan。
+ * - 工作紀錄與附屬資料：資料表 {prefix}ys_mcp_jobs 的列（表本身在設定打開時由 YSUninstallCleaner::drop_tables() 刪）；
+ * - post meta：圖片下載計畫 _ys_mcp_import_image_plan、寫到一半的商品標記 _ys_mcp_import_partial。
+ * 鎖是資料庫具名鎖（GET_LOCK），不留任何資料。
  * purge_meta()：設定打開時才清（這些是內容的一部分，重新安裝後比對還用得到）：
  * - 商品的匯入鍵 _ys_mcp_import_key、附件的來源網址與雜湊 _ys_mcp_image_source_url／_ys_mcp_image_source_hash。
  *
@@ -25,19 +26,19 @@ final class YSImportUninstall {
 	/** 排程 hook（同 YSImportJobs::HOOKS）。 */
 	public const HOOKS = [ 'ys_mcp_import_images', 'ys_mcp_import_run', 'ys_mcp_import_watch', 'ys_mcp_import_cleanup' ];
 
-	/** 一律清的 option 前綴。 */
-	public const OPTION_PREFIXES = [ 'ys_mcp_import_job_', 'ys_mcp_import_lock_' ];
+	/** 工作表短名（同 YSImportJobs::TABLE；完整表名＝前綴＋ys_mcp_＋短名）。 */
+	public const JOBS_TABLE = 'jobs';
 
 	/** 一律清的 post meta。 */
-	public const RUNTIME_META = [ '_ys_mcp_import_image_plan' ];
+	public const RUNTIME_META = [ '_ys_mcp_import_image_plan', '_ys_mcp_import_partial' ];
 
 	/** 設定打開時才清的 post meta。 */
 	public const CONTENT_META = [ '_ys_mcp_import_key', '_ys_mcp_image_source_url', '_ys_mcp_image_source_hash' ];
 
 	/**
-	 * 清排程、工作紀錄、鎖、圖片計畫。
+	 * 清排程、工作紀錄、圖片計畫。
 	 *
-	 * @return int 刪掉的 option 與 meta 列數。
+	 * @return int 刪掉的工作列與 meta 列數。
 	 */
 	public static function clear_runtime(): int {
 		global $wpdb;
@@ -52,12 +53,14 @@ final class YSImportUninstall {
 			wp_unschedule_hook( $hook );
 		}
 		$deleted = 0;
-		foreach ( self::OPTION_PREFIXES as $prefix ) {
-			$deleted += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$table   = $wpdb->prefix . 'ys_mcp_' . self::JOBS_TABLE;
+		$prev    = $wpdb->suppress_errors( true );
+		$found   = (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( '' !== $found && 0 === strcasecmp( $found, $table ) ) {
+			$deleted += (int) $wpdb->query( "DELETE FROM `{$table}`" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名固定（前綴＋常數）
 		}
+		$wpdb->suppress_errors( $prev );
 		$deleted += self::delete_meta( self::RUNTIME_META );
-		wp_cache_delete( 'alloptions', 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
 		return $deleted;
 	}
 

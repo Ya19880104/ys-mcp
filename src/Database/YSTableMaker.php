@@ -24,6 +24,8 @@
  *   版本號改存設定表；升級時刪掉舊的 wp_options 列（YSLegacyStorageMigration）。
  * 9＝approvals.backup_state、backup_job、backup_note、backup_at（破壞性操作核准後、執行前先用 UpdraftPlus 備份資料庫，1.1.0）。
  *   舊單 backup_state 是空字串＝不用備份。
+ * 10＝jobs（商品匯入的背景工作：工作紀錄、進度、每段的列與結果、圖片物件，值是 JSON，1.4.0）。不是快取：
+ *   每日清理只刪完成超過 7 天、或建立超過 30 天的工作（YSImportJobs::cleanup）。
  *
  * MySQL 與 MariaDB 都要能建：InnoDB、utf8mb4、ROW_FORMAT=DYNAMIC；有索引的字串欄位最長 191
  * （utf8mb4 191 字 = 764 bytes，舊版 InnoDB 單欄索引上限 767 bytes）。
@@ -40,8 +42,8 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSTableMaker {
 
-	/** 目前的資料表版本（9＝核准單的執行前備份欄位，1.1.0）。 */
-	public const DB_VERSION = '9';
+	/** 目前的資料表版本（10＝匯入的背景工作表 jobs，1.4.0）。 */
+	public const DB_VERSION = '10';
 
 	/** 設定表裡存版本號的鍵（底線開頭，不在 YSSettings::DEFAULTS 裡：設定頁與 YSSettings::set() 都碰不到）。 */
 	public const VERSION_KEY = '_db_version';
@@ -59,12 +61,12 @@ final class YSTableMaker {
 	public const LEGACY_VERSION_OPTION = 'ys_mcp_db_version';
 
 	/** 資料表短名（不含前綴）。 */
-	public const TABLES = [ 'settings', 'agents', 'grants', 'approvals', 'audit', 'clients', 'codes', 'tokens', 'backups', 'cache' ];
+	public const TABLES = [ 'settings', 'agents', 'grants', 'approvals', 'audit', 'clients', 'codes', 'tokens', 'backups', 'cache', 'jobs' ];
 
 	/**
 	 * 完整表名。
 	 *
-	 * @param string $short settings／agents／grants／approvals／audit／clients／codes／tokens／backups／cache。
+	 * @param string $short settings／agents／grants／approvals／audit／clients／codes／tokens／backups／cache／jobs。
 	 */
 	public static function table( string $short ): string {
 		global $wpdb;
@@ -334,6 +336,7 @@ final class YSTableMaker {
 		$tokens    = self::table( 'tokens' );
 		$backups   = self::table( 'backups' );
 		$cache     = self::table( 'cache' );
+		$jobs      = self::table( 'jobs' );
 
 		$sql = [];
 
@@ -540,6 +543,17 @@ final class YSTableMaker {
 			created_at datetime NOT NULL,
 			PRIMARY KEY  (cache_key),
 			KEY expires_at (expires_at)
+		) {$opts};";
+
+		// 匯入的背景工作（v10，YSImportJobs）：part 空字串＝工作紀錄本身，其他是附屬資料（進度、每段的列與結果、圖片物件、
+		// 進行中那一列的紀錄），值是 JSON。不是快取：每日清理只刪完成超過 7 天、或建立超過 30 天的工作。
+		$sql[] = "CREATE TABLE {$jobs} (
+			job_id varchar(32) NOT NULL,
+			part varchar(32) NOT NULL DEFAULT '',
+			part_value longtext NOT NULL,
+			updated_at datetime NOT NULL,
+			PRIMARY KEY  (job_id,part),
+			KEY updated_at (updated_at)
 		) {$opts};";
 
 		return $sql;

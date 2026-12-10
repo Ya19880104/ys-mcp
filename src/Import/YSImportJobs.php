@@ -2,12 +2,17 @@
 /**
  * 匯入背景工作：工作紀錄與排程（Action Scheduler 群組 ys-mcp-import；沒有 Action Scheduler 時退回 WP-Cron）。
  *
- * 工作紀錄存 option `ys_mcp_import_job_<id>`（autoload 關），附屬資料各存一列（同一個前綴＋後綴）：
- * - `_s`：進度（檔案匯入：游標、計數、心跳；只有拿到 run_<id> 鎖的程序會寫）；
- * - `_c<n>`：檔案匯入第 n 段要匯入的列（建立工作時就切好）；
- * - `_r<n>`：第 n 段每一列的結果（列號、動作、商品、錯誤、警告；job-get 用游標分頁讀）；
- * - `_i`：有圖片要背景下載的物件 id（商品或變體）；每個物件的下載計畫在它自己的 meta（YSImportImageJob::META_PLAN）。
- * 讀寫都直接查資料表、寫完清 WordPress 的 option 快取（別的程序剛寫的也讀得到）。
+ * 工作紀錄存在本外掛的資料表 {prefix}ys_mcp_jobs（YSTableMaker v10；不放 wp_options），一個工作一列主紀錄（part 空字串），
+ * 附屬資料各一列（part）：
+ * - `s`：進度（檔案匯入：游標、計數、延後的關聯；只有拿到 run_<id> 鎖的程序會寫，每幾列或每幾秒存一次）；
+ * - `w`：進行中的那一列與上次存進度之後做完的列（每列寫入前後各存一次，很小；程序被砍掉時靠它接回來）；
+ * - `k`：整個檔案會寫的 SKU（建立工作時存一次，延後關聯用）；
+ * - `c<n>`：檔案匯入第 n 段要匯入的列（建立工作時就切好）；
+ * - `r<n>`：第 n 段每一列的結果（列號、動作、商品、錯誤、警告；job-get 用游標分頁讀）；
+ * - `i`：有圖片要背景下載的物件 id（商品或變體）；每個物件的下載計畫在它自己的 meta（YSImportImageJob::META_PLAN）。
+ * 值存 JSON；讀寫都直接查資料表（沒有快取，別的程序剛寫的也讀得到）。寫入失敗回 false，呼叫端要停下來。
+ * 工作記下建立時的代理（agent_id）：代理被撤銷、停用或刪除，背景工作在下一段開始時就取消並記下原因（agent_problem()）。
+ * 看門狗最多重排 MAX_REQUEUES 次（每次都沒有進展才算），超過就標失敗。
  * 完成 7 天後（或建立 30 天後還沒完成）由每日排程清掉；解除安裝時連同排程一起清（YSImportUninstall）。
  * 測具用 run_now() 同步跑完（不排重試、不等排程）。
  *
@@ -16,16 +21,20 @@
 
 namespace YangSheep\MCP\Import;
 
+use YangSheep\MCP\Database\YSTableMaker;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSImportJobs {
 
-	public const GROUP         = 'ys-mcp-import';
-	public const OPTION_PREFIX = 'ys_mcp_import_job_';
-	public const HOOK_IMAGES   = 'ys_mcp_import_images';
-	public const HOOK_RUN      = 'ys_mcp_import_run';
-	public const HOOK_WATCH    = 'ys_mcp_import_watch';
-	public const HOOK_CLEANUP  = 'ys_mcp_import_cleanup';
+	public const GROUP        = 'ys-mcp-import';
+	public const HOOK_IMAGES  = 'ys_mcp_import_images';
+	public const HOOK_RUN     = 'ys_mcp_import_run';
+	public const HOOK_WATCH   = 'ys_mcp_import_watch';
+	public const HOOK_CLEANUP = 'ys_mcp_import_cleanup';
+
+	/** 資料表短名（YSTableMaker::table）。 */
+	public const TABLE = 'jobs';
 
 	/** 所有 hook（解除安裝、取消時用）。 */
 	public const HOOKS = [ self::HOOK_IMAGES, self::HOOK_RUN, self::HOOK_WATCH, self::HOOK_CLEANUP ];
@@ -50,6 +59,9 @@ final class YSImportJobs {
 
 	/** 看門狗間隔（秒）。 */
 	public const WATCH_DELAY = 300;
+
+	/** 看門狗最多重排幾次（沒有進展才算一次）。 */
+	public const MAX_REQUEUES = 20;
 
 	/**
 	 * 檔案匯入的執行者：工作紀錄的 runner 鍵 => 類別（要有 static run( string $job_id ): bool，回 true＝還沒做完）。
@@ -87,29 +99,35 @@ final class YSImportJobs {
 	 *
 	 * @param string               $type 類型（images、file）。
 	 * @param array<string, mixed> $data 其他內容。
-	 * @return string 工作 id。
+	 * @return string 工作 id；寫不進資料庫回空字串。
 	 */
 	public static function create( string $type, array $data ): string {
 		$prefix = self::TYPE_IMAGES === $type ? 'img_' : 'imp_';
+		$tries  = 0;
 		do {
 			$id = $prefix . strtolower( wp_generate_password( 12, false, false ) );
-		} while ( null !== self::read_raw( self::OPTION_PREFIX . $id ) );
+			++$tries;
+		} while ( null !== self::read_raw( $id, '' ) && $tries < 5 );
+		$agent  = class_exists( \YangSheep\MCP\Auth\YSRequestContext::class ) ? \YangSheep\MCP\Auth\YSRequestContext::agent_id() : 0;
 		$record = [
 			'id'          => $id,
 			'type'        => $type,
 			'user_id'     => get_current_user_id(),
+			'agent_id'    => $agent,
 			'created_gmt' => gmdate( 'Y-m-d H:i:s' ),
 			'finished'    => '',
 			'status'      => self::STATUS_QUEUED,
 			'cancelled'   => false,
 		] + $data;
-		self::write_raw( self::OPTION_PREFIX . $id, $record );
+		if ( ! self::write_raw( $id, '', $record ) ) {
+			return '';
+		}
 		self::ensure_cleanup();
 		return $id;
 	}
 
 	/**
-	 * 讀工作紀錄（不吃快取）。
+	 * 讀工作紀錄（直接查資料表）。
 	 *
 	 * @param string $id 工作 id。
 	 * @return array<string, mixed>|null
@@ -118,7 +136,7 @@ final class YSImportJobs {
 		if ( ! self::valid_id( $id ) ) {
 			return null;
 		}
-		$v = self::read_raw( self::OPTION_PREFIX . $id );
+		$v = self::read_raw( $id, '' );
 		return is_array( $v ) ? $v : null;
 	}
 
@@ -136,24 +154,29 @@ final class YSImportJobs {
 	 *
 	 * @param string               $id      工作 id。
 	 * @param array<string, mixed> $changes 要改的欄位。
+	 * @return bool 寫進去了（工作不存在回 false）。
 	 */
-	public static function update( string $id, array $changes ): void {
+	public static function update( string $id, array $changes ): bool {
 		$job = self::get( $id );
 		if ( null === $job ) {
-			return;
+			return false;
 		}
-		self::write_raw( self::OPTION_PREFIX . $id, array_merge( $job, $changes ) );
+		return self::write_raw( $id, '', array_merge( $job, $changes ) );
 	}
 
 	/**
-	 * 附屬資料（_s、_c<n>、_r<n>、_i）。
+	 * 附屬資料（s、w、k、c<n>、r<n>、i）。
 	 *
 	 * @param string $id     工作 id。
 	 * @param string $suffix 後綴（英數）。
 	 * @return mixed 沒有回 null。
 	 */
 	public static function part( string $id, string $suffix ) {
-		return self::read_raw( self::OPTION_PREFIX . $id . '_' . preg_replace( '/[^a-z0-9]/', '', $suffix ) );
+		$suffix = self::suffix( $suffix );
+		if ( '' === $suffix || ! self::valid_id( $id ) ) {
+			return null;
+		}
+		return self::read_raw( $id, $suffix );
 	}
 
 	/**
@@ -162,9 +185,29 @@ final class YSImportJobs {
 	 * @param string $id     工作 id。
 	 * @param string $suffix 後綴。
 	 * @param mixed  $value  值。
+	 * @return bool 寫進去了。
 	 */
-	public static function set_part( string $id, string $suffix, $value ): void {
-		self::write_raw( self::OPTION_PREFIX . $id . '_' . preg_replace( '/[^a-z0-9]/', '', $suffix ), $value );
+	public static function set_part( string $id, string $suffix, $value ): bool {
+		$suffix = self::suffix( $suffix );
+		if ( '' === $suffix || ! self::valid_id( $id ) ) {
+			return false;
+		}
+		return self::write_raw( $id, $suffix, $value );
+	}
+
+	/**
+	 * 刪附屬資料。
+	 *
+	 * @param string $id     工作 id。
+	 * @param string $suffix 後綴。
+	 */
+	public static function delete_part( string $id, string $suffix ): bool {
+		global $wpdb;
+		$suffix = self::suffix( $suffix );
+		if ( '' === $suffix || ! self::valid_id( $id ) ) {
+			return false;
+		}
+		return false !== $wpdb->delete( self::table(), [ 'job_id' => $id, 'part' => $suffix ], [ '%s', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/**
@@ -192,22 +235,24 @@ final class YSImportJobs {
 	/**
 	 * 取消：還沒跑的列不再匯入、還沒下載的圖片不再下載（已經寫好的商品與圖片留著）。
 	 *
-	 * @param string $id 工作 id。
+	 * @param string $id   工作 id。
+	 * @param string $note 取消的原因（選填；代理被撤銷時寫）。
 	 * @return bool 這次有取消（已經結束的回 false）。
 	 */
-	public static function cancel( string $id ): bool {
+	public static function cancel( string $id, string $note = '' ): bool {
 		$job = self::get( $id );
 		if ( null === $job || '' !== (string) ( $job['finished'] ?? '' ) ) {
 			return false;
 		}
-		self::update(
-			$id,
-			[
-				'cancelled' => true,
-				'status'    => self::STATUS_CANCELLED,
-				'finished'  => gmdate( 'Y-m-d H:i:s' ),
-			]
-		);
+		$changes = [
+			'cancelled' => true,
+			'status'    => self::STATUS_CANCELLED,
+			'finished'  => gmdate( 'Y-m-d H:i:s' ),
+		];
+		if ( '' !== $note ) {
+			$changes['note'] = $note;
+		}
+		self::update( $id, $changes );
 		self::unschedule( $id );
 		YSImportImageJob::cancel_plans( $id );
 		return true;
@@ -221,6 +266,51 @@ final class YSImportJobs {
 	public static function cancelled( string $id ): bool {
 		$job = self::get( $id );
 		return null === $job || ! empty( $job['cancelled'] );
+	}
+
+	/**
+	 * 建立工作的代理還能不能用（照 YS MCP 的驗證：存在、啟用中、金鑰沒過期、綁定的帳號還在）。
+	 * 不是代理建立的工作（WP-CLI、測具）不檢查。能用回空字串，不能用回原因。
+	 *
+	 * @param array<string, mixed> $job 工作紀錄。
+	 */
+	public static function agent_problem( array $job ): string {
+		$aid = (int) ( $job['agent_id'] ?? 0 );
+		if ( $aid <= 0 || ! class_exists( \YangSheep\MCP\Agents\YSAgentRepository::class ) ) {
+			return '';
+		}
+		$agent = \YangSheep\MCP\Agents\YSAgentRepository::find( $aid );
+		if ( ! is_array( $agent ) ) {
+			return "建立這個工作的代理 #{$aid} 已經刪除，工作停止。";
+		}
+		if ( \YangSheep\MCP\Agents\YSAgentRepository::STATUS_ACTIVE !== (string) ( $agent['status'] ?? '' ) ) {
+			return "建立這個工作的代理 #{$aid} 已經" . ( \YangSheep\MCP\Agents\YSAgentRepository::STATUS_REVOKED === (string) $agent['status'] ? '撤銷' : '停用' ) . '，工作停止。';
+		}
+		if ( ! empty( $agent['expires_at'] ) && strtotime( (string) $agent['expires_at'] . ' UTC' ) <= time() ) {
+			return "建立這個工作的代理 #{$aid} 的金鑰已經過期，工作停止。";
+		}
+		$uid  = (int) ( $agent['user_id'] ?? 0 );
+		$user = get_userdata( $uid );
+		if ( ! $user || ( is_multisite() && ! is_user_member_of_blog( $uid ) ) || $uid !== (int) ( $job['user_id'] ?? 0 ) ) {
+			return "建立這個工作的代理 #{$aid} 綁定的帳號已經不在（或換了帳號），工作停止。";
+		}
+		return '';
+	}
+
+	/**
+	 * 代理不能用了就取消工作並記原因。回 true＝已經停了，呼叫端不要再做。
+	 *
+	 * @param string               $id  工作 id。
+	 * @param array<string, mixed> $job 工作紀錄。
+	 */
+	public static function stop_if_agent_gone( string $id, array $job ): bool {
+		$why = self::agent_problem( $job );
+		if ( '' === $why ) {
+			return false;
+		}
+		self::cancel( $id, $why );
+		YSImportImageJob::log( "匯入工作 {$id}：{$why}" );
+		return true;
 	}
 
 	/**
@@ -240,9 +330,9 @@ final class YSImportJobs {
 	 * @param string $id  工作 id。
 	 * @param int[]  $ids 物件 id。
 	 */
-	public static function add_image_ids( string $id, array $ids ): void {
+	public static function add_image_ids( string $id, array $ids ): bool {
 		$all = array_values( array_unique( array_merge( self::image_ids( $id ), array_map( 'intval', $ids ) ) ) );
-		self::set_part( $id, 'i', $all );
+		return self::set_part( $id, 'i', $all );
 	}
 
 	/**
@@ -256,7 +346,23 @@ final class YSImportJobs {
 	}
 
 	/**
-	 * 工作做完了就標記完成：圖片工作＝所有圖片計畫都結束；檔案匯入＝列都跑完而且圖片都結束。
+	 * 做完了沒（唯讀）：圖片工作＝所有圖片計畫都結束；檔案匯入＝列都跑完而且圖片都結束。
+	 *
+	 * @param array<string, mixed> $job 工作紀錄。
+	 */
+	public static function complete( array $job ): bool {
+		$id = (string) ( $job['id'] ?? '' );
+		if ( self::TYPE_FILE === ( $job['type'] ?? '' ) ) {
+			$state = self::part( $id, 's' );
+			if ( ! is_array( $state ) || empty( $state['rows_done'] ) ) {
+				return false;
+			}
+		}
+		return 0 === YSImportImageJob::pending_objects( $id );
+	}
+
+	/**
+	 * 工作做完了就標記完成（背景程序呼叫；查詢工具不呼叫）。
 	 *
 	 * @param string $id 工作 id。
 	 */
@@ -265,16 +371,9 @@ final class YSImportJobs {
 		if ( null === $job || '' !== (string) ( $job['finished'] ?? '' ) ) {
 			return;
 		}
-		if ( self::TYPE_FILE === ( $job['type'] ?? '' ) ) {
-			$state = self::part( $id, 's' );
-			if ( ! is_array( $state ) || empty( $state['rows_done'] ) ) {
-				return;
-			}
+		if ( self::complete( $job ) ) {
+			self::mark_finished( $id );
 		}
-		if ( YSImportImageJob::pending_objects( $id ) > 0 ) {
-			return;
-		}
-		self::mark_finished( $id );
 	}
 
 	/* ───────────── 排程 ───────────── */
@@ -370,6 +469,9 @@ final class YSImportJobs {
 		if ( null === $job || '' !== (string) ( $job['finished'] ?? '' ) || self::TYPE_FILE !== ( $job['type'] ?? '' ) ) {
 			return;
 		}
+		if ( self::stop_if_agent_gone( $id, $job ) ) {
+			return;
+		}
 		$runner = self::runner( $job );
 		if ( null === $runner ) {
 			self::mark_finished( $id, self::STATUS_FAILED, '找不到這種工作的執行者。' );
@@ -386,6 +488,7 @@ final class YSImportJobs {
 
 	/**
 	 * 看門狗：工作還沒結束、也沒有排著或正在跑的執行動作 → 接著跑；還沒結束就再排下一次。
+	 * 接著跑（或重排卡住的圖片）算一次重排；兩次之間有進展（游標往前、圖片少了）就歸零，連續 MAX_REQUEUES 次沒進展就標失敗。
 	 *
 	 * @param string $id 工作 id。
 	 */
@@ -395,22 +498,46 @@ final class YSImportJobs {
 		if ( null === $job || '' !== (string) ( $job['finished'] ?? '' ) ) {
 			return;
 		}
+		if ( self::stop_if_agent_gone( $id, $job ) ) {
+			return;
+		}
+		$state    = self::TYPE_FILE === ( $job['type'] ?? '' ) ? self::part( $id, 's' ) : null;
+		$progress = ( is_array( $state ) ? (int) ( $state['cursor'] ?? 0 ) : 0 ) . '|' . YSImportImageJob::pending_objects( $id );
+		$requeued = false;
 		if ( self::TYPE_FILE === ( $job['type'] ?? '' ) ) {
-			$state = self::part( $id, 's' );
 			if ( ! ( is_array( $state ) && ! empty( $state['rows_done'] ) ) && [] === self::live_actions( self::HOOK_RUN, $id ) && ! YSImportLock::held( 'run_' . $id ) ) {
 				$next = is_array( $state ) ? (int) ( $state['runs'] ?? 0 ) : 0;
 				self::enqueue( self::HOOK_RUN, [ $id, $next ] );
+				$requeued = true;
 			}
 		}
 		// 圖片：計畫還沒結束、卻沒有排著的下載動作的物件，重新排一次。
 		foreach ( YSImportImageJob::stuck_objects( $id ) as $oid ) {
 			self::enqueue( self::HOOK_IMAGES, [ $id, $oid, 1 ] );
+			$requeued = true;
 		}
 		self::maybe_finish( $id );
 		$job = self::get( $id );
-		if ( null !== $job && '' === (string) ( $job['finished'] ?? '' ) ) {
-			self::schedule_watch( $id );
+		if ( null === $job || '' !== (string) ( $job['finished'] ?? '' ) ) {
+			return;
 		}
+		if ( $requeued ) {
+			$count = ( (string) ( $job['watch_progress'] ?? '' ) === $progress ) ? (int) ( $job['watch_requeues'] ?? 0 ) + 1 : 1;
+			if ( $count > self::MAX_REQUEUES ) {
+				self::unschedule( $id );
+				YSImportImageJob::cancel_plans( $id );
+				self::mark_finished( $id, self::STATUS_FAILED, '背景工作一直沒有進展（看門狗重排了 ' . self::MAX_REQUEUES . ' 次），已停止。請看 WooCommerce → 狀態 → 記錄（來源 ys-mcp-import）。' );
+				return;
+			}
+			self::update(
+				$id,
+				[
+					'watch_requeues' => $count,
+					'watch_progress' => $progress,
+				]
+			);
+		}
+		self::schedule_watch( $id );
 	}
 
 	/**
@@ -432,23 +559,17 @@ final class YSImportJobs {
 	/* ───────────── 清理 ───────────── */
 
 	/**
-	 * 所有工作 id（option 名稱掃描）。
+	 * 所有工作 id。
 	 *
 	 * @return string[]
 	 */
 	public static function all_ids(): array {
 		global $wpdb;
-		$names = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::OPTION_PREFIX ) . '%' )
-		);
-		$ids = [];
-		foreach ( (array) $names as $name ) {
-			$id = substr( (string) $name, strlen( self::OPTION_PREFIX ) );
-			if ( self::valid_id( $id ) ) {
-				$ids[] = $id;
-			}
-		}
-		return $ids;
+		$table = self::table();
+		$prev  = $wpdb->suppress_errors( true );
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT job_id FROM {$table} WHERE part = %s", '' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名固定
+		$wpdb->suppress_errors( $prev );
+		return array_values( array_filter( array_map( 'strval', (array) $ids ), [ self::class, 'valid_id' ] ) );
 	}
 
 	/**
@@ -463,13 +584,7 @@ final class YSImportJobs {
 		}
 		YSImportImageJob::forget_plans( $id );
 		self::unschedule( $id );
-		$parts = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::OPTION_PREFIX . $id . '_' ) . '%' )
-		);
-		foreach ( (array) $parts as $name ) {
-			self::delete_raw( (string) $name );
-		}
-		self::delete_raw( self::OPTION_PREFIX . $id );
+		$wpdb->delete( self::table(), [ 'job_id' => $id ], [ '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/**
@@ -494,6 +609,11 @@ final class YSImportJobs {
 				$deleted[] = $id;
 			}
 		}
+		// 匯入寫到一半被砍掉留下的半成品商品（帶標記、標記的鎖沒人拿的；審查 4）。
+		$partial = '\YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportPartial';
+		if ( class_exists( $partial ) && function_exists( 'wc_get_product' ) ) {
+			call_user_func( [ $partial, 'clean' ] );
+		}
 		return $deleted;
 	}
 
@@ -510,7 +630,7 @@ final class YSImportJobs {
 		}
 		self::$sync = true;
 		try {
-			if ( self::TYPE_FILE === ( $job['type'] ?? '' ) ) {
+			if ( self::TYPE_FILE === ( $job['type'] ?? '' ) && ! self::stop_if_agent_gone( $id, $job ) ) {
 				$runner = self::runner( $job );
 				for ( $i = 0; null !== $runner && $i < 10000; $i++ ) {
 					if ( ! (bool) call_user_func( [ $runner, 'run' ], $id ) || self::cancelled( $id ) ) {
@@ -605,60 +725,65 @@ final class YSImportJobs {
 		return $out;
 	}
 
-	/* ───────────── option 直接讀寫 ───────────── */
+	/* ───────────── 資料表直接讀寫 ───────────── */
+
+	/** 完整表名。 */
+	public static function table(): string {
+		return YSTableMaker::table( self::TABLE );
+	}
 
 	/**
-	 * 讀一個 option（直接查資料表，不吃快取）。
+	 * 讀一列（直接查資料表）。
 	 *
-	 * @param string $name option 名稱。
+	 * @param string $id   工作 id。
+	 * @param string $part 附屬資料（空字串＝工作紀錄）。
 	 * @return mixed 沒有回 null。
 	 */
-	public static function read_raw( string $name ) {
+	private static function read_raw( string $id, string $part ) {
 		global $wpdb;
-		$v = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		return is_string( $v ) ? maybe_unserialize( $v ) : null;
+		$table = self::table();
+		$prev  = $wpdb->suppress_errors( true );
+		$v     = $wpdb->get_var( $wpdb->prepare( "SELECT part_value FROM {$table} WHERE job_id = %s AND part = %s", $id, $part ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名固定
+		$wpdb->suppress_errors( $prev );
+		if ( ! is_string( $v ) ) {
+			return null;
+		}
+		return json_decode( $v, true );
 	}
 
 	/**
-	 * 寫一個 option（autoload 關；直接寫資料表，再清 WordPress 的快取）。
+	 * 寫一列（有就換掉）。
 	 *
-	 * @param string $name  option 名稱。
-	 * @param mixed  $value 值。
+	 * @param string $id    工作 id。
+	 * @param string $part  附屬資料（空字串＝工作紀錄）。
+	 * @param mixed  $value 值（存 JSON）。
+	 * @return bool 寫進去了。
 	 */
-	public static function write_raw( string $name, $value ): void {
+	private static function write_raw( string $id, string $part, $value ): bool {
 		global $wpdb;
-		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$json = wp_json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		if ( ! is_string( $json ) ) {
+			return false;
+		}
+		$table = self::table();
+		$ok    = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)",
-				$name,
-				maybe_serialize( $value )
+				"INSERT INTO {$table} (job_id, part, part_value, updated_at) VALUES (%s, %s, %s, %s) ON DUPLICATE KEY UPDATE part_value = VALUES(part_value), updated_at = VALUES(updated_at)", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名固定
+				$id,
+				$part,
+				$json,
+				gmdate( 'Y-m-d H:i:s' )
 			)
 		);
-		self::forget_cache( $name );
+		return false !== $ok;
 	}
 
 	/**
-	 * 刪一個 option（直接刪資料表，再清快取）。
+	 * 附屬資料的後綴：小寫英數、最長 32 字。
 	 *
-	 * @param string $name option 名稱。
+	 * @param string $suffix 後綴。
 	 */
-	private static function delete_raw( string $name ): void {
-		global $wpdb;
-		$wpdb->delete( $wpdb->options, [ 'option_name' => $name ], [ '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		self::forget_cache( $name );
-	}
-
-	/**
-	 * 清 WordPress 的 option 快取。
-	 *
-	 * @param string $name option 名稱。
-	 */
-	private static function forget_cache( string $name ): void {
-		wp_cache_delete( $name, 'options' );
-		$not = wp_cache_get( 'notoptions', 'options' );
-		if ( is_array( $not ) && isset( $not[ $name ] ) ) {
-			unset( $not[ $name ] );
-			wp_cache_set( 'notoptions', $not, 'options' );
-		}
+	private static function suffix( string $suffix ): string {
+		return substr( (string) preg_replace( '/[^a-z0-9]/', '', strtolower( $suffix ) ), 0, 32 );
 	}
 }

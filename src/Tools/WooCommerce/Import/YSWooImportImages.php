@@ -3,8 +3,9 @@
  * 商品匯入：圖片（images 與變體的 image）。
  *
  * 每張 { url | attachment_id, alt, title }；第一張是主圖、其餘是相簿（變體只有一張）。給了 images 就整份取代。
- * - attachment_id：要是媒體庫裡的圖片，直接掛（沒有替代文字時補上 alt）。
- * - url：同網址下載過的直接重用；其他的排背景下載（YSImportImageJob，SSRF 安全抓取），商品先存、圖片下載完再照原本的順序掛上。
+ * - attachment_id：要是媒體庫裡、綁定帳號讀得到（read_post）的圖片，直接掛；沒有替代文字時，帳號能編輯那個附件（edit_post）
+ *   才補上 alt，這一列失敗時拿掉。
+ * - url：同網址下載過、帳號讀得到的直接重用；其他的排背景下載（YSImportImageJob，SSRF 安全抓取），商品先存、圖片下載完再照原本的順序掛上。
  *   已上架的商品換圖時，舊圖先留著，全部下載結束而且有成功的才換（全部失敗保留舊圖）；新商品與草稿下載一張掛一張。
  * - 驗證只看網址字面（http／https、標準埠、沒有帳密）；真正下載時才查 DNS 與位址。
  *
@@ -70,6 +71,10 @@ final class YSWooImportImages {
 					$errors[] = "{$where}：媒體 #{$aid} 不存在或不是圖片。";
 					continue;
 				}
+				if ( ! current_user_can( 'read_post', $aid ) ) {
+					$errors[] = "{$where}：綁定的 WordPress 帳號不能讀取媒體 #{$aid}（私人的媒體不能掛到商品）。";
+					continue;
+				}
 				$key = 'id:' . $aid;
 				$slot = [
 					'url'           => '',
@@ -114,24 +119,43 @@ final class YSWooImportImages {
 
 	/**
 	 * 存檔前：把現在就有附件的圖掛到商品物件上（已上架而且還有要下載的：先不動，等下載完一起換）。
+	 * 現有的附件（attachment_id 或同網址重用的）沒有替代文字時，帳號能編輯那個附件才補上（審查 11），
+	 * 補了哪些記在 $alts（附件 id => 補上的字），這一列失敗時 undo_alts() 拿掉。
 	 *
 	 * @param \WC_Product                      $product  商品或變體。
 	 * @param array<int, array<string, mixed>> $slots    slots。
 	 * @param bool                             $keep_old 已上架。
+	 * @param array<int, string>               $alts     （傳址）補上的替代文字。
 	 */
-	public static function set_now( \WC_Product $product, array $slots, bool $keep_old ): void {
+	public static function set_now( \WC_Product $product, array $slots, bool $keep_old, array &$alts = [] ): void {
 		if ( $keep_old && self::pending( $slots ) > 0 ) {
 			return;
 		}
 		$ids = YSImportImageJob::resolved_ids( [ 'slots' => $slots ] );
 		foreach ( $slots as $s ) {
-			if ( (int) $s['attachment_id'] > 0 && '' !== (string) $s['alt'] ) {
-				YSImportImageFetcher::maybe_alt( (int) $s['attachment_id'], (string) $s['alt'] );
+			$aid = (int) $s['attachment_id'];
+			if ( $aid <= 0 || '' === (string) $s['alt'] || ! current_user_can( 'edit_post', $aid ) || '' !== (string) get_post_meta( $aid, '_wp_attachment_image_alt', true ) ) {
+				continue;
 			}
+			YSImportImageFetcher::maybe_alt( $aid, (string) $s['alt'] );
+			$alts[ $aid ] = (string) get_post_meta( $aid, '_wp_attachment_image_alt', true );
 		}
 		$product->set_image_id( $ids[0] ?? '' );
 		if ( ! $product->is_type( 'variation' ) ) {
 			$product->set_gallery_image_ids( array_slice( $ids, 1 ) );
+		}
+	}
+
+	/**
+	 * 失敗還原：拿掉這一列補上的替代文字（之後被別人改過的不動）。
+	 *
+	 * @param array<int, string> $alts set_now() 記的。
+	 */
+	public static function undo_alts( array $alts ): void {
+		foreach ( $alts as $aid => $alt ) {
+			if ( (string) get_post_meta( (int) $aid, '_wp_attachment_image_alt', true ) === (string) $alt ) {
+				delete_post_meta( (int) $aid, '_wp_attachment_image_alt' );
+			}
 		}
 	}
 

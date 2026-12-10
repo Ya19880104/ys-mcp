@@ -3,15 +3,19 @@
  * 工具：woocommerce-products-import-file（寫）、woocommerce-import-job-get（讀）、woocommerce-import-job-cancel（寫）。
  *
  * 檔案匯入流程：先 dry_run（不寫、不用核准）→ 回前 20 列的解析與規劃、總列數、檔案雜湊 →
- * 正式執行帶 expected_rows 與 file_hash（同一個檔案）→ 一律要核准 → 建立背景工作（Action Scheduler 分段跑，每段有時間預算）→
+ * 正式執行帶 expected_rows 與 file_hash（同一個檔案）→ 一律要核准、而且算破壞性（risk_when），只有網站管理員能核准
+ *（不用 always_approval：那是整個工具一律要核准，連 dry_run 都要）→ 建立背景工作（Action Scheduler 分段跑，每段有時間預算）→
  * 用 woocommerce-import-job-get 查進度與每列結果（錯誤用游標分頁）。
  * 核准單：整個檔案的比對結果（建立／更新／略過、幾列會上架或改到已上架商品）＋前 20 列的前 → 後；其餘的列在背景逐列驗證，不合格的略過並記在結果裡。
+ * 核准單也記下整個檔案每列的比對指紋（YSWooImportApproval）：背景逐列執行時重新比對，跟核准時不同的那一列標失敗、不寫。
+ * import-job-get 只讀（工作狀態由背景程序與看門狗改）。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
  */
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Import\YSImportImageJob;
 use YangSheep\MCP\Import\YSImportJobs;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
@@ -42,7 +46,8 @@ final class YSWooImportFileTools {
 			'products-import-file' => [
 				'label'         => '從 CSV 檔匯入商品',
 				'description'   => '從 CSV 檔（媒體庫的 attachment_id 或網址）批次建立或更新商品，取代 WooCommerce／WebToffee 的 CSV 匯入。format：woocommerce（WooCommerce 內建匯出）、webtoffee（post_title、tax:、meta:、attribute: 欄）、custom（mapping 指定欄名對應）。'
-					. '先用 dry_run: true（不寫、不用核准）看前 20 列的解析與結果、總列數與 file_hash；正式執行帶 expected_rows 與 file_hash，一律要網站管理員核准，核准後在背景分段執行（最多 ' . YSWooImportCsv::MAX_FILE_ROWS . ' 列），回 job_id，用 woocommerce-import-job-get 查進度與每列結果。'
+					. '先用 dry_run: true（不寫、不用核准）看前 20 列的解析與結果、總列數與 file_hash；正式執行帶 expected_rows 與 file_hash，一律算破壞性操作、要核准，而且只有網站管理員能核准（「我的核准單」不能核准），核准後在背景分段執行（最多 ' . YSWooImportCsv::MAX_FILE_ROWS . ' 列），回 job_id，用 woocommerce-import-job-get 查進度與每列結果。'
+					. '背景執行時每列重新比對，比對到的商品跟核准時不同的那一列標失敗、不寫。'
 					. '比對與更新選項同 woocommerce-products-import（match_by、on_existing、update_fields…）。空白儲存格預設不改（empty_cells: clear 才清掉）。',
 				'risk'          => YSAbilityPolicy::RISK_WRITE,
 				'capability'    => 'edit_products',
@@ -74,6 +79,7 @@ final class YSWooImportFileTools {
 				'validate'      => [ self::class, 'validate' ],
 				'preview'       => [ self::class, 'approval_preview' ],
 				'approval_when' => [ self::class, 'approval_when' ],
+				'risk_when'     => [ self::class, 'risk_when' ],
 			],
 			'import-job-get'       => [
 				'label'        => '查匯入工作',
@@ -115,6 +121,15 @@ final class YSWooImportFileTools {
 	 */
 	public static function approval_when( $input = null ): bool {
 		return ! self::dry( $input );
+	}
+
+	/**
+	 * 正式執行一律算破壞性（只有網站管理員能核准）；dry_run 是寫入工具本身的風險（不寫、不用核准）。
+	 *
+	 * @param mixed $input 輸入。
+	 */
+	public static function risk_when( $input = null ): string {
+		return self::dry( $input ) ? YSAbilityPolicy::RISK_WRITE : YSAbilityPolicy::RISK_DESTRUCTIVE;
 	}
 
 	/**
@@ -176,6 +191,8 @@ final class YSWooImportFileTools {
 			'summary'  => '從 CSV 匯入 ' . $a['loaded']['total'] . " 個商品：建立 {$m['counts']['create']}、更新 {$m['counts']['update']}、略過 {$m['counts']['skip']}；其中 {$m['live']} 個會上架或改到已上架的商品。背景執行。",
 			'rows'     => array_slice( $rows, 0, 60 ),
 			'warnings' => array_slice( $warnings, 0, 20 ),
+			// 伺服器端紀錄（不顯示）：整個檔案每列的比對指紋，背景逐列執行時再比（YSWooImportApproval）。
+			YSApprovalPreview::STATE_KEY => YSWooImportApproval::state( $m['fp'] ),
 		];
 	}
 
@@ -196,6 +213,15 @@ final class YSWooImportFileTools {
 		}
 		$loaded = YSWooImportCsv::load( $input );
 		YSWooImportCsv::forget();
+		// 經核准執行：核准單記的每列比對指紋放進每列，背景執行時逐列比（審查 3）。
+		$approval = YSWooImportApproval::approval_id();
+		$expect   = null;
+		if ( $approval > 0 ) {
+			$expect = YSWooImportApproval::fingerprints( $approval );
+			if ( null === $expect || count( $expect ) !== count( $loaded['items'] ) ) {
+				return new \WP_Error( 'ys_mcp_import_state_missing', '核准單沒有記下（或對不上）整個檔案的比對結果，沒有建立工作；請重新 dry_run 再送出，開一張新的核准單。' );
+			}
+		}
 		$opts  = YSWooImportPlanner::options( $input );
 		$skus  = [];
 		$rows  = [];
@@ -211,12 +237,16 @@ final class YSWooImportFileTools {
 					$dup
 				);
 			}
-			$rows[] = [
+			$item = [
 				'line'   => (int) $it['line'],
 				'vlines' => array_map( 'intval', (array) $it['vlines'] ),
 				'row'    => $it['row'],
 				'error'  => $error,
 			];
+			if ( null !== $expect ) {
+				$item['expect'] = (string) $expect[ $i ];
+			}
+			$rows[] = $item;
 			if ( is_string( $it['row']['sku'] ?? null ) && '' !== trim( $it['row']['sku'] ) ) {
 				$skus[ trim( $it['row']['sku'] ) ] = true;
 			}
@@ -233,10 +263,13 @@ final class YSWooImportFileTools {
 				'chunk'   => YSWooImportFileRunner::CHUNK,
 			]
 		);
-		foreach ( array_chunk( $rows, YSWooImportFileRunner::CHUNK ) as $n => $chunk ) {
-			YSImportJobs::set_part( $job, 'c' . $n, $chunk );
+		$ok = '' !== $job;
+		foreach ( $ok ? array_chunk( $rows, YSWooImportFileRunner::CHUNK ) : [] as $n => $chunk ) {
+			$ok = $ok && YSImportJobs::set_part( $job, 'c' . $n, $chunk );
 		}
-		YSImportJobs::set_part(
+		// 整個檔案的 SKU 另存一份（延後關聯用；不跟著進度每次重寫，審查 7）。
+		$ok = $ok && YSImportJobs::set_part( $job, 'k', $skus );
+		$ok = $ok && YSImportJobs::set_part(
 			$job,
 			's',
 			[
@@ -250,9 +283,14 @@ final class YSWooImportFileTools {
 				],
 				'rows_done' => false,
 				'deferred'  => [],
-				'skus'      => $skus,
 			]
 		);
+		if ( ! $ok ) {
+			if ( '' !== $job ) {
+				YSImportJobs::delete( $job );
+			}
+			return new \WP_Error( 'ys_mcp_import_job_write', '工作資料寫不進資料庫（資料表 ' . YSImportJobs::table() . '），沒有建立工作；請稍後再試或聯絡網站管理員。' );
+		}
 		YSImportJobs::enqueue( YSImportJobs::HOOK_RUN, [ $job, 0 ] );
 		YSImportJobs::schedule_watch( $job );
 		return [
@@ -385,8 +423,7 @@ final class YSWooImportFileTools {
 		if ( null === $job ) {
 			return new \WP_Error( 'ys_mcp_import_job_not_found', '找不到這個匯入工作。' );
 		}
-		YSImportJobs::maybe_finish( $id );
-		$job    = (array) YSImportJobs::get( $id );
+		// 只讀（審查 9）：工作狀態由背景程序與看門狗改；這裡做完了但還沒標記時，回報「收尾中」。
 		$images = YSImportImageJob::report( $id, max( 0, (int) ( $input['image_offset'] ?? 0 ) ), 50 );
 		$out    = [
 			'job_id'   => $id,
@@ -411,6 +448,10 @@ final class YSWooImportFileTools {
 			$page            = self::results( $id, (int) ( $job['chunk'] ?? YSWooImportFileRunner::CHUNK ), (int) ( $state['cursor'] ?? 0 ), max( 0, (int) ( $input['cursor'] ?? 0 ) ), min( self::MAX_PAGE, max( 1, (int) ( $input['limit'] ?? 50 ) ) ), (string) ( $input['only'] ?? 'problems' ) );
 			$out['rows']        = $page['rows'];
 			$out['next_cursor'] = $page['next'];
+		}
+		if ( '' === (string) $job['finished'] && YSImportJobs::complete( $job ) ) {
+			$out['next'] = '列與圖片都處理完了，背景程序收尾中（狀態稍後會變成 done）。';
+			return $out;
 		}
 		$out['next'] = '' === (string) $job['finished']
 			? '工作還在跑，稍後再查。'

@@ -3,8 +3,11 @@
  * 工具：woocommerce-products-import-preview（讀）、woocommerce-products-import（寫）。
  *
  * - preview：最多 100 列，每列判斷建立／更新／略過、驗證、列出前 → 後，不寫。
- * - import：最多 50 列。核准（approval_when）：任何一列會變成上架（publish、private）或更新已上架的商品 → 要核准；只建或改草稿、待審 → 自動。
+ * - import：最多 50 列。任何一列會變成上架（publish、private）或更新已上架的商品 → 依輸入算破壞性（risk_when），
+ *   一定要核准、而且只有網站管理員能核准；只建或改草稿、待審 → 自動。
  *   要核准時（或授權設成要核准）有任何一列不合格就不開單；不用核准時，不合格的列回錯誤、其他列照寫（每列各自成敗，失敗的整列退回）。
+ *   核准單記下每列的比對指紋（YSWooImportApproval）：執行時重新規劃，比對到的商品跟核准時不同的那一列不寫。
+ *   每列寫入時帶半成品標記（YSWooImportPartial）：程序在寫到一半時被砍掉，下次匯入前先清掉。
  *   圖片網址在背景下載（回 image_job_id，用 woocommerce-import-job-get 查）。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
@@ -12,6 +15,7 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Import\YSImportImageJob;
 use YangSheep\MCP\Import\YSImportJobs;
 use YangSheep\MCP\Server\YSToolCatalog;
@@ -58,7 +62,8 @@ final class YSWooImportTools {
 				'label'          => '批次建立或更新商品',
 				'description'    => '一次建立或更新最多 50 個商品（取代 CSV 匯入）：簡單、可變（含變體）、外部、組合商品；分類／標籤／品牌（id 或「父 > 子」路徑）、屬性、圖片網址（背景下載）、追加與交叉銷售、自訂欄位（fields）、Rank Math SEO（rank_math）。'
 					. '用 match_by 比對既有商品（sku 預設、id、global_unique_id、import_key），update_fields 只改指定欄位群。新增的商品預設是草稿。'
-					. '會上架（publish、private）或改到已上架的商品要網站管理員核准，只建或改草稿自動執行；要核准時有任何一列不合格就不開單。先用 woocommerce-products-import-preview 看結果。'
+					. '會上架（publish、private）或改到已上架的商品算破壞性操作：一定要核准，而且只有網站管理員能核准（「我的核准單」不能核准）；只建或改草稿、待審自動執行。要核准時有任何一列不合格就不開單。先用 woocommerce-products-import-preview 看結果。'
+					. '核准後執行前會重新比對，比對到的商品跟核准時不同（被改過、刪掉或新增了同 SKU）的那一列不寫，要重新預覽。'
 					. '每列各自成敗（失敗的列整列退回）；回傳每列結果與圖片背景工作的 image_job_id（用 woocommerce-import-job-get 查）。',
 				'risk'           => YSAbilityPolicy::RISK_WRITE,
 				'capability'     => 'edit_products',
@@ -69,6 +74,7 @@ final class YSWooImportTools {
 				'validate'       => [ self::class, 'validate' ],
 				'preview'        => [ self::class, 'approval_preview' ],
 				'approval_when'  => [ self::class, 'approval_when' ],
+				'risk_when'      => [ self::class, 'risk_when' ],
 			],
 		];
 	}
@@ -169,6 +175,15 @@ final class YSWooImportTools {
 	}
 
 	/**
+	 * 依輸入升級風險：任何一列會上架或改到已上架的商品 → 破壞性（只有網站管理員能核准，YSToolCaller::input_escalation）。
+	 *
+	 * @param mixed $input 輸入。
+	 */
+	public static function risk_when( $input = null ): string {
+		return self::plan( $input )['live'] ? YSAbilityPolicy::RISK_DESTRUCTIVE : YSAbilityPolicy::RISK_WRITE;
+	}
+
+	/**
 	 * 核准單預覽：每列一行（動作、商品、主要的前 → 後）。
 	 *
 	 * @param mixed $input 輸入。
@@ -196,6 +211,8 @@ final class YSWooImportTools {
 			'summary'  => "商品匯入：建立 {$c['create']}、更新 {$c['update']}、略過 {$c['skip']}" . ( $c['error'] > 0 ? "、不合格 {$c['error']}" : '' ) . "；其中 {$live} 個會上架或改到已上架的商品。",
 			'rows'     => $rows,
 			'warnings' => array_slice( array_values( array_unique( $warn ) ), 0, 20 ),
+			// 伺服器端紀錄（不顯示）：每列的比對指紋，執行時重新規劃再比（YSWooImportApproval）。
+			YSApprovalPreview::STATE_KEY => YSWooImportApproval::state( array_map( static fn( array $p ): string => YSWooImportPlanner::fingerprint( $p ), $plan['rows'] ) ),
 		];
 	}
 
@@ -206,8 +223,27 @@ final class YSWooImportTools {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function import( $input = null ) {
+		// 先清掉中斷留下的半成品（YSWooImportPartial），再重新規劃。
+		YSWooImportPartial::clean();
 		$plan = self::plan( $input, true );
 		self::forget();
+		// 經核准執行：每列跟核准時的比對指紋比，對不上的不寫（審查 3）。
+		$approval = YSWooImportApproval::approval_id();
+		if ( $approval > 0 ) {
+			$expect = YSWooImportApproval::fingerprints( $approval );
+			foreach ( $plan['rows'] as $k => $p ) {
+				if ( 'error' === $p['action'] ) {
+					continue;
+				}
+				$now  = YSWooImportPlanner::fingerprint( $p );
+				$want = null !== $expect ? ( $expect[ (int) $p['index'] ] ?? null ) : null;
+				if ( $want !== $now ) {
+					$plan['rows'][ $k ]['errors'][] = null === $expect ? YSWooImportApproval::MISSING : YSWooImportApproval::mismatch( (string) $want, $now );
+					$plan['rows'][ $k ]['action']   = 'error';
+				}
+			}
+		}
+		$hash      = md5( (string) wp_json_encode( $input ) );
 		$job       = '';
 		$image_job = static function () use ( &$job ): string {
 			if ( '' === $job ) {
@@ -218,7 +254,7 @@ final class YSWooImportTools {
 		$results = [];
 		$objects = [];
 		foreach ( $plan['rows'] as $p ) {
-			$res       = YSWooImportWriter::write( $p, $image_job );
+			$res       = YSWooImportWriter::write( $p, $image_job, YSWooImportPartial::sync_tag( $hash, (int) $p['index'] ) );
 			$objects   = array_merge( $objects, $res['image_objects'] );
 			$results[] = $res;
 		}

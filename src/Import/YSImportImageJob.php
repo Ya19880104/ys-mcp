@@ -154,6 +154,10 @@ final class YSImportImageJob {
 			self::close( $object_id, $job_id, '工作已取消，沒有下載的圖片不再下載。' );
 			return false;
 		}
+		// 建立工作的代理被撤銷、停用或刪除：整個工作取消（cancel() 會把每個物件的計畫標成結束）。
+		if ( YSImportJobs::stop_if_agent_gone( $job_id, $job ) ) {
+			return false;
+		}
 		$product = wc_get_product( $object_id );
 		if ( ! $product instanceof \WC_Product ) {
 			return false;

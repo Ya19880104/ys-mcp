@@ -6,8 +6,11 @@
  * 比對到剛好一個才算；對到多個 → 錯誤並列候選（完整路徑）。名稱比對不分大小寫、HTML 實體先解開（WordPress 把 & 存成 &amp;）。
  * 找不到時：create_missing_terms=true 才建立，這時把路徑當成從最上層開始的完整路徑，沿路找現有的父層、建出缺的那幾層；
  * 沒開就是錯誤（列出名稱相近的候選）。標籤收 id 或名稱（沒有階層）。
- * 整個分類法一次讀進記憶體（同一個請求只讀一次；有人新增或改了詞就重讀），不逐筆查資料庫。
- * 解析（plan）只讀不寫；建立（resolve_for_write）在寫商品時做，建出來的 id 記在 $created 裡（失敗時呼叫端可以刪掉沒用到的）。
+ * 整個分類法一次讀進記憶體（同一個請求只讀一次），不逐筆查資料庫。之後只跟著這個分類法自己的 created_term、edited_term、
+ * delete_term 補上、改掉或拿掉那一個詞（存商品時其他分類法的詞有變動也不重讀；審查 6）；背景工作每段開始呼叫 forget()
+ * 重讀一次（別的程序可能改過）。
+ * 解析（plan）只讀不寫；建立（resolve_for_write）在寫商品時做，建出來的 id 記在 $created 裡，也直接補進索引
+ *（失敗時呼叫端用 delete_unused() 刪掉：只刪這一列自己建的、而且 term_relationships 裡沒有任何物件掛著、也沒有子層的）。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
  */
@@ -29,8 +32,11 @@ final class YSWooImportTerms {
 	/** 名稱最長幾字。 */
 	public const MAX_NAME = 200;
 
-	/** @var array<string, array{terms: array<int, array{id:int, name:string, slug:string, norm:string, parent:int}>, by_norm: array<string, int[]>, by_slug: array<string, int>, changed: string}> */
+	/** @var array<string, array{terms: array<int, array{id:int, name:string, slug:string, norm:string, parent:int}>, by_norm: array<string, int[]>, by_slug: array<string, int>}> */
 	private static array $index = [];
+
+	/** @var bool 詞的 hook 掛了沒。 */
+	private static bool $hooked = false;
 
 	/**
 	 * 分類法的中文名稱（訊息用）。
@@ -51,7 +57,7 @@ final class YSWooImportTerms {
 	}
 
 	/**
-	 * 清掉記憶體索引。
+	 * 清掉記憶體索引（下次用到時重讀；背景工作每段開始呼叫）。
 	 *
 	 * @param string $taxonomy 分類法；空字串＝全部。
 	 */
@@ -75,20 +81,22 @@ final class YSWooImportTerms {
 	}
 
 	/**
-	 * 分類法的索引。
+	 * 分類法的索引（第一次用到時整個讀進來，之後跟著詞的 hook 更新）。
 	 *
 	 * @param string $taxonomy 分類法。
-	 * @return array{terms: array<int, array{id:int, name:string, slug:string, norm:string, parent:int}>, by_norm: array<string, int[]>, by_slug: array<string, int>, changed: string}
+	 * @return array{terms: array<int, array{id:int, name:string, slug:string, norm:string, parent:int}>, by_norm: array<string, int[]>, by_slug: array<string, int>}
 	 */
 	private static function index( string $taxonomy ): array {
-		$changed = function_exists( 'wp_cache_get_last_changed' ) ? (string) wp_cache_get_last_changed( 'terms' ) : '';
-		if ( isset( self::$index[ $taxonomy ] ) && self::$index[ $taxonomy ]['changed'] === $changed ) {
+		self::hook();
+		if ( isset( self::$index[ $taxonomy ] ) ) {
 			return self::$index[ $taxonomy ];
 		}
-		$terms   = [];
-		$by_norm = [];
-		$by_slug = [];
-		$rows    = taxonomy_exists( $taxonomy ) ? get_terms(
+		self::$index[ $taxonomy ] = [
+			'terms'   => [],
+			'by_norm' => [],
+			'by_slug' => [],
+		];
+		$rows = taxonomy_exists( $taxonomy ) ? get_terms(
 			[
 				'taxonomy'               => $taxonomy,
 				'hide_empty'             => false,
@@ -97,28 +105,110 @@ final class YSWooImportTerms {
 			]
 		) : [];
 		foreach ( is_array( $rows ) ? $rows : [] as $t ) {
-			if ( ! $t instanceof \WP_Term ) {
-				continue;
+			if ( $t instanceof \WP_Term ) {
+				self::put_term( $taxonomy, $t );
 			}
-			$name                    = html_entity_decode( (string) $t->name, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-			$norm                    = self::norm( $name );
-			$terms[ $t->term_id ]    = [
-				'id'     => (int) $t->term_id,
-				'name'   => $name,
-				'slug'   => (string) $t->slug,
-				'norm'   => $norm,
-				'parent' => (int) $t->parent,
-			];
-			$by_norm[ $norm ][]      = (int) $t->term_id;
-			$by_slug[ (string) $t->slug ] = (int) $t->term_id;
 		}
-		self::$index[ $taxonomy ] = [
-			'terms'   => $terms,
-			'by_norm' => $by_norm,
-			'by_slug' => $by_slug,
-			'changed' => $changed,
-		];
 		return self::$index[ $taxonomy ];
+	}
+
+	/** 掛詞的 hook（一次）：已經讀進來的分類法只補、改、拿掉那一個詞。 */
+	private static function hook(): void {
+		if ( self::$hooked ) {
+			return;
+		}
+		self::$hooked = true;
+		add_action( 'created_term', [ self::class, 'on_term_saved' ], 10, 3 );
+		add_action( 'edited_term', [ self::class, 'on_term_saved' ], 10, 3 );
+		add_action( 'delete_term', [ self::class, 'on_term_deleted' ], 10, 3 );
+	}
+
+	/**
+	 * hook：詞新增或修改了（只處理已經讀進來的分類法）。
+	 *
+	 * @param int    $term_id  term id。
+	 * @param int    $tt_id    term_taxonomy id。
+	 * @param string $taxonomy 分類法。
+	 */
+	public static function on_term_saved( $term_id, $tt_id = 0, $taxonomy = '' ): void {
+		unset( $tt_id );
+		$taxonomy = (string) $taxonomy;
+		if ( ! isset( self::$index[ $taxonomy ] ) ) {
+			return;
+		}
+		$term = get_term( (int) $term_id, $taxonomy );
+		if ( $term instanceof \WP_Term ) {
+			self::put_term( $taxonomy, $term );
+		}
+	}
+
+	/**
+	 * hook：詞刪掉了。
+	 *
+	 * @param int    $term_id  term id。
+	 * @param int    $tt_id    term_taxonomy id。
+	 * @param string $taxonomy 分類法。
+	 */
+	public static function on_term_deleted( $term_id, $tt_id = 0, $taxonomy = '' ): void {
+		unset( $tt_id );
+		$taxonomy = (string) $taxonomy;
+		if ( isset( self::$index[ $taxonomy ] ) ) {
+			self::drop_term( $taxonomy, (int) $term_id );
+		}
+	}
+
+	/**
+	 * 把一個詞放進索引（已經有就先拿掉舊的名稱與代稱對照）。
+	 *
+	 * @param string   $taxonomy 分類法。
+	 * @param \WP_Term $t        詞。
+	 */
+	private static function put_term( string $taxonomy, \WP_Term $t ): void {
+		$id = (int) $t->term_id;
+		self::drop_term( $taxonomy, $id );
+		$name = html_entity_decode( (string) $t->name, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$norm = self::norm( $name );
+		self::$index[ $taxonomy ]['terms'][ $id ]                     = [
+			'id'     => $id,
+			'name'   => $name,
+			'slug'   => (string) $t->slug,
+			'norm'   => $norm,
+			'parent' => (int) $t->parent,
+		];
+		self::$index[ $taxonomy ]['by_norm'][ $norm ][]               = $id;
+		self::$index[ $taxonomy ]['by_slug'][ (string) $t->slug ]     = $id;
+	}
+
+	/**
+	 * 從索引拿掉一個詞。
+	 *
+	 * @param string $taxonomy 分類法。
+	 * @param int    $id       term id。
+	 */
+	private static function drop_term( string $taxonomy, int $id ): void {
+		$old = self::$index[ $taxonomy ]['terms'][ $id ] ?? null;
+		if ( null === $old ) {
+			return;
+		}
+		unset( self::$index[ $taxonomy ]['terms'][ $id ] );
+		$left = array_values( array_diff( self::$index[ $taxonomy ]['by_norm'][ $old['norm'] ] ?? [], [ $id ] ) );
+		if ( [] === $left ) {
+			unset( self::$index[ $taxonomy ]['by_norm'][ $old['norm'] ] );
+		} else {
+			self::$index[ $taxonomy ]['by_norm'][ $old['norm'] ] = $left;
+		}
+		if ( ( self::$index[ $taxonomy ]['by_slug'][ $old['slug'] ] ?? 0 ) === $id ) {
+			unset( self::$index[ $taxonomy ]['by_slug'][ $old['slug'] ] );
+		}
+	}
+
+	/**
+	 * 測具用：這個分類法現在有沒有讀進記憶體。
+	 *
+	 * @param string $taxonomy 分類法。
+	 */
+	public static function loaded( string $taxonomy ): bool {
+		return isset( self::$index[ $taxonomy ] );
 	}
 
 	/**
@@ -361,38 +451,39 @@ final class YSWooImportTerms {
 			}
 			$parent    = (int) $made['term_id'];
 			$created[] = $parent;
+			// 建出來的詞直接補進索引（created_term hook 也會補；這裡再補一次，hook 被拿掉時也對）。
+			$term = get_term( $parent, $taxonomy );
+			if ( $term instanceof \WP_Term ) {
+				self::put_term( $taxonomy, $term );
+			}
 		}
-		self::forget( $taxonomy );
 		return $parent;
 	}
 
 	/**
-	 * 刪掉這次建立、但沒有任何東西用到的詞（失敗還原用；由子到父刪）。
+	 * 刪掉這一列自己建立、但沒有任何物件掛著的詞（失敗還原用；由子到父刪）。
+	 * 「有沒有物件掛著」直接查 term_relationships（count 欄位只算已發布的、而且可能還沒更新；審查 13），有子層的也不刪。
 	 *
 	 * @param string $taxonomy 分類法。
-	 * @param int[]  $ids      建立的 id。
+	 * @param int[]  $ids      這一列建立的 id。
 	 */
 	public static function delete_unused( string $taxonomy, array $ids ): void {
+		global $wpdb;
 		foreach ( array_reverse( $ids ) as $id ) {
-			clean_term_cache( (int) $id, $taxonomy );
-			$term = get_term( (int) $id, $taxonomy );
-			if ( ! $term instanceof \WP_Term || (int) $term->count > 0 ) {
+			$tt = (int) $wpdb->get_var( $wpdb->prepare( "SELECT term_taxonomy_id FROM {$wpdb->term_taxonomy} WHERE term_id = %d AND taxonomy = %s", (int) $id, $taxonomy ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( $tt <= 0 ) {
 				continue;
 			}
-			$children = get_terms(
-				[
-					'taxonomy'   => $taxonomy,
-					'parent'     => (int) $id,
-					'hide_empty' => false,
-					'fields'     => 'ids',
-				]
-			);
-			if ( is_array( $children ) && [] !== $children ) {
+			$used = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->term_relationships} WHERE term_taxonomy_id = %d", $tt ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$kids = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->term_taxonomy} WHERE parent = %d AND taxonomy = %s", (int) $id, $taxonomy ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( $used > 0 || $kids > 0 ) {
 				continue;
 			}
 			wp_delete_term( (int) $id, $taxonomy );
+			if ( isset( self::$index[ $taxonomy ] ) ) {
+				self::drop_term( $taxonomy, (int) $id );
+			}
 		}
-		self::forget( $taxonomy );
 	}
 
 	/**

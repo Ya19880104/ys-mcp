@@ -31,11 +31,11 @@
 | `ys-mcp__woocommerce-order-refund-create` | 記一筆退款（不退錢） | 永遠要核准 |
 | `ys-mcp__woocommerce-coupon-upsert` | 新增或修改優惠券 | 要核准 |
 | `ys-mcp__woocommerce-products-import-preview` | 批次匯入前先看結果（最多 100 列） | 讀 |
-| `ys-mcp__woocommerce-products-import` | 批次建立或更新商品（最多 50 列） | 寫；會上架或改到已上架的商品要核准 |
-| `ys-mcp__woocommerce-products-import-file` | 從 CSV 檔匯入（背景執行） | 正式執行永遠要核准（dry_run 不用） |
+| `ys-mcp__woocommerce-products-import` | 批次建立或更新商品（最多 50 列） | 寫；會上架或改到已上架的商品算破壞性，要網站管理員核准 |
+| `ys-mcp__woocommerce-products-import-file` | 從 CSV 檔匯入（背景執行） | 正式執行永遠要網站管理員核准（dry_run 不用） |
 | `ys-mcp__woocommerce-import-job-get` | 查匯入背景工作的進度與每列結果 | 讀 |
 | `ys-mcp__woocommerce-import-job-cancel` | 取消匯入背景工作 | 寫 |
-| `ys-mcp__woocommerce-products-bulk-status` | 最多 200 個商品改上下架或移到垃圾桶 | 要核准 |
+| `ys-mcp__woocommerce-products-bulk-status` | 最多 200 個商品改上下架或移到垃圾桶 | 要核准；上架、私人或動到已上架的商品只有網站管理員能核准 |
 
 ## 查詢
 

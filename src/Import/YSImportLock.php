@@ -1,79 +1,67 @@
 <?php
 /**
- * 匯入用的跨程序鎖：options 表一列 `ys_mcp_import_lock_<名稱>`，值是「到期時間|代號」。
+ * 匯入用的跨程序鎖：資料庫具名鎖（GET_LOCK，YSDbLock），不寫任何資料表。
  *
- * 用 INSERT IGNORE 搶（同名的列已經在就搶不到；add_option 用 ON DUPLICATE KEY UPDATE，不能當鎖）；
- * 過期的鎖先比對原值再刪（不會刪到別人剛拿到的）。放鎖、續租都比對代號，只動自己拿到的那把。
- * 不可重入：同一個程序再拿同一把也拿不到（避免同一個請求裡兩段流程互相蓋掉）。
+ * 鎖跟著資料庫連線：程序結束（包括被主機砍掉）連線一斷，鎖就自動放掉，不用到期時間。
+ * 鎖名帶資料庫名稱與資料表前綴的雜湊（GET_LOCK 是整台資料庫伺服器共用的，同主機的別的站、多站的別的子站不會撞名），
+ * 長度固定 35 字（上限 64）。
+ * 不可重入：同一個程序再拿同一把也拿不到（MySQL 的 GET_LOCK 同一條連線可以重複拿，這裡用程序內的表擋掉，
+ * 避免同一個請求裡兩段流程互相蓋掉）。放鎖比對代號，只放自己拿到的那把。
  * 用途：背景圖片下載與寫商品圖片之間（img_<物件 id>）、同一個檔案匯入工作只有一個程序在跑（run_<工作 id>）。
+ * acquire()、wait() 的 $ttl 參數保留給呼叫端（舊版用來算到期時間），現在不用。
  *
  * @package YangSheep\MCP\Import
  */
 
 namespace YangSheep\MCP\Import;
 
+use YangSheep\MCP\Database\YSDbLock;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSImportLock {
 
-	/** option 名稱前綴。 */
-	public const PREFIX = 'ys_mcp_import_lock_';
+	/** 鎖名前綴。 */
+	public const PREFIX = 'ys_mcp_imp_';
+
+	/** @var array<string, string> 這個程序拿著的鎖：鎖名 => 代號。 */
+	private static array $held = [];
 
 	/**
-	 * 搶鎖。
+	 * 搶鎖（不等）。
 	 *
 	 * @param string $name 鎖的名稱（英數、底線）。
-	 * @param int    $ttl  幾秒後過期（程序當掉時別人等這麼久就能接手）。
+	 * @param int    $ttl  不用（保留參數）。
 	 * @return string 代號；沒搶到回空字串。
 	 */
-	public static function acquire( string $name, int $ttl ): string {
-		global $wpdb;
-		$option  = self::option( $name );
-		$current = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		if ( is_string( $current ) && self::expired( $current ) ) {
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $option, $current ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		}
-		$token = strtolower( wp_generate_password( 20, false, false ) );
-		$ok    = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", $option, self::value( $ttl, $token ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		self::forget_cache( $option );
-		return 1 === (int) $ok ? $token : '';
+	public static function acquire( string $name, int $ttl = 0 ): string {
+		unset( $ttl );
+		return self::take( $name, 0 );
 	}
 
 	/**
-	 * 搶鎖，搶不到就等（每 0.2 秒試一次）。
+	 * 搶鎖，搶不到就等。
 	 *
 	 * @param string $name 鎖的名稱。
-	 * @param int    $ttl  幾秒後過期。
-	 * @param float  $wait 最多等幾秒。
+	 * @param int    $ttl  不用（保留參數）。
+	 * @param float  $wait 最多等幾秒（無條件進位成整數秒）。
 	 * @return string 代號；等不到回空字串。
 	 */
 	public static function wait( string $name, int $ttl, float $wait ): string {
-		$until = microtime( true ) + max( 0.0, $wait );
-		do {
-			$token = self::acquire( $name, $ttl );
-			if ( '' !== $token ) {
-				return $token;
-			}
-			usleep( 200000 );
-		} while ( microtime( true ) < $until );
-		return '';
+		unset( $ttl );
+		return self::take( $name, (int) ceil( max( 0.0, $wait ) ) );
 	}
 
 	/**
-	 * 續租（還拿著才續）。
+	 * 續租：資料庫鎖沒有到期時間，只確認還拿著。
 	 *
 	 * @param string $name  鎖的名稱。
 	 * @param string $token 代號。
-	 * @param int    $ttl   從現在起幾秒後過期。
+	 * @param int    $ttl   不用（保留參數）。
 	 */
-	public static function refresh( string $name, string $token, int $ttl ): bool {
-		global $wpdb;
-		if ( '' === $token ) {
-			return false;
-		}
-		$ok = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value LIKE %s", self::value( $ttl, $token ), self::option( $name ), '%|' . $wpdb->esc_like( $token ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		self::forget_cache( self::option( $name ) );
-		return false !== $ok;
+	public static function refresh( string $name, string $token, int $ttl = 0 ): bool {
+		unset( $ttl );
+		return '' !== $token && ( self::$held[ self::lock_name( $name ) ] ?? '' ) === $token;
 	}
 
 	/**
@@ -83,65 +71,58 @@ final class YSImportLock {
 	 * @param string $token 代號。
 	 */
 	public static function release( string $name, string $token ): void {
-		global $wpdb;
-		if ( '' === $token ) {
+		$lock = self::lock_name( $name );
+		if ( '' === $token || ( self::$held[ $lock ] ?? '' ) !== $token ) {
 			return;
 		}
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value LIKE %s", self::option( $name ), '%|' . $wpdb->esc_like( $token ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		self::forget_cache( self::option( $name ) );
+		unset( self::$held[ $lock ] );
+		YSDbLock::release( $lock );
 	}
 
 	/**
-	 * 現在有沒有人拿著（沒過期）。
+	 * 現在有沒有人拿著（任何程序，包括自己）。
 	 *
 	 * @param string $name 鎖的名稱。
 	 */
 	public static function held( string $name ): bool {
 		global $wpdb;
-		$current = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::option( $name ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		return is_string( $current ) && ! self::expired( $current );
+		$lock = self::lock_name( $name );
+		if ( isset( self::$held[ $lock ] ) ) {
+			return true;
+		}
+		YSDbLock::route_to_primary();
+		$who = $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s)', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return null !== $who && '' !== (string) $who;
 	}
 
 	/**
-	 * option 名稱。
+	 * 資料庫裡的鎖名：前綴＋（資料庫名稱、資料表前綴、名稱）的雜湊前 24 碼。
 	 *
 	 * @param string $name 鎖的名稱。
 	 */
-	private static function option( string $name ): string {
-		return self::PREFIX . substr( (string) preg_replace( '/[^a-z0-9_]/', '', strtolower( $name ) ), 0, 150 );
+	public static function lock_name( string $name ): string {
+		global $wpdb;
+		$db = defined( 'DB_NAME' ) ? (string) DB_NAME : '';
+		return self::PREFIX . substr( md5( $db . '|' . $wpdb->prefix . '|' . strtolower( $name ) ), 0, 24 );
 	}
 
 	/**
-	 * 存的值。
+	 * 拿鎖。
 	 *
-	 * @param int    $ttl   秒數。
-	 * @param string $token 代號。
+	 * @param string $name    鎖的名稱。
+	 * @param int    $timeout 最多等幾秒。
+	 * @return string 代號；沒拿到回空字串。
 	 */
-	private static function value( int $ttl, string $token ): string {
-		return ( time() + max( 1, $ttl ) ) . '|' . $token;
-	}
-
-	/**
-	 * 過期了沒（格式不對也當過期）。
-	 *
-	 * @param string $value 存的值。
-	 */
-	private static function expired( string $value ): bool {
-		$until = (int) strtok( $value, '|' );
-		return $until <= time();
-	}
-
-	/**
-	 * 直接改了資料表：清掉 WordPress 的 option 快取，避免別處用 get_option 讀到舊的。
-	 *
-	 * @param string $option option 名稱。
-	 */
-	private static function forget_cache( string $option ): void {
-		wp_cache_delete( $option, 'options' );
-		$not = wp_cache_get( 'notoptions', 'options' );
-		if ( is_array( $not ) && isset( $not[ $option ] ) ) {
-			unset( $not[ $option ] );
-			wp_cache_set( 'notoptions', $not, 'options' );
+	private static function take( string $name, int $timeout ): string {
+		$lock = self::lock_name( $name );
+		if ( isset( self::$held[ $lock ] ) ) {
+			return ''; // 不可重入。
 		}
+		if ( '1' !== YSDbLock::get( $lock, $timeout ) ) {
+			return '';
+		}
+		$token               = strtolower( wp_generate_password( 20, false, false ) );
+		self::$held[ $lock ] = $token;
+		return $token;
 	}
 }
