@@ -6,7 +6,7 @@
  * - Action Scheduler 群組 ys-mcp-import 裡還沒跑的動作（WooCommerce 沒啟用、Action Scheduler 不在時跳過）；
  * - WP-Cron 退路排的同名事件；
  * - 工作紀錄與附屬資料：資料表 {prefix}ys_mcp_jobs 的列（表本身在設定打開時由 YSUninstallCleaner::drop_tables() 刪）；
- * - post meta：圖片下載計畫 _ys_mcp_import_image_plan、寫到一半的商品標記 _ys_mcp_import_partial。
+ * - post meta：圖片下載計畫 _ys_mcp_import_image_plan、寫到一半的商品標記 _ys_mcp_import_partial、寫到一半的文章標記 _ys_mcp_post_import_partial。
  * 鎖是資料庫具名鎖（GET_LOCK），不留任何資料。
  * purge_meta()：設定打開時才清（這些是內容的一部分，重新安裝後比對還用得到）：
  * - 商品與文章的匯入鍵 _ys_mcp_import_key、附件的來源網址與雜湊 _ys_mcp_image_source_url／_ys_mcp_image_source_hash、文章匯入記的附件來源網址 _ys_mcp_source_url。
@@ -30,7 +30,7 @@ final class YSImportUninstall {
 	public const JOBS_TABLE = 'jobs';
 
 	/** 一律清的 post meta。 */
-	public const RUNTIME_META = [ '_ys_mcp_import_image_plan', '_ys_mcp_import_partial' ];
+	public const RUNTIME_META = [ '_ys_mcp_import_image_plan', '_ys_mcp_import_partial', '_ys_mcp_post_import_partial' ];
 
 	/** 設定打開時才清的 post meta。 */
 	public const CONTENT_META = [ '_ys_mcp_import_key', '_ys_mcp_image_source_url', '_ys_mcp_image_source_hash', '_ys_mcp_source_url' ];

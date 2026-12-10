@@ -30,6 +30,11 @@
  * 13 審查修正：時間預算夾到 PHP 執行時間上限減 15 秒；要發佈的列先存草稿（匯入鍵建立當下就寫入）、全部寫完才發佈；
  *   Rank Math 只給 primary_terms；import_key 與來源網址大小寫有分；import_key 範圍＝同類型、不含垃圾桶；
  *   拿鎖後重新規劃不一致就整批中止（重複建立、繞過核准）；核准單列出自訂欄位與 Rank Math 的舊值 → 新值。
+ * 14 發版前審查：fields 清空有值的欄位、清單項目變少 → 破壞性（risk_when，沿用 fields-update 的判斷；改值、變多、新建、略過、
+ *   Rank Math noindex 不升級；預覽 clears_fields、核准單標 danger；授權自動的草稿也開只限管理員的核准單）；
+ *   核准單綁比對結果（核准「slug x 新建並發佈」後先建 slug x 草稿再重送 → 擋；核准後要更新的那篇被改 → 擋；沒變 → 照做；
+ *   核准單沒記比對結果 → 擋）；中斷留下的半成品（建立當下帶標記、寫完才拿掉；帶標記的草稿當成不存在、執行時丟垃圾桶再重建，
+ *   帶標記但已發佈的只拿掉標記；解除安裝會清；跑完站上沒有殘留標記）。
  * （9 另含：比對到不能編輯的文章一律回「找不到或沒有權限」、不透露 ID 與標題；沒有 list_users 時作者只收 ID。）
  *
  * 對外 HTTP 一律擋（pre_http_request）：只有測試用的公開位址（IP 字面值，不查 DNS）回假圖片，並模擬 cURL 的位址回報；不會真的連外網。
@@ -50,11 +55,13 @@ use YangSheep\MCP\Approvals\YSApprovalRepository;
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Database\YSSettings;
 use YangSheep\MCP\Database\YSTableMaker;
+use YangSheep\MCP\Import\YSImportUninstall;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Security\YSReadOnlyGuard;
 use YangSheep\MCP\Server\YSToolCaller;
 use YangSheep\MCP\Tools\Core\YSCorePack;
 use YangSheep\MCP\Tools\Core\YSPostImportMedia;
+use YangSheep\MCP\Tools\Core\YSPostImportPartial;
 use YangSheep\MCP\Tools\Core\YSPostImportPlan;
 use YangSheep\MCP\Tools\Core\YSPostImportTools;
 use YangSheep\MCP\Tools\Core\YSPostTools;
@@ -99,6 +106,7 @@ $t_cpt     = 'ysmcp03_140p_cpt';
 $t_hid     = 'ysmcp03_140p_hid';
 $t_tax     = 'ysmcp03_140p_tax';
 $t_meta    = 'ysmcp03_140p_note';
+$t_list    = 'ysmcp03_140p_tags';
 $t_users   = [];
 $t_agents  = [];
 $t_filters = [];
@@ -211,6 +219,17 @@ register_post_meta(
 	[
 		'show_in_rest'  => true,
 		'single'        => true,
+		'type'          => 'string',
+		'auth_callback' => static fn() => current_user_can( 'edit_posts' ),
+	]
+);
+// 非單一值的 meta（欄位層當成陣列：項目變少算破壞性）。
+register_post_meta(
+	'post',
+	$t_list,
+	[
+		'show_in_rest'  => true,
+		'single'        => false,
 		'type'          => 'string',
 		'auth_callback' => static fn() => current_user_can( 'edit_posts' ),
 	]
@@ -924,6 +943,7 @@ try {
 			'cats'  => array_map( 'intval', (array) wp_get_object_terms( $post->ID, 'category', [ 'fields' => 'ids' ] ) ),
 			'rm'    => (string) get_post_meta( $post->ID, 'rank_math_title', true ),
 			'field' => (string) get_post_meta( $post->ID, $t_meta, true ),
+			'part'  => (string) get_post_meta( $post->ID, YSPostImportPartial::META, true ),
 		];
 	};
 	$t_add( 'transition_post_status', $t_watch, 10, 3 );
@@ -1017,6 +1037,170 @@ try {
 		false !== strpos( $apv_v, '「' . $t_tag . ' 欄位值」 → 「' . $t_tag . ' 新欄位值」' ) && ( ! $t_rm || false !== strpos( $apv_v, '「' . $t_tag . ' 新描述」 → 「' . $t_tag . ' 核准新描述」' ) ),
 		$t_msg( $apv )
 	);
+	YSPostImportPlan::flush();
+
+	/* ───── 14 發版前審查：fields 破壞性、核准綁比對結果、中斷留下的半成品 ───── */
+	// F-C：fields 會清空有值的欄位、清單項目變少 → 破壞性（沿用 fields-update 的判斷）；Rank Math noindex 不升級。
+	$t_ok( '[14] posts-import 宣告了 ys_risk_when', $a_imp && is_callable( $a_imp->get_meta_item( 'ys_risk_when', null ) ) );
+	$fc = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 欄位破壞', 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'fc' ), $t_meta => $t_tag . ' 有值' ] ] );
+	add_post_meta( $fc, $t_list, 'a' );
+	add_post_meta( $fc, $t_list, 'b' );
+	$rw   = static fn( array $fields ): array => [
+		'rows'        => [ [ 'import_key' => $t_key( 'fc' ), 'fields' => $fields ] ],
+		'on_existing' => 'update',
+	];
+	$risk = static function ( array $in ): ?string {
+		YSPostImportPlan::flush();
+		return YSPostImportTools::risk_when( $in );
+	};
+	$rk = [
+		'clear'   => $risk( $rw( [ $t_meta => '' ] ) ),
+		'null'    => $risk( $rw( [ $t_meta => null ] ) ),
+		'shorter' => $risk( $rw( [ $t_list => [ 'a' ] ] ) ),
+		'change'  => $risk( $rw( [ $t_meta => $t_tag . ' 改值', $t_list => [ 'b', 'a', 'c' ] ] ) ),
+		'new'     => $risk( [ 'rows' => [ [ 'import_key' => $t_key( 'fcnew' ), 'title' => $t_tag . ' 新建空欄位', 'fields' => [ $t_meta => '', $t_list => [] ] ] ] ] ),
+		'noindex' => $t_rm ? $risk( [ 'rows' => [ [ 'import_key' => $t_key( 'fc' ), 'rank_math' => [ 'robots' => [ 'noindex' ] ] ] ], 'on_existing' => 'update' ] ) : null,
+		'skip'    => $risk( [ 'rows' => [ [ 'import_key' => $t_key( 'fc' ), 'fields' => [ $t_meta => '' ] ] ] ] ),
+		'invalid' => $risk( [ 'rows' => [ [ 'import_key' => $t_key( 'fc' ), 'fields' => [ $t_meta => '' ], 'status' => 'nope' ] ], 'on_existing' => 'update' ] ),
+	];
+	$d  = YSAbilityPolicy::RISK_DESTRUCTIVE;
+	$t_ok(
+		'[14] risk_when：清空（空字串、null）、清單項目變少 → 破壞性；改值、換順序變多、新建、略過、輸入不合格、Rank Math noindex → 不升級',
+		[ 'clear' => $d, 'null' => $d, 'shorter' => $d, 'change' => null, 'new' => null, 'noindex' => null, 'skip' => null, 'invalid' => null ] === $rk,
+		(string) wp_json_encode( $rk )
+	);
+	YSPostImportPlan::flush();
+	$fp = YSPostImportTools::preview_tool( $rw( [ $t_meta => '', $t_list => [ 'a' ] ] ) );
+	YSPostImportPlan::flush();
+	$fa = YSPostImportTools::approval_preview( $rw( [ $t_meta => '', $t_list => [ 'a' ] ] ) );
+	$t_ok(
+		'[14] 預覽工具列出 clears_fields、整批 destructive、要核准；核准單那一列標 danger、警告寫明只有網站管理員能核准',
+		true === $fp['valid'] && true === $fp['destructive'] && true === $fp['needs_approval'] && [ $t_meta, $t_list ] === ( $fp['rows'][0]['clears_fields'] ?? null )
+			&& is_array( $fa ) && 'danger' === ( $fa['rows'][0]['tone'] ?? '' ) && false !== strpos( (string) wp_json_encode( $fa['warnings'] ?? [], JSON_UNESCAPED_UNICODE ), '只有網站管理員能核准' ),
+		$t_msg( $fp ) . ' / ' . $t_msg( $fa )
+	);
+	YSPostImportPlan::flush();
+	$fd = $t_imp( $rw( [ $t_meta => $t_tag . ' 直接改', $t_list => [ 'a', 'b', 'c' ] ] ) );
+	$t_ok( '[14] 不清空、不縮短的欄位修改照常寫入', 'ok' === ( $fd['status'] ?? '' ) && $t_tag . ' 直接改' === get_post_meta( $fc, $t_meta, true ) && [ 'a', 'b', 'c' ] === get_post_meta( $fc, $t_list ), $t_msg( $fd ) );
+
+	if ( ! isset( $t_call, $ag_a ) ) {
+		$t_skipf( '[14] 端到端（核准綁比對結果）', '[10] 沒有跑（工具沒註冊）' );
+	} else {
+		YSRequestContext::set( YSAgentRepository::find( $ag_a ), '127.0.0.1' );
+		// 授權自動、草稿：清空欄位升成破壞性 → 一定要開核准單，而且只限網站管理員核准。
+		$c1  = $t_call( 'ys-mcp/posts-import', $rw( [ $t_meta => '' ] ) );
+		$ac1 = $c1['approval_id'] > 0 ? YSApprovalRepository::find( $c1['approval_id'] ) : null;
+		$t_ok(
+			'[14] 授權自動的草稿：fields 清空欄位 → 開核准單（只限網站管理員）、沒有寫入',
+			'approval_required' === $c1['code'] && is_array( $ac1 ) && false !== strpos( (string) $ac1['human_preview'], '"ys_admin_only":true' ) && $t_tag . ' 直接改' === get_post_meta( $fc, $t_meta, true ),
+			$c1['code'] . ' ' . $c1['text']
+		);
+
+		// F-D：核准「slug x 新建並發佈」→ 先建一篇 slug x 的草稿再重送 → 擋。
+		$sx     = $t_tag . '-slugx';
+		$args_x = [
+			'rows'        => [ [ 'slug' => $sx, 'title' => $t_tag . ' 核准新建', 'content' => '核准時的內文', 'status' => 'publish' ] ],
+			'match_by'    => 'slug',
+			'on_existing' => 'update',
+		];
+		$x1 = $t_call( 'ys-mcp/posts-import', $args_x );
+		$ax = $x1['approval_id'] > 0 ? YSApprovalRepository::find( $x1['approval_id'] ) : null;
+		$sx_state = is_array( $ax ) ? YSApprovalPreview::tool_state( (string) $ax['human_preview'] ) : null;
+		$t_ok( '[14] 核准單記下每列比對結果（新建＝c），核准單上不顯示', 'approval_required' === $x1['code'] && [ 'c' ] === ( $sx_state['fp'] ?? null ) && is_array( $ax ) && false === strpos( (string) wp_json_encode( YSApprovalPreview::decode( (string) $ax['human_preview'] ) ), '"fp"' ), $x1['code'] . ' ' . $x1['text'] );
+		if ( $x1['approval_id'] > 0 ) {
+			YSApprovalRepository::approve( $x1['approval_id'], $t_admin, 24 );
+			$pre = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 搶先草稿', 'post_name' => $sx, 'post_status' => 'draft', 'post_type' => 'post', 'post_content' => '搶先的內文' ] );
+			$x2  = $t_call( 'ys-mcp/posts-import', $args_x + [ '_ys_approval_id' => $x1['approval_id'] ] );
+			clean_post_cache( $pre );
+			$t_ok(
+				'[14] 核准「slug x 新建並發佈」後先建 slug x 草稿再重送：整批中止（ys_mcp_import_approval_changed）、草稿沒被改也沒發佈、提示重新預覽',
+				true === $x2['error'] && YSPostImportApproval::CODE === $x2['code'] && 'draft' === get_post_status( $pre ) && '搶先的內文' === get_post( $pre )->post_content && false !== strpos( $x2['text'], '重新預覽' ) && false !== strpos( $x2['text'], '#' . $pre ),
+				$x2['code'] . ' ' . $x2['text']
+			);
+		}
+
+		// 更新已發佈的文章：核准後沒變 → 照做；核准後那篇被改 → 擋。
+		$p_live = $t_post( $t_key( 'e2' ) );
+		if ( $p_live instanceof \WP_Post ) {
+			$args_u = [ 'rows' => [ [ 'import_key' => $t_key( 'e2' ), 'excerpt' => $t_tag . ' 核准後改摘要' ] ], 'on_existing' => 'update' ];
+			$u1     = $t_call( 'ys-mcp/posts-import', $args_u );
+			if ( $u1['approval_id'] > 0 ) {
+				YSApprovalRepository::approve( $u1['approval_id'], $t_admin, 24 );
+				$u2 = $t_call( 'ys-mcp/posts-import', $args_u + [ '_ys_approval_id' => $u1['approval_id'] ] );
+				clean_post_cache( $p_live->ID );
+				$t_ok( '[14] 核准更新已發佈的文章、之後沒變：照做', false === $u2['error'] && $t_tag . ' 核准後改摘要' === get_post( $p_live->ID )->post_excerpt, $u2['code'] . ' ' . $u2['text'] );
+			} else {
+				$t_ok( '[14] 核准更新已發佈的文章：開核准單', false, $u1['code'] . ' ' . $u1['text'] );
+			}
+			$args_v = [ 'rows' => [ [ 'import_key' => $t_key( 'e2' ), 'excerpt' => $t_tag . ' 第二次改摘要' ] ], 'on_existing' => 'update' ];
+			$v1     = $t_call( 'ys-mcp/posts-import', $args_v );
+			if ( $v1['approval_id'] > 0 ) {
+				YSApprovalRepository::approve( $v1['approval_id'], $t_admin, 24 );
+				// 同一秒內改標題（修改時間可能一樣，靠內容 hash 比出來）。
+				wp_update_post( [ 'ID' => $p_live->ID, 'post_title' => $t_tag . ' 核准後被改標題' ] );
+				$v2 = $t_call( 'ys-mcp/posts-import', $args_v + [ '_ys_approval_id' => $v1['approval_id'] ] );
+				clean_post_cache( $p_live->ID );
+				$t_ok( '[14] 核准之後要更新的那篇被改過：整批中止、摘要沒改', true === $v2['error'] && YSPostImportApproval::CODE === $v2['code'] && $t_tag . ' 核准後改摘要' === get_post( $p_live->ID )->post_excerpt, $v2['code'] . ' ' . $v2['text'] );
+			} else {
+				$t_ok( '[14] 第二次更新已發佈的文章：開核准單', false, $v1['code'] . ' ' . $v1['text'] );
+			}
+			// 核准單沒有記下比對結果（例：預覽產生失敗）→ 擋。
+			$args_m = [ 'rows' => [ [ 'import_key' => $t_key( 'e2' ), 'excerpt' => $t_tag . ' 第三次改摘要' ] ], 'on_existing' => 'update' ];
+			$m1     = $t_call( 'ys-mcp/posts-import', $args_m );
+			if ( $m1['approval_id'] > 0 ) {
+				$row_m = YSApprovalRepository::find( $m1['approval_id'] );
+				$raw_m = json_decode( (string) ( $row_m['human_preview'] ?? '' ), true );
+				unset( $raw_m[ YSApprovalPreview::STATE_KEY ] );
+				$wpdb->update( YSTableMaker::table( 'approvals' ), [ 'human_preview' => (string) wp_json_encode( $raw_m, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ], [ 'id' => $m1['approval_id'] ], [ '%s' ], [ '%d' ] ); // phpcs:ignore WordPress.DB
+				YSApprovalRepository::approve( $m1['approval_id'], $t_admin, 24 );
+				$m2 = $t_call( 'ys-mcp/posts-import', $args_m + [ '_ys_approval_id' => $m1['approval_id'] ] );
+				clean_post_cache( $p_live->ID );
+				$t_ok( '[14] 核准單沒有記下比對結果：整批中止、摘要沒改', true === $m2['error'] && YSPostImportApproval::CODE === $m2['code'] && false !== strpos( $m2['text'], '沒有記下' ) && $t_tag . ' 第三次改摘要' !== get_post( $p_live->ID )->post_excerpt, $m2['code'] . ' ' . $m2['text'] );
+			} else {
+				$t_ok( '[14] 第三次更新已發佈的文章：開核准單', false, $m1['code'] . ' ' . $m1['text'] );
+			}
+		} else {
+			$t_skipf( '[14] 更新已發佈的文章（核准綁比對結果）', '[10] 的已發佈文章不在' );
+		}
+		YSRequestContext::clear();
+	}
+	$t_ok( '[14] 沒有經核准執行（直接呼叫）不比對核准單', 0 === YSPostImportApproval::approval_id() && true === YSPostImportApproval::check( YSPostImportPlan::build( $rw( [ $t_meta => 'x' ] ) ) ) );
+	YSPostImportPlan::flush();
+
+	// 中斷留下的半成品：新建時帶標記、發佈時還在、整列寫完才拿掉。
+	$t_ok(
+		'[14] 新建的列：建立當下就帶半成品標記、發佈當下還在、整列寫完才拿掉',
+		isset( $mine[0], $pub[0] ) && '' !== $mine[0]['part'] && '' !== $pub[0]['part'] && $on1 && ! metadata_exists( 'post', $on1->ID, YSPostImportPartial::META ),
+		(string) wp_json_encode( $mine, JSON_UNESCAPED_UNICODE )
+	);
+	// 模擬中斷：帶標記的草稿（還沒寫完）與帶標記但已發佈（最後一步之後才中斷）。
+	$half  = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 中斷半成品', 'post_status' => 'draft', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'half' ), YSPostImportPartial::META => 'p:test:0' ] ] );
+	$halfl = (int) wp_insert_post( [ 'post_title' => $t_tag . ' 中斷但已發佈', 'post_status' => 'publish', 'post_type' => 'post', 'meta_input' => [ YSPostImportPlan::KEY_META => $t_key( 'half2' ), YSPostImportPartial::META => 'p:test:1' ] ] );
+	$in_h  = [
+		'rows' => [
+			[ 'import_key' => $t_key( 'half' ), 'title' => $t_tag . ' 中斷後重送' ],
+			[ 'import_key' => $t_key( 'half2' ), 'title' => $t_tag . ' 中斷但已發佈' ],
+		],
+	];
+	YSPostImportPlan::flush();
+	$hp = YSPostImportTools::preview_tool( $in_h );
+	$t_ok( '[14] 預覽：帶標記的草稿當成不存在（新建）、帶標記但已發佈的照常對到（略過）', 'create' === ( $hp['rows'][0]['action'] ?? '' ) && 'skip' === ( $hp['rows'][1]['action'] ?? '' ) && $halfl === (int) ( $hp['rows'][1]['post_id'] ?? 0 ), $t_msg( $hp ) );
+	YSPostImportPlan::flush();
+	$hr   = $t_imp( $in_h );
+	$hnew = $t_post( $t_key( 'half' ) );
+	clean_post_cache( $half );
+	clean_post_cache( $halfl );
+	$t_ok(
+		'[14] 執行：半成品丟到垃圾桶（不是永久刪除）、拿掉標記、重新建立一篇；已發佈的只拿掉標記',
+		'ok' === ( $hr['status'] ?? '' ) && 'created' === ( $hr['results'][0]['status'] ?? '' ) && 'skipped' === ( $hr['results'][1]['status'] ?? '' )
+			&& 'trash' === get_post_status( $half ) && ! metadata_exists( 'post', $half, YSPostImportPartial::META ) && [ $half ] === ( $hr['cleaned_partial'] ?? null ) && false !== strpos( (string) $hr['message'], '垃圾桶' )
+			&& $hnew && $hnew->ID !== $half && ! metadata_exists( 'post', $hnew->ID, YSPostImportPartial::META )
+			&& 'publish' === get_post_status( $halfl ) && ! metadata_exists( 'post', $halfl, YSPostImportPartial::META ),
+		$t_msg( $hr )
+	);
+	$t_ok( '[14] 解除安裝會清文章匯入的半成品標記', in_array( YSPostImportPartial::META, YSImportUninstall::RUNTIME_META, true ) );
+	$left_part = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s", YSPostImportPartial::META ) ); // phpcs:ignore WordPress.DB
+	$t_ok( '[14] 跑完之後站上沒有留下半成品標記（失敗還原、時間用完的列也沒有）', 0 === $left_part, (string) $left_part );
 	YSPostImportPlan::flush();
 } catch ( \Throwable $e ) {
 	$t_ok( '[例外] ' . get_class( $e ), false, $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() );
