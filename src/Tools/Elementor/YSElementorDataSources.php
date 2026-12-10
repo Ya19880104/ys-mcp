@@ -59,6 +59,8 @@ final class YSElementorDataSources {
 		'address_field', 'add_lat_lng', 'lat_lng_address_field', 'custom_center', 'marker_type', 'marker_image_field', 'marker_image_field_custom',
 		'marker_icon_color_dynamic', 'marker_label_type', 'marker_label_field', 'marker_label_field_custom', 'marker_label_text', 'marker_label_format_cb',
 		'user_data_to_get', 'marker_label_custom', 'marker_label_custom_output', 'multiple_marker_types', 'multiple_markers',
+		// 1.4.0 第四次審查：JetEngine Listing Injections（插入別的 listing 範本；條件可以讀目前項目的 meta、值會跑巨集與短代碼）。
+		'inject_alternative_items', 'injection_items',
 	];
 
 	/** 其他元件的資料來源設定（簽名只看這些鍵；開關也算，打開會讓下層設定生效）。 */
@@ -123,6 +125,19 @@ final class YSElementorDataSources {
 			'marker_icon_color_dynamic' => 's',
 		],
 		'nested_templates' => [ 'template' => 's' ],
+		// 1.4.0 第四次審查：Listing Injections 的每一列（item＝插入的 listing 範本 ID）。
+		'injection_items'  => [
+			'item'                => 's',
+			'item_condition_type' => 's',
+			'meta_key'            => 's',
+			'meta_key_compare'    => 's',
+			'meta_key_val'        => 's',
+			'tax'                 => 's',
+			'terms'               => 's',
+			'post_type'           => 's',
+			'static_item'         => 's',
+			'static_item_context' => 's',
+		],
 		'icon_list'        => [
 			'type'     => 's',
 			'taxonomy' => 'l',
@@ -751,6 +766,7 @@ final class YSElementorDataSources {
 		if ( '' !== $listing ) {
 			self::listing( $v, $listing );
 		}
+		self::injections( $v );
 		self::statuses( $v, 'post_status', $v->get( 'post_status' ) );
 		foreach ( YSElementorDataSourceCheck::strs( $v->get( 'custom_post_types' ) ) as $type ) {
 			$bad = self::post_type_problem( $type );
@@ -1080,20 +1096,52 @@ final class YSElementorDataSources {
 	 * @param YSElementorDataSourceCheck $v     檢查器。
 	 * @param string                     $value 範本 ID。
 	 */
-	private static function listing( YSElementorDataSourceCheck $v, string $value ): void {
+	private static function listing( YSElementorDataSourceCheck $v, string $value, string $path = 'lisitng_id' ): void {
 		$post = ctype_digit( $value ) ? get_post( (int) $value ) : null;
 		if ( ! $post instanceof \WP_Post || 'jet-engine' !== $post->post_type || in_array( $post->post_status, [ 'trash', 'auto-draft' ], true ) ) {
-			$v->add( 'lisitng_id', 'datasource_not_found', '找不到 listing 範本 #' . $value . '（要是 JetEngine 的 listing，文章類型 jet-engine）。' );
+			$v->add( $path, 'datasource_not_found', '找不到 listing 範本 #' . $value . '（要是 JetEngine 的 listing，文章類型 jet-engine）。' );
 			return;
 		}
 		// 1.4.0 審查 E4：JetEngine 輸出 listing 範本不看文章狀態；範本要已發布（沒有密碼），或綁定帳號能編輯它（草稿、私密範本的內容會出現在頁面上）。
 		if ( ! ( 'publish' === $post->post_status && '' === (string) $post->post_password ) && ! current_user_can( 'edit_post', $post->ID ) ) {
-			$v->add( 'lisitng_id', 'datasource_denied', 'listing 範本 #' . $post->ID . ' 不是公開的已發布範本（狀態 ' . $post->post_status . ( '' !== (string) $post->post_password ? '、有密碼' : '' ) . '），綁定帳號也不能編輯它：JetEngine 輸出範本不看狀態，範本內容會出現在頁面上。請用已發布的 listing 範本。' );
+			$v->add( $path, 'datasource_denied', 'listing 範本 #' . $post->ID . ' 不是公開的已發布範本（狀態 ' . $post->post_status . ( '' !== (string) $post->post_password ? '、有密碼' : '' ) . '），綁定帳號也不能編輯它：JetEngine 輸出範本不看狀態，範本內容會出現在頁面上。請用已發布的 listing 範本。' );
 			return;
 		}
 		$page = get_post_meta( $post->ID, '_elementor_page_settings', true );
 		$data = get_post_meta( $post->ID, '_listing_data', true );
-		self::listing_source( $v, 'lisitng_id', 'listing 範本 #' . $post->ID . ' ', is_array( $page ) ? $page : [], is_array( $data ) ? $data : [] );
+		self::listing_source( $v, $path, 'listing 範本 #' . $post->ID . ' ', is_array( $page ) ? $page : [], is_array( $data ) ? $data : [] );
+	}
+
+	/**
+	 * 1.4.0 第四次審查：JetEngine Listing Injections（listing-injections.php get_injected_item()）：
+	 * - item：插入的 listing 範本 ID（set_listing 直接輸出，不看狀態）→ 跟 lisitng_id 同一套（公開或能編輯、來源合規）。
+	 * - meta_key：「依項目 meta 值」條件讀目前項目的任意 meta（文章 get_meta、分類 get_term_meta）跟值比，插不插入就洩漏了值
+	 *   → 跟查詢的 meta 鍵同一套（不是私有鍵、不像秘密或個資、站上有）。
+	 * - meta_key_val：先 do_macros 再 do_shortcode → 巨集白名單、短代碼與拼接檢查。
+	 * - static_item_context：靜態項目換成的物件（目前登入者、被查看的使用者…）→ 跟 object_context 同一套。
+	 * - tax：分類法要公開。
+	 *
+	 * @param YSElementorDataSourceCheck $v 檢查器。
+	 */
+	private static function injections( YSElementorDataSourceCheck $v ): void {
+		foreach ( $v->items( 'injection_items' ) as $i => $item ) {
+			$at   = "injection_items[{$i}]";
+			$tpl  = YSElementorDataSourceCheck::str( $item['item'] ?? '' );
+			$key  = YSElementorDataSourceCheck::str( $item['meta_key'] ?? '' );
+			$ctx  = YSElementorDataSourceCheck::str( $item['static_item_context'] ?? '' );
+			$tax  = YSElementorDataSourceCheck::str( $item['tax'] ?? '' );
+			if ( '' !== $tpl ) {
+				self::listing( $v, $tpl, $at . '.item' );
+			}
+			if ( '' !== $key ) {
+				self::meta_key( $v, $at . '.meta_key', $key, [ 'post', 'term' ] );
+			}
+			self::text_rule( $v, $at . '.meta_key_val', YSElementorDataSourceCheck::str( $item['meta_key_val'] ?? '' ), true, true );
+			if ( '' !== $ctx && ! in_array( $ctx, self::CONTEXTS, true ) ) {
+				$v->add( $at . '.static_item_context', 'datasource_denied', '靜態項目的情境「' . $ctx . '」不開放；只收 ' . implode( '、', self::CONTEXTS ) . '（目前登入者、被查看的使用者、文章作者這類情境會讀到使用者資料）。' );
+			}
+			self::taxonomy( $v, $at . '.tax', $tax );
+		}
 	}
 
 	/**
@@ -1266,6 +1314,11 @@ final class YSElementorDataSources {
 		// 1.4.0 複審 B：Multi-day Calendar 的事件內容先過 wp_kses_post 再換巨集、執行短代碼；過濾後的樣子也要看。
 		$texts = self::decoded_variants( $text );
 		if ( $sprintf ) {
+			// 1.4.0 第四次審查 B：sprintf 的其他轉換（%'[11s 用 [ 補齊寬度、%c 把數字變成字元…）可以產生 [ 與名稱，只收 %%、%s、%n$s 與開放的巨集。
+			$bad = self::sprintf_problem( $text );
+			if ( null !== $bad ) {
+				$v->add( $path, 'datasource_denied', '欄位格式只收 %s、%1$s（%n$s）、%%（照字面的 %）與開放的巨集；「' . $bad . '」這種 sprintf 轉換不開放：例如 %\'[11s 會用 [ 補齊寬度、%c 會把數字變成任意字元，可以拼出短代碼。' );
+			}
 			// 1.4.0 第三次審查：欄位格式先 sprintf（%% 變 %）再換巨集：「%%title%%」換完就是 %title%。
 			foreach ( $texts as $one ) {
 				$texts[] = str_replace( '%%', '%', $one );
@@ -1318,6 +1371,7 @@ final class YSElementorDataSources {
 
 	/**
 	 * 文字照 JetEngine 執行前的轉換換回來的幾種樣子（原文、拿掉反斜線、[jet-engine 換回 [jet_engine、兩種都做）。
+	 * $strip＝false 時不加 strip_tags 的樣子（JetEngine 這些欄位實際只過 wp_kses_post；巨集相鄰的判斷用，免得 <br> 被當成不存在）。
 	 * 1.4.0 複審 B：每一種再加 wp_kses_post 後（Multi-day Calendar 的事件內容）與 strip_tags 後的樣子：
 	 * 「[jet<x></x>_engine …]」「<x>[</x>jet_engine …]」「%current_user<x></x>_meta%」過濾完才是短代碼或巨集。
 	 * 1.4.0 第三次審查：do_shortcode 結尾把 &#91;／&#93; 換回 [／]（頁面輸出再跑一次短代碼就執行），換回來的樣子也看。
@@ -1325,7 +1379,7 @@ final class YSElementorDataSources {
 	 * @param string $text 文字。
 	 * @return string[]
 	 */
-	private static function decoded_variants( string $text ): array {
+	private static function decoded_variants( string $text, bool $strip = true ): array {
 		$out = [];
 		foreach ( array_unique( [ $text, \YangSheep\MCP\Security\YSShortcodeGuard::unescape_brackets( $text ) ] ) as $source ) {
 			$engine = str_replace( [ '[jet-engine', '[/jet-engine]' ], [ '[jet_engine', '[/jet_engine]' ], $source );
@@ -1336,7 +1390,9 @@ final class YSElementorDataSources {
 					$kses  = (string) wp_kses_post( $one );
 					$out[] = $kses;
 					$out[] = \YangSheep\MCP\Security\YSShortcodeGuard::unescape_brackets( $kses );
-					$out[] = strip_tags( $one ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+					if ( $strip ) {
+						$out[] = strip_tags( $one ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+					}
 				}
 			}
 		}
@@ -1353,6 +1409,10 @@ final class YSElementorDataSources {
 	 *   （見 can_splice()；至少要有一個字來自欄位裡的文字，整段都由一個 W 產生的是站上資料本身的問題，見指引的已知限制）。
 	 *   例：「%%title%%jet_engine component=option …]%s」（sprintf 後 %title% 補上 [）、「%title%ngine …]」配標題「[jet_e」。
 	 *   誤擋可以接受（例「%title%e」：標題「[jet_engin」接上 e）。
+	 * - 1.4.0 第四次審查 A：兩個萬用字元緊接（中間沒有字或只有空白，例「%%title%%%%title%%%s」「%title% %current_id%」）直接拒收：
+	 *   兩份站上資料（或巨集與欄位值）可以一份給「x [」、一份給「jet_engine component=…]」，接起來就是短代碼，字面裡看不到。
+	 *   只有一個萬用字元的（「%s」「%title%」，JetEngine 的預設值）照收：整段都是同一份站上資料，屬於指引的已知限制。
+	 *   這條看 wp_kses_post 後的樣子，不看 strip_tags 的（JetEngine 不會把 <br> 拿掉）。
 	 *
 	 * @param string   $text    原文。
 	 * @param string[] $texts   decoded_variants() 的結果（有 sprintf 的含 %% 換成 % 的樣子）。
@@ -1370,10 +1430,12 @@ final class YSElementorDataSources {
 		$wild   = "\x01";
 		$macros = self::macro_names();
 		$denied = array_map( 'strval', array_keys( \YangSheep\MCP\Security\YSShortcodeGuard::denied() ) );
+		$plain  = array_flip( self::decoded_variants( $text, false ) );
 		foreach ( $texts as $one ) {
+			$adjacent = isset( $plain[ $one ] );
 			if ( $sprintf ) {
-				// sprintf：%% 變 %、%s／%1$s 換成欄位值（萬用）；照字串由左到右一次換，跟 sprintf 一樣。
-				$one = (string) preg_replace_callback( '/%%|%(?:1\$)?s/', static fn( array $m ): string => '%%' === $m[0] ? '%' : $wild, $one );
+				// sprintf：%% 變 %、%s／%n$s 換成欄位值（萬用）；照字串由左到右一次換，跟 sprintf 一樣。
+				$one = (string) preg_replace_callback( '/%%|%(?:[1-9]\d*\$)?s/', static fn( array $m ): string => '%%' === $m[0] ? '%' : $wild, $one );
 			}
 			// JetEngine do_macros 自己的正則；站上註冊的巨集才會被換掉（JetEngine 不在時全部當巨集）。
 			$marked = preg_replace_callback(
@@ -1387,11 +1449,38 @@ final class YSElementorDataSources {
 			if ( false === strpos( $marked, $wild ) ) {
 				continue;
 			}
+			if ( $adjacent && 1 === preg_match( '/\x01\s*\x01/', $marked ) ) {
+				return '兩個巨集（或巨集與欄位值 %s）緊接在一起、中間沒有字或只有空白：' . mb_substr( str_replace( $wild, '%…%', $marked ), 0, 60 )
+					. '（兩份站上資料可以一份給「x [」、一份給「jet_engine component=…]」，接起來就是短代碼；中間請加別的字）';
+			}
 			$segs = (array) preg_split( '/\x01+/', $marked );
 			foreach ( $denied as $name ) {
 				if ( self::can_splice( '[' . $name, $segs ) ) {
 					return '巨集或欄位值換完可以拼成 [' . $name . '：' . mb_substr( str_replace( $wild, '%…%', $marked ), 0, 60 );
 				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 1.4.0 第四次審查 B：sprintf 欄位裡 %%、%s、%n$s 與開放巨集（MACROS）以外的 % 轉換（從那個 % 起的一小段；沒有回 null）。
+	 * 原文直接寫的開放巨集（%title%）sprintf 會報錯、什麼都不輸出，照收；%%title%% 是 %% 加字面，也照收（換完的巨集另外檢查）。
+	 *
+	 * @param string $text 原文。
+	 */
+	private static function sprintf_problem( string $text ): ?string {
+		if ( false === strpos( $text, '%' ) ) {
+			return null;
+		}
+		foreach ( self::decoded_variants( $text, false ) as $one ) {
+			for ( $i = strpos( $one, '%' ); false !== $i; $i = strpos( $one, '%', $i ) ) {
+				if ( 1 === preg_match( '/\G(?:%%|%(?:[1-9]\d*\$)?s)/', $one, $m, 0, $i )
+					|| ( 1 === preg_match( '/\G%([a-z_-]+)(\|(?:\[.*?\]|[a-zA-Z0-9_\-\,\.\+\:\/\s\(\)|\[\]\'\"=\{\}&\p{Sc}]+))?%(\{.*?\})?/u', $one, $m, 0, $i ) && isset( self::MACROS[ $m[1] ] ) ) ) {
+					$i += strlen( $m[0] );
+					continue;
+				}
+				return mb_substr( (string) substr( $one, $i ), 0, 8 );
 			}
 		}
 		return null;

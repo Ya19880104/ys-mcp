@@ -21,6 +21,7 @@
  * 1.4.0 複審：兩層括號 [[jet_engine …]] 不算跳脫（Elementor 文字編輯器先執行一次短代碼，輸出進 the_content 又執行一次），
  * 照字面顯示要寫十六進位 &#x5B;（十進位 &#91; 出現在短代碼輸出裡會被 WordPress 換回 [）；存檔前會被過濾或解析時會換掉的（wp_kses_post、拿掉標籤、%xx、反斜線、&#91;、\x5b）內容，換完的樣子也看；
  * 沒有閉合的開頭（「標題 [jet_engine」）也算（JetEngine 巨集換成站上資料後可以補成完整的短代碼）。
+ * 1.4.0 第四次審查：結尾單獨一個 [、開頭就是名稱（「jet_engine component=option …]」）也算：動態標籤的 before／after、巨集會把 [ 與名稱分兩段接起來。
  *
  * @package YangSheep\MCP\Security
  */
@@ -168,7 +169,8 @@ final class YSShortcodeGuard {
 			. '要照字面顯示短代碼，開頭的 [ 請寫成十六進位實體 &#x5B;（例：&#x5B;jet_engine …]）。十進位 &#91;、兩層括號 [[…]] 都不算跳脫：'
 			. '短代碼輸出裡的 &#91; 會被 WordPress 換回 [、[[x]] 會變成 [x]，Elementor 文字編輯器執行一次、頁面輸出又執行一次就生效；'
 			. '用 HTML 標籤、%xx、反斜線（\x5b）把名稱拆開也一樣不收（檢查看存檔、解析後的樣子）；'
-			. '沒有閉合的開頭（例「標題 [jet_engine」「標題 [jet_e」）也不收：JetEngine 會把巨集換成這段文字，接上後面的設定就是完整的短代碼。';
+			. '沒有閉合的開頭（例「標題 [jet_engine」「標題 [jet_e」）、結尾單獨一個 [（例「標題 [」）、開頭就是名稱（例「jet_engine component=option …]」）也不收：'
+			. 'JetEngine 巨集、Elementor 動態標籤的 before／after 會把這段文字跟別的文字接起來，接上就是完整的短代碼。';
 	}
 
 	/**
@@ -177,7 +179,7 @@ final class YSShortcodeGuard {
 	 * @param array<string, string> $f 發現。
 	 */
 	public static function describe_one( array $f ): string {
-		return '[' . $f['tag'] . ']（' . $f['why'] . '）：' . $f['text'];
+		return ( '' === $f['tag'] ? '單獨的 [' : '[' . $f['tag'] . ']' ) . '（' . $f['why'] . '）：' . $f['text'];
 	}
 
 	/* ───────────── 掃描 ───────────── */
@@ -228,6 +230,8 @@ final class YSShortcodeGuard {
 	 * @param array<int, array<string, string>> $out   發現。
 	 */
 	private static function scan_string( string $text, string $path, int $depth, array &$out ): void {
+		// 1.4.0 第四次審查 A：開頭就是名稱的（沒有 [）也要看，放在「沒有 [ 就不用看」前面。
+		self::scan_lead( $text, $path, $out );
 		// 沒有 [ 也沒有 JSON 跳脫的 [（區塊屬性解開後會變成 [）就不用看。
 		// 1.4.0 複審：實體（&#91;）與反斜線跳脫（\x5b、\133）也會變回 [，有這兩種的也要看。
 		if ( false === strpos( $text, '[' ) && false === stripos( $text, '\\u005b' ) && false === strpos( $text, '&#' ) && false === strpos( $text, '\\' ) ) {
@@ -413,18 +417,118 @@ final class YSShortcodeGuard {
 				$out[] = self::finding( $tag, $why . '；這是沒有閉合的開頭，後面接上的文字（例如 JetEngine 把巨集換成這段文字）就能補成完整的短代碼', $one[0], $path, $view, true );
 			}
 		}
-		// 1.4.0 複審：字串最後是「[」加某個被拒名稱的開頭幾個字（「[jet_e」「[ac」；至少一個名稱字元，只有「[」不算）：
+		// 1.4.0 複審：字串最後是「[」加某個被拒名稱的開頭幾個字（「[jet_e」「[ac」；至少一個名稱字元）：
 		// 巨集換成這段文字，後面接上「ngine component=option …]」就拼成完整的短代碼。
-		if ( 1 === preg_match( '/\[([\w-]+)$/', $tail, $end_m ) ) {
-			$prefix = (string) $end_m[1];
+		// 1.4.0 第四次審查小 3：逐字比名稱（filter 加的名稱可以有 .、: 這類字元），不限 [\w-]。
+		$prefix = (string) substr( $tail, (int) strrpos( $tail, '[' ) + 1 );
+		if ( '' !== $prefix ) {
 			foreach ( $names as $tag ) {
 				if ( $prefix !== $tag && 0 === strpos( $tag, $prefix ) ) {
 					$why   = '短代碼名稱只寫了開頭（可以補成 [' . $tag . ']：' . ( self::$names[ $tag ] ?? '輸出任意 Elementor 文章' ) . '）；接上後面的文字（例如 JetEngine 把巨集換成這段文字）就是完整的短代碼';
-					$out[] = self::finding( $tag, $why, $end_m[0], $path, $view, true );
+					$out[] = self::finding( $tag, $why, '[' . $prefix, $path, $view, true );
 					break;
 				}
 			}
 		}
+		// 1.4.0 第四次審查 A：去掉結尾空白後以單獨的「[」結尾（「x [」「jet_engine … ] [」）：後面接上以名稱開頭的文字
+		// （動態標籤的 after、巨集換成的標題、下一個欄位）就是完整的短代碼。任何欄位都擋，誤擋可以接受（照字面寫 &#x5B;）。
+		if ( '[' === substr( rtrim( $tail ), -1 ) ) {
+			$out[] = self::finding( '', '結尾單獨一個 [：後面接上以短代碼名稱開頭的文字（例如動態標籤的 after、JetEngine 巨集換成的標題）就是完整的短代碼；照字面顯示 [ 請寫 &#x5B;', '[', $path, $view, true );
+		}
+	}
+
+	/**
+	 * 1.4.0 第四次審查 A：字串開頭（去掉前面的空白；有 HTML 標籤時也看拿掉標籤後的）是被拒的名稱，後面接著不是名稱字元的字
+	 * （「jet_engine component=option …]」「<p>acf field=… post_id=option]」）：前面接上「[」（動態標籤的 before、
+	 * 結尾是 [ 的另一段文字、巨集的值）就是完整的短代碼。整串就只是名稱（例：文章類型 jet-engine）不算：屬性要從別處來，那些地方另外擋。
+	 * 內建的名稱後面還要有「=」才算（屬性是 名稱=值）：jet_engine、acf、elementor-template… 沒有屬性什麼都不讀，
+	 * 這樣 ACF 區塊的 "name":"acf/testimonial"、REST 命名空間 jet-engine/v2、「acf 教學」不會被擋；filter 加的名稱不知道用法，一律算。
+	 * 指紋只看名稱（後面的字改了，舊內容本來就有的照樣算舊的）。
+	 *
+	 * @param string                            $text 字串。
+	 * @param string                            $path 鍵路徑。
+	 * @param array<int, array<string, string>> $out  發現。
+	 */
+	private static function scan_lead( string $text, string $path, array &$out ): void {
+		$views = [ ltrim( $text ) ];
+		if ( false !== strpos( $text, '<' ) ) {
+			$views[] = ltrim( strip_tags( $text ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤。
+		}
+		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
+		foreach ( $views as $one ) {
+			$tag = self::lead_name( $one, $names );
+			if ( null !== $tag ) {
+				$why   = ( self::$names[ $tag ] ?? '輸出任意 Elementor 文章，判斷不了 id' ) . '；字串開頭就是短代碼名稱，前面接上「[」（例如動態標籤的 before、結尾是 [ 的另一段文字）就是完整的短代碼';
+				$out[] = self::finding( $tag, $why, $tag . ' …', $path, 'b', true );
+				return;
+			}
+		}
+	}
+
+	/**
+	 * 字串開頭是哪個名稱（後面要還有字、而且不是名稱字元；跟 WordPress 短代碼正則一樣看 [\w-]）。
+	 *
+	 * @param string   $text  字串。
+	 * @param string[] $names 名稱。
+	 */
+	private static function lead_name( string $text, array $names ): ?string {
+		foreach ( $names as $tag ) {
+			$len = strlen( $tag );
+			if ( strlen( $text ) > $len && 0 === strncmp( $text, $tag, $len ) && 1 !== preg_match( '/^[\w-]/', substr( $text, $len, 1 ) )
+				&& self::carries_atts( $tag, (string) substr( $text, $len ) ) ) {
+				return $tag;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 名稱後面這段能不能讓短代碼讀到資料：內建的名稱要有屬性（有「=」）；filter 加的名稱不知道用法，一律算。
+	 *
+	 * @param string $tag  名稱。
+	 * @param string $rest 名稱後面的字。
+	 */
+	private static function carries_atts( string $tag, string $rest ): bool {
+		$builtin = isset( self::DENIED[ $tag ] ) || self::TEMPLATE === $tag
+			|| ( 0 === strpos( $tag, 'jet-engine' ) && isset( self::DENIED[ 'jet_engine' . substr( $tag, 10 ) ] ) );
+		return ! $builtin || false !== strpos( $rest, '=' );
+	}
+
+	/**
+	 * 1.4.0 第四次審查 A：動態標籤的 before／after 跟綁定欄位的值接起來（before＋值＋after）會不會拼成被拒的短代碼：
+	 * before 去掉結尾空白後以「[」結尾、或以「[」加名稱（或名稱的開頭幾個字）結尾；after 以名稱或名稱的結尾幾個字開頭
+	 * （後面接的不是名稱字元、內建名稱後面還有「=」，例「ngine component=option …]」配上值結尾的「[jet_e」）。值是站上資料，看不到，只看兩邊。
+	 * 可以回 null，不行回原因。
+	 *
+	 * @param string $before before。
+	 * @param string $after  after。
+	 */
+	public static function edge_problem( string $before, string $after ): ?string {
+		self::begin();
+		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
+		if ( '' !== $before ) {
+			if ( '[' === substr( rtrim( $before ), -1 ) ) {
+				return 'before 以「[」結尾：接上綁定欄位的值（例如以 jet_engine 開頭的標題）就是完整的短代碼。照字面顯示 [ 請寫 &#x5B;';
+			}
+			$open = strrpos( $before, '[' );
+			$rest = false === $open ? '' : (string) substr( $before, $open + 1 );
+			foreach ( '' !== $rest ? $names : [] as $tag ) {
+				if ( 0 === strpos( $tag, $rest ) ) {
+					return 'before 以「[' . $rest . '」結尾（短代碼 [' . $tag . ' 的開頭）：接上綁定欄位的值就可能是完整的短代碼。照字面顯示 [ 請寫 &#x5B;';
+				}
+			}
+		}
+		if ( '' !== $after ) {
+			foreach ( $names as $tag ) {
+				for ( $k = strlen( $tag ); $k >= 1; $k-- ) {
+					$suffix = substr( $tag, -$k );
+					if ( 0 === strncmp( $after, $suffix, $k ) && 1 !== preg_match( '/^[\w-]/', (string) substr( $after, $k, 1 ) ) && self::carries_atts( $tag, (string) substr( $after, $k ) ) ) {
+						return 'after 以「' . $suffix . '」開頭（短代碼名稱 ' . $tag . ' 的結尾）：綁定欄位的值結尾是「[' . substr( $tag, 0, strlen( $tag ) - $k ) . '」時就接成 [' . $tag . '。after 開頭請加空格或別的字';
+					}
+				}
+			}
+		}
+		return null;
 	}
 
 	/**
