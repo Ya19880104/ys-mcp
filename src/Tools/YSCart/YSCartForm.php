@@ -56,20 +56,26 @@ final class YSCartForm {
 	/** 樣板欄位名裡的佔位字（__YS_VI__、__i__、__INDEX__、{{index}}…）。 */
 	private const PLACEHOLDER = '/__[A-Za-z][A-Za-z0-9_]*?__|\{\{\s*[A-Za-z_]+\s*\}\}/';
 
+	/** 頁面上的表單讀不到（textarea 前處理的正則跑不完、或 HTML 載不進 DOM）的錯誤碼。 */
+	public const UNREADABLE = 'ys_mcp_yscart_form_unreadable';
+
 	/* ───────────── 解析 ───────────── */
 
 	/**
 	 * 從頁面 HTML 找出一張表單。
 	 *
+	 * 1.4.0 複審：頁面讀不到時回錯誤，不退回直接用 libxml 解析原始 HTML——那樣 textarea 裡沒轉義的 HTML 會被拆成元素，
+	 * 讀到的描述只剩純文字，整張表單送回去時描述就被蓋成純文字。
+	 *
 	 * @param string               $html     頁面 HTML。
 	 * @param string               $page_url 頁面網址。
 	 * @param array<string, mixed> $match    has_field（表單裡要有這個欄位名，可以是陣列＝全部都要有）、id、action_contains。
-	 * @return self|null 找不到回 null。
+	 * @return self|\WP_Error|null 找不到回 null；頁面讀不到回 WP_Error（UNREADABLE），呼叫端不能送出。
 	 */
-	public static function from_html( string $html, string $page_url, array $match ): ?self {
-		$dom = self::dom( $html );
-		if ( null === $dom ) {
-			return null;
+	public static function from_html( string $html, string $page_url, array $match ) {
+		$dom = self::form_dom( $html );
+		if ( ! $dom instanceof \DOMDocument ) {
+			return $dom;
 		}
 		$xpath = new \DOMXPath( $dom );
 		foreach ( $dom->getElementsByTagName( 'form' ) as $form ) {
@@ -157,7 +163,10 @@ final class YSCartForm {
 	}
 
 	/**
-	 * 把 HTML 載成 DOM（UTF-8；吞掉 libxml 的警告）。
+	 * 把 HTML 載成 DOM（UTF-8；吞掉 libxml 的警告），給只讀頁面文字的地方用（提示、wp_die 訊息、樣板列）。
+	 *
+	 * textarea 前處理跑不完時回 null，不退回原始 HTML：textarea 裡沒轉義的標籤（例如描述裡的 <div class="notice">）
+	 * 會被當成頁面元素。提示讀不到時，各寫入工具照常靠讀回資料判斷結果。
 	 *
 	 * @param string $html HTML。
 	 */
@@ -165,9 +174,37 @@ final class YSCartForm {
 		if ( '' === trim( $html ) || ! class_exists( '\DOMDocument' ) ) {
 			return null;
 		}
+		$prepared = self::textarea_rcdata( $html );
+		return null === $prepared ? null : self::load( $prepared );
+	}
+
+	/**
+	 * 表單用的 DOM：textarea 前處理跑不完、或載不進 DOM 都回錯誤（不退回原始 HTML）。空頁面或沒有 DOM 擴充回 null（＝找不到表單）。
+	 *
+	 * @param string $html 頁面 HTML。
+	 * @return \DOMDocument|\WP_Error|null
+	 */
+	private static function form_dom( string $html ) {
+		if ( '' === trim( $html ) || ! class_exists( '\DOMDocument' ) ) {
+			return null;
+		}
+		$prepared = self::textarea_rcdata( $html );
+		if ( null === $prepared ) {
+			return new \WP_Error( self::UNREADABLE, '讀不到 YS CART 後台頁面上的表單：頁面裡多行文字欄位的內容超過解析上限（' . preg_last_error_msg() . '），沒辦法照原樣送回，這張表單沒有送出。' );
+		}
+		$dom = self::load( $prepared );
+		return null !== $dom ? $dom : new \WP_Error( self::UNREADABLE, '讀不到 YS CART 後台頁面上的表單：頁面 HTML 載入失敗，這張表單沒有送出。' );
+	}
+
+	/**
+	 * libxml 載入（已做過 textarea 前處理的 HTML）。
+	 *
+	 * @param string $html HTML。
+	 */
+	private static function load( string $html ): ?\DOMDocument {
 		$dom      = new \DOMDocument();
 		$internal = libxml_use_internal_errors( true );
-		$ok       = $dom->loadHTML( '<?xml encoding="UTF-8"?>' . self::textarea_rcdata( $html ), LIBXML_NONET | LIBXML_COMPACT | LIBXML_NOWARNING | LIBXML_NOERROR );
+		$ok       = $dom->loadHTML( '<?xml encoding="UTF-8"?>' . $html, LIBXML_NONET | LIBXML_COMPACT | LIBXML_NOWARNING | LIBXML_NOERROR );
 		libxml_clear_errors();
 		libxml_use_internal_errors( $internal );
 		return $ok ? $dom : null;
@@ -182,8 +219,9 @@ final class YSCartForm {
 	 * 結果與瀏覽器相同）；script、style、註解裡出現的 <textarea 字串不動。
 	 *
 	 * @param string $html 頁面 HTML。
+	 * @return string|null 正則跑不完（回溯上限、JIT 堆疊上限）回 null，由呼叫端拒收，不退回原始 HTML。
 	 */
-	private static function textarea_rcdata( string $html ): string {
+	private static function textarea_rcdata( string $html ): ?string {
 		if ( false === stripos( $html, '<textarea' ) ) {
 			return $html;
 		}
@@ -192,7 +230,7 @@ final class YSCartForm {
 			static fn( array $m ): string => isset( $m[1] ) && '' !== $m[1] ? $m[1] . str_replace( '<', '&lt;', (string) $m[2] ) . $m[3] : $m[0],
 			$html
 		);
-		return is_string( $out ) ? $out : $html;
+		return is_string( $out ) ? $out : null;
 	}
 
 	/**

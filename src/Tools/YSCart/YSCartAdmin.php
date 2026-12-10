@@ -38,6 +38,9 @@ final class YSCartAdmin {
 			return $bad;
 		}
 		$form = YSCartForm::from_html( $res['body'], $res['final_url'], $match );
+		if ( is_wp_error( $form ) ) {
+			return $form; // 頁面讀不到（YSCartForm::UNREADABLE）：不送出。
+		}
 		if ( null === $form ) {
 			$notices = self::notices( $res['body'] );
 			$hint    = [] !== $notices ? '（頁面提示：' . $notices[0]['text'] . '）' : '';
