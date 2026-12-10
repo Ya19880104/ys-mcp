@@ -651,7 +651,7 @@ final class YSElementorDataSources {
 			self::callback( $v, "filter_callbacks[{$i}].filter_callback", YSElementorDataSourceCheck::str( $item['filter_callback'] ?? '' ) );
 			self::user_data( $v, "filter_callbacks[{$i}].user_data_to_get", $item['user_data_to_get'] ?? null );
 		}
-		self::text_rule( $v, 'dynamic_field_format', $v->text( 'dynamic_field_format' ), true, true );
+		self::text_rule( $v, 'dynamic_field_format', $v->text( 'dynamic_field_format' ), true, true, true ); // 1.4.0 第三次審查：先 sprintf 再換巨集。
 		self::text_rule( $v, 'field_fallback', $v->text( 'field_fallback' ), false, true );
 		self::context( $v );
 	}
@@ -734,7 +734,7 @@ final class YSElementorDataSources {
 		if ( '' !== $v->text( 'je_query_id' ) ) {
 			$v->add( 'je_query_id', 'datasource_denied', 'Query Builder 查詢不開放（可以是使用者、留言或 SQL 查詢）。請拿掉這個設定或清空。' );
 		}
-		self::text_rule( $v, 'dynamic_field_format', $v->text( 'dynamic_field_format' ), true, true );
+		self::text_rule( $v, 'dynamic_field_format', $v->text( 'dynamic_field_format' ), true, true, true ); // 1.4.0 第三次審查：先 sprintf 再換巨集。
 		foreach ( $v->items( 'nested_templates' ) as $i => $item ) {
 			self::text_rule( $v, "nested_templates[{$i}].template", YSElementorDataSourceCheck::str( $item['template'] ?? '' ), true, true );
 		}
@@ -858,7 +858,7 @@ final class YSElementorDataSources {
 		}
 		self::callback( $v, 'marker_label_format_cb', $v->text( 'marker_label_format_cb' ) );
 		self::user_data( $v, 'user_data_to_get', $v->get( 'user_data_to_get' ) );
-		self::text_rule( $v, 'marker_label_custom_output', $v->text( 'marker_label_custom_output' ), false, true );
+		self::text_rule( $v, 'marker_label_custom_output', $v->text( 'marker_label_custom_output' ), false, true, true ); // 自訂輸出是 printf 格式（%s＝欄位值）。
 		// 條件標記：每列讀一個 meta 跟值比（值跑巨集與短代碼）、分類、動態顏色。
 		foreach ( $v->items( 'multiple_markers' ) as $i => $item ) {
 			$at    = "multiple_markers[{$i}]";
@@ -1257,7 +1257,7 @@ final class YSElementorDataSources {
 	 * @param bool                       $macros     會跑巨集。
 	 * @param bool                       $shortcodes 會跑短代碼。
 	 */
-	private static function text_rule( YSElementorDataSourceCheck $v, string $path, string $text, bool $macros, bool $shortcodes ): void {
+	private static function text_rule( YSElementorDataSourceCheck $v, string $path, string $text, bool $macros, bool $shortcodes, bool $sprintf = false ): void {
 		if ( '' === $text ) {
 			return;
 		}
@@ -1265,6 +1265,13 @@ final class YSElementorDataSources {
 		// （Multi-day Calendar）再執行；換回來之後的樣子也要看。
 		// 1.4.0 複審 B：Multi-day Calendar 的事件內容先過 wp_kses_post 再換巨集、執行短代碼；過濾後的樣子也要看。
 		$texts = self::decoded_variants( $text );
+		if ( $sprintf ) {
+			// 1.4.0 第三次審查：欄位格式先 sprintf（%% 變 %）再換巨集：「%%title%%」換完就是 %title%。
+			foreach ( $texts as $one ) {
+				$texts[] = str_replace( '%%', '%', $one );
+			}
+			$texts = array_values( array_unique( $texts ) );
+		}
 		if ( $shortcodes ) {
 			$hit = null;
 			foreach ( $texts as $one ) {
@@ -1274,10 +1281,11 @@ final class YSElementorDataSources {
 					break;
 				}
 			}
-			$spliced = null === $hit ? self::spliced_shortcode( $text, $texts ) : null;
+			$spliced = null === $hit ? self::spliced_shortcode( $text, $texts, $sprintf ) : null;
 			if ( null !== $spliced ) {
-				$hit = '短代碼名稱可以拼出來（' . $spliced . '）：這段文字會先拿掉 HTML 標籤與反斜線、把巨集換成值，再執行短代碼，'
-					. '[ 後面的名稱夾了標籤、%、反斜線就可能拼成任何短代碼，不開放。要照字面顯示 [ 請寫成 &#91;，或在 [ 後面空一格。';
+				$hit = '短代碼名稱可以拼出來（' . $spliced . '）：這段文字會先拿掉 HTML 標籤與反斜線、把巨集（與欄位值 %s）換成值，再執行短代碼，'
+					. '名稱夾了標籤、%、反斜線，或巨集的值可以補上 [ 與名稱的一部分，就可能拼成會讀資料的短代碼，不開放。'
+					. '要照字面顯示 [ 請寫成 &#x5B;，或在 [ 後面空一格；巨集與緊接的文字之間請空一格。';
 			}
 			if ( null !== $hit ) {
 				$v->add( $path, 'datasource_denied', $hit );
@@ -1312,18 +1320,24 @@ final class YSElementorDataSources {
 	 * 文字照 JetEngine 執行前的轉換換回來的幾種樣子（原文、拿掉反斜線、[jet-engine 換回 [jet_engine、兩種都做）。
 	 * 1.4.0 複審 B：每一種再加 wp_kses_post 後（Multi-day Calendar 的事件內容）與 strip_tags 後的樣子：
 	 * 「[jet<x></x>_engine …]」「<x>[</x>jet_engine …]」「%current_user<x></x>_meta%」過濾完才是短代碼或巨集。
+	 * 1.4.0 第三次審查：do_shortcode 結尾把 &#91;／&#93; 換回 [／]（頁面輸出再跑一次短代碼就執行），換回來的樣子也看。
 	 *
 	 * @param string $text 文字。
 	 * @return string[]
 	 */
 	private static function decoded_variants( string $text ): array {
-		$engine = str_replace( [ '[jet-engine', '[/jet-engine]' ], [ '[jet_engine', '[/jet_engine]' ], $text );
-		$base   = array_values( array_unique( [ $text, stripslashes( $text ), $engine, stripslashes( $engine ) ] ) );
-		$out    = $base;
-		foreach ( $base as $one ) {
-			if ( 1 === preg_match( '/[<\x00-\x08\x0B\x0C\x0E-\x1F]/', $one ) ) {
-				$out[] = (string) wp_kses_post( $one );
-				$out[] = strip_tags( $one ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+		$out = [];
+		foreach ( array_unique( [ $text, \YangSheep\MCP\Security\YSShortcodeGuard::unescape_brackets( $text ) ] ) as $source ) {
+			$engine = str_replace( [ '[jet-engine', '[/jet-engine]' ], [ '[jet_engine', '[/jet_engine]' ], $source );
+			$base   = array_values( array_unique( [ $source, stripslashes( $source ), $engine, stripslashes( $engine ) ] ) );
+			foreach ( $base as $one ) {
+				$out[] = $one;
+				if ( 1 === preg_match( '/[<\x00-\x08\x0B\x0C\x0E-\x1F]/', $one ) ) {
+					$kses  = (string) wp_kses_post( $one );
+					$out[] = $kses;
+					$out[] = \YangSheep\MCP\Security\YSShortcodeGuard::unescape_brackets( $kses );
+					$out[] = strip_tags( $one ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+				}
 			}
 		}
 		return array_values( array_unique( $out ) );
@@ -1334,13 +1348,17 @@ final class YSElementorDataSources {
 	 * - 原文（含拿掉反斜線、[jet-engine 換回的樣子）[ 後面的名稱區段（到空白、[、] 為止）夾了 <、%、反斜線或控制字元：
 	 *   JetEngine 先 wp_kses_post（拿掉標籤、控制字元）、換巨集、拿掉反斜線再 do_shortcode，
 	 *   「[jet<x></x>_engine …]」「[jet%title% …]」「[%s …]」都拼得成短代碼（名稱看巨集的值或欄位值）。
-	 * - 過濾後（decoded_variants）把巨集與 %s 換成萬用字元再看：[ 後面接萬用字元，萬用字元前面的字是某個已註冊短代碼名稱的開頭；
-	 *   或萬用字元後面緊接一個已註冊短代碼的名稱（巨集的值可以補上 [）。
+	 * - 1.4.0 第三次審查（取代複審 B 的前綴規則）：照欄位的處理順序正規化（有 sprintf 的先 %% 變 %、%s／%1$s 當萬用字元），
+	 *   再把每個 JetEngine 巨集換成萬用字元 W（W 可以是任何字串，含 [）；「[」＋被拒的短代碼名稱 N 拼得出來就拒收
+	 *   （見 can_splice()；至少要有一個字來自欄位裡的文字，整段都由一個 W 產生的是站上資料本身的問題，見指引的已知限制）。
+	 *   例：「%%title%%jet_engine component=option …]%s」（sprintf 後 %title% 補上 [）、「%title%ngine …]」配標題「[jet_e」。
+	 *   誤擋可以接受（例「%title%e」：標題「[jet_engin」接上 e）。
 	 *
-	 * @param string   $text  原文。
-	 * @param string[] $texts decoded_variants() 的結果。
+	 * @param string   $text    原文。
+	 * @param string[] $texts   decoded_variants() 的結果（有 sprintf 的含 %% 換成 % 的樣子）。
+	 * @param bool     $sprintf 這個欄位會先 sprintf（%s 換成欄位值）。
 	 */
-	private static function spliced_shortcode( string $text, array $texts ): ?string {
+	private static function spliced_shortcode( string $text, array $texts, bool $sprintf ): ?string {
 		foreach ( $texts as $one ) {
 			if ( false !== strpos( $one, '[' ) && 1 === preg_match( '/\[([^\s\[\]]*[<%\\\\\x00-\x08\x0B\x0C\x0E-\x1F][^\s\[\]]*)/', $one, $m ) ) {
 				return '[' . mb_substr( $m[1], 0, 60 );
@@ -1349,17 +1367,18 @@ final class YSElementorDataSources {
 		if ( false === strpos( $text, '%' ) ) {
 			return null;
 		}
-		global $shortcode_tags;
-		$tags = is_array( $shortcode_tags ) ? array_map( 'strval', array_keys( $shortcode_tags ) ) : [];
-		if ( [] === $tags ) {
-			return null;
-		}
-		$wild = "\x01";
+		$wild   = "\x01";
+		$macros = self::macro_names();
+		$denied = array_map( 'strval', array_keys( \YangSheep\MCP\Security\YSShortcodeGuard::denied() ) );
 		foreach ( $texts as $one ) {
-			// JetEngine do_macros 自己的正則＋sprintf 的 %s、%1$s（欄位格式先把 %s 換成欄位值）。
-			$marked = preg_replace(
-				[ '/%([a-z_-]+)(\|(?:\[.*?\]|[a-zA-Z0-9_\-\,\.\+\:\/\s\(\)|\[\]\'\"=\{\}&\p{Sc}]+))?%(\{.*?\})?/u', '/%(\d+\$)?[sd]/' ],
-				$wild,
+			if ( $sprintf ) {
+				// sprintf：%% 變 %、%s／%1$s 換成欄位值（萬用）；照字串由左到右一次換，跟 sprintf 一樣。
+				$one = (string) preg_replace_callback( '/%%|%(?:1\$)?s/', static fn( array $m ): string => '%%' === $m[0] ? '%' : $wild, $one );
+			}
+			// JetEngine do_macros 自己的正則；站上註冊的巨集才會被換掉（JetEngine 不在時全部當巨集）。
+			$marked = preg_replace_callback(
+				'/%([a-z_-]+)(\|(?:\[.*?\]|[a-zA-Z0-9_\-\,\.\+\:\/\s\(\)|\[\]\'\"=\{\}&\p{Sc}]+))?%(\{.*?\})?/u',
+				static fn( array $m ): string => [] === $macros || isset( $macros[ $m[1] ] ) ? $wild : $m[0],
 				$one
 			);
 			if ( ! is_string( $marked ) ) {
@@ -1368,24 +1387,70 @@ final class YSElementorDataSources {
 			if ( false === strpos( $marked, $wild ) ) {
 				continue;
 			}
-			if ( preg_match_all( '/\[([^\s\[\]\x01]*)\x01/', $marked, $all ) ) {
-				foreach ( $all[1] as $prefix ) {
-					foreach ( $tags as $tag ) {
-						if ( '' === $prefix || 0 === strpos( $tag, $prefix ) ) {
-							return '[' . mb_substr( $prefix, 0, 40 ) . '%…%（可以拼成 [' . $tag . '）';
-						}
-					}
-				}
-			}
-			if ( preg_match_all( '/\x01([A-Za-z0-9_-]+)/', $marked, $all ) ) {
-				foreach ( $all[1] as $name ) {
-					if ( in_array( $name, $tags, true ) ) {
-						return '%…%' . $name . '（巨集的值補上 [ 就是 [' . $name . '）';
-					}
+			$segs = (array) preg_split( '/\x01+/', $marked );
+			foreach ( $denied as $name ) {
+				if ( self::can_splice( '[' . $name, $segs ) ) {
+					return '巨集或欄位值換完可以拼成 [' . $name . '：' . mb_substr( str_replace( $wild, '%…%', $marked ), 0, 60 );
 				}
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * 1.4.0 第三次審查：文字（被萬用字元 W 隔開的字面片段 segs；相鄰兩段之間至少一個 W）能不能產生含 target 的字串，
+	 * 而且 target 至少有一個字來自字面。target 的每個字依序對上：字面片段裡連續的字，或 W 產生的任意字（含 [）；
+	 * 從字面跳到下一段要經過 W（片段結尾後面才有 W）。
+	 *
+	 * @param string   $target 要找的字（「[」＋短代碼名稱）。
+	 * @param string[] $segs   字面片段。
+	 */
+	private static function can_splice( string $target, array $segs ): bool {
+		$n    = strlen( $target );
+		$last = count( $segs ) - 1;
+		$memo = [];
+		$walk = static function ( int $i, int $p, int $k, bool $lit ) use ( &$walk, &$memo, $target, $segs, $n, $last ): bool {
+			if ( $k === $n ) {
+				return $lit;
+			}
+			$key = $i . ':' . $p . ':' . $k . ':' . ( $lit ? 1 : 0 );
+			if ( isset( $memo[ $key ] ) ) {
+				return false; // 走過了（走得通的話早就回 true）。
+			}
+			$memo[ $key ] = true;
+			$seg          = (string) $segs[ $i ];
+			if ( $p < strlen( $seg ) ) {
+				return $seg[ $p ] === $target[ $k ] && $walk( $i, $p + 1, $k + 1, true );
+			}
+			if ( $i >= $last ) {
+				return false; // 文字結束了，後面沒有 W。
+			}
+			// 片段結尾後面是 W：產生 target[k..k2)，再從下一段開頭接著對；或剩下的全部由 W 產生。
+			for ( $k2 = $k; $k2 <= $n; $k2++ ) {
+				if ( $k2 === $n ? $lit : $walk( $i + 1, 0, $k2, $lit ) ) {
+					return true;
+				}
+			}
+			return false;
+		};
+		for ( $i = 0; $i <= $last; $i++ ) {
+			$seg = (string) $segs[ $i ];
+			// target 從這一段的某個字開始。
+			for ( $p = 0, $len = strlen( $seg ); $p < $len; $p++ ) {
+				if ( $seg[ $p ] === $target[0] && $walk( $i, $p, 0, false ) ) {
+					return true;
+				}
+			}
+			// target 的前面一截（至少「[」）由這一段前面的 W 產生，接著從這一段開頭對。
+			if ( $i > 0 ) {
+				for ( $k0 = 1; $k0 < $n; $k0++ ) {
+					if ( $walk( $i, 0, $k0, false ) ) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
