@@ -455,6 +455,7 @@ try {
 	$t_pub     = $mk_post( 'pub', 'publish' );
 	$t_plain   = $mk_post( 'plain', 'draft' );
 	$t_mine    = $mk_post( 'author-own', 'draft', 'post', $t_author );
+	$t_mine2   = $mk_post( 'author-own2', 'draft', 'post', $t_author );
 	$t_page    = $mk_post( 'page', 'draft', 'page' );
 	$t_trash   = $mk_post( 'trash', 'draft' );
 	wp_trash_post( $t_trash );
@@ -560,6 +561,16 @@ try {
 			'title'    => 'ysmcp03 使用者欄位',
 			'fields'   => [ $f( 'u_phone', 'text' ), $f( 'unote', 'text' ) ],
 			'location' => [ [ [ 'param' => 'user_form', 'operator' => '==', 'value' => 'all' ] ] ],
+		],
+		[
+			// ACF 雙向關聯：文章的 birel 選了別的文章，ACF 也把這篇寫進對方的 birel（對方欄位就是自己）。
+			'key'      => 'group_ysmcp03_bidi',
+			'title'    => 'ysmcp03 雙向關聯',
+			'fields'   => [
+				$f( 'birel', 'relationship', [ 'post_type' => [ 'post' ], 'bidirectional' => 1, 'bidirectional_target' => [ 'field_ysmcp03_birel' ] ] ),
+				$f( 'bigrp', 'group', [ 'sub_fields' => [ [ 'key' => 'field_ysmcp03_bg_rel', 'name' => 'bg_rel', 'label' => 'bg rel', 'type' => 'relationship', 'post_type' => [ 'post' ], 'bidirectional' => 1, 'bidirectional_target' => [ 'field_ysmcp03_birel' ] ] ] ] ),
+			],
+			'location' => [ [ [ 'param' => 'post_type', 'operator' => '==', 'value' => 'post' ] ] ],
 		],
 	];
 	foreach ( $groups as $g ) {
@@ -865,14 +876,41 @@ if ( empty( $t_prepare_failed ) ) {
 		$flex  = [ 'key' => 'field_ysmcp03_flex', 'name' => 'ysmcp03_flex', 'type' => 'flexible_content', 'layouts' => [ [ 'name' => 'hero', 'sub_fields' => $sub ] ] ];
 		$gal   = [ 'key' => 'field_ysmcp03_gal', 'name' => 'ysmcp03_gal', 'type' => 'gallery', 'max' => 3 ];
 		$rows  = $to->invoke( $acf, $rep, [ [ 'rt' => 'a', 'rd' => '2026-02-03' ], [ 'rt' => 'b' ] ], 'ysmcp03_rep', 0 );
-		$t_ok( '[4] repeater 轉換：每列用子欄位 key、日期轉 Ymd、沒送的子欄位寫空值', [ [ 'field_ysmcp03_r_t' => 'a', 'field_ysmcp03_r_d' => '20260203' ], [ 'field_ysmcp03_r_t' => 'b', 'field_ysmcp03_r_d' => '' ] ] === $rows, $t_msg( $rows ) );
+		$t_ok( '[4] repeater 轉換：每列用子欄位 key、日期轉 Ymd、沒送的子欄位不放（ACF 寫入時跳過＝保留同一列原本的值）', [ [ 'field_ysmcp03_r_t' => 'a', 'field_ysmcp03_r_d' => '20260203' ], [ 'field_ysmcp03_r_t' => 'b' ] ] === $rows, $t_msg( $rows ) );
+		$repq = [ 'sub_fields' => array_merge( $sub, [ [ 'key' => 'field_ysmcp03_r_q', 'name' => 'rq', 'type' => 'text', 'required' => 1 ] ] ) ] + $rep;
+		$t_ok( '[4] repeater 每列都要送必填的子欄位（沒送回 ys_mcp_fields_required）、送了就收', 'ys_mcp_fields_required' === $t_code( $to->invoke( $acf, $repq, [ [ 'rt' => 'a' ] ], 'r', 0 ) ) && [ [ 'field_ysmcp03_r_t' => 'a', 'field_ysmcp03_r_q' => 'q' ] ] === $to->invoke( $acf, $repq, [ [ 'rt' => 'a', 'rq' => 'q' ] ], 'r', 0 ) );
 		$t_ok( '[4] repeater 超過 max、列不是物件、沒有的子欄位都回錯', is_wp_error( $to->invoke( $acf, $rep, [ [], [], [] ], 'r', 0 ) ) && is_wp_error( $to->invoke( $acf, $rep, [ 'x' ], 'r', 0 ) ) && is_wp_error( $to->invoke( $acf, $rep, [ [ 'nope' => 1 ] ], 'r', 0 ) ) );
 		$back = $toai->invoke( $acf, $rep, [ [ 'field_ysmcp03_r_t' => 'a', 'field_ysmcp03_r_d' => '20260203' ] ], false, 0 );
 		$t_ok( '[4] repeater 讀回：子欄位名稱、日期 YYYY-MM-DD', [ [ 'rt' => 'a', 'rd' => '2026-02-03' ] ] === $back, $t_json( $back ) );
 		$fx = $to->invoke( $acf, $flex, [ [ 'acf_fc_layout' => 'hero', 'rt' => 'h' ] ], 'f', 0 );
-		$t_ok( '[4] flexible 轉換：保留 acf_fc_layout、不認得的版型回錯', [ [ 'acf_fc_layout' => 'hero', 'field_ysmcp03_r_t' => 'h', 'field_ysmcp03_r_d' => '' ] ] === $fx && is_wp_error( $to->invoke( $acf, $flex, [ [ 'acf_fc_layout' => 'nope' ] ], 'f', 0 ) ), $t_msg( $fx ) );
+		$t_ok( '[4] flexible 轉換：保留 acf_fc_layout、沒送的子欄位不放、不認得的版型回錯', [ [ 'acf_fc_layout' => 'hero', 'field_ysmcp03_r_t' => 'h' ] ] === $fx && is_wp_error( $to->invoke( $acf, $flex, [ [ 'acf_fc_layout' => 'nope' ] ], 'f', 0 ) ), $t_msg( $fx ) );
 		$gl = $to->invoke( $acf, $gal, [ $t_img ], 'g', 0 );
 		$t_ok( '[4] gallery 轉換：只收圖片附件 ID、超過 max 回錯', [ $t_img ] === $gl && is_wp_error( $to->invoke( $acf, $gal, [ $t_pdf ], 'g', 0 ) ) && is_wp_error( $to->invoke( $acf, $gal, [ $t_img, $t_img, $t_img, $t_img ], 'g', 0 ) ) );
+		// 破壞性判斷（YSFieldTools::loses）：repeater／flexible 的列與 group 只比送了的子欄位（沒送的保留原值）；整個換掉的物件（ACF 連結、物件型 meta）少送有值的鍵算丟掉。
+		$ls  = new \ReflectionMethod( YSFieldTools::class, 'loses' );
+		$dsc = new \ReflectionMethod( $acf, 'describe' );
+		$flx = [ 'key' => 'field_ysmcp03_flx', 'name' => 'ysmcp03_flx', 'type' => 'flexible_content', 'layouts' => [ [ 'name' => 'hero', 'sub_fields' => $sub ], [ 'name' => 'txt', 'sub_fields' => [ [ 'key' => 'field_ysmcp03_x_b', 'name' => 'body', 'type' => 'text' ] ] ] ] ];
+		$rs  = $dsc->invoke( $acf, $rep, 0 )['schema'];
+		$fs  = $dsc->invoke( $acf, $flx, 0 )['schema'];
+		$lks = $dsc->invoke( $acf, [ 'key' => 'field_ysmcp03_lk', 'name' => 'lk', 'type' => 'link' ], 0 )['schema'];
+		$gs  = $dsc->invoke( $acf, [ 'key' => 'field_ysmcp03_gp', 'name' => 'gp', 'type' => 'group', 'sub_fields' => $sub ], 0 )['schema'];
+		$lv  = [
+			'repeater 沒送的子欄位（保留）'    => [ false, $ls->invoke( null, $rs, [ [ 'rt' => 'a' ] ], [ [ 'rt' => 'a', 'rd' => '2026-01-01' ] ], 0 ) ],
+			'repeater 子欄位送 null'      => [ true, $ls->invoke( null, $rs, [ [ 'rt' => 'a', 'rd' => null ] ], [ [ 'rt' => 'a', 'rd' => '2026-01-01' ] ], 0 ) ],
+			'repeater 子欄位送空字串'       => [ true, $ls->invoke( null, $rs, [ [ 'rt' => '' ] ], [ [ 'rt' => 'a' ] ], 0 ) ],
+			'repeater 列變多'           => [ false, $ls->invoke( null, $rs, [ [ 'rt' => 'a' ], [ 'rt' => 'b' ] ], [ [ 'rt' => 'a' ] ], 0 ) ],
+			'repeater 列變少'           => [ true, $ls->invoke( null, $rs, [ [ 'rt' => 'a' ] ], [ [ 'rt' => 'a' ], [ 'rt' => 'b' ] ], 0 ) ],
+			'flexible 換版型（原本有值）'     => [ true, $ls->invoke( null, $fs, [ [ 'acf_fc_layout' => 'txt', 'body' => 'x' ] ], [ [ 'acf_fc_layout' => 'hero', 'rt' => 'a', 'rd' => null ] ], 0 ) ],
+			'flexible 換版型（原本是空的）'    => [ false, $ls->invoke( null, $fs, [ [ 'acf_fc_layout' => 'txt', 'body' => 'x' ] ], [ [ 'acf_fc_layout' => 'hero', 'rt' => null, 'rd' => null ] ], 0 ) ],
+			'flexible 同版型沒送的子欄位'     => [ false, $ls->invoke( null, $fs, [ [ 'acf_fc_layout' => 'hero', 'rt' => 'b' ] ], [ [ 'acf_fc_layout' => 'hero', 'rt' => 'a', 'rd' => '2026-01-01' ] ], 0 ) ],
+			'flexible 同版型子欄位清空'      => [ true, $ls->invoke( null, $fs, [ [ 'acf_fc_layout' => 'hero', 'rd' => '' ] ], [ [ 'acf_fc_layout' => 'hero', 'rt' => 'a', 'rd' => '2026-01-01' ] ], 0 ) ],
+			'連結少送有值的 title'         => [ true, $ls->invoke( null, $lks, [ 'url' => 'https://example.com/a' ], [ 'url' => 'https://example.com/a', 'title' => 'T' ], 0 ) ],
+			'連結每個鍵都送'              => [ false, $ls->invoke( null, $lks, [ 'url' => 'https://example.com/b', 'title' => 'T2' ], [ 'url' => 'https://example.com/a', 'title' => 'T' ], 0 ) ],
+			'group 沒送的子欄位（保留）'      => [ false, $ls->invoke( null, $gs, [ 'rt' => 'x' ], [ 'rt' => 'a', 'rd' => '2026-01-01' ], 0 ) ],
+			'物件型 meta 少送有值的鍵'       => [ true, $ls->invoke( null, [ 'type' => 'object' ], [ 'a' => 1 ], [ 'a' => 1, 'b' => 2 ], 0 ) ],
+		];
+		$lbad = array_keys( array_filter( $lv, static fn( array $pair ): bool => $pair[0] !== $pair[1] ) );
+		$t_ok( '[4] 破壞性判斷：repeater／flexible 的列與 group 沒送的子欄位保留不算；子欄位清空、列變少、flexible 換掉有值的版型、整個換掉的物件少送有值的鍵都算', [] === $lbad && true === ( $rs['items'][ YSAcfFieldProvider::PARTIAL ] ?? null ) && ! isset( $lks[ YSAcfFieldProvider::PARTIAL ] ), $t_json( $lbad ) );
 		// 存放位置照 acf_decode_post_id（選項頁的 post_id 是數字、user_X、term_X 時存在那個物件的 meta；block 這類不支援）。
 		$tgt = [
 			YSAcfFieldProvider::target( 'post', 'post', $t_draft ),
@@ -954,6 +992,31 @@ if ( empty( $t_prepare_failed ) ) {
 		sort( $mid_tags );
 		$back = YSFieldRegistry::restore( 'post', 'post', $t_draft, $snap );
 		$t_ok( '[5] save_terms：snapshot／restore 也把標籤放回去', [ min( $t_tags ), max( $t_tags ) ] === $mid_tags && true === $back && [ $t_tags[1] ] === $tag_ids(), $t_json( [ $mid_tags, $t_msg( $back ), $tag_ids() ] ) );
+		// ACF 雙向關聯：寫入時 ACF 也改對方的反向欄位；寫入期間開 acf_saving_submitted_values、寫完還原；失敗時對方也還原。
+		$birel = static fn( int $id ): array => array_map( 'intval', array_filter( (array) get_post_meta( $id, 'ysmcp03_acf_birel', true ) ) );
+		$sb    = array_column( YSFieldRegistry::schema( 'post', 'post', $t_draft ), null, 'name' );
+		$pg    = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_bigrp' => [ 'bg_rel' => [ $t_pub ] ] ] );
+		$t_ok( '[5] 雙向關聯：本身可寫、描述寫明；group 子欄位裡有雙向關聯的整個只讀（寫原因）', true === ( $sb['ysmcp03_acf_birel']['writable'] ?? null ) && false !== strpos( (string) ( $sb['ysmcp03_acf_birel']['description'] ?? '' ), '雙向關聯' ) && false === ( $sb['ysmcp03_acf_bigrp']['writable'] ?? null ) && false !== strpos( (string) ( $sb['ysmcp03_acf_bigrp']['readonly_reason'] ?? '' ), '雙向關聯' ) && [ 'ys_mcp_fields_readonly' ] === $t_codes( $pg ), $t_json( [ $sb['ysmcp03_acf_birel'] ?? null, $sb['ysmcp03_acf_bigrp'] ?? null, $pg['errors'] ] ) );
+		$seen    = [];
+		$spy     = static function ( $can, $target_id ) use ( &$seen ) {
+			$seen[] = [ (string) $target_id, function_exists( 'acf_get_data' ) ? acf_get_data( 'acf_saving_submitted_values' ) : null ];
+			return $can;
+		};
+		$t_add( 'acf/bidirectional/can_update_target', $spy, 10, 2 );
+		$flag0 = acf_get_data( 'acf_saving_submitted_values' );
+		$pb    = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_birel' => [ $t_pub ] ] );
+		$cb    = YSFieldRegistry::commit( 'post', 'post', $t_draft, $pb );
+		$t_ok( '[5] 雙向關聯：寫入時對方的反向欄位也寫了；寫入期間 acf_saving_submitted_values 是 true、寫完還原', [] === $pb['errors'] && true === $cb && [ $t_pub ] === $birel( $t_draft ) && [ $t_draft ] === $birel( $t_pub ) && [] !== $seen && [] === array_filter( $seen, static fn( array $s ): bool => true !== $s[1] ) && $flag0 === acf_get_data( 'acf_saving_submitted_values' ), $t_json( [ $pb['errors'], $t_msg( $cb ), $birel( $t_draft ), $birel( $t_pub ), $seen ] ) );
+		$t_remove( 'acf/bidirectional/can_update_target', $spy );
+		$GLOBALS['ysmcp03x_fail'] = true;
+		$pb = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_birel' => [ $t_plain ], 'ysmcp03x_fail' => 'x-bidi' ] );
+		$cb = YSFieldRegistry::commit( 'post', 'post', $t_draft, $pb );
+		$GLOBALS['ysmcp03x_fail'] = false;
+		$data = is_wp_error( $cb ) ? (array) $cb->get_error_data() : [];
+		$t_ok( '[5] 雙向關聯：後面的提供者寫失敗，自己與對方（被移除的、被加入的）的反向欄位都還原', [] === $pb['errors'] && 'ys_mcp_fields_write_failed' === $t_code( $cb ) && [ $t_pub ] === $birel( $t_draft ) && [ $t_draft ] === $birel( $t_pub ) && ! metadata_exists( 'post', $t_plain, 'ysmcp03_acf_birel' ) && ! metadata_exists( 'post', $t_plain, '_ysmcp03_acf_birel' ) && [] === ( $data['not_restored'] ?? [ 'x' ] ), $t_json( [ $t_msg( $cb ), $birel( $t_draft ), $birel( $t_pub ), get_post_meta( $t_plain, 'ysmcp03_acf_birel' ) ] ) );
+		$pb = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_acf_birel' => null ] );
+		$cb = YSFieldRegistry::commit( 'post', 'post', $t_draft, $pb );
+		$t_ok( '[5] 雙向關聯清空：對方的反向參照也拿掉', [] === $pb['errors'] && true === $cb && [] === $birel( $t_draft ) && [] === $birel( $t_pub ), $t_json( [ $pb['errors'], $t_msg( $cb ), $birel( $t_draft ), $birel( $t_pub ) ] ) );
 		$p    = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_note' => '快照', 'ysmcp03_acf_text' => '快照' ] );
 		$snap = YSFieldRegistry::snapshot( 'post', 'post', $t_draft, $p );
 		$h2   = YSFieldRegistry::hash( 'post', 'post', $t_draft );
@@ -1023,7 +1086,8 @@ if ( empty( $t_prepare_failed ) ) {
 			'grow'     => YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_acf_rel' => [ $t_pub, $t_page ], 'ysmcp03_meta_tags' => [ 'a', 'b', 'c' ] ] ) ),
 		];
 		$t_ok( '[6] risk_when：關聯、多選、陣列型 meta 項目變少→破壞性；換順序、變多→不升級', [ 'rel' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'msel' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'tags' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'reorder' => null, 'grow' => null ] === $lr, $t_json( [ $lr, YSFieldRegistry::get( 'post', 'post', $t_draft, [ 'ysmcp03_acf_rel', 'ysmcp03_acf_msel', 'ysmcp03_meta_tags' ] ) ] ) );
-		$t_ok( '[6] 清單類的常數：相簿、多篇文章／分類／使用者、多選、checkbox、repeater、flexible', [] === array_diff( [ 'gallery', 'posts', 'terms', 'users', 'multiselect', 'checkbox', 'repeater', 'flexible' ], ( new \ReflectionClassConstant( YSFieldTools::class, 'LIST_TYPES' ) )->getValue() ) );
+		$lk0 = YSFieldRegistry::get( 'post', 'post', $t_draft, [ 'ysmcp03_acf_link' ] )['ysmcp03_acf_link'] ?? null;
+		$t_ok( '[6] risk_when：ACF 連結（整個換掉）少送原本有值的 title、target → 破壞性；每個鍵都送 → 不升級', is_array( $lk0 ) && '' !== (string) ( $lk0['title'] ?? '' ) && YSAbilityPolicy::RISK_DESTRUCTIVE === YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_acf_link' => [ 'url' => (string) $lk0['url'] ] ] ) ) && null === YSFieldTools::risk_when_update( $lq( [ 'ysmcp03_acf_link' => [ 'url' => 'https://example.com/ysmcp03-new', 'title' => '新連結', 'target' => '_blank' ] ] ) ), $t_json( $lk0 ) );		$t_ok( '[6] 清單類的常數：相簿、多篇文章／分類／使用者、多選、checkbox、repeater、flexible', [] === array_diff( [ 'gallery', 'posts', 'terms', 'users', 'multiselect', 'checkbox', 'repeater', 'flexible' ], ( new \ReflectionClassConstant( YSFieldTools::class, 'LIST_TYPES' ) )->getValue() ) );
 		// 預覽與說明文字：個資前後值遮蔽並寫明；核准規則照實際寫（不是一律網站管理員核准）。
 		$ppv = YSFieldTools::preview_update( $lq( [ 'ysmcp03_meta_phone' => '0900111222' ] ) );
 		$udesc = (string) ( YSFieldTools::definitions()['fields-update']['description'] ?? '' );
@@ -1097,6 +1161,20 @@ if ( empty( $t_prepare_failed ) ) {
 		$pm6 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_img' => $t_pub ] );
 		$pm7 = YSFieldRegistry::prepare( 'post', 'post', $t_draft, [ 'ysmcp03_fm_post' => $t_img ] );
 		$t_ok( '[6] 模組的文章、圖片欄位：不存在的文章、不是圖片的附件、不是附件的文章、拿附件當文章都回錯', [ 'ys_mcp_fields_invalid' ] === $t_codes( $pm4 ) && false !== strpos( YSFieldRegistry::errors_text( $pm5['errors'] ), '不是圖片' ) && [ 'ys_mcp_fields_invalid' ] === $t_codes( $pm6 ) && [ 'ys_mcp_fields_invalid' ] === $t_codes( $pm7 ), $t_json( [ $pm4['errors'], $pm5['errors'], $pm6['errors'], $pm7['errors'] ] ) );
+		// ACF 雙向關聯的權限：加入、移除的對方都要能編輯（作者讀得到管理員已發佈的文章，但不能改它的反向欄位）。
+		wp_set_current_user( $t_author );
+		$pba = YSFieldRegistry::prepare( 'post', 'post', $t_mine, [ 'ysmcp03_acf_birel' => [ $t_pub ] ] );
+		$cba = YSFieldRegistry::commit( 'post', 'post', $t_mine, [ 'acf' => [ 'ysmcp03_acf_birel' => [ 'key' => 'field_ysmcp03_birel', 'value' => [ (string) $t_pub ] ] ] ] );
+		$t_ok( '[6] 作者：雙向關聯加入管理員已發佈的文章（讀得到、不能編輯）→ prepare 回錯；繞過 prepare 直接 commit 也擋；兩邊都沒被改', [ 'ys_mcp_fields_invalid' ] === $t_codes( $pba ) && false !== strpos( YSFieldRegistry::errors_text( $pba['errors'] ), '編輯權限' ) && is_wp_error( $cba ) && [] === $birel( $t_pub ) && [] === $birel( $t_mine ), $t_json( [ $pba['errors'], $t_msg( $cba ), $birel( $t_pub ), $birel( $t_mine ) ] ) );
+		$pbb = YSFieldRegistry::prepare( 'post', 'post', $t_mine, [ 'ysmcp03_acf_birel' => [ $t_mine2 ] ] );
+		$cbb = YSFieldRegistry::commit( 'post', 'post', $t_mine, $pbb );
+		$t_ok( '[6] 作者：雙向關聯加入自己的另一篇草稿可以，對方也寫了反向參照', [] === $pbb['errors'] && true === $cbb && [ $t_mine2 ] === $birel( $t_mine ) && [ $t_mine ] === $birel( $t_mine2 ), $t_json( [ $pbb['errors'], $t_msg( $cbb ), $birel( $t_mine ), $birel( $t_mine2 ) ] ) );
+		wp_set_current_user( $t_admin );
+		$cbc = YSFieldRegistry::commit( 'post', 'post', $t_mine, YSFieldRegistry::prepare( 'post', 'post', $t_mine, [ 'ysmcp03_acf_birel' => [ $t_mine2, $t_pub ] ] ) );
+		wp_set_current_user( $t_author );
+		$pbd = YSFieldRegistry::prepare( 'post', 'post', $t_mine, [ 'ysmcp03_acf_birel' => [ $t_mine2 ] ] );
+		$t_ok( '[6] 作者：雙向關聯移除管理員的文章（要改它的反向欄位）也要能編輯它 → 回錯', true === $cbc && [ $t_mine ] === $birel( $t_pub ) && [ 'ys_mcp_fields_invalid' ] === $t_codes( $pbd ), $t_json( [ $t_msg( $cbc ), $birel( $t_pub ), $pbd['errors'] ] ) );
+		wp_set_current_user( $t_admin );
 		$t_ok( '[6] 管理員：同一個 meta 可以寫', true === ( array_column( YSFieldRegistry::schema( 'post', 'post', $t_mine ), null, 'name' )['ysmcp03_meta_auth']['writable'] ?? false ) );
 
 		/* ───── 7 端到端（YSToolCaller） ───── */
