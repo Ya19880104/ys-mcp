@@ -266,8 +266,8 @@ try {
 
 	/* ═══════ 2. 頁籤新舊欄位（對站上 YS CART） ═══════ */
 	$t_try(
-		'[2] 新增商品頁有頁籤區塊（ys_ec_tabs_present、baseline）與頁籤編輯器暫存欄位；baseline＝MCP 算的空狀態 baseline',
-		static function () use ( $t_form ) {
+		'[2] 新增商品頁有頁籤區塊（ys_ec_tabs_present、ys_ec_tabs_description_active、baseline）；baseline＝MCP 算的空狀態 baseline；頁籤編輯器暫存欄位有就不算頁籤、沒有也可以',
+		static function () use ( $t_form, $t_say ) {
 			$page = $t_form( 'admin.php?page=ys-ec-products&action=new', YSCartProductTools::MATCH );
 			if ( is_wp_error( $page ) ) {
 				return $page->get_error_message();
@@ -277,8 +277,14 @@ try {
 			if ( is_wp_error( $ctx ) ) {
 				return $ctx->get_error_message();
 			}
-			return $f->has( 'ys_ec_tabs_present' ) && $f->has( 'ys_ec_tab_editor_scratch' ) && $f->has( 'ys_ec_tabs_description_active' )
-				&& hash_equals( (string) $ctx['state']['baseline'], (string) $f->value( 'ys_ec_tabs_baseline' ) ) ? true : '表單 baseline ' . (string) $f->value( 'ys_ec_tabs_baseline' ) . '；MCP ' . (string) $ctx['state']['baseline'];
+			// 暫存欄位（ys_ec_tab_editor_scratch）是頁籤編輯器的工作欄，存檔端不讀；YS CART 拿掉它也不影響 MCP，有就照舊檢查。
+			$scratch = $f->has( 'ys_ec_tab_editor_scratch' );
+			$t_say( '資訊：這版 YS CART 的新增商品頁' . ( $scratch ? '有' : '沒有' ) . '頁籤編輯器暫存欄位 ys_ec_tab_editor_scratch' );
+			$missing = array_values( array_filter( [ 'ys_ec_tabs_present', 'ys_ec_tabs_description_active', 'ys_ec_tabs_baseline' ], static fn( $n ) => ! $f->has( $n ) ) );
+			$pairs   = $scratch ? array_column( YSCartTabTools::product_pairs( [ 'custom' => [], 'globals' => [], 'desc' => 1 ] ), 0 ) : [];
+			return [] === $missing && hash_equals( (string) $ctx['state']['baseline'], (string) $f->value( 'ys_ec_tabs_baseline' ) )
+				&& [] === array_filter( $pairs, static fn( $n ) => false !== strpos( (string) $n, 'scratch' ) )
+				? true : '缺欄位 ' . implode( '、', $missing ) . '；表單 baseline ' . (string) $f->value( 'ys_ec_tabs_baseline' ) . '；MCP ' . (string) $ctx['state']['baseline'];
 		}
 	);
 	$t_try(
@@ -1229,6 +1235,74 @@ try {
 				&& false !== mb_strpos( $xe, $t_unread ) && 'updated' !== ( $res['result'] ?? '' )
 				&& 0 === $posts && false !== strpos( $d0, '<strong>' ) && $d0 === $t_jd( $t_uid ) && $n0 === (string) ( YSCartProductTools::fresh_product( $t_uid )->title ?? '' )
 				? true : 'POST ' . $posts . ' / ' . $u['text'] . ' / ' . $xe . ' / ' . ( $res['result'] ?? '' ) . ' 讀回 ' . mb_substr( $t_jd( $t_uid ), 0, 60 );
+		}
+	);
+
+	/* ═══════ 17. 單件與批次頁籤寫入讀回一致（對站上現在這版 YS CART 的後台表單） ═══════ */
+	$t_tabchk = static function ( int $id, array $titles, bool $desc, string $gmode ) use ( $t_form, &$t_gid ): string {
+		$g    = YSCartTabTools::product_get( [ 'product_id' => $id ] );
+		$page = $t_form( YSCartProductTools::edit_path( $id ), YSCartProductTools::MATCH );
+		if ( is_wp_error( $g ) || is_wp_error( $page ) ) {
+			return '讀不到：' . ( is_wp_error( $g ) ? $g->get_error_message() : $page->get_error_message() );
+		}
+		$gm = array_column( (array) $g['globals'], null, 'id' )[ $t_gid ] ?? [];
+		$ok = $titles === array_column( (array) $g['custom'], 'title' ) && $desc === $g['description_active'] && $gmode === ( $gm['mode'] ?? '' )
+			&& hash_equals( (string) $g['baseline'], (string) $page['form']->value( 'ys_ec_tabs_baseline' ) );
+		return $ok ? '' : '讀回 ' . wp_json_encode( [ array_column( (array) $g['custom'], 'title' ), $g['description_active'], $gm['mode'] ?? null ], JSON_UNESCAPED_UNICODE ) . '；表單 baseline ' . (string) $page['form']->value( 'ys_ec_tabs_baseline' ) . '；讀回 ' . (string) $g['baseline'];
+	};
+	$t_try(
+		'[17] 單件頁籤寫入（product-tabs-update：兩個自訂頁籤含 HTML、一個關閉；測試全域頁籤隱藏；描述關）：寫入成功、verified=true、讀回照送出、HTML 保留、baseline＝後台編輯頁表單',
+		static function () use ( $t_call, $t_tabchk, &$t_uid, &$t_gid ) {
+			$g0 = YSCartTabTools::product_get( [ 'product_id' => $t_uid ] );
+			if ( is_wp_error( $g0 ) ) {
+				return $g0->get_error_message();
+			}
+			$html = '<p>長 <strong>30</strong> 公分</p>';
+			$r    = $t_call(
+				'product-tabs-update',
+				[
+					'product_id'         => $t_uid,
+					'expected_baseline'  => (string) $g0['baseline'],
+					'custom'             => [ [ 'title' => '尺寸', 'content' => $html ], [ 'title' => '保養', 'content' => '<p>手洗</p>', 'active' => false ] ],
+					'globals'            => [ (string) $t_gid => [ 'mode' => 'hide' ] ],
+					'description_active' => false,
+				]
+			);
+			$why = $t_tabchk( $t_uid, [ '尺寸', '保養' ], false, 'hide' );
+			$g1  = YSCartTabTools::product_get( [ 'product_id' => $t_uid ] );
+			$c   = is_array( $g1 ) ? (array) $g1['custom'] : [];
+			return ! $r['error'] && true === ( $r['data']['verified'] ?? null ) && '' === $why && (string) ( $r['data']['baseline'] ?? '' ) === (string) ( $g1['baseline'] ?? '-' )
+				&& \YangSheep\MCP\Security\YSHtmlEquivalence::same( $html, (string) ( $c[0]['content'] ?? '' ) ) && true === ( $c[0]['active'] ?? null ) && false === ( $c[1]['active'] ?? null )
+				? true : $r['text'] . ' / ' . $why;
+		}
+	);
+	$t_try(
+		'[17] 批次頁籤寫入（products-import 更新列：自訂頁籤換一組、全域頁籤改回顯示、描述開）：updated、tabs_verified=true、讀回照送出、baseline＝後台編輯頁表單',
+		static function () use ( $t_call, $t_row, $t_jh, $t_tabchk, &$t_uid, &$t_gid ) {
+			$g0  = YSCartTabTools::product_get( [ 'product_id' => $t_uid ] );
+			$x   = $t_call(
+				'products-import',
+				[
+					'match_by'    => 'id',
+					'on_existing' => 'update',
+					'rows'        => [
+						[
+							'product_id'    => $t_uid,
+							'expected_hash' => $t_jh( $t_uid ),
+							'tabs'          => [
+								'custom'             => [ [ 'title' => '材質', 'content' => '<p>棉 <em>100%</em></p>' ] ],
+								'globals'            => [ (string) $t_gid => [ 'mode' => 'show' ] ],
+								'description_active' => true,
+								'expected_baseline'  => is_array( $g0 ) ? (string) $g0['baseline'] : '',
+							],
+						],
+					],
+				]
+			);
+			$row = $t_row( $x, 1 );
+			$why = $t_tabchk( $t_uid, [ '材質' ], true, 'show' );
+			return ! $x['error'] && 'updated' === ( $row['result'] ?? '' ) && true === ( $row['tabs_verified'] ?? null ) && '' === $why
+				? true : $x['text'] . ' / ' . $why;
 		}
 	);
 } catch ( \Throwable $e ) {
