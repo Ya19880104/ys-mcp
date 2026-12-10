@@ -60,6 +60,7 @@ use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Security\YSReadOnlyGuard;
 use YangSheep\MCP\Server\YSToolCaller;
 use YangSheep\MCP\Tools\Core\YSCorePack;
+use YangSheep\MCP\Tools\Core\YSPostImportApproval;
 use YangSheep\MCP\Tools\Core\YSPostImportMedia;
 use YangSheep\MCP\Tools\Core\YSPostImportPartial;
 use YangSheep\MCP\Tools\Core\YSPostImportPlan;
