@@ -325,14 +325,14 @@ try {
 	$in_publish = [ 'product_ids' => [ $b1 ], 'status' => 'publish' ];
 	$t_ok(
 		'[R1] 草稿 → 待審：不強制核准、風險 write；草稿 → 上架：強制核准、破壞性',
-		false === YSWooBulkStatusTools::approval_when( $in_pending ) && YSAbilityPolicy::RISK_WRITE === YSWooBulkStatusTools::risk_when( $in_pending )
-			&& true === YSWooBulkStatusTools::approval_when( $in_publish ) && YSAbilityPolicy::RISK_DESTRUCTIVE === YSWooBulkStatusTools::risk_when( $in_publish )
-			&& true === YSWooBulkStatusTools::approval_when( [ 'product_ids' => [ $b1 ], 'status' => 'private' ] )
+		false === YSWooBulkStatusTools::touches_live( $in_pending ) && YSAbilityPolicy::RISK_WRITE === YSWooBulkStatusTools::risk_when( $in_pending )
+			&& true === YSWooBulkStatusTools::touches_live( $in_publish ) && YSAbilityPolicy::RISK_DESTRUCTIVE === YSWooBulkStatusTools::risk_when( $in_publish )
+			&& true === YSWooBulkStatusTools::touches_live( [ 'product_ids' => [ $b1 ], 'status' => 'private' ] )
 	);
 	$pb2 = wc_get_product( $b2 );
 	$pb2->set_status( 'publish' );
 	$pb2->save();
-	$t_ok( '[R1] 有一個原本已上架：改成草稿也強制核准、破壞性', true === YSWooBulkStatusTools::approval_when( [ 'product_ids' => [ $b1, $b2 ], 'status' => 'draft' ] ) && YSAbilityPolicy::RISK_DESTRUCTIVE === YSWooBulkStatusTools::risk_when( [ 'product_ids' => [ $b1, $b2 ], 'status' => 'draft' ] ) );
+	$t_ok( '[R1] 有一個原本已上架：改成草稿也強制核准、破壞性', true === YSWooBulkStatusTools::touches_live( [ 'product_ids' => [ $b1, $b2 ], 'status' => 'draft' ] ) && YSAbilityPolicy::RISK_DESTRUCTIVE === YSWooBulkStatusTools::risk_when( [ 'product_ids' => [ $b1, $b2 ], 'status' => 'draft' ] ) );
 	$t_ok( '[R1] 工具定義有 approval_when 與 risk_when', is_callable( wp_get_ability( 'ys-mcp/woocommerce-products-bulk-status' )->get_meta_item( 'ys_approval_when' ) ) && is_callable( wp_get_ability( 'ys-mcp/woocommerce-products-bulk-status' )->get_meta_item( 'ys_risk_when' ) ) );
 
 	$ag = $t_mkagent( 'agent' );

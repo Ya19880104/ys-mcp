@@ -569,7 +569,7 @@ final class YSWooImportWriter {
 	public static function snapshot( int $id ): array {
 		global $wpdb;
 		$post  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$meta  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d ORDER BY meta_id", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$meta  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d ORDER BY meta_id", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$terms = [];
 		$type  = is_array( $post ) ? (string) $post['post_type'] : '';
 		foreach ( '' !== $type ? get_object_taxonomies( $type ) : [] as $taxonomy ) {
@@ -611,15 +611,19 @@ final class YSWooImportWriter {
 				if ( (string) $row['meta_key'] !== $key ) {
 					continue;
 				}
-				$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-					$wpdb->postmeta,
-					[
-						'post_id'    => $id,
-						'meta_key'   => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key
-						'meta_value' => (string) $row['meta_value'], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_value
-					],
-					[ '%d', '%s', '%s' ]
-				);
+				$data = [
+					'post_id'    => $id,
+					'meta_key'   => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key
+					'meta_value' => (string) $row['meta_value'], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_value
+				];
+				$mid  = (int) ( $row['meta_id'] ?? 0 );
+				// 用原本的 meta_id 寫回（別的資料用 meta_id 指到這一列，例：Rank Math 的 rank_math_shortcode_schema_*）；
+				// 那個 id 已經被別列用掉才讓資料庫給新的。
+				if ( $mid > 0 && null === $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_id = %d", $mid ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					$wpdb->insert( $wpdb->postmeta, [ 'meta_id' => $mid ] + $data, [ '%d', '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				} else {
+					$wpdb->insert( $wpdb->postmeta, $data, [ '%d', '%s', '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				}
 			}
 		}
 		foreach ( array_keys( (array) ( $touched['tax'] ?? [] ) ) as $taxonomy ) {
