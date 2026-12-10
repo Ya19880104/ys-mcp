@@ -1,10 +1,10 @@
 <?php
 /**
- * 自訂器防護（1.1.0）：YS MCP 的草稿只能用 MCP 核准發布
+ * 自訂器防護（1.1.0）：YS MCP 的草稿只能用 MCP 發布（blocksy-changeset-publish）
  *
  * YS 草稿是一般的 customize_changeset（status draft），WordPress 的自訂器本來會：
  * 1. 「外觀 → 自訂」沒帶 changeset_uuid 時，自動接上站上最新的一份未發布草稿（establish_loaded_changeset），
- *    人按「發布」就把 YS 草稿發布出去，跳過 MCP 的核准；
+ *    人按「發布」就把 YS 草稿發布出去，跳過 MCP 的發布流程（授權、發布前快照、發布後逐鍵讀回）；
  * 2. 從 preview_url（帶 changeset_uuid）打開時，可以在自訂器裡直接發布、排程或存檔。
  *
  * 這裡做三件事：
@@ -12,7 +12,7 @@
  *   （別人在自訂器存的草稿照核心原本的行為）。
  * - wp_ajax_customize_save（priority 0，比核心早）：要存的草稿是 YS 草稿就拒收（ys_mcp_pending_draft，403），
  *   不論發布、排程、存草稿或自動存檔。這是伺服器端的攔截，不靠畫面。
- * - customize_controls_enqueue_scripts：打開的是 YS 草稿時，在自訂器顯示「這是 YS MCP 待核准草稿，請用 MCP 核准發布」，
+ * - customize_controls_enqueue_scripts：打開的是 YS 草稿時，在自訂器顯示「這是 YS MCP 的外觀草稿，請用 MCP 發布」（NOTICE），
  *   停用「發布」按鈕與發布設定，攔下自訂器的存檔與自動存檔（不送出請求）。
  * 後兩項只在 MCP 有發布工具（blocksy-changeset-publish，Blocksy 啟用中，見 YSBlocksyPack::dependency()）時做：
  * 沒有 Blocksy 的站沒有發布工具，小工具草稿照說明由人打開 preview_url 在自訂器裡確認後按「發布」。
@@ -30,7 +30,7 @@ final class YSCustomizerGuard {
 	public const CODE = 'ys_mcp_pending_draft';
 
 	/** 自訂器裡顯示的提示。 */
-	public const NOTICE = '這是 YS MCP 待核准草稿，請用 MCP 核准發布（blocksy-changeset-publish）。這裡不能發布、排程或存檔；要改內容請用 MCP 的草稿工具。';
+	public const NOTICE = '這是 YS MCP 的外觀草稿，請用 MCP 發布（blocksy-changeset-publish，發布前會存快照）。這裡不能發布、排程或存檔；要改內容請用 MCP 的草稿工具。';
 
 	/**
 	 * 掛上 hook（主檔載入時呼叫）。

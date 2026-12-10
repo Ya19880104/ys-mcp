@@ -781,9 +781,14 @@ final class YSAdminAjax {
 		$roles = wp_roles();
 		foreach ( $raw as $role => $rule ) {
 			$role = sanitize_key( (string) $role );
-			if ( $roles->is_role( $role ) ) {
-				$rules[ $role ] = YSApprovalRules::SELF === $rule ? YSApprovalRules::SELF : YSApprovalRules::ADMIN;
+			if ( ! $roles->is_role( $role ) ) {
+				continue;
 			}
+			// 1.4.0：值只收 self、admin、none（白名單）；不認得的整批不存（不默默改成別的值）。
+			if ( ! YSApprovalRules::valid( $rule ) ) {
+				self::fail( new \WP_Error( 'ys_mcp_rule_invalid', '核准規則的值不對（角色「' . $role . '」），沒有儲存。請重新整理頁面後再試。' ) );
+			}
+			$rules[ $role ] = (string) $rule;
 		}
 		YSApprovalRules::save( $rules );
 		wp_send_json_success( [ 'message' => '已儲存核准規則。' ] );

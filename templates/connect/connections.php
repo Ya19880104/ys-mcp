@@ -14,6 +14,7 @@
 use YangSheep\MCP\Admin\YSAdminMenu;
 use YangSheep\MCP\Admin\YSConnectPage;
 use YangSheep\MCP\Agents\YSAgentRepository;
+use YangSheep\MCP\Policy\YSApprovalRules;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -25,7 +26,7 @@ $ys_mcp_full = $ys_mcp_live >= (int) $ys_mcp['limit'];
 <?php endif; ?>
 
 <div class="ys-admin-note ys-admin-note--info">
-	<p>你的權限上限：<strong><?php echo esc_html( (string) $ys_mcp['summary'] ); ?></strong>（可以勾的工具 <?php echo esc_html( (string) (int) $ys_mcp['selectable'] ); ?> 個）。核准：<?php echo esc_html( $ys_mcp['self_approve'] ? '你可以核准自己的 AI 送來的單。' : '破壞性工具的核准單要由網站管理員核准。' ); ?></p>
+	<p>你的權限上限：<strong><?php echo esc_html( (string) $ys_mcp['summary'] ); ?></strong>（可以勾的工具 <?php echo esc_html( (string) (int) $ys_mcp['selectable'] ); ?> 個）。核准：<?php echo esc_html( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ? '依核准規則：' . YSApprovalRules::LABELS[ YSApprovalRules::NONE ] . '。「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。' : ( $ys_mcp['self_approve'] ? '你可以核准自己的 AI 送來的單。' : '破壞性工具的核准單要由網站管理員核准。' ) ); ?></p>
 </div>
 
 <section class="ysca-card">

@@ -25,6 +25,9 @@
  * 5. 沒走核准 action 的單（例如資料直接改成 approved）在重送時才開始；UpdraftPlus 中途被停用就標失敗並說明；
  *    設定被關掉就不再備份（稽核記「設定已關閉」），讓卡住的單可以照常執行。
  * 6. 升級到 1.1.0 之前就建立的核准單沒有備份狀態（backup_state 是空的），升級後才核准也不會先備份。
+ * 7. 1.4.0：核准規則「不用核准（直接執行）」的帳號不開單給人核准，但要先備份的呼叫照樣備份：YSToolCaller 建一張 required 的單、
+ *    由系統代為核准（decided_by＝本人，照樣觸發 ys_mcp_approval_approved 開始備份），接著走上面第 2 步（gate() 最多等 20 秒），
+ *    備份還沒好就回 approval_backup_running 與單號，AI 稍後重送。
  *
  * @package YangSheep\MCP\Approvals
  */
@@ -46,6 +49,12 @@ final class YSPreBackup {
 
 	/** 核准單預覽：沒有 UpdraftPlus（或設定關閉）的破壞性操作。 */
 	public const NOTE_SUGGEST = '這是破壞性操作，建議先備份資料庫。';
+
+	/**
+	 * 1.4.0：核准規則「不用核准（直接執行）」的帳號，這一次要先備份：系統代為核准（核准就開始備份），備份完成才執行
+	 *（YSToolCaller::rule_ticket）。這張單的預覽寫這句。
+	 */
+	public const NOTE_BY_RULE = '依核准規則不用核准：系統已代為核准，先備份資料庫（UpdraftPlus），完成後才執行。';
 
 	/** 預覽列的標題。 */
 	public const ROW_LABEL = '資料庫備份';

@@ -29,7 +29,7 @@ final class YSSettings {
 		'module_authors'       => '',  // 模組作者名（外掛 Author 完全相同＝自建模組），一行一個
 		// 0.2.0-beta.2 存取政策（YSAccessPolicy）：哪些角色、使用者可以用 MCP，與各自的權限上限。
 		'access_policy'        => \YangSheep\MCP\Policy\YSAccessPolicy::DEFAULT_POLICY,
-		// 核准規則（YSApprovalRules）：角色 => self（本人可核准）／admin（只有管理員能核准）；沒列＝admin。
+		// 核准規則（YSApprovalRules）：角色 => self（本人可核准）／admin（只有管理員能核准）／none（1.4.0：不用核准，直接執行）；沒列＝admin。
 		'approval_rules'       => \YangSheep\MCP\Policy\YSApprovalRules::DEFAULT_RULES,
 		'quick_create_enabled' => 1,   // 快速建立 MCP 與專用帳號精靈（MCP 系統設定 → 快速建立）
 		'policy_version'       => 0,   // 政策資料版本（YSPolicyMigration；遷移後 1）

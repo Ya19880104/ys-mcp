@@ -111,9 +111,9 @@ final class YSRestRoutes {
 		'/wp/v2/users'            => '建立帳號、改角色、改資料、刪帳號都不能走 REST，請用 user-* 工具（要核准）。',
 		'/wp/v2/font-collections' => '字型集合只讀。',
 		// 1.1.0：小工具的寫入（新增、改、移、刪）一律走小工具工具：區塊內容跑跟 block-update 一樣的完整檢查（模組規則、保留前綴、
-		// 屬性型別）再加上小工具的規則，發布前存快照、一定要核准。REST 的小工具端點只檢查得到不安全 HTML，會繞過這些規則。
-		'/wp/v2/widgets'          => '小工具的新增、修改、移動、刪除不經 REST 通道：讀用 widgets-list，改用 widgets-changeset-draft 建草稿（區塊內容跑完整的區塊檢查），再用 blocksy-changeset-publish 核准後發布（沒有 Blocksy 的站請人打開草稿的預覽網址按發布）。',
-		'/wp/v2/sidebars'         => '小工具區的寫入（擺放、順序）不經 REST 通道：讀用 widgets-list，改用 widgets-changeset-draft 建草稿（move、delete），再用 blocksy-changeset-publish 核准後發布（沒有 Blocksy 的站請人打開草稿的預覽網址按發布）。',
+		// 屬性型別）再加上小工具的規則，發布前存快照、可以從快照還原。REST 的小工具端點只檢查得到不安全 HTML，會繞過這些規則。
+		'/wp/v2/widgets'          => '小工具的新增、修改、移動、刪除不經 REST 通道：讀用 widgets-list，改用 widgets-changeset-draft 建草稿（區塊內容跑完整的區塊檢查），再用 blocksy-changeset-publish 發布（依授權設定，預設自動；發布前存快照，可用 blocksy-restore 還原；沒有 Blocksy 的站請人打開草稿的預覽網址按發布）。',
+		'/wp/v2/sidebars'         => '小工具區的寫入（擺放、順序）不經 REST 通道：讀用 widgets-list，改用 widgets-changeset-draft 建草稿（move、delete），再用 blocksy-changeset-publish 發布（依授權設定，預設自動；發布前存快照，可用 blocksy-restore 還原；沒有 Blocksy 的站請人打開草稿的預覽網址按發布）。',
 		'/wc-admin'               => 'WooCommerce Admin 的寫入端點（options、onboarding、外掛安裝、行銷、通知）會改設定或裝外掛，只准讀；訂單、商品請用 woocommerce 工具包。',
 	];
 

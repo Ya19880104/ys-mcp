@@ -1,0 +1,701 @@
+<?php
+/**
+ * YS MCP 1.4.0 自我測試：站主自己維護全站外觀，與核准規則「不用核准（直接執行）」。
+ *
+ * 用法（DEV）：wp eval-file <外掛目錄>/tests/selftest-140ap.php --user=<管理員>
+ * 測具自己建 ysmcp03- 開頭的帳號（管理員＋訂閱者兩個角色、作者＋編輯兩個角色）與代理，跑完刪掉。
+ * 涵蓋（編號＝測項分組）：
+ * 1 永遠要核准清單：拿掉 blocksy-changeset-publish、greenshift-class-upsert；blocksy-restore 與其他項目不變；filter 照樣只能加。
+ * 2 Blocksy 發布：寫入風險、不是永遠要核准、新授權預設自動、可以改要核准；說明不再寫「一定要核准」；
+ *   站主（管理員、核准規則自己核准、不是多站超級管理員）的發布單本人就能核准（admin_only_why 是空的）。
+ * 3 GreenShift 全域類別：沒有可靠的寫前快照與還原工具，所以維持破壞性、預設要核准；可以改自動，本人能核准。
+ * 4 核准規則「不用核准（直接執行）」：常數與選項文字、清理（舊值照讀、不認得的當只有管理員）、預設不變、多角色取最寬（不用核准＞自己核准＞只有管理員）。
+ * 5 儲存核准規則（AJAX）：不認得的值整批拒收、規則不變；none 存得進去。
+ * 6 不用核准時的呼叫（測試用 ability，只在這個程序註冊、只記呼叫次數）：授權設要核准的、破壞性的（含原本會被核准鎖住的自動授權）、
+ *   條件核准的都直接執行、不開單，稽核寫一筆成功並標「依核准規則不用核准」；永遠要核准（名稱清單、filter、meta）與依輸入算破壞性的照樣開單、
+ *   只限網站管理員；tools/list 的說明；規則改回自己核准或只有管理員後照樣要核准（含核准鎖）。
+ * 7 執行前備份：決策（純函式）；站上沒有 UpdraftPlus 時，實際「系統代為核准、先備份」的流程記 SKIP。
+ * 8 清理：帳號、代理、核准單、稽核；設定（approval_rules、access_policy、updraft_pre_backup）照原始列還原；讀回沒有 ysmcp03- 殘留。
+ * 對外 HTTP 一律擋（pre_http_request）。每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
+ *
+ * @package YangSheep\MCP
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+use YangSheep\MCP\Admin\YSAdminAjax;
+use YangSheep\MCP\Admin\YSAdminMenu;
+use YangSheep\MCP\Agents\YSAgentRepository;
+use YangSheep\MCP\Agents\YSGrantRepository;
+use YangSheep\MCP\Approvals\YSApprovalRepository;
+use YangSheep\MCP\Approvals\YSPreBackup;
+use YangSheep\MCP\Auth\YSRequestContext;
+use YangSheep\MCP\Database\YSSettings;
+use YangSheep\MCP\Database\YSTableMaker;
+use YangSheep\MCP\Policy\YSAccessPolicy;
+use YangSheep\MCP\Policy\YSApprovalRules;
+use YangSheep\MCP\Server\YSToolCaller;
+use YangSheep\MCP\Server\YSToolCatalog;
+use YangSheep\MCP\Tools\YSAbilityPolicy;
+
+require_once ABSPATH . 'wp-admin/includes/user.php';
+
+global $wpdb, $wp_current_filter;
+
+$ap_pass = 0;
+$ap_fail = 0;
+$ap_skip = 0;
+$ap_ok   = static function ( string $label, bool $ok, string $why = '' ) use ( &$ap_pass, &$ap_fail ): void {
+	$ok ? ++$ap_pass : ++$ap_fail;
+	echo ( $ok ? 'PASS  ' : 'FAIL  ' ) . $label . ( $ok || '' === $why ? '' : '  (' . mb_substr( $why, 0, 900 ) . ')' ) . "\n";
+};
+$ap_skipped = static function ( string $label, string $why ) use ( &$ap_skip ): void {
+	++$ap_skip;
+	echo "SKIP  {$label}（{$why}）\n";
+};
+$ap_try = static function ( string $label, callable $fn ) use ( $ap_ok ): void {
+	try {
+		$r = $fn();
+		$ap_ok( $label, true === $r, is_string( $r ) ? $r : '' );
+	} catch ( \Throwable $e ) {
+		$ap_ok( $label, false, '例外 ' . get_class( $e ) . '：' . $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() );
+	}
+};
+$ap_json = static fn( $v ): string => (string) wp_json_encode( $v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR );
+$ap_has  = static fn( string $n ): bool => function_exists( 'wp_has_ability' ) ? wp_has_ability( $n ) : ( function_exists( 'wp_get_ability' ) && wp_get_ability( $n ) instanceof \WP_Ability );
+
+$ap_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+if ( 0 !== strpos( $ap_host, 'dev-' ) ) {
+	echo "FAIL  這支只在 DEV 跑（主機名稱要 dev- 開頭）\n";
+	exit( 1 );
+}
+$ap_runner = get_current_user_id();
+if ( ! user_can( $ap_runner, 'manage_options' ) ) {
+	echo "FAIL  要用管理員跑（--user）\n";
+	exit( 1 );
+}
+
+// 對外 HTTP 一律擋。
+$ap_http = static fn( $pre, $args, $url ) => new \WP_Error( 'ysmcp03_blocked', '測具擋掉對外 HTTP：' . (string) wp_parse_url( (string) $url, PHP_URL_HOST ) );
+add_filter( 'pre_http_request', $ap_http, 10, 3 );
+add_filter( 'send_password_change_email', '__return_false' );
+add_filter( 'send_email_change_email', '__return_false' );
+
+// 設定表：測前原始列（結尾逐列還原、讀回）。
+$ap_settings = YSTableMaker::table( 'settings' );
+$ap_row      = static fn( string $key ): ?array => $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$ap_settings} WHERE setting_key = %s", $key ), ARRAY_A ); // phpcs:ignore WordPress.DB
+$ap_keys     = [ 'approval_rules', 'access_policy', 'updraft_pre_backup' ];
+$ap_orig     = [];
+foreach ( $ap_keys as $ap_k ) {
+	$ap_orig[ $ap_k ] = $ap_row( $ap_k );
+}
+$ap_rules0 = YSApprovalRules::rules();
+
+$ap_tag    = 'ysmcp03-140ap-' . strtolower( wp_generate_password( 5, false, false ) );
+$ap_users  = [];
+$ap_agents = [];
+$ap_reg    = [];
+$ap_ns     = 'ysmcp03-ap/';
+// 執行計數（測試用 ability 只記次數、不寫資料）。
+$GLOBALS['ysmcp03_ap_calls'] = [];
+$ap_calls = static fn( string $short ): int => (int) ( $GLOBALS['ysmcp03_ap_calls'][ $short ] ?? 0 );
+// 「永遠要核准」filter（測完拿掉）。
+$ap_always_filter = static function ( $list ) use ( $ap_ns ) {
+	$list   = (array) $list;
+	$list[] = $ap_ns . 'listed';
+	return $list;
+};
+
+// 經 YSToolCaller 呼叫（代理身分）。
+$ap_call = static function ( string $ability, array $args = [] ): array {
+	$r    = YSToolCaller::call( 1, [ 'name' => YSAbilityPolicy::tool_name( $ability ), 'arguments' => $args ] );
+	$res  = is_array( $r['result'] ?? null ) ? $r['result'] : [];
+	$data = is_array( $res['structuredContent'] ?? null ) ? $res['structuredContent'] : [];
+	$text = (string) ( $res['content'][0]['text'] ?? ( $r['error']['message'] ?? '' ) );
+	return [
+		'error'    => ! empty( $res['isError'] ) || isset( $r['error'] ),
+		'code'     => (string) ( $data['code'] ?? '' ),
+		'text'     => $text,
+		'approval' => 1 === preg_match( '/核准單 #(\d+)/u', $text, $m ) ? (int) $m[1] : 0,
+	];
+};
+$ap_appr_n = static fn( int $agent ): int => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'approvals' ) . ' WHERE agent_id = %d', $agent ) ); // phpcs:ignore WordPress.DB
+$ap_audit  = static fn( int $agent ): array => (array) $wpdb->get_row( $wpdb->prepare( 'SELECT result, error_code, message, approval_id, ability FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE agent_id = %d ORDER BY id DESC LIMIT 1', $agent ), ARRAY_A ); // phpcs:ignore WordPress.DB
+// 暫時的核准規則：在測前的規則上覆寫幾個角色（結尾照原始列還原）。
+$ap_rules = static function ( array $over ) use ( $ap_rules0 ): void {
+	YSSettings::set( 'approval_rules', array_merge( $ap_rules0, $over ) );
+	YSSettings::flush_cache();
+};
+// 管理後台 AJAX（攔下 wp_die、收回 JSON）。
+$ap_die  = static fn() => static function () {
+	throw new \RuntimeException( 'ysmcp03-ap-die' );
+};
+$ap_ajax = static function ( string $method, array $post, int $as ) use ( $ap_die ): array {
+	wp_set_current_user( $as );
+	$_POST    = $post + [ 'nonce' => wp_create_nonce( YSAdminMenu::NONCE_ACTION ) ];
+	$_REQUEST = $_POST;
+	add_filter( 'wp_doing_ajax', '__return_true', PHP_INT_MAX );
+	add_filter( 'wp_die_ajax_handler', $ap_die, PHP_INT_MAX );
+	ob_start();
+	try {
+		YSAdminAjax::$method();
+	} catch ( \RuntimeException $e ) {
+		unset( $e );
+	} finally {
+		$out = (string) ob_get_clean();
+		remove_filter( 'wp_doing_ajax', '__return_true', PHP_INT_MAX );
+		remove_filter( 'wp_die_ajax_handler', $ap_die, PHP_INT_MAX );
+		$_POST    = [];
+		$_REQUEST = [];
+	}
+	$json = json_decode( $out, true );
+	return is_array( $json ) ? $json : [ 'success' => null, 'raw' => $out ];
+};
+
+// fe387ca 的「永遠要核准」清單（拿掉兩項後其他都要一樣）。
+$ap_base_always = [
+	'ys-mcp/users-delete', 'ys-mcp/user-delete', 'ys-mcp/users-set-role', 'ys-mcp/user-role-update', 'ys-mcp/site-url-update',
+	'ys-mcp/posts-bulk-delete', 'ys-mcp/posts-bulk-trash', 'ys-mcp/terms-bulk-delete', 'ys-mcp/media-bulk-delete', 'ys-mcp/comments-bulk-delete',
+	'ys-mcp/blocksy-changeset-publish', 'ys-mcp/blocksy-restore', 'ys-mcp/greenshift-class-upsert', 'ys-mcp/multilingual-ai-translate-post',
+	'ys-mcp/option-update', 'ys-mcp/woocommerce-order-refund-create', 'ys-mcp/woocommerce-order-status-update', 'ys-mcp/user-create',
+	'ys-mcp/user-password-reset-send', 'ys-mcp/plugin-activate', 'ys-mcp/plugin-deactivate', 'ys-mcp/plugin-update', 'ys-mcp/theme-activate',
+	'ys-mcp/theme-update', 'ys-mcp/cron-event-run', 'ys-mcp/yscart-order-status-update', 'ys-mcp/yscart-product-delete', 'ys-mcp/yscart-settings-update',
+	'ys-mcp/yscart-addon-write', 'ys-mcp/yscart-promotion-set-active', 'ys-mcp/yscart-global-tabs-update', 'ys-mcp/yscart-custom-shipping-update',
+	'ys-mcp/module-option-patch', 'woocommerce/order-update-status', 'elementor/manage-classes', 'elementor/manage-global-variable',
+	'elementor/manage-default-styles', 'elementor/manage-component', 'elementor/manage-experiments', 'elementor/clear-cache', 'elementor/publish-document',
+	'elementor/manage-revisions', 'elementor/upload-media', 'elementor/request-media-upload', 'elementor/enable-agent-ready', 'elementor/create-preview-link',
+	'elementor/get-system-info', 'elementor/reorder-classes', 'elementor/manage-site-parts', 'elementor/manage-form-submissions',
+];
+$ap_publish = 'ys-mcp/blocksy-changeset-publish';
+$ap_restore = 'ys-mcp/blocksy-restore';
+$ap_gs      = 'ys-mcp/greenshift-class-upsert';
+
+try {
+	/* ═══════ 0. 測試帳號 ═══════ */
+	foreach ( [ 'adm' => [ 'administrator', 'subscriber' ], 'multi' => [ 'author', 'editor' ] ] as $ap_k => $ap_roles ) {
+		$ap_u = wp_insert_user(
+			[
+				'user_login' => $ap_tag . '-' . $ap_k,
+				'user_email' => $ap_tag . '-' . $ap_k . '@example.invalid',
+				'user_pass'  => wp_generate_password( 24, false ),
+				'role'       => $ap_roles[0],
+			]
+		);
+		if ( is_wp_error( $ap_u ) ) {
+			throw new \RuntimeException( '建立測試帳號失敗：' . $ap_u->get_error_message() );
+		}
+		$ap_users[ $ap_k ] = (int) $ap_u;
+		$ap_obj            = new \WP_User( (int) $ap_u );
+		$ap_obj->add_role( $ap_roles[1] );
+	}
+	$ap_adm = $ap_users['adm'];
+	clean_user_cache( $ap_adm );
+	clean_user_cache( $ap_users['multi'] );
+	$ap_ok( '[0] 測試帳號：管理員＋訂閱者、作者＋編輯', [ 'administrator', 'subscriber' ] === array_values( (array) get_userdata( $ap_adm )->roles ) && [ 'author', 'editor' ] === array_values( (array) get_userdata( $ap_users['multi'] )->roles ), $ap_json( [ get_userdata( $ap_adm )->roles, get_userdata( $ap_users['multi'] )->roles ] ) );
+
+	/* ═══════ 1. 永遠要核准清單 ═══════ */
+	$ap_try(
+		'[1] 永遠要核准清單拿掉 blocksy-changeset-publish、greenshift-class-upsert；blocksy-restore 還在',
+		static function () use ( $ap_publish, $ap_gs, $ap_restore ) {
+			$list = YSAbilityPolicy::ALWAYS_APPROVAL;
+			$bad  = [];
+			foreach ( [ $ap_publish, $ap_gs ] as $n ) {
+				if ( in_array( $n, $list, true ) || YSAbilityPolicy::is_always_approval_name( $n ) ) {
+					$bad[] = $n . ' 還在';
+				}
+			}
+			if ( ! in_array( $ap_restore, $list, true ) || ! YSAbilityPolicy::is_always_approval_name( $ap_restore ) ) {
+				$bad[] = 'blocksy-restore 不在了';
+			}
+			return [] === $bad ? true : implode( '；', $bad );
+		}
+	);
+	$ap_try(
+		'[1] 其他「永遠要核准」項目都不變（跟 fe387ca 的清單只差這兩項）',
+		static function () use ( $ap_base_always, $ap_publish, $ap_gs ) {
+			$want = array_values( array_diff( $ap_base_always, [ $ap_publish, $ap_gs ] ) );
+			$have = array_values( YSAbilityPolicy::ALWAYS_APPROVAL );
+			return $want === $have ? true : '多：' . implode( '、', array_diff( $have, $want ) ) . '；少：' . implode( '、', array_diff( $want, $have ) );
+		}
+	);
+	$ap_try(
+		'[1] filter ys_mcp_always_approval_abilities 照樣只能加：加 publish 就變永遠要核准，回空陣列拿不掉 blocksy-restore',
+		static function () use ( $ap_publish, $ap_restore ) {
+			$add   = static fn( $l ) => array_merge( (array) $l, [ $ap_publish ] );
+			$empty = static fn() => [];
+			add_filter( 'ys_mcp_always_approval_abilities', $add );
+			$added = YSAbilityPolicy::is_always_approval_name( $ap_publish );
+			remove_filter( 'ys_mcp_always_approval_abilities', $add );
+			add_filter( 'ys_mcp_always_approval_abilities', $empty, PHP_INT_MAX );
+			$kept = YSAbilityPolicy::is_always_approval_name( $ap_restore );
+			remove_filter( 'ys_mcp_always_approval_abilities', $empty, PHP_INT_MAX );
+			return $added && $kept && ! YSAbilityPolicy::is_always_approval_name( $ap_publish ) ? true : "added={$added} kept={$kept}";
+		}
+	);
+
+	/* ═══════ 2. Blocksy 發布 ═══════ */
+	if ( ! $ap_has( $ap_publish ) || ! $ap_has( $ap_restore ) ) {
+		$ap_skipped( '[2] Blocksy 發布與還原的註冊', '這個站沒有啟用 Blocksy（工具沒註冊）' );
+	} else {
+		$ap_try(
+			'[2] blocksy-changeset-publish：寫入風險、不是永遠要核准、能力 edit_theme_options、新授權預設自動、存自動就是自動',
+			static function () use ( $ap_publish ) {
+				$a = wp_get_ability( $ap_publish );
+				$got = [
+					'risk'     => YSAbilityPolicy::risk( $a ),
+					'meta'     => $a->get_meta_item( 'ys_always_approval' ),
+					'always'   => YSAbilityPolicy::is_always_approval( $a ),
+					'cap'      => $a->get_meta_item( 'ys_capability' ),
+					'default'  => YSAbilityPolicy::default_mode_for( $a ),
+					'sanitize' => YSAbilityPolicy::sanitize_mode( $ap_publish, 'auto' ),
+					'approval' => YSAbilityPolicy::sanitize_mode( $ap_publish, 'approval' ),
+				];
+				$ok = YSAbilityPolicy::RISK_WRITE === $got['risk'] && true !== $got['meta'] && false === $got['always'] && 'edit_theme_options' === $got['cap']
+					&& YSAbilityPolicy::MODE_AUTO === $got['default'] && YSAbilityPolicy::MODE_AUTO === $got['sanitize'] && YSAbilityPolicy::MODE_APPROVAL === $got['approval'];
+				return $ok ? true : wp_json_encode( $got );
+			}
+		);
+		$ap_try(
+			'[2] blocksy-restore：照舊破壞性、永遠要核准、預設要核准、存自動也變要核准',
+			static function () use ( $ap_restore ) {
+				$a = wp_get_ability( $ap_restore );
+				return YSAbilityPolicy::RISK_DESTRUCTIVE === YSAbilityPolicy::risk( $a ) && YSAbilityPolicy::is_always_approval( $a )
+					&& YSAbilityPolicy::MODE_APPROVAL === YSAbilityPolicy::default_mode_for( $a ) && YSAbilityPolicy::MODE_APPROVAL === YSAbilityPolicy::sanitize_mode( $ap_restore, 'auto' ) ? true : '還原的設定變了';
+			}
+		);
+		$ap_try(
+			'[2] 說明文字：發布、小工具草稿、REST 小工具路由、自訂器提示都不再寫「一定要核准」或「核准後發布」',
+			static function () use ( $ap_publish ) {
+				$texts = [
+					'publish'        => (string) wp_get_ability( $ap_publish )->get_description(),
+					'widgets-draft'  => wp_get_ability( 'ys-mcp/widgets-changeset-draft' ) instanceof \WP_Ability ? (string) wp_get_ability( 'ys-mcp/widgets-changeset-draft' )->get_description() : '',
+					'blocksy-draft'  => (string) wp_get_ability( 'ys-mcp/blocksy-changeset-draft' )->get_description(),
+					'rest-widgets'   => (string) ( \YangSheep\MCP\Tools\Core\YSRestRoutes::READ_ONLY_PREFIXES['/wp/v2/widgets'] ?? '' ),
+					'rest-sidebars'  => (string) ( \YangSheep\MCP\Tools\Core\YSRestRoutes::READ_ONLY_PREFIXES['/wp/v2/sidebars'] ?? '' ),
+					'customizer'     => \YangSheep\MCP\Tools\Customizer\YSCustomizerGuard::NOTICE,
+				];
+				$bad = [];
+				foreach ( $texts as $k => $t ) {
+					foreach ( [ '一定要核准', '核准後發布', '待核准草稿', 'MCP 核准發布' ] as $word ) {
+						if ( false !== mb_strpos( $t, $word ) ) {
+							$bad[] = $k . '：' . $word;
+						}
+					}
+				}
+				if ( false === mb_strpos( $texts['publish'], 'blocksy-restore' ) ) {
+					$bad[] = 'publish 的說明沒提 blocksy-restore 還原';
+				}
+				return [] === $bad ? true : implode( '；', $bad );
+			}
+		);
+	}
+	$ap_try(
+		'[2] 站主的發布單（管理員、核准規則自己核准、不是多站超級管理員）：admin_only_why 是空的、本人能核准；還原單照舊只限網站管理員',
+		static function () use ( $ap_rules, $ap_adm, $ap_publish, $ap_restore, $ap_gs ) {
+			$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'admin' ] );
+			$row = static fn( string $n ): array => [ 'id' => 0, 'ability' => $n, 'human_preview' => '' ];
+			$got = [
+				'multisite_super' => is_multisite() && is_super_admin( $ap_adm ),
+				'publish_why'     => YSApprovalRules::admin_only_why( $row( $ap_publish ) ),
+				'gs_why'          => YSApprovalRules::admin_only_why( $row( $ap_gs ) ),
+				'restore_why'     => YSApprovalRules::admin_only_why( $row( $ap_restore ) ),
+				'self_publish'    => YSApprovalRules::can_self_approve_ability( $ap_adm, $ap_publish ),
+				'self_gs'         => YSApprovalRules::can_self_approve_ability( $ap_adm, $ap_gs ),
+				'self_restore'    => YSApprovalRules::can_self_approve_ability( $ap_adm, $ap_restore ),
+			];
+			return false === $got['multisite_super'] && '' === $got['publish_why'] && '' === $got['gs_why'] && '' !== $got['restore_why']
+				&& $got['self_publish'] && $got['self_gs'] && ! $got['self_restore'] ? true : wp_json_encode( $got, JSON_UNESCAPED_UNICODE );
+		}
+	);
+
+	/* ═══════ 3. GreenShift 全域類別 ═══════ */
+	if ( ! $ap_has( $ap_gs ) ) {
+		$ap_skipped( '[3] greenshift-class-upsert', '這個站沒有啟用 GreenShift（工具沒註冊）' );
+	} else {
+		$ap_try(
+			'[3] greenshift-class-upsert：維持破壞性、不是永遠要核准、新授權預設要核准、管理員可以改自動',
+			static function () use ( $ap_gs ) {
+				$a   = wp_get_ability( $ap_gs );
+				$got = [
+					'risk'     => YSAbilityPolicy::risk( $a ),
+					'meta'     => $a->get_meta_item( 'ys_always_approval' ),
+					'always'   => YSAbilityPolicy::is_always_approval( $a ),
+					'default'  => YSAbilityPolicy::default_mode_for( $a ),
+					'sanitize' => YSAbilityPolicy::sanitize_mode( $ap_gs, 'auto' ),
+				];
+				return YSAbilityPolicy::RISK_DESTRUCTIVE === $got['risk'] && true !== $got['meta'] && false === $got['always']
+					&& YSAbilityPolicy::MODE_APPROVAL === $got['default'] && YSAbilityPolicy::MODE_AUTO === $got['sanitize'] ? true : wp_json_encode( $got );
+			}
+		);
+	}
+
+	/* ═══════ 4. 核准規則「不用核准」 ═══════ */
+	$ap_try(
+		'[4] 常數 NONE＝none、選項文字「不用核准（直接執行）」；SELF、ADMIN 與預設規則不變',
+		static function () {
+			$none = defined( YSApprovalRules::class . '::NONE' ) ? constant( YSApprovalRules::class . '::NONE' ) : null;
+			return 'none' === $none && '不用核准（直接執行）' === ( YSApprovalRules::LABELS['none'] ?? '' )
+				&& 'self' === YSApprovalRules::SELF && 'admin' === YSApprovalRules::ADMIN
+				&& [ 'administrator' => 'self' ] === YSApprovalRules::DEFAULT_RULES
+				&& '本人可以核准自己的 AI 送來的單' === ( YSApprovalRules::LABELS['self'] ?? '' ) && '只有管理員能核准' === ( YSApprovalRules::LABELS['admin'] ?? '' ) ? true : wp_json_encode( [ $none, YSApprovalRules::LABELS, YSApprovalRules::DEFAULT_RULES ], JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$ap_try(
+		'[4] 清理：舊值（self、admin）照讀、none 保留、不認得的值與非字串一律當只有管理員',
+		static function () {
+			$in  = [ 'editor' => 'self', 'author' => 'admin', 'contributor' => 'none', 'shop_manager' => 'whatever', 'subscriber' => [ 'none' ], 'Bad Role' => 'none' ];
+			$out = YSApprovalRules::normalize( $in );
+			$want = [ 'author' => 'admin', 'contributor' => 'none', 'editor' => 'self', 'shop_manager' => 'admin', 'subscriber' => 'admin' ];
+			return $want === $out ? true : wp_json_encode( $out );
+		}
+	);
+	$ap_try(
+		'[4] 多個角色取最寬：不用核准＞自己核准＞只有管理員；沒列的角色＝只有管理員',
+		static function () use ( $ap_rules, $ap_users ) {
+			$u   = $ap_users['multi'];
+			$got = [];
+			foreach (
+				[
+					'none+admin' => [ [ 'author' => 'none', 'editor' => 'admin' ], 'none' ],
+					'self+none'  => [ [ 'author' => 'self', 'editor' => 'none' ], 'none' ],
+					'self+admin' => [ [ 'author' => 'self', 'editor' => 'admin' ], 'self' ],
+					'admin+admin' => [ [ 'author' => 'admin', 'editor' => 'admin' ], 'admin' ],
+				] as $k => [ $over, $want ]
+			) {
+				$ap_rules( $over );
+				$rule      = YSApprovalRules::rule_for_user( $u );
+				$got[ $k ] = [ $rule, YSApprovalRules::can_self_approve( $u ), YSApprovalRules::skips_approval( $u ) ];
+				if ( $want !== $rule || ( 'admin' !== $want ) !== YSApprovalRules::can_self_approve( $u ) || ( 'none' === $want ) !== YSApprovalRules::skips_approval( $u ) ) {
+					return wp_json_encode( $got );
+				}
+			}
+			return 'admin' === YSApprovalRules::rule_for_user( 0 ) && ! YSApprovalRules::skips_approval( 0 ) ? true : '沒有帳號不是只有管理員';
+		}
+	);
+
+	/* ═══════ 5. 儲存核准規則（AJAX） ═══════ */
+	$ap_try(
+		'[5] 儲存核准規則：有不認得的值整批拒收、規則不變；none 存得進去、讀回是 none',
+		static function () use ( $ap_ajax, $ap_adm, $ap_rules ) {
+			$ap_rules( [ 'subscriber' => 'admin' ] );
+			$before = YSApprovalRules::rules();
+			$bad    = $ap_ajax( 'rules_save', [ 'rules' => [ 'administrator' => 'self', 'subscriber' => 'whatever' ] ], $ap_adm );
+			YSSettings::flush_cache();
+			$after_bad = YSApprovalRules::rules();
+			if ( false !== ( $bad['success'] ?? null ) || $before !== $after_bad ) {
+				return '不認得的值沒有拒收：' . wp_json_encode( [ $bad, $before, $after_bad ], JSON_UNESCAPED_UNICODE );
+			}
+			$good = $ap_ajax( 'rules_save', [ 'rules' => array_merge( array_map( 'strval', $before ), [ 'administrator' => 'self', 'subscriber' => 'none' ] ) ], $ap_adm );
+			YSSettings::flush_cache();
+			return true === ( $good['success'] ?? null ) && 'none' === YSApprovalRules::rule_for_role( 'subscriber' ) ? true : wp_json_encode( [ $good, YSApprovalRules::rules() ], JSON_UNESCAPED_UNICODE );
+		}
+	);
+
+	/* ═══════ 5b. 畫面文字（只渲染模板，不寫資料） ═══════ */
+	$ap_render = static function ( string $tpl, array $data ): string {
+		ob_start();
+		try {
+			YSAdminMenu::include_template( $tpl, $data );
+		} finally {
+			$out = (string) ob_get_clean();
+		}
+		return $out;
+	};
+	$ap_try(
+		'[5] 畫面：核准規則頁有「不用核准（直接執行）」選項而且選中、寫明例外；授權表、主控台帳號列寫「依核准規則：不用核准（直接執行）」；其他規則不寫',
+		static function () use ( $ap_render ) {
+			$label = '不用核准（直接執行）';
+			$rules = $ap_render( 'admin/rules.php', [ 'roles' => [ 'subscriber' => 'ysmcp03 訂閱者' ], 'policy' => YSAccessPolicy::policy() ] );
+			$opt   = 1 === preg_match( '/<option value="none"\s+selected=[\'"]selected[\'"]\s*>' . preg_quote( $label, '/' ) . '<\/option>/u', $rules );
+			$why   = false !== mb_strpos( $rules, '可能動到金額或清掉資料' ) && false !== mb_strpos( $rules, '取最寬的' );
+			$g_n   = $ap_render( 'partials/grants-table.php', [ 'ctx' => 'connect', 'grant_groups' => [], 'lock' => false, 'embed' => true, 'approval_rule' => 'none' ] );
+			$g_s   = $ap_render( 'partials/grants-table.php', [ 'ctx' => 'connect', 'grant_groups' => [], 'lock' => false, 'embed' => true, 'approval_rule' => 'self' ] );
+			$row   = [ 'user_id' => 1, 'label' => 'ysmcp03', 'exists' => true, 'roles' => [], 'active' => 1, 'total' => 1, 'allowed' => true, 'ceiling' => '', 'sources' => [], 'self_approve' => true, 'approval_rule' => 'none', 'last_used' => '', 'console' => '' ];
+			$acc   = $ap_render( 'console/accounts.php', [ 'rows' => [ $row ], 'total' => 1, 'page' => 1, 'per_page' => 30 ] );
+			$ok    = $opt && $why
+				&& false !== mb_strpos( $g_n, '依核准規則：' . $label ) && false === mb_strpos( $g_s, '依核准規則：' )
+				&& false !== mb_strpos( $acc, $label ) && false === mb_strpos( $acc, '可以核准自己的單' );
+			return $ok ? true : wp_json_encode( [ 'opt' => $opt, 'why' => $why, 'grants_none' => mb_substr( wp_strip_all_tags( $g_n ), 0, 300 ), 'acc' => false !== mb_strpos( $acc, $label ) ], JSON_UNESCAPED_UNICODE );
+		}
+	);
+
+	/* ═══════ 6. 不用核准時的呼叫 ═══════ */
+	// 測試用 ability（第三方命名空間，只在這個程序註冊；只記呼叫次數）。
+	$ap_cat = $ap_has( 'ys-mcp/site-overview' ) ? (string) wp_get_ability( 'ys-mcp/site-overview' )->get_category() : '';
+	$ap_defs = [
+		'write'        => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [] ],
+		'destroy'      => [ 'ann' => [ 'readonly' => false, 'destructive' => true, 'idempotent' => false ], 'meta' => [] ],
+		'destroy-auto' => [ 'ann' => [ 'readonly' => false, 'destructive' => true, 'idempotent' => false ], 'meta' => [] ],
+		'always'       => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [ 'ys_always_approval' => true ] ],
+		'listed'       => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [] ],
+		'escalate'     => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [ 'ys_risk_when' => static fn( $input ) => is_array( $input ) && ! empty( $input['danger'] ) ? 'destructive' : 'write' ] ],
+		'cond'         => [ 'ann' => [ 'readonly' => false, 'destructive' => false, 'idempotent' => false ], 'meta' => [ 'ys_approval_when' => static fn( $input ) => true ] ],
+	];
+	if ( '' !== $ap_cat && function_exists( 'wp_register_ability' ) ) {
+		$wp_current_filter[] = 'wp_abilities_api_init'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 只在註冊測試 ability 時模擬 hook 中
+		try {
+			foreach ( $ap_defs as $ap_short => $ap_def ) {
+				$ap_name = $ap_ns . $ap_short;
+				if ( $ap_has( $ap_name ) ) {
+					continue;
+				}
+				$ap_ab = wp_register_ability(
+					$ap_name,
+					[
+						'label'               => 'ysmcp03 ap ' . $ap_short,
+						'description'         => 'ysmcp03 測試用（只在這個程序註冊；只記呼叫次數、不寫資料）。',
+						'category'            => $ap_cat,
+						'input_schema'        => [
+							'type'                 => 'object',
+							'properties'           => [
+								'danger' => [ 'type' => 'boolean' ],
+								'n'      => [ 'type' => 'integer' ],
+							],
+							'additionalProperties' => false,
+						],
+						'execute_callback'    => static function ( $input = null ) use ( $ap_short ) {
+							unset( $input );
+							$GLOBALS['ysmcp03_ap_calls'][ $ap_short ] = (int) ( $GLOBALS['ysmcp03_ap_calls'][ $ap_short ] ?? 0 ) + 1;
+							return [ 'ok' => true ];
+						},
+						'permission_callback' => static fn() => current_user_can( 'manage_options' ),
+						'meta'                => [ 'annotations' => $ap_def['ann'], 'show_in_rest' => false ] + $ap_def['meta'],
+					]
+				);
+				if ( $ap_ab instanceof \WP_Ability ) {
+					$ap_reg[] = $ap_name;
+				}
+			}
+		} finally {
+			array_pop( $wp_current_filter );
+		}
+	}
+	if ( count( $ap_reg ) !== count( $ap_defs ) ) {
+		$ap_skipped( '[6] 不用核准時的呼叫', '註冊不了測試用的 ability（' . implode( '、', $ap_reg ) . '）' );
+	} else {
+		add_filter( 'ys_mcp_always_approval_abilities', $ap_always_filter );
+		// 存取政策：測試帳號（以使用者 ID 列）全部工具。
+		$ap_policy = YSAccessPolicy::policy();
+		$ap_policy['users'][ $ap_adm ] = [ 'presets' => [ 'all' ], 'tools' => [] ];
+		YSAccessPolicy::save( $ap_policy );
+		YSAccessPolicy::flush();
+		// 執行前備份關掉（決策另外用純函式測；站上有 UpdraftPlus 時才不會真的備份）。
+		YSSettings::set( 'updraft_pre_backup', 0 );
+		$ap_made = YSAgentRepository::create( [ 'name' => $ap_tag . '-agent', 'user_id' => $ap_adm ], $ap_adm );
+		if ( is_wp_error( $ap_made ) ) {
+			throw new \RuntimeException( '建立測試代理失敗：' . $ap_made->get_error_message() );
+		}
+		$ap_agent    = (int) $ap_made[0];
+		$ap_agents[] = $ap_agent;
+		YSGrantRepository::replace(
+			$ap_agent,
+			[
+				$ap_ns . 'write'        => 'approval',
+				$ap_ns . 'destroy'      => 'approval',
+				$ap_ns . 'destroy-auto' => 'auto',
+				$ap_ns . 'always'       => 'auto',
+				$ap_ns . 'listed'       => 'auto',
+				$ap_ns . 'escalate'     => 'auto',
+				$ap_ns . 'cond'         => 'auto',
+			],
+			YSGrantRepository::SET_BY_SELF
+		);
+		$ap_ctx = static function () use ( $ap_agent, $ap_adm ): void {
+			wp_set_current_user( $ap_adm );
+			YSAccessPolicy::flush();
+			YSRequestContext::set( (array) YSAgentRepository::find( $ap_agent ), '127.0.0.1' );
+		};
+		$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'none' ] );
+		$ap_ctx();
+
+		$ap_try(
+			'[6] 前提：測試帳號的核准規則是不用核准（訂閱者角色 none、管理員 self → 取最寬）',
+			static fn() => 'none' === YSApprovalRules::rule_for_user( $ap_adm ) && YSApprovalRules::skips_approval( $ap_adm ) && YSApprovalRules::can_self_approve( $ap_adm ) ? true : wp_json_encode( YSApprovalRules::rules() )
+		);
+		// 直接執行：沒有開單、執行了一次、稽核一筆成功並標「依核准規則不用核准」。
+		$ap_direct = static function ( string $short, array $args = [] ) use ( $ap_call, $ap_calls, $ap_appr_n, $ap_audit, $ap_agent, $ap_ns ) {
+			$n0 = $ap_calls( $short );
+			$a0 = $ap_appr_n( $ap_agent );
+			$r  = $ap_call( $ap_ns . $short, $args );
+			$au = $ap_audit( $ap_agent );
+			$ok = ! $r['error'] && $n0 + 1 === $ap_calls( $short ) && $a0 === $ap_appr_n( $ap_agent )
+				&& 'success' === ( $au['result'] ?? '' ) && $ap_ns . $short === ( $au['ability'] ?? '' )
+				&& false !== mb_strpos( (string) ( $au['message'] ?? '' ), '依核准規則不用核准' ) && 0 === (int) ( $au['approval_id'] ?? -1 );
+			return $ok ? true : wp_json_encode( [ $r, 'calls' => $ap_calls( $short ) - $n0, 'tickets' => $ap_appr_n( $ap_agent ) - $a0, 'audit' => $au ], JSON_UNESCAPED_UNICODE );
+		};
+		// 照樣開單：沒有執行、回 approval_required、有核准單；只限網站管理員（$admin_only）。
+		$ap_ticket = static function ( string $short, array $args, bool $admin_only ) use ( $ap_call, $ap_calls, $ap_ns ) {
+			$n0  = $ap_calls( $short );
+			$r   = $ap_call( $ap_ns . $short, $args );
+			$row = $r['approval'] > 0 ? YSApprovalRepository::find( $r['approval'] ) : null;
+			$why = is_array( $row ) ? YSApprovalRules::admin_only_why( $row ) : '(沒有單)';
+			$ok  = $r['error'] && 'approval_required' === $r['code'] && is_array( $row ) && $n0 === $ap_calls( $short ) && ( '' !== $why ) === $admin_only;
+			return $ok ? true : wp_json_encode( [ $r, 'calls' => $ap_calls( $short ) - $n0, 'why' => $why ], JSON_UNESCAPED_UNICODE );
+		};
+		$ap_try( '[6] 授權設要核准的寫入工具：直接執行、不開單，稽核標「依核准規則不用核准」', static fn() => $ap_direct( 'write', [ 'n' => 1 ] ) );
+		$ap_try( '[6] 授權設要核准的破壞性工具：直接執行、不開單', static fn() => $ap_direct( 'destroy', [ 'n' => 1 ] ) );
+		$ap_try(
+			'[6] 破壞性工具的自動授權（不是管理員設的）：核准鎖不鎖、直接執行',
+			static function () use ( $ap_direct, $ap_ns ) {
+				if ( YSToolCaller::approval_locked( $ap_ns . 'destroy-auto', YSAbilityPolicy::RISK_DESTRUCTIVE ) ) {
+					return '核准鎖還是鎖住';
+				}
+				return $ap_direct( 'destroy-auto', [ 'n' => 1 ] );
+			}
+		);
+		$ap_try( '[6] 條件核准（ys_approval_when 回 true）：直接執行', static fn() => $ap_direct( 'cond', [ 'n' => 1 ] ) );
+		$ap_try( '[6] 依輸入升級的工具、這次輸入不算破壞性：直接執行', static fn() => $ap_direct( 'escalate', [ 'danger' => false ] ) );
+		$ap_try( '[6] 依輸入算破壞性（ys_risk_when）：照樣開單、只限網站管理員、沒有執行', static fn() => $ap_ticket( 'escalate', [ 'danger' => true ], true ) );
+		$ap_try( '[6] 永遠要核准（meta ys_always_approval）：照樣開單、只限網站管理員、沒有執行', static fn() => $ap_ticket( 'always', [ 'n' => 1 ], true ) );
+		$ap_try( '[6] 永遠要核准（filter 加的）：照樣開單、只限網站管理員、沒有執行', static fn() => $ap_ticket( 'listed', [ 'n' => 1 ], true ) );
+		$ap_try(
+			'[6] tools/list 說明：設要核准的寫依核准規則直接執行、不叫 AI 等核准；永遠要核准的照舊；依輸入升級的寫明算破壞性時要網站管理員核准',
+			static function () use ( $ap_ns ) {
+				$desc = [];
+				foreach ( YSToolCatalog::list_tools() as $t ) {
+					$desc[ (string) $t['name'] ] = (string) $t['description'];
+				}
+				$w = $desc[ YSAbilityPolicy::tool_name( $ap_ns . 'write' ) ] ?? '';
+				$d = $desc[ YSAbilityPolicy::tool_name( $ap_ns . 'destroy' ) ] ?? '';
+				$a = $desc[ YSAbilityPolicy::tool_name( $ap_ns . 'always' ) ] ?? '';
+				$e = $desc[ YSAbilityPolicy::tool_name( $ap_ns . 'escalate' ) ] ?? '';
+				$ok = false !== mb_strpos( $w, '依網站的核准規則' ) && false !== mb_strpos( $w, '直接執行' ) && false === mb_strpos( $w, '需要網站管理員核准：第一次呼叫' )
+					&& false !== mb_strpos( $d, '執行前請先向使用者確認' ) && false !== mb_strpos( $d, '直接執行' )
+					&& false !== mb_strpos( $a, '一律需要網站管理員核准' )
+					&& false !== mb_strpos( $e, '直接執行' ) && false !== mb_strpos( $e, '網站管理員' );
+				return $ok ? true : wp_json_encode( [ $w, $d, $a, $e ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+		// 規則改回：自己核准 → 要核准的照樣開單（本人能核准）；只有管理員 → 破壞性自動授權被核准鎖鎖住。
+		$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'admin' ] );
+		$ap_ctx();
+		$ap_try( '[6] 規則改回自己核准：授權設要核准的照樣開單（本人能核准）、沒有執行', static fn() => $ap_ticket( 'write', [ 'n' => 2 ], false ) );
+		$ap_rules( [ 'administrator' => 'admin', 'subscriber' => 'admin' ] );
+		$ap_ctx();
+		$ap_try(
+			'[6] 規則是只有管理員：破壞性的自動授權被核准鎖鎖住、開單、沒有執行',
+			static fn() => YSToolCaller::approval_locked( $ap_ns . 'destroy-auto', YSAbilityPolicy::RISK_DESTRUCTIVE ) ? $ap_ticket( 'destroy-auto', [ 'n' => 2 ], false ) : '核准鎖沒鎖'
+		);
+		// 系統代為核准的單（要先備份時用）：直接呼叫 YSToolCaller::rule_ticket（私有，反射），看單的狀態、核准者、預覽與沿用。
+		// updraft_pre_backup 已關：核准觸發的 on_approved 只會把備份狀態寫成「設定已關閉」（skipped），不會真的備份。
+		$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'none' ] );
+		$ap_ctx();
+		$ap_try(
+			'[7] 系統代為核准的單（rule_ticket）：開單即核准、核准者是本人、要備份、預覽寫「依核准規則不用核准」；同一個請求再叫沿用同一張',
+			static function () use ( $ap_ns, $ap_agent, $ap_adm ) {
+				if ( ! method_exists( YSToolCaller::class, 'rule_ticket' ) ) {
+					return '沒有 rule_ticket';
+				}
+				$m = new \ReflectionMethod( YSToolCaller::class, 'rule_ticket' );
+				$m->setAccessible( true );
+				$ab    = wp_get_ability( $ap_ns . 'destroy' );
+				$input = [ 'n' => 7 ];
+				$hash  = \YangSheep\MCP\Security\YSCanonicalJson::hash( $input );
+				$id1   = $m->invoke( null, $ab, YSAbilityPolicy::RISK_DESTRUCTIVE, $input, $hash, $ap_agent, $ap_adm );
+				$id2   = $m->invoke( null, $ab, YSAbilityPolicy::RISK_DESTRUCTIVE, $input, $hash, $ap_agent, $ap_adm );
+				$row   = is_int( $id1 ) ? YSApprovalRepository::find( $id1 ) : null;
+				$ok    = is_int( $id1 ) && $id1 > 0 && $id1 === $id2 && is_array( $row )
+					&& YSApprovalRepository::STATUS_APPROVED === (string) $row['status'] && $ap_adm === (int) $row['decided_by']
+					&& YSApprovalRepository::BACKUP_REQUIRED !== (string) $row['backup_state'] && '' !== (string) $row['backup_state']
+					&& false !== mb_strpos( (string) $row['human_preview'], '依核准規則不用核准' )
+					&& '' === YSApprovalRules::admin_only_why( $row );
+				return $ok ? true : wp_json_encode( [ $id1, $id2, is_array( $row ) ? array_intersect_key( $row, array_flip( [ 'status', 'decided_by', 'backup_state', 'ability' ] ) ) : $row ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+		$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'admin' ] );
+	}
+
+	/* ═══════ 7. 執行前備份 ═══════ */
+	$ap_try(
+		'[7] 決策（純函式）：不用核准時，永遠要核准、依輸入算破壞性、寫入原始 HTML 照樣要核准；要先備份的改成系統代為核准；其他直接執行',
+		static function () {
+			$f    = [ YSApprovalRules::class, 'rule_outcome' ];
+			$cases = [
+				[ [ false, false, false, false, false ], 'approval' ],
+				[ [ true, false, false, false, false ], 'direct' ],
+				[ [ true, true, false, false, false ], 'approval' ],
+				[ [ true, false, true, false, false ], 'approval' ],
+				[ [ true, false, false, true, false ], 'approval' ],
+				[ [ true, false, false, false, true ], 'backup' ],
+				[ [ true, true, false, false, true ], 'approval' ],
+				[ [ false, false, false, false, true ], 'approval' ],
+			];
+			foreach ( $cases as [ $args, $want ] ) {
+				$got = call_user_func_array( $f, $args );
+				if ( $want !== $got ) {
+					return wp_json_encode( [ $args, $want, $got ] );
+				}
+			}
+			return defined( YSPreBackup::class . '::NOTE_BY_RULE' ) && false !== mb_strpos( (string) constant( YSPreBackup::class . '::NOTE_BY_RULE' ), '依核准規則不用核准' ) ? true : '沒有 NOTE_BY_RULE';
+		}
+	);
+	if ( ! class_exists( 'UpdraftPlus' ) || empty( $GLOBALS['updraftplus'] ) ) {
+		$ap_skipped( '[7] 不用核准＋要先備份：系統代為核准、備份完成才執行', '站上沒有啟用 UpdraftPlus（110b 的備份流程同樣略過）' );
+	} else {
+		$ap_skipped( '[7] 不用核准＋要先備份：系統代為核准、備份完成才執行', '真的備份資料庫由 110b 的流程測；這裡只測決策' );
+	}
+} catch ( \Throwable $e ) {
+	$ap_ok( '測具中斷：' . get_class( $e ) . '：' . $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine(), false );
+} finally {
+	/* ═══════ 8. 清理 ═══════ */
+	YSRequestContext::clear();
+	wp_set_current_user( $ap_runner );
+	remove_filter( 'ys_mcp_always_approval_abilities', $ap_always_filter );
+	foreach ( $ap_agents as $ap_id ) {
+		$ap_a = YSAgentRepository::find( (int) $ap_id );
+		if ( is_array( $ap_a ) && 0 === strpos( (string) $ap_a['name'], $ap_tag ) ) {
+			YSAgentRepository::revoke( (int) $ap_id );
+			YSAgentRepository::delete( (int) $ap_id );
+		}
+		$wpdb->delete( YSTableMaker::table( 'approvals' ), [ 'agent_id' => (int) $ap_id ], [ '%d' ] ); // phpcs:ignore WordPress.DB
+		$wpdb->delete( YSTableMaker::table( 'audit' ), [ 'agent_id' => (int) $ap_id ], [ '%d' ] ); // phpcs:ignore WordPress.DB
+	}
+	foreach ( $ap_users as $ap_uid ) {
+		$ap_u = get_userdata( (int) $ap_uid );
+		if ( $ap_u && 0 === strpos( (string) $ap_u->user_login, $ap_tag ) ) {
+			wp_delete_user( (int) $ap_uid );
+		}
+		$wpdb->delete( YSTableMaker::table( 'audit' ), [ 'user_id' => (int) $ap_uid ], [ '%d' ] ); // phpcs:ignore WordPress.DB
+	}
+	if ( function_exists( 'wp_unregister_ability' ) ) {
+		foreach ( $ap_reg as $ap_n ) {
+			if ( $ap_has( $ap_n ) ) {
+				wp_unregister_ability( $ap_n );
+			}
+		}
+	}
+	unset( $GLOBALS['ysmcp03_ap_calls'] );
+	// 設定：照原始列還原（逐列）。
+	foreach ( $ap_orig as $ap_k => $ap_r ) {
+		if ( is_array( $ap_r ) ) {
+			$wpdb->replace( $ap_settings, $ap_r ); // phpcs:ignore WordPress.DB
+		} else {
+			$wpdb->delete( $ap_settings, [ 'setting_key' => $ap_k ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+		}
+	}
+	YSSettings::flush_cache();
+	YSAccessPolicy::flush();
+	$ap_back = [];
+	foreach ( $ap_keys as $ap_k ) {
+		if ( $ap_row( $ap_k ) !== $ap_orig[ $ap_k ] ) {
+			$ap_back[] = $ap_k;
+		}
+	}
+	$ap_left_users  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->users} WHERE user_login LIKE %s", $wpdb->esc_like( $ap_tag ) . '%' ) ); // phpcs:ignore WordPress.DB
+	$ap_left_agents = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'agents' ) . ' WHERE name LIKE %s', $wpdb->esc_like( 'ysmcp03-140ap' ) . '%' ) ); // phpcs:ignore WordPress.DB
+	$ap_ids         = [] === $ap_agents ? [ 0 ] : array_map( 'intval', $ap_agents );
+	$ap_in          = implode( ',', $ap_ids );
+	$ap_left_appr   = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'approvals' ) . " WHERE agent_id IN ({$ap_in})" ); // phpcs:ignore WordPress.DB
+	$ap_left_audit  = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'audit' ) . " WHERE agent_id IN ({$ap_in})" ); // phpcs:ignore WordPress.DB
+	$ap_left_grants = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'grants' ) . " WHERE agent_id IN ({$ap_in}) OR ability LIKE 'ysmcp03-ap/%'" ); // phpcs:ignore WordPress.DB
+	$ap_left_reg    = array_values( array_filter( $ap_reg, $ap_has ) );
+	$ap_ok(
+		'[8] 清理：帳號、代理、授權、核准單、稽核都刪掉，測試用 ability 取消註冊，設定照原始列還原（approval_rules、access_policy、updraft_pre_backup）',
+		0 === $ap_left_users && 0 === $ap_left_agents && 0 === $ap_left_appr && 0 === $ap_left_audit && 0 === $ap_left_grants && [] === $ap_left_reg && [] === $ap_back,
+		$ap_json( [ 'users' => $ap_left_users, 'agents' => $ap_left_agents, 'approvals' => $ap_left_appr, 'audit' => $ap_left_audit, 'grants' => $ap_left_grants, 'abilities' => $ap_left_reg, 'settings' => $ap_back ] )
+	);
+	remove_filter( 'pre_http_request', $ap_http, 10 );
+}
+
+echo "\n合計：PASS {$ap_pass}、FAIL {$ap_fail}、SKIP {$ap_skip}\n";
+exit( $ap_fail > 0 ? 1 : 0 );

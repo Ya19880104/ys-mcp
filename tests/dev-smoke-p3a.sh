@@ -103,11 +103,11 @@ echo "== 2. 授權後 =="
 wpcli ys-mcp grant set "$AGENT_A" --pack=greenshift >/dev/null
 wpcli ys-mcp grant set "$AGENT_A" --pack=rankmath >/dev/null
 wpcli ys-mcp grant set "$AGENT_A" --pack=ys-components >/dev/null
-# 測試用：整頁替換與索引設定改成自動（class-upsert 永遠要核准，改不掉）。
-wpcli ys-mcp grant set "$AGENT_A" ys-mcp/greenshift-page-write ys-mcp/rankmath-post-indexing-update ys-mcp/greenshift-class-upsert --mode=auto >/dev/null
+# 測試用：整頁替換與索引設定改成自動。class-upsert 維持工具包預設的要核准（1.4.0 起不在永遠要核准，破壞性預設要核准），下面的核准流程照測。
+wpcli ys-mcp grant set "$AGENT_A" ys-mcp/greenshift-page-write ys-mcp/rankmath-post-indexing-update --mode=auto >/dev/null
 rpc "$KEY_A" '{"jsonrpc":"2.0","id":3,"method":"tools/list"}'
 check "A 授權後 greenshift 12、rankmath 5、ys-components 8（$(ntools greenshift-)／$(ntools rankmath-)／$(ntools ys-components-)）" "$([ "$(ntools greenshift-)" = "12" ] && [ "$(ntools rankmath-)" = "5" ] && [ "$(ntools ys-components-)" = "8" ] && echo 1 || echo 0)"
-check "class-upsert 即使授權 auto 仍帶核准參數" "$(has '_ys_approval_id')"
+check "class-upsert 授權要核准 → 帶核准參數" "$(has '_ys_approval_id')"
 
 echo "== 3. 唯讀工具 =="
 call "$KEY_A" 10 ys-mcp__greenshift-site-info '{}'

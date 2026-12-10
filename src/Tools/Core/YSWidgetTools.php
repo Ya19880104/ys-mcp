@@ -89,7 +89,7 @@ final class YSWidgetTools {
 					. 'update（改區塊小工具 widget_id 的 content）、move（把 widget_id 移到 sidebar 的 position）、delete（從小工具區拿掉，移到停用區）。'
 					. '先用 widgets-list 讀，based_on_revision 帶它回的 revision（小工具被改過就拒收，請重讀）。區塊內容跑跟 block-update 一樣的檢查，'
 					. '而且更嚴：只收區塊標記、不能用沒註冊的區塊、沒宣告的屬性、行內樣式。回傳預覽網址（preview_url 是自訂器、front_preview_url 是前台）與逐鍵差異；'
-					. '給人看過後用 blocksy-changeset-publish 發布（一定要核准）。更新同一份草稿時帶 changeset_uuid 與 changeset_revision。',
+					. '給人看過後用 blocksy-changeset-publish 發布（依授權設定，預設自動；發布前存快照，可用 blocksy-restore 還原）。更新同一份草稿時帶 changeset_uuid 與 changeset_revision。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_theme_options',
 				'category'     => $cat,
@@ -215,7 +215,7 @@ final class YSWidgetTools {
 			'sidebars'     => $sidebars,
 			'revision'     => YSAppearanceState::widgets_revision(),
 			'block_editor' => function_exists( 'wp_use_widgets_block_editor' ) ? (bool) wp_use_widgets_block_editor() : false,
-			'note'         => '改小工具：widgets-changeset-draft 建草稿（based_on_revision 帶這裡的 revision）→ 給人看預覽網址 → blocksy-changeset-publish 發布（一定要核准）。'
+			'note'         => '改小工具：widgets-changeset-draft 建草稿（based_on_revision 帶這裡的 revision）→ 給人看預覽網址 → blocksy-changeset-publish 發布（依授權設定，預設自動；發布前存快照，可用 blocksy-restore 還原）。'
 				. 'REST 通道（rest-request）不能寫 /wp/v2/widgets、/wp/v2/sidebars。',
 		];
 		if ( [] !== $ids ) {
@@ -299,7 +299,7 @@ final class YSWidgetTools {
 			'settings'           => self::describe_entries( $plan['data'] ),
 			'warnings'           => array_values( array_unique( $plan['warnings'] ) ),
 			'next'               => $has_publish
-				? '前台還沒變。把 preview_url（自訂器，要登入）或 front_preview_url（前台，不用登入；看得到小工具內容，整體外觀以自訂器為準）給人看；確認後用 blocksy-changeset-publish 發布（一定要核准，發布前存快照）；不要了用 blocksy-changeset-discard。'
+				? '前台還沒變。把 preview_url（自訂器，要登入）或 front_preview_url（前台，不用登入；看得到小工具內容，整體外觀以自訂器為準）給人看；確認後用 blocksy-changeset-publish 發布（依授權設定，預設自動；發布前存快照，可用 blocksy-restore 還原）；不要了用 blocksy-changeset-discard。'
 				: '前台還沒變。這個站沒有發布工具（要有 Blocksy 主題）：請人打開 preview_url（外觀 → 自訂）確認後按「發布」。',
 		];
 	}

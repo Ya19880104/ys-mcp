@@ -78,11 +78,13 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 
 - **代理**：一個 AI 客戶端的身分（個人頁叫「連線」）。綁定一個 WordPress 帳號，AI 能做的事＝代理勾選的工具 ∩ 綁定帳號的權限上限 ∩ 綁定帳號本身的權限。
 - **存取政策**：哪些角色、哪些使用者可以用 MCP，各自的權限上限（預設組合：唯讀、內容編輯、SEO、商店管理、全部，或逐一勾工具；一個人符合多筆時取聯集）。不在政策裡的人看不到「連線 AI 助理」選單、直接開網址回 403、不能 OAuth 授權，綁給他的代理一個工具都不能用（tools/list 看不到、tools/call 回拒絕，稽核記 `policy_user_denied`）；工具超出上限時稽核記 `policy_tool_denied`。拿掉政策立即生效，代理與授權保留。`ys_mcp_connect` 能力由 `user_has_cap` 動態給，不寫進角色資料。
-- **核准規則**：每個角色「本人可以核准自己的 AI 送來的單」或「只有管理員能核准」；預設管理員自己核准、其他角色只有管理員能核准。只有管理員能核准的人，個人頁的破壞性工具鎖在要核准。
+- **核准規則**：每個角色「本人可以核准自己的 AI 送來的單」「只有管理員能核准」或「不用核准（直接執行）」（1.4.0）；預設管理員自己核准、其他角色只有管理員能核准（升級不改既有設定）。一個人有多個角色時取最寬的：不用核准 ＞ 自己核准 ＞ 只有管理員能核准。只有管理員能核准的人，個人頁的破壞性工具鎖在要核准。
+  - 不用核准（直接執行）：這個帳號的 AI 呼叫直接執行、不開核准單，授權設「要核准」的、破壞性工具、條件核准、`rest-request` 的路由核准都一樣；稽核紀錄照寫，訊息開頭標「依核准規則不用核准」。例外照樣開單：「永遠要核准」的工具（含 filter、meta `ys_always_approval`、模組宣告的）與依輸入判成破壞性的呼叫（`ys_risk_when`），只限網站管理員核准，因為這些可能動到金額或清掉資料、做了還原不了；寫入原始 HTML 的呼叫照樣開單（本人可以核准）。破壞性操作要先備份資料庫時（見「破壞性操作前先備份」），系統代為核准一張單（核准者記本人）、備份完成才執行。
+  - 後台儲存核准規則時值只收 `self`、`admin`、`none`，不認得的整批不存；設定表裡讀到不認得的值一律當 `admin`。
 - **專用帳號**：「快速建立 → 專用帳號精靈」替 AI 建帳號：角色 `ys_mcp_assistant`（只有 read），依權限範圍把最小能力加在帳號本身；`manage_options`、`edit_users`、`promote_users`、`unfiltered_html`、`install_plugins`、`edit_plugins`、`edit_files` 等一律不給。帳號不能登入、不能重設密碼、沒有應用程式密碼，信箱是不能收信的 `@ys-mcp-assistant.invalid`。快速建立與精靈可以在「OAuth 與進階設定」關掉。
 - **綁定規則**：操作者要能 `edit_user` 對方、對方是超級管理員時操作者也要是、對方有的能力操作者都要有，才能把代理綁給他；管理既有代理（改設定、改授權、停用、撤銷、刪除、撤銷 OAuth、核准或拒絕它的核准單）也是同一套規則。WP-CLI 帶 `--user` 時照那個帳號檢查，沒帶視為主機管理者。
 - **授權**：預設為空，逐一勾選。每個工具有風險等級（讀取、寫入、破壞性），模式是「自動」或「要核准」；破壞性預設要核准。
-- **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號。管理員在核准佇列看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
+- **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號（核准規則是「不用核准」的帳號例外，見上面）。管理員在核准佇列看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
 - **REST 路由授權**：給 `rest-request` 工具用（呼叫沒有專屬工具的外掛 REST API）。授權單位是「方法類別＋路由前綴」：GET＝讀、POST＝寫（含 PUT、PATCH）、DELETE＝刪除；授權 `/wp/v2/posts` 也涵蓋 `/wp/v2/posts/{id}`，最長的前綴優先。預設全部不授權；DELETE 預設要核准。在代理頁的「REST 路由授權」卡片依 namespace 分組、可搜尋，或用 `wp ys-mcp route-grant`。YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、oEmbed、`/wp/v2/settings`、JWT、應用程式密碼、自動儲存永遠不能授權；YS CART 的 API 金鑰、站台鎖、後台再驗證身分、匯出與下載（匯出入、背景匯出、會員／訂單／訂閱匯出、報表 CSV 匯出、多溫層支援匯出）、主機資訊、Webhook 外送紀錄、選單權限、顧客與訂閱的卡片路由也永遠不能授權（連 GET）；`/wp/v2/users`、`plugins`、`themes`、`font-collections`、`widgets`、`sidebars` 只能 GET（小工具的寫入改用 `widgets-changeset-draft`，1.1.0 起）；路徑含 install、activate、refund、payment、checkout、password、token、secret 等字的路由不能用寫入方法。filter `ys_mcp_rest_route_blocked` 只能再加封鎖。
 - **稽核**：每次工具呼叫寫一筆（秘密先遮蔽），OAuth 授權與權杖事件也寫；代理的建立、改設定、授權、重新產生金鑰、停用／啟用、撤銷、刪除（後台、連線 AI 助理、WP-CLI、MCP 主控台）各寫一筆，記操作者、不記金鑰（`agent_*`）；在 MCP 主控台核准、拒絕核准單也各寫一筆（`agent_approval_approved`、`agent_approval_rejected`，帶核准單號）；保留天數可設。
 - **全站連線**（「MCP 系統設定 → 全站連線」）：全站的代理可依狀態、搜尋、綁定帳號篩選，每頁 30 筆；勾選後可批次停用、啟用、撤銷、刪除（每個照單一操作的規則與綁定規則逐一處理、各寫稽核紀錄，一次最多 200 個），另有「刪除全部已撤銷」。
@@ -101,7 +103,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 這些工具不能改成自動（filter `ys_mcp_always_approval_abilities` 只能再加）：
 
 - `ys-mcp/option-update`、`ys-mcp/module-option-patch`
-- `ys-mcp/greenshift-class-upsert`
+- `ys-mcp/blocksy-restore`（從快照整份或部分換回主題設定與小工具）
 - `ys-mcp/multilingual-ai-translate-post`
 - `ys-mcp/woocommerce-order-status-update`
 - `ys-mcp/woocommerce-order-refund-create`
@@ -116,6 +118,8 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 
 ability 的 meta 帶 `ys_always_approval: true` 也算。
 
+1.4.0 起 `ys-mcp/blocksy-changeset-publish` 與 `ys-mcp/greenshift-class-upsert` 不在這個清單（站主自己維護全站外觀）：`blocksy-changeset-publish` 改成寫入、新授權預設自動（發布前存快照、發布後逐鍵讀回、可以用 `blocksy-restore` 還原）；`greenshift-class-upsert` 沒有快照與還原工具，維持破壞性、新授權預設要核准，管理員可以改自動，本人依核准規則可以核准自己的單。管理員要的話兩支都可以在授權裡設成要核准，或用 filter 加回這個清單。
+
 ### 破壞性操作前先備份（UpdraftPlus，1.1.0）
 
 「OAuth 與進階設定」的「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開（UpdraftPlus 啟用時預設打開；設定存在 `ys_mcp_settings`）時，要核准的破壞性工具（含永遠要核准的工具）：
@@ -127,6 +131,7 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 - 執行時再看一次備份還算不算數：引用來的備份要在引用時間內（從執行當下往回算；0＝一律重新備份），為這張單新做的備份在引用時間或 60 分鐘（取長的）內。超過就重新備份一次。設定在等待中被關掉時不再等，稽核記「設定已關閉」。
 - UpdraftPlus 在資料庫備好之前被停用，這次備份算失敗並寫原因；已經備好的照樣算數。
 - 授權設成自動、不用核准的破壞性工具不會先備份。升級到 1.1.0 之前就建立、升級後才核准的破壞性核准單，也不會先備份。
+- 1.4.0：核准規則是「不用核准（直接執行）」的帳號，本來要核准的破壞性操作照樣先備份：第一次呼叫由系統代為核准一張單（核准者記本人，預覽寫「依核准規則不用核准：系統已代為核准，先備份資料庫（UpdraftPlus），完成後才執行。」），接著照上面的流程等備份；20 秒內好就直接執行，還沒好回 `approval_backup_running` 與核准單號，AI 用相同參數加 `_ys_approval_id` 重送。
 - 執行前備份會算進 UpdraftPlus 的資料庫保留份數（預設 2 份），會把較舊的好備份輪替掉；設定卡顯示目前的份數，少於 3 份時警告。不使用 UpdraftPlus 的「只能手動刪除」（`always_keep`）：那樣的備份在還沒到保留份數前照樣算進份數，擋不住輪替，而且永遠不會自動刪，會一直累積。
 
 工具包 `updraftplus`（UpdraftPlus 啟用時才註冊，三個工具都要 `manage_options`）：`updraftplus-status`（唯讀）、`updraftplus-backup-db`（寫入，預設要核准，可以改成自動）、`updraftplus-job-status`（唯讀）。不提供還原、刪除備份、改 UpdraftPlus 設定。回傳不含備份檔名、目錄路徑與遠端儲存的帳號金鑰；每個備份用 `ud-` 開頭的工作 ID（UpdraftPlus nonce 的 HMAC，推不回檔名）。
@@ -232,12 +237,12 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | woocommerce | WooCommerce | 22 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准；批次上架與匯入（1.4.0）：`woocommerce-products-import-preview`／`-import`（列資料，最多 50 列）、`-import-file`（CSV，背景分段）、`import-job-get`／`-cancel`、`products-bulk-status`；上架或改已上架商品只限網站管理員核准 |
 | elementor | Elementor | 13 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。動態標籤（`dynamic` 參數與 `elementor-dynamic-tags-list`：文章欄位、ACF、JetEngine；會執行程式或讀網址參數、使用者資料的標籤與資料來源不開放，1.4.0）；JetEngine listing 範本可編。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
 | jetengine | JetEngine | 8～12 | 自訂內容類型（CCT 模組開著才有：列表、項目列表、存、刪（永遠核准））、選項頁讀寫、關聯查詢與連結、Query Builder 與 listing 範本列表；寫入預設要核准；meta box 欄位接到 core 的欄位工具（1.4.0） |
-| greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別要核准（`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
+| greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別是破壞性、預設要核准（全域類別 1.4.0 起不在永遠要核准，可以改自動；`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
 | rankmath | Rank Math | 13～24 | 文章 SEO 讀寫（含麵包屑標題、基石內容、主要分類、唯讀 SEO 分數）、索引設定（破壞性）；分類項目 SEO 讀寫（Rank Math 有 SEO 欄位的分類法都可以，含自訂分類法；改 robots、advanced_robots 或 canonical 一律核准）；作者頁 SEO 讀寫（`author-seo-get`、`author-seo-update`）；社群分享讀寫（`social-get`、`social-update`，文章、分類項目、作者頁）；schema 讀寫與刪除（`post-schema-delete` 一律核准）要 Schema 模組開著；全站設定（`settings-get`、`settings-update`，白名單、不回金鑰，寫入一律核准）與模組開關（`modules-list`、`module-toggle`，一律核准）；轉址（`redirects-list`／`-get`／`-create`／`-update`／`-delete`）、404 紀錄（`404-list`、`404-delete`）、IndexNow（`indexnow-submit`，一律核准）在對應模組開著時才有 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
 | updraftplus | UpdraftPlus（免費版即可） | 3 | 最近的備份與遠端儲存類型（唯讀）、觸發只備份資料庫（預設要核准，回傳工作 ID，在背景跑）、查備份進度（唯讀）；不提供還原、刪除備份、改設定。破壞性操作核准後先備份見「破壞性操作前先備份」 |
-| blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（一定要核准；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准；預設只換回那次改到的鍵，`full` 才整份換回）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
+| blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（1.4.0 起是寫入，依授權設定，預設自動；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准；預設只換回那次改到的鍵，`full` 才整份換回）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
 
 工具數是定義數（core 含 SKILLS 的兩個；「最多」與範圍＝依 add-on 或模組開關而定）。站上實際註冊的工具用 `wp ys-mcp tools` 列出。
 

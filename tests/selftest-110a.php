@@ -4,14 +4,15 @@
  *
  * 用法（DEV，要有 Blocksy 主題；不要帶 --skip-themes）：wp eval-file <外掛目錄>/tests/selftest-110a.php --user=<管理員>
  * 涵蓋（編號＝測項分組）：
- * 1 註冊：Blocksy 寫入工具與小工具工具的風險、能力（edit_theme_options）、永遠要核准、授權分組（改全站外觀）；
+ * 1 註冊：Blocksy 寫入工具與小工具工具的風險、能力（edit_theme_options）、永遠要核准（1.4.0：只剩還原，發布改寫入）、授權分組（改全站外觀）；
  *   一般設定工具照樣不能寫 theme_mods_、widget_、sidebars_widgets。
  * 2 讀取：blocksy-settings-get、blocksy-post-options-get、widgets-list 附 revision；blocksy-changeset-get 列草稿、備份、Pro 偵測。
  * 3 反例（都不能留下草稿、不能改到站上設定）：不在白名單的鍵、不合法的值、based_on_revision 過期、不存在的選單、
  *   不安全的 HTML、移動不在白名單的元件、內部鍵、小工具（不安全 HTML、不存在的小工具區、revision 過期）、單篇設定（鍵、值、revision）。
  * 4 草稿：頁首加按鈕並改按鈕文字、加社群元件、改調色盤、改頁尾版權文字 → 一份草稿；站上設定不變；預覽網址；更新草稿；
  *   changeset_revision 不對就拒收；匿名用前台預覽網址看得到草稿的內容。
- * 5 發布：授權設自動也一定開核准單（沒有核准不發布）；核准後發布、存快照、逐鍵讀回；同一個鍵的另一份草稿變成過期。
+ * 5 發布：授權設要核准時開核准單（沒有核准不發布）；核准後發布、存快照、逐鍵讀回；1.4.0 授權設自動時直接發布（照樣存快照、讀回）；
+ *   同一個鍵的另一份草稿變成過期。
  * 6 還原：從快照還原（一定要核准），站上設定回到發布前。
  * 7 小工具：加一個區塊小工具（草稿 → 發布 → 還原）；移動、丟棄草稿。
  * 8 單篇的 Blocksy 設定：blocksy-post-options-update 只改白名單鍵。
@@ -212,7 +213,8 @@ try {
 				'ys-mcp/blocksy-changeset-draft'     => [ 'write', false ],
 				'ys-mcp/blocksy-changeset-get'       => [ 'read', false ],
 				'ys-mcp/blocksy-changeset-discard'   => [ 'write', false ],
-				'ys-mcp/blocksy-changeset-publish'   => [ 'destructive', true ],
+				'ys-mcp/blocksy-changeset-publish'   => [ 'write', false ], // 1.4.0：寫入、不在永遠要核准。
+
 				'ys-mcp/blocksy-restore'             => [ 'destructive', true ],
 				'ys-mcp/blocksy-post-options-update' => [ 'write', false ],
 				'ys-mcp/widgets-list'                => [ 'read', false ],
@@ -271,7 +273,9 @@ try {
 		}
 	);
 
-	// ─── 代理與授權（全部設自動，證明發布與還原照樣要核准）───
+	// ─── 代理與授權（全部設自動，證明還原照樣要核准）───
+	// 1.4.0：發布不在永遠要核准（寫入、預設自動）。這裡先把發布設成「要核准」（管理員照樣可以這樣設），既有的核准流程照測；
+	// [5] 兩份草稿那一項改成自動，證明授權自動時直接發布、照樣存快照與逐鍵讀回。
 	if ( ! YSAccessPolicy::covers( $v1a_runner, 'ys-mcp/blocksy-changeset-publish' ) ) {
 		YSAccessPolicy::save( array_merge_recursive( YSAccessPolicy::policy(), [ 'users' => [ $v1a_runner => [ 'presets' => [ 'all' ], 'tools' => [] ] ] ] ) );
 	}
@@ -281,6 +285,7 @@ try {
 	}
 	$v1a_created['agent'] = (int) $v1a_made[0];
 	YSGrantRepository::replace( $v1a_created['agent'], array_fill_keys( array_merge( $v1a_tools, [ 'ys-mcp/rest-request', 'ys-mcp/terms-list', 'ys-mcp/term-create' ] ), 'auto' ) );
+	YSGrantRepository::set( $v1a_created['agent'], 'ys-mcp/blocksy-changeset-publish', 'approval', YSGrantRepository::SET_BY_ADMIN );
 	YSRequestContext::set( YSAgentRepository::find( $v1a_created['agent'] ), '127.0.0.1' );
 	$v1a_call = static function ( int $rpc, string $tool, array $args ) use ( &$v1a_created ): array {
 		$res  = YSToolCaller::call( $rpc, [ 'name' => 'ys-mcp__' . $tool, 'arguments' => $args ] );
@@ -643,7 +648,7 @@ try {
 	$v1a_pub_args = static fn(): array => [ 'changeset_uuid' => $v1a_uuid, 'changeset_revision' => (string) ( $v1a_draft['changeset_revision'] ?? '' ) ];
 	$v1a_pub1     = null;
 	$v1a_try(
-		'[5] 發布：授權設自動也一定開核准單、沒核准不發布',
+		'[5] 發布：授權設要核准時開核准單、沒核准不發布',
 		static function () use ( $v1a_call, $v1a_pub_args, $v1a_theme_rev, $v1a_rev0, &$v1a_pub1 ) {
 			$r        = $v1a_call( 50, 'blocksy-changeset-publish', $v1a_pub_args() );
 			$v1a_pub1 = $r;
@@ -733,10 +738,10 @@ try {
 			return $r['error'] ? true : '丟棄了已發布的草稿：' . $r['text'];
 		}
 	);
-	// 同一個鍵的另一份草稿：另一份先發布後變成過期。
+	// 同一個鍵的另一份草稿：另一份先發布後變成過期。1.4.0：這一項把發布授權暫時改成自動，先發布的那份直接發布（不開單）。
 	$v1a_try(
-		'[5] 兩份草稿改同一個鍵：先發布一份，另一份發布時拒收（過期）',
-		static function () use ( $v1a_call, $v1a_theme_rev, $v1a_approve ) {
+		'[5] 授權設自動時直接發布（1.4.0：不開核准單、照樣存快照與逐鍵讀回）；兩份草稿改同一個鍵：先發布一份，另一份發布時拒收（過期）',
+		static function () use ( $v1a_call, $v1a_theme_rev, &$v1a_created ) {
 			$rev = $v1a_theme_rev();
 			$cp  = get_theme_mod( 'colorPalette' );
 			$a   = $cp;
@@ -750,11 +755,19 @@ try {
 			}
 			$args_a = [ 'changeset_uuid' => $ra['data']['changeset_uuid'], 'changeset_revision' => $ra['data']['changeset_revision'] ];
 			$args_b = [ 'changeset_uuid' => $rb['data']['changeset_uuid'], 'changeset_revision' => $rb['data']['changeset_revision'] ];
-			$pa     = $v1a_call( 55, 'blocksy-changeset-publish', $args_a );
-			$v1a_approve( $pa['approval'] );
-			$pa2 = $v1a_call( 56, 'blocksy-changeset-publish', $args_a + [ YSToolCatalog::APPROVAL_ARG => $pa['approval'] ] );
-			if ( $pa2['error'] ) {
-				return '第一份發布失敗：' . $pa2['text'];
+			YSGrantRepository::set( $v1a_created['agent'], 'ys-mcp/blocksy-changeset-publish', 'auto', YSGrantRepository::SET_BY_ADMIN );
+			YSRequestContext::set( YSAgentRepository::find( $v1a_created['agent'] ), '127.0.0.1' );
+			try {
+				$pa = $v1a_call( 55, 'blocksy-changeset-publish', $args_a );
+			} finally {
+				YSGrantRepository::set( $v1a_created['agent'], 'ys-mcp/blocksy-changeset-publish', 'approval', YSGrantRepository::SET_BY_ADMIN );
+				YSRequestContext::set( YSAgentRepository::find( $v1a_created['agent'] ), '127.0.0.1' );
+			}
+			if ( $pa['error'] || $pa['approval'] > 0 ) {
+				return '授權自動卻沒有直接發布：' . $pa['text'];
+			}
+			if ( (int) ( $pa['data']['backup_id'] ?? 0 ) <= 0 || 'ok' !== ( $pa['data']['readback'] ?? '' ) ) {
+				return '直接發布沒有快照或讀回不 ok：' . $pa['text'];
 			}
 			$pb = $v1a_call( 57, 'blocksy-changeset-publish', $args_b );
 			if ( ! $pb['error'] || 'ys_mcp_revision_stale' !== $pb['code'] ) {
@@ -1092,7 +1105,7 @@ try {
 					return '沒有拒收：' . mb_substr( $r['raw'], 0, 300 );
 				}
 				if ( false === mb_strpos( (string) ( $r['json']['data']['message'] ?? '' ), 'MCP' ) ) {
-					return '訊息沒說要用 MCP 核准發布：' . mb_substr( $r['raw'], 0, 300 );
+					return '訊息沒說要用 MCP 發布：' . mb_substr( $r['raw'], 0, 300 );
 				}
 				if ( 'draft' !== ( $row['post_status'] ?? '' ) ) {
 					return '草稿狀態變成 ' . (string) ( $row['post_status'] ?? '（沒有）' );
@@ -1109,10 +1122,11 @@ try {
 		}
 	);
 	$v1a_try(
-		'[R1] 從 preview_url 打開 YS 草稿：自訂器顯示「待核准草稿」提示、攔下發布與存檔（前端腳本）；別人的草稿不加',
+		'[R1] 從 preview_url 打開 YS 草稿：自訂器顯示「外觀草稿，請用 MCP 發布」提示、攔下發布與存檔（前端腳本）；別人的草稿不加',
 		static function () use ( $v1a_core_manager, $v1a_y_uuid, $v1a_f_uuid ) {
 			$js = \YangSheep\MCP\Tools\Customizer\YSCustomizerGuard::script_for( $v1a_core_manager( $v1a_y_uuid ) );
-			foreach ( [ '這是 YS MCP 待核准草稿，請用 MCP 核准發布', 'api.previewer.save', 'requestChangesetUpdate', '#save' ] as $want ) {
+			// 1.4.0：發布不一定要核准，提示改成「外觀草稿，請用 MCP 發布」（YSCustomizerGuard::NOTICE）。
+			foreach ( [ '這是 YS MCP 的外觀草稿，請用 MCP 發布', 'api.previewer.save', 'requestChangesetUpdate', '#save' ] as $want ) {
 				if ( false === mb_strpos( $js, $want ) ) {
 					return '腳本沒有：' . $want;
 				}

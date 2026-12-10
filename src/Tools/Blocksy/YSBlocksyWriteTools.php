@@ -3,8 +3,9 @@
  * blocksy 工具包的寫入工具（1.1.0）：用 WordPress 核心的自訂器草稿（customize_changeset）安全地改 Blocksy 主題設定
  *
  * 流程：blocksy-settings-get 讀（拿 revision）→ blocksy-changeset-draft 建草稿（帶 based_on_revision；前台不變，回預覽網址）
- * → 給人看預覽 → blocksy-changeset-publish 發布（一定要核准；發布前把整份 theme_mods_<主題> 與受影響的小工具選項存成快照，
- * 發布後逐鍵讀回）→ 有問題用 blocksy-restore 從快照還原（一定要核准）。
+ * → 給人看預覽 → blocksy-changeset-publish 發布（1.4.0 起是寫入、不在「永遠要核准」：依授權設定，新授權預設自動，
+ * 管理員可以改成要核准；發布前把整份 theme_mods_<主題> 與受影響的小工具選項存成快照，發布後逐鍵讀回）
+ * → 有問題用 blocksy-restore 從快照還原（一定要核准）。
  * - 不直接寫 theme_mods 或 widget option（一般設定工具仍然禁寫，YSOptionGuard）；發布交給核心（每個設定照自己的 save()）。
  * - 能改的範圍見 YSBlocksyWhitelist；白名單通過後再跑 Blocksy 註冊的 validate／sanitize。
  * - 小工具的草稿（core 的 widgets-changeset-draft）也用這裡的查看、發布、丟棄、還原。
@@ -147,12 +148,13 @@ final class YSBlocksyWriteTools {
 			],
 			'changeset-publish'   => [
 				'label'        => '發布主題設定或小工具草稿（改全站外觀）',
-				'description'  => '發布一份草稿（主題設定或小工具），全站立即生效；一定要核准。發布前把整份主題設定（theme_mods）與受影響的小工具選項存成快照，'
-					. '發布後逐鍵讀回比對。草稿建立之後站上被改過的鍵會拒收（請丟棄重建）。要復原用 blocksy-restore（backup_id 在回傳裡）。',
-				'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
+				'description'  => '發布一份草稿（主題設定或小工具），全站立即生效。要不要核准依授權設定（預設自動）。發布前把整份主題設定（theme_mods）與受影響的小工具選項存成快照，'
+					. '發布後逐鍵讀回比對。發布前請先請人打開預覽網址確認。草稿建立之後站上被改過的鍵會拒收（請丟棄重建）。要復原用 blocksy-restore（backup_id 在回傳裡）。',
+				// 1.4.0：只發布人看過預覽的草稿、發布前存快照、發布後逐鍵讀回（不符自動還原）、可以用 blocksy-restore 還原，
+				// 所以算寫入、不在「永遠要核准」（站主自己維護全站外觀）；管理員要的話可以在授權裡設成要核准。
+				'risk'            => YSAbilityPolicy::RISK_WRITE,
 				'capability'      => 'edit_theme_options',
 				'category'        => $cat,
-				'always_approval' => true,
 				'input_schema'    => [
 					'type'                 => 'object',
 					'properties'           => [
@@ -299,7 +301,7 @@ final class YSBlocksyWriteTools {
 			'front_preview_url'  => $urls['front_preview_url'],
 			'settings'           => self::describe_theme( $plan['data'] ),
 			'warnings'           => array_values( array_unique( $plan['warnings'] ) ),
-			'next'               => '前台還沒變。請人打開 preview_url（後台自訂器，要登入）確認外觀；front_preview_url（前台，不用登入）看得到文字、顏色與擺放，但 Blocksy 有些元件的樣式（例如社群圖示大小）只在自訂器裡補上，不能拿來確認外觀。確認後用 blocksy-changeset-publish 發布（一定要核准，發布前存快照）；'
+			'next'               => '前台還沒變。請人打開 preview_url（後台自訂器，要登入）確認外觀；front_preview_url（前台，不用登入）看得到文字、顏色與擺放，但 Blocksy 有些元件的樣式（例如社群圖示大小）只在自訂器裡補上，不能拿來確認外觀。確認後用 blocksy-changeset-publish 發布（依授權設定，預設自動；發布前存快照，可用 blocksy-restore 還原）；'
 				. '要再改用同一個 changeset_uuid 與這裡的 changeset_revision；不要了用 blocksy-changeset-discard。',
 		];
 	}
@@ -489,7 +491,7 @@ final class YSBlocksyWriteTools {
 					],
 					'pro'       => YSBlocksyPro::info(),
 					'note'      => '草稿只列 YS MCP 建的、還沒發布的（status pending＝正在發布或發布中斷）；從建立起放超過 ' . YSChangesetStore::EXPIRE_DAYS . ' 天自動丟棄（expires_at）。'
-						. '「外觀 → 自訂」不會自動載入 YS 草稿；從 preview_url 打開只能看，不能在自訂器發布或存檔，發布一律用 blocksy-changeset-publish（一定要核准）。'
+						. '「外觀 → 自訂」不會自動載入 YS 草稿；從 preview_url 打開只能看，不能在自訂器發布或存檔，發布一律用 blocksy-changeset-publish（依授權設定，預設自動；發布前存快照）。'
 						. '還原：blocksy-restore 帶 backups[].backup_id 與它的 restore_revision（一定要核准）；預設只換回那次改到的鍵（changed），changed_since 是之後被改過的鍵，整份換回要帶 full=true。',
 				]
 			);
@@ -672,7 +674,7 @@ final class YSBlocksyWriteTools {
 		$keys = self::draft_option_keys( $kind, $data );
 		// 1. 鎖住草稿：draft → pending，條件是內容還是核准的那份（CAS）。鎖住之後草稿工具改不到、別的發布也鎖不到。
 		if ( ! YSChangesetStore::claim( $id, $approved ) ) {
-			return new \WP_Error( 'ys_mcp_revision_stale', '草稿在核准之後被改過或正在發布（鎖不到），沒有發布。請用 blocksy-changeset-get 重讀狀態。' );
+			return new \WP_Error( 'ys_mcp_revision_stale', '草稿跟要發布的那份（changeset_revision）不同（之後被改過），或正在發布（鎖不到），沒有發布。請用 blocksy-changeset-get 重讀狀態。' );
 		}
 		// 2. 寫前快照。
 		$backup = YSAppearanceState::snapshot( $names, 'ys-mcp/blocksy-changeset-publish', '發布草稿 ' . $post->post_name );
@@ -722,9 +724,9 @@ final class YSBlocksyWriteTools {
 			YSAppearanceState::record_after( $backup, $keys );
 			return new \WP_Error(
 				'ys_mcp_publish_mismatch',
-				'實際發布的草稿內容跟核准的不同（核准之後草稿被改過），'
+				'實際發布的草稿內容跟要發布的那份（changeset_revision）不同（發布途中草稿被改過），'
 					. ( [] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請用 blocksy-restore 還原快照 #' . $backup . '（full=true）。' )
-					. '這份草稿已經用掉，請重讀後重建草稿、重新核准。',
+					. '這份草稿已經用掉，請重讀後重建草稿再發布。',
 				$details
 			);
 		}
