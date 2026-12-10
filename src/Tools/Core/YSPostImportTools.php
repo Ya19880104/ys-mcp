@@ -8,7 +8,7 @@
  * 流程：
  * 1. 規劃（YSPostImportPlan，只讀）：比對、驗證、權限、要不要核准；權限回呼、核准前驗證、核准條件、核准預覽、預覽工具共用。
  *    驗證錯誤（任何一列）→ 整批不執行、不開核准單；錯誤訊息逐列列出。
- * 2. 執行：拿匯入鎖（資料庫 GET_LOCK，同一個站同時只跑一批）→ 清掉上次中斷留下的半成品（YSPostImportPartial，丟垃圾桶）→
+ * 2. 執行：拿匯入鎖（資料庫 GET_LOCK，同一個站同時只跑一批）→ 清掉這次匯入類型裡上次中斷留下的半成品（YSPostImportPartial：核對通過的移到垃圾桶，其他只拿掉標記）→
  *    拿到鎖後重新規劃，跟權限、驗證、核准時看到的不一樣就整批中止；經核准執行時每列的比對結果也要跟核准單記的一樣
  *   （YSPostImportApproval）→
  *    逐列：內文圖 → 主圖 → 文章（post-create／post-update 同一套寫入；新建先存草稿、匯入鍵與半成品標記一起寫，更新沿用原狀態）→
@@ -264,24 +264,13 @@ final class YSPostImportTools {
 	}
 
 	/**
-	 * 一列的 fields 會清空或縮短的欄位（只有更新既有文章會有；新建沒有舊值）。判斷沿用 fields-update（YSFieldTools::destructive_names）。
+	 * 一列的 fields 會清空或縮短的欄位（YSPostImportPlan::cleared_fields）。
 	 *
 	 * @param array<string, mixed> $r 列的規劃。
 	 * @return string[]
 	 */
 	private static function cleared_fields( array $r ): array {
-		if ( 'update' !== $r['action'] || ! $r['post'] instanceof \WP_Post || [] === $r['fields_after'] ) {
-			return [];
-		}
-		return YSFieldTools::destructive_names(
-			'post',
-			(string) $r['post_type'],
-			(int) $r['post']->ID,
-			[
-				'before' => $r['fields_before'],
-				'after'  => $r['fields_after'],
-			]
-		);
+		return YSPostImportPlan::cleared_fields( $r );
 	}
 
 	/**
@@ -575,15 +564,22 @@ final class YSPostImportTools {
 		$counts     = array_fill_keys( array_keys( self::STATUS_LABELS ), 0 );
 		$stopped    = null;
 		$term_defer = false;
+		$job        = '';
 		$cleaned    = [
-			'trashed'  => [],
-			'unmarked' => [],
+			'trashed' => [],
+			'kept'    => [],
 		];
 		try {
-			// 拿著鎖：還帶半成品標記的一定是上次中斷留下的（規劃已經把它們當成不存在），先丟垃圾桶。
-			$cleaned = YSPostImportPartial::clean();
-			// 拿到鎖之後重新規劃：等鎖的時候別的請求可能已經建了同一篇、改了狀態；動作、對象、要不要核准、內容 hash 有變就整批不做
-			// （防止重複建立，也防止核准時看到的跟實際做的不一樣）。
+			// 拿著鎖：這次匯入的文章類型裡，核對通過的半成品（簽章、認領、建立與修改時間都對）一定是上次中斷留下的，移到垃圾桶；
+			// 核對沒過的只拿掉標記、文章不動（YSPostImportPartial）。
+			$cleaned = YSPostImportPartial::clean( array_column( $seen['rows'], 'post_type' ) );
+			// 拿到鎖之後重新規劃（先清掉比對到的文章的快取，讀資料庫現在的值）：等鎖的時候別的請求可能已經建了同一篇、改了狀態；
+			// 動作、對象、要不要核准、內容 hash 有變就整批不做（防止重複建立，也防止核准時看到的跟實際做的不一樣）。
+			foreach ( $seen['rows'] as $r ) {
+				if ( $r['post'] instanceof \WP_Post ) {
+					clean_post_cache( (int) $r['post']->ID );
+				}
+			}
 			$plan = YSPostImportPlan::build( $input, true );
 			$bad  = self::plan_errors( $plan, true );
 			if ( is_wp_error( $bad ) ) {
@@ -612,7 +608,11 @@ final class YSPostImportTools {
 				} elseif ( microtime( true ) >= $deadline ) {
 					$one = self::result( $r, 'not_processed' );
 				} else {
-					$one = self::run_row( $r, YSPostImportPartial::tag( $input, (int) $r['index'] ) );
+					// 第一次要新建文章時才建這一批的工作紀錄（記寫到一半的文章；寫不進去時照樣匯入，只是沒有半成品標記）。
+					if ( '' === $job && 'create' === $r['action'] ) {
+						$job = YSPostImportPartial::start();
+					}
+					$one = self::run_row( $r, $job );
 				}
 				if ( 'not_processed' === $one['status'] && null === $stopped ) {
 					$stopped = (int) $n;
@@ -624,6 +624,8 @@ final class YSPostImportTools {
 			if ( $term_defer ) {
 				wp_defer_term_counting( false );
 			}
+			// 每一列都寫完或還原了就刪掉這一批的工作紀錄（例外中斷時留著認領，下次匯入核對後清）。
+			YSPostImportPartial::finish( $job );
 			YSDbLock::release( $lock );
 			YSPostImportPlan::flush();
 		}
@@ -655,8 +657,13 @@ final class YSPostImportTools {
 			'results'    => $results,
 		];
 		if ( [] !== $cleaned['trashed'] ) {
-			$out['message']         .= '另外把上次匯入中斷留下的半成品丟到垃圾桶：#' . implode( '、#', $cleaned['trashed'] ) . '。';
-			$out['cleaned_partial'] = $cleaned['trashed'];
+			// 只列目前帳號能編輯的（別人匯入留下的只說篇數）。
+			$mine                   = array_values( array_filter( $cleaned['trashed'], static fn( int $id ): bool => current_user_can( 'edit_post', $id ) ) );
+			$out['message']        .= '另外把上次匯入中斷留下的 ' . count( $cleaned['trashed'] ) . ' 篇半成品移到垃圾桶' . ( [] !== $mine ? '（#' . implode( '、#', $mine ) . '）' : '' ) . '。';
+			$out['cleaned_partial'] = $mine;
+		}
+		if ( [] !== $cleaned['kept'] ) {
+			$out['message'] .= '另有 ' . count( $cleaned['kept'] ) . ' 篇帶著半成品標記、但沒通過核對或已經上線：只拿掉標記，文章沒動。';
 		}
 		return $out;
 	}
@@ -737,21 +744,26 @@ final class YSPostImportTools {
 	 * 執行一列。失敗時還原這一列、回 failed；時間用完回 not_processed（也還原）。
 	 *
 	 * @param array<string, mixed> $r   列的規劃。
-	 * @param string               $tag 半成品標記（新建時跟文章一起寫入，整列寫完才拿掉；YSPostImportPartial）。
+	 * @param string               $job 這一批記半成品的工作紀錄（YSPostImportPartial；空字串＝不標記）。
 	 * @return array<string, mixed>
 	 */
-	private static function run_row( array $r, string $tag ): array {
+	private static function run_row( array $r, string $job ): array {
 		$out      = self::result( $r, 'failed' );
 		$post     = $r['post'];
 		$is_new   = ! $post instanceof \WP_Post;
 		$post_id  = $is_new ? 0 : (int) $post->ID;
+		$index    = (int) $r['index'];
+		$mark     = $is_new && '' !== $job;
 		$media    = [];
 		$terms    = [];
 		$warnings = $r['warnings'];
 		$snap     = $is_new ? null : self::snapshot( $post, $r );
 		$fields   = $r['post_fields'];
-		$fail     = static function ( \WP_Error $e, string $status = 'failed' ) use ( &$out, &$post_id, &$media, &$terms, &$warnings, $snap, $r ): array {
+		$fail     = static function ( \WP_Error $e, string $status = 'failed' ) use ( &$out, &$post_id, &$media, &$terms, &$warnings, $snap, $r, $mark, $job, $index ): array {
 			self::rollback( $r, $post_id, $snap, $media, $terms );
+			if ( $mark ) {
+				YSPostImportPartial::release( $job, $index ); // 新建的文章已經刪掉。
+			}
 			$out['status']   = $status;
 			$out['label']    = self::STATUS_LABELS[ $status ];
 			$out['post_id']  = $snap ? $post_id : 0;
@@ -820,9 +832,13 @@ final class YSPostImportTools {
 			}
 		}
 		if ( $is_new ) {
-			// 匯入鍵、半成品標記跟文章同一次 wp_insert_post 寫入（meta_input）：程序在這之後被中斷，這篇帶著標記，
-			// 重送時規劃把它當成不存在、拿到鎖後丟垃圾桶再重新建立（YSPostImportPartial），不會被當成已存在而略過，也不會重複。
-			$meta = [ YSPostImportPartial::META => $tag ];
+			// 匯入鍵、簽過的半成品標記跟文章同一次 wp_insert_post 寫入（meta_input），建好馬上在工作紀錄認領：程序在這之後被中斷，
+			// 這篇帶著核對得過的標記，重送時規劃把它當成不存在、拿到鎖後移到垃圾桶再重新建立（YSPostImportPartial），
+			// 不會被當成已存在而略過，也不會重複。
+			$meta = [];
+			if ( $mark ) {
+				$meta[ YSPostImportPartial::META ] = YSPostImportPartial::make( $job, $index, (string) $r['post_type'] );
+			}
 			if ( '' !== $r['import_key'] ) {
 				$meta[ YSPostImportPlan::KEY_META ] = $r['import_key'];
 			}
@@ -834,6 +850,9 @@ final class YSPostImportTools {
 			$warnings = array_merge( $warnings, (array) ( $made['warnings'] ?? [] ) );
 			if ( $post_id <= 0 ) {
 				return $fail( new \WP_Error( 'ys_mcp_import_failed', '建立後拿不到文章 ID。' ) );
+			}
+			if ( $mark && ! YSPostImportPartial::claim( $job, $index, $post_id ) ) {
+				return $fail( new \WP_Error( 'ys_mcp_import_failed', '記錄寫到一半的文章失敗（資料庫寫不進去），這一列沒有匯入。' ) );
 			}
 		} elseif ( [] !== $fields ) {
 			$done = YSPostTools::update_post( [ 'post_id' => $post_id ] + $fields );
@@ -854,6 +873,10 @@ final class YSPostImportTools {
 			);
 			if ( is_wp_error( $set ) ) {
 				return $fail( $set );
+			}
+			// 改作者會動到修改時間（浮動日期的草稿連建立時間也會重設）：更新認領。
+			if ( $mark ) {
+				YSPostImportPartial::claim( $job, $index, $post_id );
 			}
 		}
 
@@ -929,6 +952,10 @@ final class YSPostImportTools {
 
 		// 10. 新下載的圖附加到這篇。
 		YSPostImportMedia::attach( $media, $post_id );
+		// 改最終狀態前再更新一次認領（欄位層、其他外掛在存檔時可能動到修改時間）。
+		if ( $mark ) {
+			YSPostImportPartial::claim( $job, $index, $post_id );
+		}
 
 		// 11. 最後才改成最終狀態（發佈、排程、私密；更新時的狀態變更）。
 		if ( [] !== $late ) {
@@ -937,9 +964,9 @@ final class YSPostImportTools {
 				return $fail( $done );
 			}
 		}
-		// 整列寫完：拿掉半成品標記（新建的才有）。
-		if ( $is_new ) {
-			YSPostImportPartial::unmark( $post_id );
+		// 整列寫完：拿掉半成品標記與認領（新建的才有）。
+		if ( $mark ) {
+			YSPostImportPartial::done( $job, $index, $post_id );
 		}
 
 		// 12. 讀回核對。

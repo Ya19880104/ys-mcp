@@ -1263,14 +1263,24 @@ final class YSElementorDataSources {
 		}
 		// 1.4.0 審查 E2：JetEngine 有些地方先拿掉反斜線（地圖的動態顏色、找不到時的訊息）、或把 [jet-engine 換回 [jet_engine
 		// （Multi-day Calendar）再執行；換回來之後的樣子也要看。
+		// 1.4.0 複審 B：Multi-day Calendar 的事件內容先過 wp_kses_post 再換巨集、執行短代碼；過濾後的樣子也要看。
 		$texts = self::decoded_variants( $text );
 		if ( $shortcodes ) {
+			$hit = null;
 			foreach ( $texts as $one ) {
 				$tag = self::shortcode_in( $one );
 				if ( null !== $tag ) {
-					$v->add( $path, 'datasource_denied', '有短代碼 [' . $tag . ']：這段文字會被執行短代碼，不開放。' );
+					$hit = '有短代碼 [' . $tag . ']：這段文字會被執行短代碼，不開放。';
 					break;
 				}
+			}
+			$spliced = null === $hit ? self::spliced_shortcode( $text, $texts ) : null;
+			if ( null !== $spliced ) {
+				$hit = '短代碼名稱可以拼出來（' . $spliced . '）：這段文字會先拿掉 HTML 標籤與反斜線、把巨集換成值，再執行短代碼，'
+					. '[ 後面的名稱夾了標籤、%、反斜線就可能拼成任何短代碼，不開放。要照字面顯示 [ 請寫成 &#91;，或在 [ 後面空一格。';
+			}
+			if ( null !== $hit ) {
+				$v->add( $path, 'datasource_denied', $hit );
 			}
 		}
 		if ( ! $macros || false === strpos( $text, '%' ) ) {
@@ -1300,13 +1310,82 @@ final class YSElementorDataSources {
 
 	/**
 	 * 文字照 JetEngine 執行前的轉換換回來的幾種樣子（原文、拿掉反斜線、[jet-engine 換回 [jet_engine、兩種都做）。
+	 * 1.4.0 複審 B：每一種再加 wp_kses_post 後（Multi-day Calendar 的事件內容）與 strip_tags 後的樣子：
+	 * 「[jet<x></x>_engine …]」「<x>[</x>jet_engine …]」「%current_user<x></x>_meta%」過濾完才是短代碼或巨集。
 	 *
 	 * @param string $text 文字。
 	 * @return string[]
 	 */
 	private static function decoded_variants( string $text ): array {
 		$engine = str_replace( [ '[jet-engine', '[/jet-engine]' ], [ '[jet_engine', '[/jet_engine]' ], $text );
-		return array_values( array_unique( [ $text, stripslashes( $text ), $engine, stripslashes( $engine ) ] ) );
+		$base   = array_values( array_unique( [ $text, stripslashes( $text ), $engine, stripslashes( $engine ) ] ) );
+		$out    = $base;
+		foreach ( $base as $one ) {
+			if ( 1 === preg_match( '/[<\x00-\x08\x0B\x0C\x0E-\x1F]/', $one ) ) {
+				$out[] = (string) wp_kses_post( $one );
+				$out[] = strip_tags( $one ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * 1.4.0 複審 B：會跑短代碼的文字裡，拼得出短代碼名稱的寫法（給訊息用的片段；沒有回 null）。
+	 * - 原文（含拿掉反斜線、[jet-engine 換回的樣子）[ 後面的名稱區段（到空白、[、] 為止）夾了 <、%、反斜線或控制字元：
+	 *   JetEngine 先 wp_kses_post（拿掉標籤、控制字元）、換巨集、拿掉反斜線再 do_shortcode，
+	 *   「[jet<x></x>_engine …]」「[jet%title% …]」「[%s …]」都拼得成短代碼（名稱看巨集的值或欄位值）。
+	 * - 過濾後（decoded_variants）把巨集與 %s 換成萬用字元再看：[ 後面接萬用字元，萬用字元前面的字是某個已註冊短代碼名稱的開頭；
+	 *   或萬用字元後面緊接一個已註冊短代碼的名稱（巨集的值可以補上 [）。
+	 *
+	 * @param string   $text  原文。
+	 * @param string[] $texts decoded_variants() 的結果。
+	 */
+	private static function spliced_shortcode( string $text, array $texts ): ?string {
+		foreach ( $texts as $one ) {
+			if ( false !== strpos( $one, '[' ) && 1 === preg_match( '/\[([^\s\[\]]*[<%\\\\\x00-\x08\x0B\x0C\x0E-\x1F][^\s\[\]]*)/', $one, $m ) ) {
+				return '[' . mb_substr( $m[1], 0, 60 );
+			}
+		}
+		if ( false === strpos( $text, '%' ) ) {
+			return null;
+		}
+		global $shortcode_tags;
+		$tags = is_array( $shortcode_tags ) ? array_map( 'strval', array_keys( $shortcode_tags ) ) : [];
+		if ( [] === $tags ) {
+			return null;
+		}
+		$wild = "\x01";
+		foreach ( $texts as $one ) {
+			// JetEngine do_macros 自己的正則＋sprintf 的 %s、%1$s（欄位格式先把 %s 換成欄位值）。
+			$marked = preg_replace(
+				[ '/%([a-z_-]+)(\|(?:\[.*?\]|[a-zA-Z0-9_\-\,\.\+\:\/\s\(\)|\[\]\'\"=\{\}&\p{Sc}]+))?%(\{.*?\})?/u', '/%(\d+\$)?[sd]/' ],
+				$wild,
+				$one
+			);
+			if ( ! is_string( $marked ) ) {
+				return '文字不是有效的 UTF-8，判斷不了巨集換完的樣子';
+			}
+			if ( false === strpos( $marked, $wild ) ) {
+				continue;
+			}
+			if ( preg_match_all( '/\[([^\s\[\]\x01]*)\x01/', $marked, $all ) ) {
+				foreach ( $all[1] as $prefix ) {
+					foreach ( $tags as $tag ) {
+						if ( '' === $prefix || 0 === strpos( $tag, $prefix ) ) {
+							return '[' . mb_substr( $prefix, 0, 40 ) . '%…%（可以拼成 [' . $tag . '）';
+						}
+					}
+				}
+			}
+			if ( preg_match_all( '/\x01([A-Za-z0-9_-]+)/', $marked, $all ) ) {
+				foreach ( $all[1] as $name ) {
+					if ( in_array( $name, $tags, true ) ) {
+						return '%…%' . $name . '（巨集的值補上 [ 就是 [' . $name . '）';
+					}
+				}
+			}
+		}
+		return null;
 	}
 
 	/**

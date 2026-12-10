@@ -879,6 +879,8 @@ final class YSCartProductTools {
 			}
 			$changes[ $name ] = $value;
 		}
+		// 修改時的舊值（描述與其他欄位的檢查都跟舊值比：原本就有的只警告）。
+		$before = $update ? self::fresh_product( (int) ( $input['product_id'] ?? 0 ) ) : null;
 		// 描述檢查放在合併 fields 之後：fields 裡的 description 也要過（不能繞過具名參數的檢查）。
 		if ( isset( $changes['description'] ) ) {
 			if ( ! is_scalar( $changes['description'] ) ) {
@@ -889,8 +891,7 @@ final class YSCartProductTools {
 				return new \WP_Error( 'ys_mcp_yscart_description_rejected', '描述裡有不收的內容：' . implode( '、', $bad ) . '。' );
 			}
 			// 1.4.0：會讀資料的短代碼（jet_engine、acf…）：新出現的拒收（修改時原本描述裡就有的照收）。
-			$before = $update ? self::fresh_product( (int) ( $input['product_id'] ?? 0 ) ) : null;
-			$sc     = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( (string) $changes['description'], $before ? (string) ( $before->description ?? '' ) : '', 'description' );
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( (string) $changes['description'], $before ? (string) ( $before->description ?? '' ) : '', 'description' );
 			if ( is_wp_error( $sc ) ) {
 				return $sc;
 			}
@@ -898,13 +899,24 @@ final class YSCartProductTools {
 		}
 		// 0.3.0-beta.9：描述以外的欄位（名稱、短描述、SEO、fields 裡的其他欄位）也跑不安全 HTML 檢查（YSHtmlGuard，一律嚴格）。
 		// 0.3.0-beta.12：每個欄位（第 1 層）不管鍵名都看危險網址（url_depth 1），只有 TEXT_FIELDS 不看（依據見常數）。
-		$unsafe = YSHtmlGuard::check_value( array_diff_key( $changes, [ 'description' => true ] ), null, 'fields', false, 1, array_map( static fn( string $k ): array => [ $k ], self::TEXT_FIELDS ) );
+		// 1.4.0 複審：修改時帶舊值（比照 YSCartWriteTools 的短描述）——舊短描述、SEO 本來就有 jet_engine 的商品，
+		// 改別的欄位或批次上架重匯同樣的值不會整筆拒收；新出現的照擋。
+		$rest = array_diff_key( $changes, [ 'description' => true ] );
+		$prev = null;
+		if ( $before ) {
+			$prev = [];
+			foreach ( array_keys( $rest ) as $k ) {
+				$prev[ $k ] = $before->{$k} ?? null;
+			}
+		}
+		$unsafe = YSHtmlGuard::check_value( $rest, $prev, 'fields', false, 1, array_map( static fn( string $k ): array => [ $k ], self::TEXT_FIELDS ) );
 		if ( is_wp_error( $unsafe ) ) {
 			return $unsafe;
 		}
 		return [
 			'changes'  => $changes,
-			'warnings' => $sc_warnings ?? [], // 原本描述就有的會讀資料短代碼（照收並警告）。
+			// 原本就有的會讀資料短代碼、不安全 HTML（照收並警告）。
+			'warnings' => array_values( array_unique( array_merge( $sc_warnings ?? [], array_map( 'strval', (array) $unsafe ) ) ) ),
 		];
 	}
 

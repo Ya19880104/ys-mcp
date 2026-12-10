@@ -300,7 +300,7 @@ final class YSPostImportPlan {
 				}
 				$label = 'id #' . $id;
 				$post  = get_post( $id );
-				// 找不到、類型不開放、不能編輯、中斷留下的半成品（下次匯入會丟垃圾桶）：同一句話（match_by=id 只能改既有的）。
+				// 找不到、類型不開放、不能編輯、中斷留下且核對通過的半成品（執行時會移到垃圾桶）：同一句話（match_by=id 只能改既有的）。
 				if ( ! $post instanceof \WP_Post || 'auto-draft' === $post->post_status || ! in_array( $post->post_type, YSPostTools::allowed_post_types(), true ) || ! current_user_can( 'edit_post', $post->ID ) || YSPostImportPartial::is_partial( (int) $post->ID ) ) {
 					return self::no_access( $label ) . 'match_by=id 只能改既有的；要新建請用 import_key 或 slug 比對。';
 				}
@@ -388,7 +388,28 @@ final class YSPostImportPlan {
 	}
 
 	/**
-	 * 用匯入鍵找文章：同一個類型、不含垃圾桶與自動草稿，大小寫有分（資料庫比對後再用 PHP 嚴格核對）。回字串＝錯誤（不只一篇）。
+	 * 一列的 fields 會清空或縮短的欄位（只有更新既有文章會有；新建沒有舊值）。判斷沿用 fields-update（YSFieldTools::destructive_names）。
+	 *
+	 * @param array<string, mixed> $r 列的規劃。
+	 * @return string[]
+	 */
+	public static function cleared_fields( array $r ): array {
+		if ( 'update' !== $r['action'] || ! $r['post'] instanceof \WP_Post || [] === $r['fields_after'] ) {
+			return [];
+		}
+		return YSFieldTools::destructive_names(
+			'post',
+			(string) $r['post_type'],
+			(int) $r['post']->ID,
+			[
+				'before' => $r['fields_before'],
+				'after'  => $r['fields_after'],
+			]
+		);
+	}
+
+	/**
+	 * 用匯入鍵找文章：同一個類型、不含垃圾桶與自動草稿，大小寫有分（meta key 用 BINARY 比對；值在資料庫比對後再用 PHP 嚴格核對）。回字串＝錯誤（不只一篇）。
 	 *
 	 * @param string $key       匯入鍵。
 	 * @param string $post_type 類型。
@@ -398,7 +419,8 @@ final class YSPostImportPlan {
 		global $wpdb;
 		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT p.ID, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND m.meta_value = %s AND p.post_type = %s AND p.post_status NOT IN ( 'trash', 'auto-draft' ) ORDER BY p.ID ASC LIMIT 50",
+				"SELECT p.ID, m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = %s AND BINARY m.meta_key = %s AND m.meta_value = %s AND p.post_type = %s AND p.post_status NOT IN ( 'trash', 'auto-draft' ) ORDER BY p.ID ASC LIMIT 50",
+				self::KEY_META,
 				self::KEY_META,
 				$key,
 				$post_type
