@@ -414,6 +414,11 @@ final class YSMenuTools {
 		if ( '' !== $location && ! array_key_exists( $location, get_registered_nav_menus() ) ) {
 			return new \WP_Error( 'ys_mcp_menu_location', '主題沒有這個選單位置：' . mb_substr( $location, 0, 60 ) . '（用 menus-list 查）。' );
 		}
+		// 1.4.0 第五次審查 F1：選單名稱也不收會讀資料的短代碼（選單名稱會出現在導覽區塊、小工具標題）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $name, null, 'name' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
 		$id = wp_create_nav_menu( $name );
 		if ( is_wp_error( $id ) ) {
 			return $id;

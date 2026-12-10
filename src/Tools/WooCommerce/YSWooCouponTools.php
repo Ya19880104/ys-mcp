@@ -199,6 +199,11 @@ final class YSWooCouponTools {
 			if ( '' === $code || mb_strlen( $code ) > 100 ) {
 				return new \WP_Error( 'ys_mcp_bad_code', $creating ? '新增優惠券要給 code（最多 100 字）。' : 'code 不能空白。' );
 			}
+			// 1.4.0 第五次審查 F1：代碼也不收會讀資料的短代碼（代碼會出現在購物車、訂單、通知信；跟目前的代碼比）。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $code, $creating ? null : $coupon->get_code( 'edit' ), 'code' );
+			if ( is_wp_error( $sc ) ) {
+				return $sc;
+			}
 			$existing = (int) wc_get_coupon_id_by_code( $code );
 			if ( $existing > 0 && $existing !== $coupon->get_id() ) {
 				return new \WP_Error( 'ys_mcp_code_exists', '代碼「' . $code . '」已經被優惠券 #' . $existing . ' 用了。' );

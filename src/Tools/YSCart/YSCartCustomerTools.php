@@ -218,6 +218,11 @@ final class YSCartCustomerTools {
 		if ( '' === $reason || mb_strlen( $reason ) > 500 ) {
 			return new \WP_Error( 'ys_mcp_invalid_input', 'YS CART 要求填修改原因（reason，1～500 字）。' );
 		}
+		// 1.4.0 第五次審查 F1：修改原因也不收會讀資料的短代碼（會進會員紀錄）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $reason, null, 'reason' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
 		$current = self::current_birthday( $cid );
 		if ( false === $current ) {
 			return new \WP_Error( 'ys_mcp_yscart_not_found', '找不到這個會員。' );
@@ -350,6 +355,10 @@ final class YSCartCustomerTools {
 			}
 		}
 		$reason = trim( (string) ( $input['reason'] ?? '' ) );
+		$sc     = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $reason, null, 'reason' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc; // 1.4.0 第五次審查 F1：原因也不收會讀資料的短代碼。
+		}
 		if ( '' !== $reason ) {
 			$params['reason'] = mb_substr( $reason, 0, 500 );
 		} elseif ( '' !== $mode ) {

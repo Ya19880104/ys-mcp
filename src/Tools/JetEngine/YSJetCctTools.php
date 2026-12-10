@@ -451,8 +451,9 @@ final class YSJetCctTools {
 			);
 		}
 		$errors = [];
+		$codes  = [];
 		$submit = [];
-		// wysiwyg 交給 YSHtmlGuard 跟這筆目前存的值比（新增時沒有舊值）。
+		// wysiwyg 交給 YSHtmlGuard、其他字串欄位交給 YSShortcodeGuard，跟這筆目前存的值比（新增時沒有舊值）。
 		YSJetFields::html_begin( $data, null !== $before ? $before : [] );
 		foreach ( $given as $name => $value ) {
 			$name = (string) $name;
@@ -472,6 +473,7 @@ final class YSJetCctTools {
 			$prepared = YSJetFields::prepare( $data[ $name ], $value, $name );
 			if ( is_wp_error( $prepared ) ) {
 				$errors[] = $prepared->get_error_message();
+				$codes[]  = $prepared->get_error_code();
 				continue;
 			}
 			$submit[ $name ] = $prepared;
@@ -485,13 +487,14 @@ final class YSJetCctTools {
 				$prepared = YSJetFields::prepare( $field, null, $name );
 				if ( is_wp_error( $prepared ) ) {
 					$errors[] = $prepared->get_error_message();
+					$codes[]  = $prepared->get_error_code();
 					continue;
 				}
 				$submit[ $name ] = $prepared;
 			}
 		}
 		if ( [] !== $errors ) {
-			return self::field_errors( $errors );
+			return self::field_errors( $errors, $codes );
 		}
 		$formatted = (array) $factory->get_formatted_fields();
 		$handler   = $factory->get_item_handler();
@@ -927,12 +930,14 @@ final class YSJetCctTools {
 	 * 欄位驗證錯誤（一次列出，最多 10 個）。
 	 *
 	 * @param array<int, string> $errors 錯誤訊息。
+	 * @param array<int, string> $codes  各個錯誤的錯誤碼（有短代碼的就用 ys_mcp_data_shortcode）。
 	 */
-	public static function field_errors( array $errors ): \WP_Error {
+	public static function field_errors( array $errors, array $codes = [] ): \WP_Error {
 		$shown = array_slice( $errors, 0, self::MAX_ERRORS );
 		$more  = count( $errors ) - count( $shown );
 		return new \WP_Error(
-			'ys_mcp_jet_invalid_fields',
+			// 1.4.0 第五次審查 F1：有會讀資料的短代碼時用它的錯誤碼（跟其他寫入工具一樣，不能核准）。
+			in_array( \YangSheep\MCP\Security\YSShortcodeGuard::CODE, $codes, true ) ? \YangSheep\MCP\Security\YSShortcodeGuard::CODE : 'ys_mcp_jet_invalid_fields',
 			sprintf( '有 %d 個欄位不合格，沒有寫入：', count( $errors ) ) . "\n" . implode( "\n", $shown ) . ( $more > 0 ? "\n" . sprintf( '…另有 %d 個。', $more ) : '' )
 		);
 	}

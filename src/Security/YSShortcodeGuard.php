@@ -22,6 +22,8 @@
  * 照字面顯示要寫十六進位 &#x5B;（十進位 &#91; 出現在短代碼輸出裡會被 WordPress 換回 [）；存檔前會被過濾或解析時會換掉的（wp_kses_post、拿掉標籤、%xx、反斜線、&#91;、\x5b）內容，換完的樣子也看；
  * 沒有閉合的開頭（「標題 [jet_engine」）也算（JetEngine 巨集換成站上資料後可以補成完整的短代碼）。
  * 1.4.0 第四次審查：結尾單獨一個 [、開頭就是名稱（「jet_engine component=option …]」）也算：動態標籤的 before／after、巨集會把 [ 與名稱分兩段接起來。
+ * 1.4.0 第五次審查：開頭與 before／after 邊界的檢查也看過濾後的樣子（同 filtered_views()）；JetEngine 的 Gutenberg 區塊（jet-engine/…）新出現的也拒收
+ *   （區塊屬性直接決定讀什麼，MCP 不檢查區塊屬性；請用 Elementor 或 JetEngine 工具）。
  *
  * @package YangSheep\MCP\Security
  */
@@ -55,6 +57,12 @@ final class YSShortcodeGuard {
 	/** 不擋，但它的 settings（網址編碼的 JSON）裡可能藏短代碼：解開再掃。 */
 	private const TAG = 'elementor-tag';
 
+	/** 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊名稱開頭（一律不收新的）。 */
+	private const JET_BLOCKS = 'jet-engine/';
+
+	/** JetEngine 區塊的原因。 */
+	private const JET_BLOCK_WHY = 'JetEngine 的 Gutenberg 區塊照區塊屬性直接讀欄位、listing 範本、使用者資料，MCP 不檢查區塊屬性；要顯示動態資料請用 Elementor 工具（elementor-dynamic 指引的資料來源規則）或 JetEngine 工具（選項頁、CCT、listing 範本）';
+
 	/** 遞迴上限。 */
 	private const MAX_DEPTH = 24;
 
@@ -66,6 +74,9 @@ final class YSShortcodeGuard {
 
 	/** 這次掃描的短代碼名稱 => 原因（scan 開頭算一次）。 */
 	private static array $names = [];
+
+	/** @var array{0: string, 1: array<string, string>}|null edge_views() 上一次的文字與結果。 */
+	private static ?array $views_memo = null;
 
 	/* ───────────── 檢查（YSHtmlGuard 與寫入工具用） ───────────── */
 
@@ -101,6 +112,27 @@ final class YSShortcodeGuard {
 		}
 		$split = YSHtmlGuard::diff( $new, null === $old ? [] : self::scan_value( $old ) );
 		return self::decide( $split['fresh'], $split['legacy'], $field );
+	}
+
+	/**
+	 * 1.4.0 第五次審查 F1：寫入工具的一組字串欄位（欄位名 => 要寫的值）跟目前存的值比，新的拒收、舊的照收並警告。
+	 * 給沒有走 YSHtmlGuard 的寫入點用（Rank Math 標題描述、匯入的屬性與分類名稱、圖片替代文字、使用者姓名、選單名稱…）：
+	 * 這些值會被巨集、動態標籤、動態欄位原樣接進會執行短代碼的地方。
+	 *
+	 * @param array<string, mixed>   $new   欄位 => 要寫的值。
+	 * @param callable(string): mixed $old   欄位 => 目前存的值（沒有回 null）。
+	 * @param string                 $field 訊息裡的欄位名。
+	 * @return string[]|\WP_Error 警告。
+	 */
+	public static function check_fields( array $new, callable $old, string $field ) {
+		$olds = [];
+		foreach ( array_keys( $new ) as $key ) {
+			$was = $old( (string) $key );
+			if ( null !== $was ) {
+				$olds[ $key ] = $was;
+			}
+		}
+		return self::check_value( $new, [] === $olds ? null : $olds, $field );
 	}
 
 	/**
@@ -179,6 +211,9 @@ final class YSShortcodeGuard {
 	 * @param array<string, string> $f 發現。
 	 */
 	public static function describe_one( array $f ): string {
+		if ( 0 === strpos( $f['tag'], 'wp:' ) ) {
+			return '區塊 <!-- ' . $f['tag'] . ' -->（' . $f['why'] . '）';
+		}
 		return ( '' === $f['tag'] ? '單獨的 [' : '[' . $f['tag'] . ']' ) . '（' . $f['why'] . '）：' . $f['text'];
 	}
 
@@ -232,6 +267,10 @@ final class YSShortcodeGuard {
 	private static function scan_string( string $text, string $path, int $depth, array &$out ): void {
 		// 1.4.0 第四次審查 A：開頭就是名稱的（沒有 [）也要看，放在「沒有 [ 就不用看」前面。
 		self::scan_lead( $text, $path, $out );
+		// 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊（屬性裡不一定有 [），也放在前面。
+		if ( false !== strpos( $text, 'wp:' . self::JET_BLOCKS ) ) {
+			self::scan_jet_blocks( $text, $path, $out );
+		}
 		// 沒有 [ 也沒有 JSON 跳脫的 [（區塊屬性解開後會變成 [）就不用看。
 		// 1.4.0 複審：實體（&#91;）與反斜線跳脫（\x5b、\133）也會變回 [，有這兩種的也要看。
 		if ( false === strpos( $text, '[' ) && false === stripos( $text, '\\u005b' ) && false === strpos( $text, '&#' ) && false === strpos( $text, '\\' ) ) {
@@ -284,8 +323,32 @@ final class YSShortcodeGuard {
 	 * @return array<string, string>
 	 */
 	private static function filtered_views( string $text ): array {
+		$out = [];
+		foreach ( self::edge_views( $text ) as $view => $one ) {
+			if ( 'o' !== $view && false !== strpos( $one, '[' ) ) {
+				$out[ $view ] = $one;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 第五次審查低 4：原文（o）加上 filtered_views() 那幾種過濾後的樣子（wp_kses_post、strip_tags、sanitize_textarea_field、
+	 * 拿掉反斜線、stripcslashes、實體換回括號，與串起來的），跟原文、彼此相同的不重複列；不要求含「[」。
+	 * 開頭是名稱（scan_lead）、動態標籤 before／after 的邊界（edge_problem）也看這一組：
+	 * 「\jet_engine component=…]」拿掉反斜線、「<b></b>acf field=…]」拿掉標籤之後才是名稱開頭。
+	 *
+	 * @param string $text 文字。
+	 * @return array<string, string>
+	 */
+	private static function edge_views( string $text ): array {
+		$out = [ 'o' => $text ];
 		if ( 1 !== preg_match( '/[<%&\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text ) ) {
-			return [];
+			return $out;
+		}
+		// scan_string() 對同一段文字先 scan_lead() 再 filtered_views()：記住上一次的結果，wp_kses_post 不用跑兩次。
+		if ( null !== self::$views_memo && self::$views_memo[0] === $text ) {
+			return self::$views_memo[1];
 		}
 		$kses  = (string) wp_kses_post( $text );
 		$slash = stripcslashes( $text );
@@ -303,14 +366,14 @@ final class YSShortcodeGuard {
 			'kce' => self::unescape_brackets( $kc ),
 		];
 		$seen = [ $text => true ];
-		$out  = [];
 		foreach ( $views as $view => $one ) {
-			if ( isset( $seen[ $one ] ) || false === strpos( $one, '[' ) ) {
+			if ( isset( $seen[ $one ] ) ) {
 				continue;
 			}
 			$seen[ $one ] = true;
 			$out[ $view ] = $one;
 		}
+		self::$views_memo = [ $text, $out ];
 		return $out;
 	}
 
@@ -438,6 +501,29 @@ final class YSShortcodeGuard {
 	}
 
 	/**
+	 * 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊（jet-engine/dynamic-field、listing-grid、listing-calendar、maps-listing…）
+	 * 照區塊屬性直接讀欄位、listing 範本、使用者資料；MCP 不檢查區塊屬性（Elementor 元件才有 YSElementorDataSources 的資料來源規則），
+	 * 新出現的一律拒收。指紋是區塊名稱加屬性：舊內容本來就有、屬性沒改的照收並警告。區塊註解解析不了的，交給 YSHtmlGuard（結構錯誤另外擋）。
+	 *
+	 * @param string                            $text 字串。
+	 * @param string                            $path 鍵路徑。
+	 * @param array<int, array<string, string>> $out  發現。
+	 */
+	private static function scan_jet_blocks( string $text, string $path, array &$out ): void {
+		$openers = YSGsBlockText::openers( $text );
+		if ( is_wp_error( $openers ) ) {
+			$out[] = self::finding( 'wp:' . self::JET_BLOCKS . '?', self::JET_BLOCK_WHY . '（區塊註解解析不了，判斷不了是哪些區塊）', $text, $path, 'w' );
+			return;
+		}
+		foreach ( $openers as $opener ) {
+			$block = (string) ( $opener['name'] ?? '' );
+			if ( 0 === strpos( $block, self::JET_BLOCKS ) ) {
+				$out[] = self::finding( 'wp:' . $block, self::JET_BLOCK_WHY, $block . ' ' . (string) wp_json_encode( $opener['attrs'] ?? null ), $path, 'w' );
+			}
+		}
+	}
+
+	/**
 	 * 1.4.0 第四次審查 A：字串開頭（去掉前面的空白；有 HTML 標籤時也看拿掉標籤後的）是被拒的名稱，後面接著不是名稱字元的字
 	 * （「jet_engine component=option …]」「<p>acf field=… post_id=option]」）：前面接上「[」（動態標籤的 before、
 	 * 結尾是 [ 的另一段文字、巨集的值）就是完整的短代碼。整串就只是名稱（例：文章類型 jet-engine）不算：屬性要從別處來，那些地方另外擋。
@@ -450,13 +536,10 @@ final class YSShortcodeGuard {
 	 * @param array<int, array<string, string>> $out  發現。
 	 */
 	private static function scan_lead( string $text, string $path, array &$out ): void {
-		$views = [ ltrim( $text ) ];
-		if ( false !== strpos( $text, '<' ) ) {
-			$views[] = ltrim( strip_tags( $text ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤。
-		}
 		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
-		foreach ( $views as $one ) {
-			$tag = self::lead_name( $one, $names );
+		// 1.4.0 第五次審查低 4：跟 filtered_views() 同一組樣子（以前只看原文與 strip_tags）。
+		foreach ( self::edge_views( $text ) as $one ) {
+			$tag = self::lead_name( ltrim( $one ), $names );
 			if ( null !== $tag ) {
 				$why   = ( self::$names[ $tag ] ?? '輸出任意 Elementor 文章，判斷不了 id' ) . '；字串開頭就是短代碼名稱，前面接上「[」（例如動態標籤的 before、結尾是 [ 的另一段文字）就是完整的短代碼';
 				$out[] = self::finding( $tag, $why, $tag . ' …', $path, 'b', true );
@@ -506,24 +589,25 @@ final class YSShortcodeGuard {
 	public static function edge_problem( string $before, string $after ): ?string {
 		self::begin();
 		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
-		if ( '' !== $before ) {
-			if ( '[' === substr( rtrim( $before ), -1 ) ) {
-				return 'before 以「[」結尾：接上綁定欄位的值（例如以 jet_engine 開頭的標題）就是完整的短代碼。照字面顯示 [ 請寫 &#x5B;';
+		// 1.4.0 第五次審查低 4：before、after 都看 filtered_views() 同一組樣子（拿掉標籤、反斜線、實體換回括號之後的邊界）。
+		foreach ( '' !== $before ? self::edge_views( $before ) : [] as $one ) {
+			if ( '[' === substr( rtrim( $one ), -1 ) ) {
+				return 'before 以「[」結尾（含拿掉標籤、反斜線或實體換回之後）：接上綁定欄位的值（例如以 jet_engine 開頭的標題）就是完整的短代碼。照字面顯示 [ 請寫 &#x5B;';
 			}
-			$open = strrpos( $before, '[' );
-			$rest = false === $open ? '' : (string) substr( $before, $open + 1 );
+			$open = strrpos( $one, '[' );
+			$rest = false === $open ? '' : (string) substr( $one, $open + 1 );
 			foreach ( '' !== $rest ? $names : [] as $tag ) {
 				if ( 0 === strpos( $tag, $rest ) ) {
 					return 'before 以「[' . $rest . '」結尾（短代碼 [' . $tag . ' 的開頭）：接上綁定欄位的值就可能是完整的短代碼。照字面顯示 [ 請寫 &#x5B;';
 				}
 			}
 		}
-		if ( '' !== $after ) {
+		foreach ( '' !== $after ? self::edge_views( $after ) : [] as $one ) {
 			foreach ( $names as $tag ) {
 				for ( $k = strlen( $tag ); $k >= 1; $k-- ) {
 					$suffix = substr( $tag, -$k );
-					if ( 0 === strncmp( $after, $suffix, $k ) && 1 !== preg_match( '/^[\w-]/', (string) substr( $after, $k, 1 ) ) && self::carries_atts( $tag, (string) substr( $after, $k ) ) ) {
-						return 'after 以「' . $suffix . '」開頭（短代碼名稱 ' . $tag . ' 的結尾）：綁定欄位的值結尾是「[' . substr( $tag, 0, strlen( $tag ) - $k ) . '」時就接成 [' . $tag . '。after 開頭請加空格或別的字';
+					if ( 0 === strncmp( $one, $suffix, $k ) && 1 !== preg_match( '/^[\w-]/', (string) substr( $one, $k, 1 ) ) && self::carries_atts( $tag, (string) substr( $one, $k ) ) ) {
+						return 'after 以「' . $suffix . '」開頭（短代碼名稱 ' . $tag . ' 的結尾；含拿掉標籤、反斜線之後）：綁定欄位的值結尾是「[' . substr( $tag, 0, strlen( $tag ) - $k ) . '」時就接成 [' . $tag . '。after 開頭請加空格或別的字';
 					}
 				}
 			}
@@ -636,9 +720,11 @@ final class YSShortcodeGuard {
 			}
 			$details[] = $item;
 		}
+		$blocks = [] !== array_filter( $fresh, static fn( array $f ): bool => 0 === strpos( $f['tag'], 'wp:' ) );
 		return new \WP_Error(
 			self::CODE,
-			$field . ' 有會讀資料的短代碼，沒有寫入：' . self::listing( $fresh ) . '。' . self::rule(),
+			$field . ( $blocks ? ' 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：' : ' 有會讀資料的短代碼，沒有寫入：' ) . self::listing( $fresh ) . '。' . self::rule()
+				. ( $blocks ? 'JetEngine 的 Gutenberg 區塊（jet-engine/…）也不收新的：請用 Elementor 工具或 JetEngine 工具；頁面上原本就有、沒改屬性的照收。' : '' ),
 			[ 'details' => $details ]
 		);
 	}

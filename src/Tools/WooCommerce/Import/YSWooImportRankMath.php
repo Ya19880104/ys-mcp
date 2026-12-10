@@ -208,6 +208,9 @@ final class YSWooImportRankMath {
 			if ( '' === $text ) {
 				return [ $meta => null ];
 			}
+			if ( null !== self::shortcode_error( $text, "rank_math.{$key}", $out ) ) {
+				return null;
+			}
 			$soft = [ 'title' => 60, 'description' => 160 ][ $key ] ?? 0;
 			if ( $soft > 0 && mb_strlen( $text ) > $soft ) {
 				$out['warnings'][] = "rank_math.{$key} 有 " . mb_strlen( $text ) . " 字，超過建議的 {$soft} 字，搜尋結果可能被截斷。";
@@ -247,6 +250,9 @@ final class YSWooImportRankMath {
 				}
 				if ( count( $list ) > 5 ) {
 					$out['errors'][] = 'rank_math.focus_keywords 最多 5 個（第一個是主關鍵字）。';
+					return null;
+				}
+				if ( null !== self::shortcode_error( $list, 'rank_math.focus_keywords', $out ) ) {
 					return null;
 				}
 				return [ 'rank_math_focus_keyword' => [] === $list ? null : implode( ',', $list ) ];
@@ -466,12 +472,31 @@ final class YSWooImportRankMath {
 			$clean['@type'] = (string) preg_replace( '/[^a-zA-Z0-9]/', '', (string) ( $clean['@type'] ?? '' ) );
 		}
 		$clean = wp_kses_post_deep( $clean );
+		if ( null !== self::shortcode_error( $clean, $where, $out ) ) {
+			return null;
+		}
 		$type  = is_array( $clean['@type'] ) ? (string) ( $clean['@type'][0] ?? '' ) : (string) $clean['@type'];
 		if ( '' === $type ) {
 			$out['errors'][] = "{$where}.@type 清理後是空的。";
 			return null;
 		}
 		return [ $type, $clean ];
+	}
+
+	/**
+	 * 1.4.0 第五次審查 F1：文字、關鍵字、結構化資料也不收會讀資料的短代碼（匯入是新值，不跟舊值比）；有就記錯誤回訊息。
+	 *
+	 * @param mixed                $value 值。
+	 * @param string               $where 位置。
+	 * @param array<string, mixed> $out   結果（errors）。
+	 */
+	private static function shortcode_error( $value, string $where, array &$out ): ?string {
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $value, null, $where );
+		if ( ! is_wp_error( $sc ) ) {
+			return null;
+		}
+		$out['errors'][] = $sc->get_error_message();
+		return $sc->get_error_message();
 	}
 
 	/**

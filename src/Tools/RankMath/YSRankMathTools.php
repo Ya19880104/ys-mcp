@@ -507,6 +507,12 @@ final class YSRankMathTools {
 		if ( [] === $set && [] === $reset && null === $primary ) {
 			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、breadcrumb_title、pillar_content、primary_terms 或 reset）。' );
 		}
+		// 1.4.0 第五次審查 F1：標題、描述、關鍵字、麵包屑標題也不收會讀資料的短代碼（跟目前存的值比）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_fields( $set, static fn( string $f ) => metadata_exists( 'post', $post->ID, self::SEO_META[ $f ] ) ? get_post_meta( $post->ID, self::SEO_META[ $f ], true ) : null, 'rank_math' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
+		$warn = array_merge( $warn, $sc );
 
 		foreach ( $reset as $field ) {
 			delete_post_meta( $post->ID, self::SEO_META[ $field ] );

@@ -1314,10 +1314,11 @@ final class YSElementorDataSources {
 		// 1.4.0 複審 B：Multi-day Calendar 的事件內容先過 wp_kses_post 再換巨集、執行短代碼；過濾後的樣子也要看。
 		$texts = self::decoded_variants( $text );
 		if ( $sprintf ) {
-			// 1.4.0 第四次審查 B：sprintf 的其他轉換（%'[11s 用 [ 補齊寬度、%c 把數字變成字元…）可以產生 [ 與名稱，只收 %%、%s、%n$s 與開放的巨集。
+			// 1.4.0 第四次審查 B：sprintf 的其他轉換（%'[11s 用 [ 補齊寬度、%c 把數字變成字元…）可以產生 [ 與名稱，只收 %%、%s、%n$s。
+			// 1.4.0 第五次審查 F2：原文直接寫的巨集（%title%）也不收，巨集要寫 %%title%%。
 			$bad = self::sprintf_problem( $text );
 			if ( null !== $bad ) {
-				$v->add( $path, 'datasource_denied', '欄位格式只收 %s、%1$s（%n$s）、%%（照字面的 %）與開放的巨集；「' . $bad . '」這種 sprintf 轉換不開放：例如 %\'[11s 會用 [ 補齊寬度、%c 會把數字變成任意字元，可以拼出短代碼。' );
+				$v->add( $path, 'datasource_denied', '這是 sprintf 格式（先 sprintf 再換巨集），% 只收 %s、%1$s（%n$s）、%%（照字面的 %）；「' . $bad . '」不開放：sprintf 會把它當轉換（例如 %current_id% 的 %c 會把數字變成任意字元、%\'[11s 會用 [ 補齊寬度），可以拼出短代碼。要用巨集請寫成 %%title%%（sprintf 換成 %title% 再換巨集）。' );
 			}
 			// 1.4.0 第三次審查：欄位格式先 sprintf（%% 變 %）再換巨集：「%%title%%」換完就是 %title%。
 			foreach ( $texts as $one ) {
@@ -1464,8 +1465,10 @@ final class YSElementorDataSources {
 	}
 
 	/**
-	 * 1.4.0 第四次審查 B：sprintf 欄位裡 %%、%s、%n$s 與開放巨集（MACROS）以外的 % 轉換（從那個 % 起的一小段；沒有回 null）。
-	 * 原文直接寫的開放巨集（%title%）sprintf 會報錯、什麼都不輸出，照收；%%title%% 是 %% 加字面，也照收（換完的巨集另外檢查）。
+	 * 1.4.0 第四次審查 B：sprintf 欄位裡 %%、%s、%n$s 以外的 % 轉換（從那個 % 起的一小段；沒有回 null）。
+	 * 1.4.0 第五次審查 F2：原文直接寫的巨集也不收：sprintf 先跑，「%current_id%」的「%c」是轉換（把數字變成字元），而且巨集的結尾 %
+	 * 會變成下一個轉換的開頭（「%current_id%1$'[1.0s」的「%1$'[1.0s」用 [ 補寬度、精度 0 拿掉值，輸出單獨一個 [）。
+	 * 巨集要寫成 %%title%%（sprintf 換成 %title% 再換巨集；換完的巨集照白名單另外檢查）。
 	 *
 	 * @param string $text 原文。
 	 */
@@ -1475,8 +1478,7 @@ final class YSElementorDataSources {
 		}
 		foreach ( self::decoded_variants( $text, false ) as $one ) {
 			for ( $i = strpos( $one, '%' ); false !== $i; $i = strpos( $one, '%', $i ) ) {
-				if ( 1 === preg_match( '/\G(?:%%|%(?:[1-9]\d*\$)?s)/', $one, $m, 0, $i )
-					|| ( 1 === preg_match( '/\G%([a-z_-]+)(\|(?:\[.*?\]|[a-zA-Z0-9_\-\,\.\+\:\/\s\(\)|\[\]\'\"=\{\}&\p{Sc}]+))?%(\{.*?\})?/u', $one, $m, 0, $i ) && isset( self::MACROS[ $m[1] ] ) ) ) {
+				if ( 1 === preg_match( '/\G(?:%%|%(?:[1-9]\d*\$)?s)/', $one, $m, 0, $i ) ) {
 					$i += strlen( $m[0] );
 					continue;
 				}

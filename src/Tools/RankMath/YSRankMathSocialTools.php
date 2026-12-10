@@ -249,6 +249,12 @@ final class YSRankMathSocialTools {
 		if ( [] === $set ) {
 			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（facebook_*、twitter_* 或 reset）。' );
 		}
+		// 1.4.0 第五次審查 F1：標題、描述也不收會讀資料的短代碼（跟目前存的值比，舊的照收並警告）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_fields( $set, static fn( string $k ) => metadata_exists( $t['type'], (int) $t['id'], $k ) ? get_metadata( $t['type'], (int) $t['id'], $k, true ) : null, 'rank_math' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
+		$warn = array_merge( $warn, $sc );
 		$after_use = $set['rank_math_twitter_use_facebook'] ?? $before['twitter_use_facebook'];
 		$touch_tw  = array_intersect_key( $set, array_flip( [ 'rank_math_twitter_title', 'rank_math_twitter_description', 'rank_math_twitter_image_id' ] ) );
 		if ( 'off' !== $after_use && [] !== array_filter( $touch_tw, 'strlen' ) ) {

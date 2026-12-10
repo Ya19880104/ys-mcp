@@ -278,6 +278,12 @@ final class YSWooImportTerms {
 					$out['errors'][] = $walk->get_error_message();
 					continue;
 				}
+				// 1.4.0 第五次審查 F1：要新建的名稱也不收會讀資料的短代碼（分類名稱會被巨集、動態標籤接進會執行短代碼的地方）。
+				$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $walk['missing'], null, $label );
+				if ( is_wp_error( $sc ) ) {
+					$out['errors'][] = $sc->get_error_message();
+					continue;
+				}
 				$out['create'][] = implode( ' > ', array_merge( '' !== $walk['parent_path'] ? [ $walk['parent_path'] ] : [], $walk['missing'] ) );
 				continue;
 			}
@@ -438,6 +444,10 @@ final class YSWooImportTerms {
 			return $walk;
 		}
 		$parent = $walk['parent'];
+		$sc     = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $walk['missing'], null, self::label( $taxonomy ) );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
 		foreach ( $walk['missing'] as $name ) {
 			$args = is_taxonomy_hierarchical( $taxonomy ) ? [ 'parent' => $parent ] : [];
 			$made = wp_insert_term( $name, $taxonomy, $args );

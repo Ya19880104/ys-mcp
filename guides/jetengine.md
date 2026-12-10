@@ -113,7 +113,7 @@ JetEngine 文章類型、分類法自己帶的欄位，以及 Meta Boxes 頁建�
 | `readable: false` | 網站用 filter `ys_mcp_jetengine_readable_fields` 限制的欄位：讀取不回、也不能寫。 |
 
 - 遮蔽過的值不要原樣寫回去。
-- 一般文字欄位（text、textarea、選項值）不收 `<`，也不能是 `javascript:` 這類網址。要排版的內容放 wysiwyg 欄位：可以有一般 HTML，但新加的 `script`、`iframe`、`on` 開頭的屬性、`javascript:` 網址會被拒收；原本就有的只警告。
+- 一般文字欄位（text、textarea、選項值）不收 `<`，也不能是 `javascript:` 這類網址。要排版的內容放 wysiwyg 欄位：可以有一般 HTML，但新加的 `script`、`iframe`、`on` 開頭的屬性、`javascript:` 網址會被拒收；原本就有的只警告。所有存字串的欄位（text、textarea、wysiwyg、repeater 子欄位、可自訂值的選項）都不收會讀資料的短代碼（`[jet_engine …]`、`[acf …]`…，回 `ys_mcp_data_shortcode`，規則見 `core.md`）：選項頁、CCT 的值會被動態欄位原樣輸出，前台照樣執行；原本就有、沒改的照收並警告。
 - `ys_mcp_jet_stale`：資料在你讀之後被改過。重新讀一次，跟使用者確認後用新的 `hash` 再送。
 - `ys_mcp_jet_invalid_fields`：欄位值不對，訊息逐欄寫出哪裡錯。照訊息改好再送。
 - `ys_mcp_jet_readback_mismatch`：存完讀回的值跟預期不一樣（多半是別的外掛在儲存時改了資料），已經改回寫入前的值；把訊息告訴使用者，不要一直重送。
