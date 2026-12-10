@@ -425,6 +425,12 @@ final class YSToolCaller {
 			|| (string) ( $row['ability'] ?? '' ) !== $name || ! hash_equals( (string) ( $row['input_hash'] ?? '' ), $hash ) ) {
 			return '';
 		}
+		// 1.4.0 第四次審查 C：系統依「不用核准」代為核准的單（核准者記成綁定帳號本人）不能拿來執行升級成破壞性的呼叫，
+		// 不管綁定帳號是不是網站管理員：升級的呼叫一定要有人在核准佇列親自核准。
+		if ( YSApprovalPreview::by_rule( $row ) ) {
+			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次的輸入算破壞性操作（{$escalation}），要網站管理員在核准佇列親自核准，所以沒有執行、核准單也沒有消耗。"
+				. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准。';
+		}
 		if ( YSApprovalRules::admin_only_row( $row ) ) {
 			return '';
 		}
