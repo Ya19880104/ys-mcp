@@ -365,6 +365,7 @@ final class YSCartImportRunner {
 	 */
 	private static function after_form( array $plan, array &$out, array $query, string $step ) {
 		$out['warnings'] = array_merge( $out['warnings'], YSCartProductTools::redirect_warnings( $query ) );
+		$out['warnings'] = array_merge( $out['warnings'], array_map( 'strval', (array) ( $plan['form_warnings'] ?? [] ) ) );
 		if ( null !== $plan['tabs'] ) {
 			// 計畫的警告（舊內容本來就有的不安全 HTML、被 WordPress 過濾調整過）和單件工具一樣回給 AI。
 			$out['warnings'] = array_merge( $out['warnings'], array_map( static fn( $w ) => '頁籤：' . (string) $w, (array) ( $plan['tabs']['plan']['warnings'] ?? [] ) ) );

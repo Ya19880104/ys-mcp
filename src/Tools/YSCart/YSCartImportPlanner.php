@@ -397,7 +397,8 @@ final class YSCartImportPlanner {
 				$plan['changes'][] = self::label( (string) $field ) . '：' . YSCartFormOps::show( self::current( $product, (string) $field ) ) . ' → ' . YSCartFormOps::show( $value );
 			}
 			foreach ( (array) ( $upd['warnings'] ?? [] ) as $w ) {
-				$plan['notes'][] = (string) $w;
+				$plan['notes'][]         = (string) $w;
+				$plan['form_warnings'][] = (string) $w; // 執行時也回（YSCartImportRunner::update）。
 			}
 		}
 		if ( ! self::check_media( $plan, $err ) ) {
