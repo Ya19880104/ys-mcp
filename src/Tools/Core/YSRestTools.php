@@ -333,8 +333,56 @@ final class YSRestTools {
 		if ( is_wp_error( $conflict ) ) {
 			return $conflict;
 		}
+		// 1.4.0：本外掛自己的 meta（_ys_mcp_ 開頭，例：匯入的半成品標記、匯入鍵）不能從 REST 通道寫。
+		$internal = 'GET' === $plan['method'] ? '' : self::internal_meta( self::params( $input ) );
+		if ( '' !== $internal ) {
+			return new \WP_Error( 'ys_mcp_rest_internal_meta', 'params 裡有 YS MCP 內部用的 meta 鍵（' . $internal . '，_ys_mcp_ 開頭），不能透過 rest-request 寫。' );
+		}
 		$blocks = self::content_check( $plan, self::params( $input ) );
 		return is_wp_error( $blocks ) ? $blocks : true;
+	}
+
+	/**
+	 * 1.4.0：參數裡有沒有本外掛內部用的 meta 鍵（_ys_mcp_ 開頭；不分大小寫、忽略前後空白：資料庫比對 meta_key 不分大小寫、
+	 * 也不看結尾空白）。看任何深度（批次的 create／update／requests[].body）的 meta（鍵＝meta key）、meta_data（每項的 key）
+	 * 與 meta_key。
+	 *
+	 * @param array<mixed> $params 參數。
+	 * @param int          $depth  第幾層。
+	 * @return string 第一個找到的鍵（空字串＝沒有）。
+	 */
+	public static function internal_meta( array $params, int $depth = 0 ): string {
+		if ( $depth > 10 ) {
+			return '';
+		}
+		$bad = static fn( $key ): bool => is_string( $key ) && 0 === stripos( trim( $key ), '_ys_mcp_' );
+		foreach ( $params as $key => $value ) {
+			$key = strtolower( (string) $key );
+			if ( 'meta' === $key && is_array( $value ) ) {
+				foreach ( array_keys( $value ) as $mk ) {
+					if ( $bad( (string) $mk ) ) {
+						return (string) $mk;
+					}
+				}
+			}
+			if ( 'meta_data' === $key && is_array( $value ) ) {
+				foreach ( $value as $item ) {
+					if ( is_array( $item ) && $bad( $item['key'] ?? null ) ) {
+						return (string) $item['key'];
+					}
+				}
+			}
+			if ( 'meta_key' === $key && $bad( $value ) ) {
+				return (string) $value;
+			}
+			if ( is_array( $value ) ) {
+				$found = self::internal_meta( $value, $depth + 1 );
+				if ( '' !== $found ) {
+					return $found;
+				}
+			}
+		}
+		return '';
 	}
 
 	/**

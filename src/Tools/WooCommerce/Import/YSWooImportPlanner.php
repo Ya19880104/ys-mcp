@@ -430,9 +430,9 @@ final class YSWooImportPlanner {
 		if ( 'auto-draft' === $post->post_status ) {
 			return $out;
 		}
-		// 上次匯入中斷留下的半成品：執行前會先刪掉（YSWooImportPartial::clean），這裡當成不存在。
-		if ( YSWooImportPartial::marked( $id ) ) {
-			$out['warning'] = "商品 #{$id} 是上次匯入中斷留下、寫到一半的商品，執行時會先刪掉，這一列當成新增。";
+		// 上次匯入中斷留下的半成品（標記核對通過的）：執行前會先移到垃圾桶（YSWooImportPartial::clean），這裡當成不存在。
+		if ( YSWooImportPartial::cleanable( $id ) ) {
+			$out['warning'] = "商品 #{$id} 是上次匯入中斷留下、寫到一半的商品，執行時會先移到垃圾桶，這一列當成新增。";
 			return $out;
 		}
 		$product = wc_get_product( $id );
@@ -445,7 +445,7 @@ final class YSWooImportPlanner {
 	}
 
 	/**
-	 * 用匯入鍵找商品（不含垃圾桶、自動草稿與中斷留下的半成品）。
+	 * 用匯入鍵找商品（不含垃圾桶、自動草稿與中斷留下、核對通過的半成品）。
 	 *
 	 * @param string $key 匯入鍵。
 	 * @return int[]
@@ -454,13 +454,18 @@ final class YSWooImportPlanner {
 		global $wpdb;
 		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'product' AND p.post_status NOT IN ('trash','auto-draft') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} hm WHERE hm.post_id = pm.post_id AND hm.meta_key = %s ) ORDER BY pm.post_id LIMIT 3",
+				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'product' AND p.post_status NOT IN ('trash','auto-draft') ORDER BY pm.post_id LIMIT 6",
 				self::META_IMPORT_KEY,
-				$key,
-				YSWooImportPartial::META
+				$key
 			)
 		);
-		return array_values( array_unique( array_map( 'intval', (array) $ids ) ) );
+		$out = [];
+		foreach ( array_unique( array_map( 'intval', (array) $ids ) ) as $id ) {
+			if ( ! YSWooImportPartial::cleanable( $id ) ) {
+				$out[] = $id;
+			}
+		}
+		return array_slice( $out, 0, 3 );
 	}
 
 	/**
@@ -917,7 +922,7 @@ final class YSWooImportPlanner {
 			}
 			if ( array_key_exists( 'sku', $props ) && '' !== $props['sku'] ) {
 				$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
-				if ( $other > 0 && ( null === $match || $other !== $match->get_id() ) && ! YSWooImportPartial::marked( $other ) ) {
+				if ( $other > 0 && ( null === $match || $other !== $match->get_id() ) && ! YSWooImportPartial::cleanable( $other ) ) {
 					$ve[] = "{$label}.sku {$props['sku']} 已經被商品 #{$other} 用了。";
 				}
 			}
@@ -1062,16 +1067,16 @@ final class YSWooImportPlanner {
 	 * @param string[]             $errors （傳址）。
 	 */
 	private static function check_unique( array $props, int $own_id, array &$errors ): void {
-		// 中斷留下的半成品（YSWooImportPartial）執行前會先刪掉，不算佔用。
+		// 中斷留下、核對通過的半成品（YSWooImportPartial）執行前會先移到垃圾桶，不算佔用。
 		if ( isset( $props['sku'] ) && '' !== $props['sku'] ) {
 			$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
-			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::marked( $other ) ) {
+			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::cleanable( $other ) ) {
 				$errors[] = "sku {$props['sku']} 已經被商品 #{$other} 用了。";
 			}
 		}
 		if ( isset( $props['global_unique_id'] ) && '' !== $props['global_unique_id'] && function_exists( 'wc_get_product_id_by_global_unique_id' ) ) {
 			$other = (int) wc_get_product_id_by_global_unique_id( (string) $props['global_unique_id'] );
-			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::marked( $other ) ) {
+			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::cleanable( $other ) ) {
 				$errors[] = "global_unique_id {$props['global_unique_id']} 已經被商品 #{$other} 用了。";
 			}
 		}

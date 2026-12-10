@@ -7,7 +7,7 @@
  *   一定要核准、而且只有網站管理員能核准；只建或改草稿、待審 → 自動。
  *   要核准時（或授權設成要核准）有任何一列不合格就不開單；不用核准時，不合格的列回錯誤、其他列照寫（每列各自成敗，失敗的整列退回）。
  *   核准單記下每列的比對指紋（YSWooImportApproval）：執行時重新規劃，比對到的商品跟核准時不同的那一列不寫。
- *   每列寫入時帶半成品標記（YSWooImportPartial）：程序在寫到一半時被砍掉，下次匯入前先清掉。
+ *   每列寫入時帶半成品標記（YSWooImportPartial，簽過、工作認領）：程序在寫到一半時被砍掉，下次匯入前核對通過的移到垃圾桶。
  *   圖片網址在背景下載（回 image_job_id，用 woocommerce-import-job-get 查）。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
@@ -243,7 +243,14 @@ final class YSWooImportTools {
 				}
 			}
 		}
-		$hash      = md5( (string) wp_json_encode( $input ) );
+		// 有要新建的商品或變體：另建一筆同步匯入的工作紀錄，半成品標記與認領掛在它下面（W1；結束時沒留下認領就刪掉）。
+		$marks = '';
+		if ( self::creates_objects( $plan['rows'] ) ) {
+			$marks = YSWooImportPartial::sync_job();
+			if ( '' === $marks ) {
+				return new \WP_Error( 'ys_mcp_import_job_write', '工作資料寫不進資料庫（資料表 ' . YSImportJobs::table() . '），沒有寫入任何商品；請稍後再試或聯絡網站管理員。' );
+			}
+		}
 		$job       = '';
 		$image_job = static function () use ( &$job ): string {
 			if ( '' === $job ) {
@@ -253,10 +260,14 @@ final class YSWooImportTools {
 		};
 		$results = [];
 		$objects = [];
-		foreach ( $plan['rows'] as $p ) {
-			$res       = YSWooImportWriter::write( $p, $image_job, YSWooImportPartial::sync_tag( $hash, (int) $p['index'] ) );
-			$objects   = array_merge( $objects, $res['image_objects'] );
-			$results[] = $res;
+		try {
+			foreach ( $plan['rows'] as $p ) {
+				$res       = YSWooImportWriter::write( $p, $image_job, '' !== $marks ? YSWooImportPartial::job_tag( $marks, (int) $p['index'] ) : '' );
+				$objects   = array_merge( $objects, $res['image_objects'] );
+				$results[] = $res;
+			}
+		} finally {
+			YSWooImportPartial::finish_sync( $marks );
 		}
 		// 延後的關聯（指到同一批後面才建的 SKU）。
 		foreach ( $results as $k => $res ) {
@@ -302,6 +313,28 @@ final class YSWooImportTools {
 				. ( [] !== $objects ? '圖片在背景下載（' . count( $objects ) . ' 個商品或變體），用 woocommerce-import-job-get 查 image_job_id。' : '' ),
 		];
 		return $out;
+	}
+
+	/**
+	 * 有沒有會寫入、而且要新建商品或變體的列。
+	 *
+	 * @param array<int, array<string, mixed>> $rows 規劃的列。
+	 */
+	private static function creates_objects( array $rows ): bool {
+		foreach ( $rows as $p ) {
+			if ( ! in_array( $p['action'] ?? '', [ 'create', 'update' ], true ) || [] !== (array) ( $p['errors'] ?? [] ) ) {
+				continue;
+			}
+			if ( 'create' === $p['action'] ) {
+				return true;
+			}
+			foreach ( (array) ( $p['variations'] ?? [] ) as $v ) {
+				if ( (int) ( $v['id'] ?? 0 ) <= 0 ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/* ───────────── 共用 ───────────── */

@@ -428,25 +428,29 @@ try {
 	YSRequestContext::clear();
 
 	/* ───── R4 中斷 ───── */
+	// 照寫入流程做半成品：簽過的標記（stamp）→ 存檔 → 工作認領（claim）（W1）。
 	$half = static function ( string $sku, string $tag ) use ( $t_T ): int {
 		$p = new \WC_Product_Simple();
 		$p->set_name( $t_T . ' 半成品' );
 		$p->set_sku( $sku );
 		$p->set_status( 'draft' );
-		$p->update_meta_data( YSWooImportPartial::META, $tag );
-		return (int) $p->save();
+		YSWooImportPartial::stamp( $p, $tag );
+		$id = (int) $p->save();
+		YSWooImportPartial::claim( $tag, [ $id ] );
+		return $id;
 	};
-	$tag = 'sync:ysmcp03r4' . substr( md5( $t_T ), 0, 8 ) . ':0';
-	$h1  = $half( $t_sku( 'h1' ), $tag );
-	$tok = YSWooImportPartial::begin( $tag );
+	$r4job = YSImportJobs::create( YSImportJobs::TYPE_SYNC, [ 'source' => $t_T ] );
+	$tag   = YSWooImportPartial::job_tag( $r4job, 0 );
+	$h1    = $half( $t_sku( 'h1' ), $tag );
+	$tok   = YSWooImportPartial::begin( $tag );
 	YSWooImportPartial::clean();
-	$kept = null !== get_post( $h1 );
+	$kept = 'draft' === get_post_status( $h1 );
 	YSWooImportPartial::end( $tag, $tok );
 	$t_ok( '[R4] 正在寫（標記的鎖有人拿）的商品不清', '' !== $tok && $kept );
 	$pv = $t_prev( [ [ 'sku' => $t_sku( 'h1' ), 'name' => $t_T . ' H1' ] ] );
 	$t_ok( '[R4] 預覽：帶標記的半成品當成不存在（新增、警告、SKU 不算重複）', 'create' === ( $pv['rows'][0]['action'] ?? '' ) && false !== strpos( $t_warn( $pv['rows'][0] ?? [] ), '寫到一半' ), $t_msg( $pv['rows'] ?? [] ) );
 	$r = $t_imp( [ [ 'sku' => $t_sku( 'h1' ), 'name' => $t_T . ' H1' ] ] );
-	$t_ok( '[R4] 同步匯入開始前清掉半成品，這一列新增成功', null === get_post( $h1 ) && 1 === (int) ( $r['summary']['created'] ?? 0 ) && $t_pid( 'h1' ) > 0 && ! YSWooImportPartial::marked( $t_pid( 'h1' ) ), $t_msg( $r ) );
+	$t_ok( '[R4] 同步匯入開始前把半成品移到垃圾桶，這一列新增成功', 'trash' === get_post_status( $h1 ) && 1 === (int) ( $r['summary']['created'] ?? 0 ) && $t_pid( 'h1' ) > 0 && ! YSWooImportPartial::marked( $t_pid( 'h1' ) ), $t_msg( $r ) );
 	$t_ok( '[R4] 寫成功的商品沒有標記', ! metadata_exists( 'post', $t_pid( 'h1' ), YSWooImportPartial::META ) );
 
 	// 背景：進行中那一列（第 2 次）標失敗、半成品清掉、往下跑。
@@ -479,8 +483,8 @@ try {
 		$j  = $t_finish( $job );
 		$rr = $t_rows( $job );
 		$t_ok(
-			'[R4] 背景：上次中斷的那一列不重試、標失敗；半成品清掉；下一列照寫',
-			is_array( $j ) && 'failed' === ( $rr[0]['action'] ?? '' ) && false !== strpos( $t_errs( $rr[0] ?? [] ), '程序中斷' ) && null === get_post( $h2 ) && 0 === $t_pid( 'r4a' ) && 'created' === ( $rr[1]['action'] ?? '' ) && $t_pid( 'r4b' ) > 0,
+			'[R4] 背景：上次中斷的那一列不重試、標失敗；半成品移到垃圾桶；下一列照寫',
+			is_array( $j ) && 'failed' === ( $rr[0]['action'] ?? '' ) && false !== strpos( $t_errs( $rr[0] ?? [] ), '程序中斷' ) && 'trash' === get_post_status( $h2 ) && 0 === $t_pid( 'r4a' ) && 'created' === ( $rr[1]['action'] ?? '' ) && $t_pid( 'r4b' ) > 0,
 			$t_msg( $rr )
 		);
 	} else {

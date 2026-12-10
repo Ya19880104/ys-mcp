@@ -7,6 +7,8 @@
  * 長度固定 35 字（上限 64）。
  * 不可重入：同一個程序再拿同一把也拿不到（MySQL 的 GET_LOCK 同一條連線可以重複拿，這裡用程序內的表擋掉，
  * 避免同一個請求裡兩段流程互相蓋掉）。放鎖比對代號，只放自己拿到的那把。
+ * 同一個程序會同時拿好幾把（run_ 與 part_、img_）：每次拿到都核對這把與之前拿著的每一把都還是這條連線的（IS_USED_LOCK＝CONNECTION_ID）；
+ * MySQL 5.7.5／MariaDB 10.0.2 以前同一條連線再 GET_LOCK 會放掉前一把，偵測到就不給新鎖（nesting_broken()，README 寫明版本需求）。
  * 用途：背景圖片下載與寫商品圖片之間（img_<物件 id>）、同一個檔案匯入工作只有一個程序在跑（run_<工作 id>）。
  * acquire()、wait() 的 $ttl 參數保留給呼叫端（舊版用來算到期時間），現在不用。
  *
@@ -26,6 +28,9 @@ final class YSImportLock {
 
 	/** @var array<string, string> 這個程序拿著的鎖：鎖名 => 代號。 */
 	private static array $held = [];
+
+	/** @var bool 碰過「拿新鎖放掉舊鎖」的舊版資料庫。 */
+	private static bool $broken = false;
 
 	/**
 	 * 搶鎖（不等）。
@@ -121,8 +126,56 @@ final class YSImportLock {
 		if ( '1' !== YSDbLock::get( $lock, $timeout ) ) {
 			return '';
 		}
+		// 拿到之後核對：這把與之前拿著的每一把都還是這條連線的（W2）。MySQL 5.7.5／MariaDB 10.0.2 以前，同一條連線再 GET_LOCK
+		// 會放掉前一把（同一個程序同時拿 run_ 與 part_、img_ 時前一把就沒了）：偵測到就不給新鎖、把前一把拿回來。
+		if ( ! self::all_mine( array_merge( array_keys( self::$held ), [ $lock ] ) ) ) {
+			YSDbLock::release( $lock );
+			foreach ( array_keys( self::$held ) as $old ) {
+				YSDbLock::get( $old, 0 );
+			}
+			if ( ! self::$broken ) {
+				self::$broken = true;
+				error_log( 'YS MCP：資料庫在同一條連線拿第二把具名鎖時放掉了前一把（要 MySQL 5.7.5 或 MariaDB 10.0.2 以上），匯入不拿新鎖、這一步不做。' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			}
+			return '';
+		}
 		$token               = strtolower( wp_generate_password( 20, false, false ) );
 		self::$held[ $lock ] = $token;
 		return $token;
+	}
+
+	/**
+	 * 這個程序有沒有碰過「拿新鎖放掉舊鎖」的舊版資料庫（呼叫端用來給清楚的錯誤訊息）。
+	 */
+	public static function nesting_broken(): bool {
+		return self::$broken;
+	}
+
+	/** 測具用：清掉 nesting_broken() 的紀錄。 */
+	public static function reset_nesting(): void {
+		self::$broken = false;
+	}
+
+	/**
+	 * 這幾把鎖都是這條連線拿著的（IS_USED_LOCK＝CONNECTION_ID，一個查詢）。
+	 *
+	 * @param string[] $locks 資料庫裡的鎖名。
+	 */
+	private static function all_mine( array $locks ): bool {
+		global $wpdb;
+		$locks = array_values( array_unique( $locks ) );
+		$cols  = implode( ', ', array_fill( 0, count( $locks ), 'IS_USED_LOCK(%s)' ) );
+		YSDbLock::route_to_primary();
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT CONNECTION_ID(), {$cols}", $locks ), ARRAY_N ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- 欄位是固定的 IS_USED_LOCK(%s)
+		if ( ! is_array( $row ) || count( $row ) !== count( $locks ) + 1 ) {
+			return false;
+		}
+		$me = (string) $row[0];
+		foreach ( array_slice( $row, 1 ) as $who ) {
+			if ( (string) $who !== $me ) {
+				return false;
+			}
+		}
+		return true;
 	}
 }
