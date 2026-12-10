@@ -637,6 +637,21 @@ final class YSPostImportPlan {
 			$p['errors'][] = $type->labels->name . '不支援精選圖片（featured_image）。';
 			return;
 		}
+		// 1.4.0 第五次審查 F1：替代文字與標題也不收會讀資料的短代碼（存進附件，會被動態標籤、巨集接出去；給 attachment_id 時跟媒體目前的替代文字比）。
+		$old_alt = null !== $id && $id > 0 && metadata_exists( 'post', $id, '_wp_attachment_image_alt' ) ? [ 'alt' => (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) ] : null;
+		$sc      = \YangSheep\MCP\Security\YSShortcodeGuard::check_value(
+			[
+				'alt'   => $alt,
+				'title' => $title,
+			],
+			$old_alt,
+			'featured_image'
+		);
+		if ( is_wp_error( $sc ) ) {
+			$p['errors'][] = $sc->get_error_message();
+			return;
+		}
+		$p['warnings'] = array_merge( $p['warnings'], $sc );
 		if ( '' !== $url ) {
 			$bad = YSPostImportMedia::static_url_error( $url );
 			if ( '' !== $bad ) {

@@ -863,6 +863,11 @@ final class YSWooOrderTools {
 		if ( '' === trim( $reason ) ) {
 			return new \WP_Error( 'ys_mcp_reason_required', 'reason（退款原因）必填。' );
 		}
+		// 1.4.0 第五次審查 F1：退款原因也不收會讀資料的短代碼（會進訂單備註、退款紀錄、通知信）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $reason, null, 'reason' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
 
 		// 鎖：狀態與已退金額都要跟 AI 讀到的一樣（防重送造成重複退款紀錄）。
 		$expected_status = self::bare_status( YSWooHelper::str_arg( $input, 'expected_status' ) );

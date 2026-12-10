@@ -210,6 +210,11 @@ final class YSRankMathImport {
 		if ( isset( $rm['focus_keyword'] ) && count( (array) $rm['focus_keyword'] ) > 5 ) {
 			$errors[] = 'rank_math.focus_keyword 最多 5 個（第一個是主關鍵字）。';
 		}
+		// 1.4.0 第五次審查 F1：文字欄位也不收會讀資料的短代碼（匯入時先擋，不要等文章建好才在 rankmath 工具被拒）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( array_intersect_key( $rm, array_flip( [ 'title', 'description', 'focus_keyword', 'facebook_title', 'facebook_description', 'twitter_title', 'twitter_description' ] ) ), null, 'rank_math' );
+		if ( is_wp_error( $sc ) ) {
+			$errors[] = $sc->get_error_message();
+		}
 		if ( isset( $rm['robots'] ) ) {
 			$robots = YSRankMathTools::normalize_robots( (array) $rm['robots'] );
 			if ( is_wp_error( $robots ) ) {

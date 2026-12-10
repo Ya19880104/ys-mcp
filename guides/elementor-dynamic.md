@@ -58,7 +58,7 @@
 - JetEngine 只開放文章類型與分類的 meta box 欄位與 repeater；使用者 meta box 的欄位是個資，不開放。ACF 欄位群組的位置規則是使用者（使用者表單、角色）的也不開放。
 - repeater 子欄位要真的存在：指定了 `repeater_field` 的，要是那個 repeater 的子欄位；`repeater_item` 的，要是站上某個開放的 repeater 的子欄位（或 `_index`、`_item_ID`）。
 - 選項頁的欄位（JetEngine 選項頁、ACF 的 `options:`）：綁定的帳號要有那個選項頁要求的權限（跟 `jetengine-options-get` 一樣），沒有回 `dynamic_field_denied`，`choices` 也不列。
-- 其他設定（`before`、`after`、`fallback`、日期格式、選單）照 `dynamic-tags-list` 的型別給（`before`／`after` 會跟欄位的值直接接起來：`before` 不能以 `[` 或 `[` 加短代碼名稱的開頭結尾，`after` 不能以短代碼名稱或名稱的結尾幾個字加屬性開頭，例 `ngine component=…]`；三個都不能以 `jet_engine component=…`、`acf field=…` 這類名稱加屬性開頭，回 `ys_mcp_data_shortcode`）：選單要在 `options` 裡、開關給 `"yes"` 或 `""`、圖片給媒體庫附件 `{ "id": 附件ID }`、連結照一般連結的規則。
+- 其他設定（`before`、`after`、`fallback`、日期格式、選單）照 `dynamic-tags-list` 的型別給（`before`／`after` 會跟欄位的值直接接起來：`before` 不能以 `[` 或 `[` 加短代碼名稱的開頭結尾，`after` 不能以短代碼名稱或名稱的結尾幾個字加屬性開頭，例 `ngine component=…]`；三個都不能以 `jet_engine component=…`、`acf field=…` 這類名稱加屬性開頭；拿掉標籤、反斜線、實體換回之後的樣子也看，例 `<i></i>ngine component=…]`，回 `ys_mcp_data_shortcode`）：選單要在 `options` 裡、開關給 `"yes"` 或 `""`、圖片給媒體庫附件 `{ "id": 附件ID }`、連結照一般連結的規則。
 - 用搜尋選單選文章的設定（例 WooCommerce 標籤的 `product_id`）不支援，不給就用目前的文章或商品。
 
 ## JetEngine listing 範本
@@ -84,7 +84,7 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 | 圖片與連結來源 | 精選圖片、文章連結、檔案連結、選項頁、ACF、WooCommerce 商品圖與加入購物車 | `user_avatar`、`delete_post_link` |
 | `object_context` | `default_object`、`wp_object`、`parent_object` | 目前登入者、被查看的使用者、文章作者這類情境 |
 | `filter_callback` | 日期、數字、ID 轉標題或連結、選項值轉標籤這類 JetEngine 內建轉換（錯誤訊息會列出全部） | `do_shortcode`、`wp_oembed_get`、`jet_engine_icon_html`、讀使用者資料的、外掛或主題加的自訂函式 |
-| 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`、Calendar 的 `start_year_select`／`end_year_select`、Multi-day Calendar 的 `event_content` 與 `dynamic_badge_*` 顏色、Maps Listing 的 `custom_center`、`marker_icon_color_dynamic`、`marker_label_custom_output`、`multiple_markers[].field_value`…） | 一般文字、`%s`（欄位格式、`marker_label_custom_output` 這類 sprintf 格式只收 `%s`、`%1$s`、`%%`，照字面的 % 寫 `%%`）；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼（`[jet-engine` 寫法、加反斜線的寫法也算）、拼得出短代碼名稱的寫法（`[` 後面的名稱夾了 HTML 標籤、`%`、反斜線，例 `[jet<x></x>_engine …]`、`[jet%title% …]`、`[%s …]`；照字面顯示 `[` 請寫 `&#x5B;` 或在 `[` 後面空一格）、巨集或 `%s` 的值補上 `[` 與名稱一部分就拼得成被擋短代碼的寫法（例 `%title%ngine component=…]`、欄位格式 `%%title%%jet_engine …]%s`；巨集後面緊接的字也可能被當成名稱的一部分，例 `%title%e`，巨集與文字之間空一格就好）、兩個巨集（或巨集與 `%s`）緊接或中間只有空白（例 `%%title%%%%title%%%s`、`%title% %current_id%`，中間請加別的字）、sprintf 的其他轉換（`%c`、`%d`、`%5s`、`%'[11s`…）、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定（藏在參數後面的也算，例 `%current_id\|[x%y]%{…}`） |
+| 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`、Calendar 的 `start_year_select`／`end_year_select`、Multi-day Calendar 的 `event_content` 與 `dynamic_badge_*` 顏色、Maps Listing 的 `custom_center`、`marker_icon_color_dynamic`、`marker_label_custom_output`、`multiple_markers[].field_value`…） | 一般文字、`%s`（欄位格式、`marker_label_custom_output` 是 sprintf 格式：先 sprintf 再換巨集，`%` 只收 `%s`、`%1$s`、`%%`，照字面的 % 寫 `%%`；不能直接寫巨集，`%current_id%` 的 `%c` 會被 sprintf 當成轉換，巨集要寫成 `%%title%%`）；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼（`[jet-engine` 寫法、加反斜線的寫法也算）、拼得出短代碼名稱的寫法（`[` 後面的名稱夾了 HTML 標籤、`%`、反斜線，例 `[jet<x></x>_engine …]`、`[jet%title% …]`、`[%s …]`；照字面顯示 `[` 請寫 `&#x5B;` 或在 `[` 後面空一格）、巨集或 `%s` 的值補上 `[` 與名稱一部分就拼得成被擋短代碼的寫法（例 `%title%ngine component=…]`、欄位格式 `%%title%%jet_engine …]%s`；巨集後面緊接的字也可能被當成名稱的一部分，例 `%title%e`，巨集與文字之間空一格就好）、兩個巨集（或巨集與 `%s`）緊接或中間只有空白（例 `%%title%%%%title%%%s`、`%title% %current_id%`，中間請加別的字）、sprintf 的其他轉換（`%c`、`%d`、`%5s`、`%'[11s`…）、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定（藏在參數後面的也算，例 `%current_id\|[x%y]%{…}`） |
 | Listing Grid 的 `lisitng_id`、`custom_query_id` | 已發布、沒有密碼的 listing 範本（或綁定帳號能編輯的），來源是文章、分類（或它們的 repeater），列的文章類型、分類法要公開；文章、分類、WooCommerce 商品類型的 Query Builder 查詢 | 使用者、留言、SQL、CCT 的 listing 或查詢；草稿、私密、有密碼又不能編輯的範本；列不公開類型或分類法的 listing；列選項頁 repeater 但帳號沒有選項頁權限的 listing |
 | WooCommerce 商品查詢（`wc-product-query`，Listing Grid 與動態標籤的 `query_id` 都一樣） | 狀態只選 `publish`、可見度選 `visible`、`catalog` 或 `search`；Specific 只篩商品特性（`featured`、`virtual`…） | 沒選狀態（WooCommerce 會連草稿、私密一起查）、可見度空白或 `hidden`、動態參數改狀態或可見度 |
 | Listing Grid 的文章狀態、文章類型 | `publish`（附件 `inherit`）；公開的文章類型 | 草稿、私密、`any`；不公開的類型 |
@@ -101,6 +101,7 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 - `repeater_field` 來源（目前 repeater 項目）的子欄位名稱，跟使用者 meta box、ACF 使用者群組或帳號不能讀的選項頁 repeater 的子欄位同名時不開放（看不出列的是哪個 repeater）。
 - 已知限制：會跑巨集或短代碼的文字裡，巨集（例 `%title%`）換成的是站上既有的資料。MCP 寫入的標題、摘要、欄位、選項都會先擋會讀資料的短代碼（含沒有閉合的開頭），但站上原本就有、或其他帳號在後台寫的資料不在檢查範圍；那種資料含短代碼時，JetEngine 換完巨集照樣會執行。
 - 需要的資料來源不在開放範圍時，請使用者在 Elementor 編輯器自己設定。
+- JetEngine 的 Gutenberg 區塊（`jet-engine/dynamic-field`、`jet-engine/listing-grid`…）不能透過文章、區塊工具寫入（`ys_mcp_data_shortcode`）：MCP 不檢查區塊屬性。要顯示 JetEngine 欄位請用 Elementor 的 JetEngine 元件或動態標籤（照上面的規則）。
 
 ### listing 範本的頁面設定（Elementor 官方 `update-page-settings`）
 

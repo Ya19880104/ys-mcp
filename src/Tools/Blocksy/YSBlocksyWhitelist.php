@@ -751,7 +751,15 @@ final class YSBlocksyWhitelist {
 			$url = YSHtmlGuard::check_url( $new, $path );
 			if ( is_wp_error( $url ) ) {
 				self::err( $out, $path, self::UNSAFE, self::guard_message( $url ) );
+				return;
 			}
+			// 1.4.0 第五次審查 F1：網址也不收會讀資料的短代碼（Blocksy 照原字串存，不經 esc_url_raw；跟目前存的值比）。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $new, is_string( $old ) ? $old : null, $path );
+			if ( is_wp_error( $sc ) ) {
+				self::err( $out, $path, self::UNSAFE, self::guard_message( $sc ) );
+				return;
+			}
+			$out['warnings'] = array_merge( $out['warnings'], $sc );
 			return;
 		}
 		if ( preg_match( '/(text|label|title|placeholder|heading|description|caption|tooltip|message)$/i', $key ) || preg_match( '/(Text|Label|Title|Placeholder)$/', $key ) ) {
@@ -769,7 +777,15 @@ final class YSBlocksyWhitelist {
 		}
 		if ( mb_strlen( $new ) > 300 || preg_match( '/[;{}<>\\\\`]/', $new ) || preg_match( '/url\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|data\s*:|@import|\/\*|\*\//i', $new ) ) {
 			self::err( $out, $path, self::INVALID, '設定值只收樣式值會用到的字元（不能有 ; { } < > \\ `、url(、expression(、註解；300 字內），收到「' . mb_substr( $new, 0, 60 ) . '」' );
+			return;
 		}
+		// 1.4.0 第五次審查 F1：其他字串鍵也不收會讀資料的短代碼（跟目前存的值比，舊的照收並警告）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $new, is_string( $old ) ? $old : null, $path );
+		if ( is_wp_error( $sc ) ) {
+			self::err( $out, $path, self::UNSAFE, self::guard_message( $sc ) );
+			return;
+		}
+		$out['warnings'] = array_merge( $out['warnings'], $sc );
 	}
 
 	/**

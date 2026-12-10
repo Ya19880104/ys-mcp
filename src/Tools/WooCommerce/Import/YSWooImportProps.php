@@ -203,10 +203,14 @@ final class YSWooImportProps {
 	private static function common( array $row, ?\WC_Product $product, array &$props, array &$errors, array &$warnings, string $kind ): void {
 		if ( array_key_exists( 'sku', $row ) ) {
 			$sku = is_scalar( $row['sku'] ) ? trim( wc_clean( (string) $row['sku'] ) ) : null;
+			$sc = null === $sku ? [] : \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $sku, $product ? $product->get_sku( 'edit' ) : null, 'sku' );
 			if ( null === $sku || mb_strlen( $sku ) > self::MAX_SKU ) {
 				$errors[] = 'sku 要是文字（最多 ' . self::MAX_SKU . ' 字）。';
+			} elseif ( is_wp_error( $sc ) ) {
+				$errors[] = $sc->get_error_message(); // 1.4.0 第五次審查 F1：sku 也不收會讀資料的短代碼。
 			} else {
 				$props['sku'] = $sku;
+				$warnings     = array_merge( $warnings, $sc );
 			}
 		}
 		if ( array_key_exists( 'global_unique_id', $row ) ) {

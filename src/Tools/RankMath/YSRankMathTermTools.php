@@ -494,6 +494,13 @@ final class YSRankMathTermTools {
 		if ( [] === $changes ) {
 			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、robots、advanced_robots、canonical_url、breadcrumb_title 或 reset）。' );
 		}
+		// 1.4.0 第五次審查 F1：文字欄位也不收會讀資料的短代碼（跟目前存的值比，舊的照收並警告）。
+		$tid = (int) $term->term_id;
+		$sc  = \YangSheep\MCP\Security\YSShortcodeGuard::check_fields( $changes, static fn( string $f ) => isset( self::META[ $f ] ) && metadata_exists( 'term', $tid, self::META[ $f ] ) ? get_term_meta( $tid, self::META[ $f ], true ) : null, 'rank_math' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
+		$warn = array_merge( $warn, $sc );
 		if ( [] !== ( $changes['advanced_robots'] ?? [] ) ) {
 			// Rank Math 只在 index 而且沒有 nosnippet 時輸出進階 robots（frontend/paper/class-paper.php advanced_robots）。
 			$robots = self::robots_info( $changes['robots'] ?? $meta['robots'], $term->taxonomy )['value'];

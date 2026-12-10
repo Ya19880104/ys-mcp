@@ -46,6 +46,19 @@ final class YSWooImportAttributes {
 			}
 			$name    = trim( wp_strip_all_tags( (string) $a['name'] ) );
 			$options = is_array( $a['options'] ?? null ) ? array_values( $a['options'] ) : null;
+			// 1.4.0 第五次審查 F1：屬性名稱與選項也不收會讀資料的短代碼（存進 _product_attributes、規格的 attribute_*，會被動態欄位原樣輸出）。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value(
+				[
+					'name'    => $name,
+					'options' => is_array( $options ) ? array_map( static fn( $o ) => is_scalar( $o ) ? sanitize_text_field( (string) $o ) : '', $options ) : [],
+				],
+				null,
+				$label
+			);
+			if ( is_wp_error( $sc ) ) {
+				$errors[] = $sc->get_error_message();
+				continue;
+			}
 			if ( null === $options || [] === $options || count( $options ) > self::MAX_OPTIONS ) {
 				$errors[] = "{$label}（{$name}）：options 要是 1～" . self::MAX_OPTIONS . ' 個選項。';
 				continue;

@@ -13,6 +13,7 @@
 namespace YangSheep\MCP\Tools\JetEngine;
 
 use YangSheep\MCP\Security\YSHtmlGuard;
+use YangSheep\MCP\Security\YSShortcodeGuard;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -45,7 +46,10 @@ final class YSJetFields {
 	/** @var array<string, string> 欄位路徑 => 目前存的 HTML（wysiwyg 給 YSHtmlGuard 比新舊；沒有就當全新內容）。 */
 	private static array $html_old = [];
 
-	/** @var string[] 這次 prepare 收集到的 HTML 警告（舊內容裡的不安全 HTML，照收）。 */
+	/** @var array<string, mixed> 1.4.0 第五次審查 F1：欄位路徑 => 目前存的值（wysiwyg、repeater 以外的欄位；給短代碼檢查比新舊）。 */
+	private static array $value_old = [];
+
+	/** @var string[] 這次 prepare 收集到的 HTML 與短代碼警告（舊內容本來就有的，照收）。 */
 	private static array $html_warnings = [];
 
 	/**
@@ -56,6 +60,7 @@ final class YSJetFields {
 	 */
 	public static function html_begin( array $fields, array $values ): void {
 		self::$html_old      = [];
+		self::$value_old     = [];
 		self::$html_warnings = [];
 		foreach ( $fields as $name => $field ) {
 			if ( array_key_exists( (string) $name, $values ) ) {
@@ -87,7 +92,11 @@ final class YSJetFields {
 			self::$html_old[ $path ] = $value;
 			return;
 		}
-		if ( 'repeater' !== $type || ! is_array( $value ) || $depth >= self::MAX_DEPTH ) {
+		if ( 'repeater' !== $type ) {
+			self::$value_old[ $path ] = $value;
+			return;
+		}
+		if ( ! is_array( $value ) || $depth >= self::MAX_DEPTH ) {
 			return;
 		}
 		$children = self::children( $field );
@@ -403,6 +412,52 @@ final class YSJetFields {
 	 * @return mixed|\WP_Error
 	 */
 	public static function prepare( array $field, $value, string $path, int $depth = 0 ) {
+		$out  = self::prepare_value( $field, $value, $path, $depth );
+		$type = (string) ( $field['type'] ?? 'text' );
+		if ( is_wp_error( $out ) || 'repeater' === $type || 'wysiwyg' === $type ) {
+			// repeater 的子欄位各自經過這裡；wysiwyg 在 prepare_text() 交給 YSHtmlGuard（含短代碼檢查）。
+			return $out;
+		}
+		// 1.4.0 第五次審查 F1：text、textarea 與其他存字串的欄位（iconpicker、可自訂值的 radio／checkbox、選項值…）也不收會讀資料的短代碼：
+		// 選項頁、CCT 的值會被 JetEngine 動態欄位、巨集、Elementor 動態標籤原樣輸出，前台照樣執行短代碼。
+		// 跟同一路徑目前存的值比（YSShortcodeGuard 的新舊規則）：新的拒收（ys_mcp_data_shortcode），舊的照收並警告。
+		// checkbox 的值存成「選項 => 'true'」，可自訂值的選項本身就是顯示的文字：鍵也一起看。
+		$checked = YSShortcodeGuard::check_value( self::scan_form( $out ), array_key_exists( $path, self::$value_old ) ? self::scan_form( self::$value_old[ $path ] ) : null, $path );
+		if ( is_wp_error( $checked ) ) {
+			return $checked;
+		}
+		foreach ( $checked as $warning ) {
+			self::$html_warnings[] = (string) $warning;
+		}
+		return $out;
+	}
+
+	/**
+	 * 短代碼檢查看的樣子：陣列連鍵一起（{ v: 值, k: [鍵…] }），其他原樣。
+	 *
+	 * @param mixed $value 值。
+	 * @return mixed
+	 */
+	private static function scan_form( $value ) {
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		return [
+			'v' => $value,
+			'k' => array_map( 'strval', array_keys( $value ) ),
+		];
+	}
+
+	/**
+	 * 驗證並轉成後台表單送出的格式（不含短代碼檢查；見 prepare()）。
+	 *
+	 * @param array<string, mixed> $field 欄位。
+	 * @param mixed                $value AI 給的值。
+	 * @param string               $path  欄位路徑。
+	 * @param int                  $depth repeater 層數。
+	 * @return mixed|\WP_Error
+	 */
+	private static function prepare_value( array $field, $value, string $path, int $depth ) {
 		$type = (string) ( $field['type'] ?? 'text' );
 		if ( self::timestamp_time( $field ) ) {
 			return new \WP_Error( 'ys_mcp_jet_field_unsupported', $path . '：' . self::TIMESTAMP_TIME_NOTE );

@@ -30,6 +30,9 @@
  *   舊內容照收並警告、跳脫寫法照收）、Elementor meta 不能用 meta 工具寫；Calendar／Multi-day Calendar／Maps Listing 自己的設定；
  *   WooCommerce 商品查詢的狀態與可見度；草稿 listing 範本；巨集後面藏 {…} 設定；關聯 meta 欄位名稱像個資；repeater 子欄位跟使用者 repeater 同名；
  *   ACF 標籤子類別換群組；ACF 使用者群組的 user_role 位置；hide_widget_if 大小寫與前後空白；官方 update-page-settings 改 listing 範本的頁面設定。
+ * 16～19 第二到第五次審查：Elementor 元件邊界、sprintf 格式欄位、過濾後的開頭與 before／after、JetEngine 的 Gutenberg 區塊。
+ * 20 第五次審查 F1：Rank Math（文章、分類項目、作者、社群分享、全站設定、canonical）、posts-import 與 products-import 的文字欄位、
+ *   退款原因、優惠券代碼、新使用者姓名、YS CART 改生日原因、選單名稱與網址、Blocksy 字串鍵：會讀資料的短代碼擋下、舊的照收並警告。
  * 自建的東西一律帶 ysmcp03-140e／ysmcp03_140e 前綴：頁面、listing 範本、附件、投稿者帳號、代理（含核准單與稽核）、
  * 只在這個程序註冊的 ACF 本機欄位群組、JetEngine meta box 欄位與選項頁、Elementor 標籤、短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。外部 HTTP 一律擋。
  * WP-CLI 下 Elementor 會省略控制項的選項（前台最佳化）；測具在開頭關掉，跟 MCP 端點（REST 請求）一樣看得到選項，結尾還原。
@@ -3125,7 +3128,7 @@ try {
 		);
 	}
 	$e_try(
-		'[17] 3 照收：event_content「<b>%title%</b> 第 %current_id% 號」、「%title% engine」、Dynamic Field 格式「<b>%s</b>（%title%）」、「%s km」',
+		'[17] 3 照收：event_content「<b>%title%</b> 第 %current_id% 號」、「%title% engine」、Dynamic Field 格式「<b>%s</b>（%%title%%）」、「%s km」',
 		static function () use ( $e_json, $e_has_jet, $e15mc, $e15wf ) {
 			if ( ! $e_has_jet ) {
 				return [ 'skip' => '站上沒有 JetEngine' ];
@@ -3133,7 +3136,7 @@ try {
 			$open = [
 				YSElementorDataSources::check( $e15mc, [ 'event_content' => '<b>%title%</b> 第 %current_id% 號' ], 'h2' ),
 				YSElementorDataSources::check( $e15mc, [ 'event_content' => '%title% engine' ], 'h3' ),
-				YSElementorDataSources::check( $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '<b>%s</b>（%title%）' ], 'h4' ),
+				YSElementorDataSources::check( $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '<b>%s</b>（%%title%%）' ], 'h4' ), // 第五次審查 F2：sprintf 欄位的巨集要寫 %%title%%。
 				YSElementorDataSources::check( $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%s km' ], 'h5' ),
 			];
 			return [ [], [], [], [] ] === $open ? true : $e_json( $open );
@@ -3326,7 +3329,7 @@ try {
 		);
 	}
 	$e_try(
-		'[18] 照收：event_content「%title%」（預設值）、「%title%<br>%current_date%」；Dynamic Field 格式「%s」「%1$s 公里」「%2$s」「50%% %s」「<b>%s</b>（%%title%%）」「%title%：%s」；Maps 標記「%s km」',
+		'[18] 照收：event_content「%title%」（預設值）、「%title%<br>%current_date%」；Dynamic Field 格式「%s」「%1$s 公里」「%2$s」「50%% %s」「<b>%s</b>（%%title%%）」；Maps 標記「%s km」（「%title%：%s」第五次審查起拒收，見 [19]）',
 		static function () use ( $e_json, $e_has_jet, $e15mc, $e15wf, $e15map ) {
 			if ( ! $e_has_jet ) {
 				return [ 'skip' => '站上沒有 JetEngine' ];
@@ -3335,7 +3338,7 @@ try {
 			foreach ( [ '%title%', '%title%<br>%current_date%' ] as $s ) {
 				$open[ 'mc ' . $s ] = YSElementorDataSources::check( $e15mc, [ 'event_content' => $s ], 'h18' );
 			}
-			foreach ( [ '%s', '%1$s 公里', '%2$s', '50%% %s', '<b>%s</b>（%%title%%）', '%title%：%s' ] as $s ) {
+			foreach ( [ '%s', '%1$s 公里', '%2$s', '50%% %s', '<b>%s</b>（%%title%%）' ] as $s ) {
 				$open[ 'wf ' . $s ] = YSElementorDataSources::check( $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => $s ], 'h18' );
 			}
 			$open['map'] = YSElementorDataSources::check( $e15map, [ 'marker_label_custom' => 'yes', 'marker_label_custom_output' => '%s km' ], 'h18' );
@@ -3399,6 +3402,465 @@ try {
 			];
 			$errors = YSElementorDataSources::check( 'jet-listing-grid', [ 'lisitng_id' => (string) $e_list, 'inject_alternative_items' => 'yes', 'injection_items' => $rows ], 'li18' );
 			return [] === $errors ? true : $e_json( $errors );
+		}
+	);
+	// ─── 19：第五次審查（F2 sprintf 欄位不收原文巨集、低 4 開頭與邊界看過濾後的樣子、JetEngine Gutenberg 區塊）───
+	// F2：sprintf 欄位（Dynamic Field 格式、Maps 標記自訂輸出）原文只收 %%、%s、%n$s；巨集要寫 %%title%%。[ 說明, 元件, 設定, 設定路徑 ]
+	foreach (
+		[
+			[ 'Dynamic Field 格式 %title%：%s（原文巨集）', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%title%：%s' ], 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 <b>%s</b>（%title%）', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '<b>%s</b>（%title%）' ], 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 %current_id%1$\'[1.0sjet_engine component=option …]%1$s（%c 轉換、巨集結尾的 % 接成 %1$\'[1.0s 輸出 [）', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%current_id%1$\'[1.0sjet_engine component=option page=ysmcp03_140e_p field=ysmcp03_140e_f]%1$s' ], 'dynamic_field_format' ],
+			[ 'Maps Listing 標記自訂輸出 %current_id% km %s', $e15map, [ 'marker_label_custom' => 'yes', 'marker_label_custom_output' => '%current_id% km %s' ], 'marker_label_custom_output' ],
+		] as [ $e_l, $e_w, $e_s, $e_path ]
+	) {
+		$e_try(
+			'[19] F2 ' . $e_l . ' → datasource_denied（' . $e_path . '）',
+			static function () use ( $e_json, $e_w, $e_s, $e_path, $e_has_jet ) {
+				if ( ! $e_has_jet ) {
+					return [ 'skip' => '站上沒有 JetEngine' ];
+				}
+				$errors = YSElementorDataSources::check( $e_w, $e_s, 'h19' );
+				return 'datasource_denied' === ( $errors[0]['code'] ?? '' ) && $e_path === ( $errors[0]['path'] ?? '' ) ? true : $e_json( $errors );
+			}
+		);
+	}
+	$e_try(
+		'[19] F2 照收：Dynamic Field 格式「<b>%s</b>（%%title%%）」「%%current_id%% 號：%s」「%1$s 公里」；Maps 標記「%s km」',
+		static function () use ( $e_json, $e_has_jet, $e15wf, $e15map ) {
+			if ( ! $e_has_jet ) {
+				return [ 'skip' => '站上沒有 JetEngine' ];
+			}
+			$open = [];
+			foreach ( [ '<b>%s</b>（%%title%%）', '%%current_id%% 號：%s', '%1$s 公里' ] as $s ) {
+				$open[ $s ] = YSElementorDataSources::check( $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => $s ], 'h19' );
+			}
+			$open['map'] = YSElementorDataSources::check( $e15map, [ 'marker_label_custom' => 'yes', 'marker_label_custom_output' => '%s km' ], 'h19' );
+			return [] === array_filter( $open ) ? true : $e_json( array_filter( $open ) );
+		}
+	);
+	// 低 4：開頭是名稱、after 的邊界，也看拿掉反斜線、stripcslashes、拿掉標籤之後的樣子（跟 filtered_views() 同一組）。
+	$e_try(
+		'[19] 低 4 開頭是名稱（過濾後）：標題「\\jet_engine component=option …]」「\\x6aet_engine component=option …]」、meta「\\acf field=… post_id=option]」→ ys_mcp_data_shortcode（舊版只看原文與拿掉標籤）',
+		static function () use ( $e_json, $e17opt ) {
+			$miss = [];
+			foreach ( [ '\\jet_engine ' . $e17opt . ']', '\\x6aet_engine ' . $e17opt . ']' ] as $title ) {
+				$r = YSHtmlGuard::check_document( $title, '', 'title' );
+				if ( ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() ) {
+					$miss[ $title ] = is_wp_error( $r ) ? $r->get_error_code() : $r;
+				}
+			}
+			$meta = YSHtmlGuard::check_value( [ 'note' => '\\acf field=ysmcp03_x post_id=option]' ], null, 'meta' );
+			if ( ! is_wp_error( $meta ) || YSShortcodeGuard::CODE !== $meta->get_error_code() ) {
+				$miss['meta'] = is_wp_error( $meta ) ? $meta->get_error_code() : $meta;
+			}
+			return [] === $miss ? true : $e_json( $miss );
+		}
+	);
+	$e_try(
+		'[19] 低 4 動態標籤 after「<i></i>ngine component=option …]」「\\ngine component=option …]」→ ys_mcp_data_shortcode、頁面沒動；after「<i></i>engines 說明」照寫',
+		static function () use ( $e17page, $e18has, $e_call, $e_lock, $e_raw, $e_json, $e17opt ) {
+			if ( ! $e18has ) {
+				return [ 'skip' => '站上沒有 Elementor 的 post-title 動態標籤' ];
+			}
+			[ $pid ] = $e17page( 'ysmcp03-140e 邊界過濾後', [ [ 'id' => 'e19w1', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => [ 'editor' => '<p>ysmcp03</p>' ], 'elements' => [] ] ] );
+			$set     = static fn( array $s ): array => $e_call( 'element-set-content', [ 'post_id' => $pid, 'element_id' => 'e19w1', 'dynamic' => [ 'editor' => [ 'tag' => 'post-title', 'settings' => $s ] ] ] + $e_lock( $pid ) );
+			$bad     = [];
+			foreach ( [ [ 'after' => '<i></i>ngine ' . $e17opt . ']' ], [ 'after' => '\\ngine ' . $e17opt . ']' ] ] as $s ) {
+				$raw = $e_raw( $pid );
+				$r   = $set( $s );
+				if ( ! $r['error'] || YSShortcodeGuard::CODE !== $r['code'] || $raw !== $e_raw( $pid ) ) {
+					$bad[] = [ $s, $r['code'], $raw === $e_raw( $pid ) ];
+				}
+			}
+			$r = $set( [ 'after' => '<i></i>engines 說明' ] );
+			if ( $r['error'] ) {
+				$bad[] = [ 'engines', $r['code'], mb_substr( $r['text'], 0, 200 ) ];
+			}
+			return [] === $bad ? true : $e_json( $bad );
+		}
+	);
+	// 範圍查核：JetEngine 的 Gutenberg 區塊（屬性直接決定讀什麼，MCP 不檢查區塊屬性）→ 新的拒收；舊的、屬性沒改的照收並警告。
+	$e19blk   = '<!-- wp:jet-engine/dynamic-field {"dynamic_field_source":"meta","dynamic_field_post_meta_custom":"_billing_phone"} /-->';
+	$e19old   = $e19blk . "\n\n<!-- wp:paragraph -->\n<p>ysmcp03 舊區塊文章</p>\n<!-- /wp:paragraph -->";
+	$e19post  = $e_new_post( [ 'post_title' => 'ysmcp03-140e 舊 JetEngine 區塊', 'post_content' => $e19old ] );
+	$e_try(
+		'[19] JetEngine 區塊：post-update 加 jet-engine/dynamic-field、jet-engine/listing-grid → ys_mcp_data_shortcode、內容沒動（舊版寫得進去）；option 值裡的區塊也擋',
+		static function () use ( $e_json, $e15legacy, $wpdb ) {
+			clean_post_cache( $e15legacy );
+			$before = (string) get_post_field( 'post_content', $e15legacy );
+			$bad    = [];
+			foreach (
+				[
+					'<!-- wp:jet-engine/dynamic-field {"dynamic_field_source":"object","object_context":"current_user","dynamic_field_post_object":"user_email"} /-->',
+					'<!-- wp:jet-engine/listing-grid {"lisitng_id":"1"} /-->',
+				] as $blk
+			) {
+				$r = YSPostTools::update_post( [ 'post_id' => $e15legacy, 'content' => $before . "\n\n" . $blk ] );
+				clean_post_cache( $e15legacy );
+				$now = (string) get_post_field( 'post_content', $e15legacy );
+				if ( ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() || $now !== $before ) {
+					$bad[] = [ $blk, is_wp_error( $r ) ? $r->get_error_code() : 'written', $now === $before ];
+					$wpdb->update( $wpdb->posts, [ 'post_content' => $before ], [ 'ID' => $e15legacy ] ); // phpcs:ignore WordPress.DB -- 舊版寫進去了：還原。
+					clean_post_cache( $e15legacy );
+				}
+			}
+			$opt = YSHtmlGuard::check_value( [ 'content' => '<!-- wp:jet-engine/dynamic-image {"dynamic_image_source":"user_avatar"} /-->' ], null, 'value' );
+			if ( ! is_wp_error( $opt ) || YSShortcodeGuard::CODE !== $opt->get_error_code() ) {
+				$bad[] = [ 'option', is_wp_error( $opt ) ? $opt->get_error_code() : $opt ];
+			}
+			return [] === $bad ? true : $e_json( $bad );
+		}
+	);
+	$e_try(
+		'[19] JetEngine 區塊：本來就有的照收並警告（加別的段落）；改了它的屬性 → ys_mcp_data_shortcode、內容沒動',
+		static function () use ( $e_json, $e19post, $e19old, $e19blk ) {
+			$para = "<!-- wp:paragraph -->\n<p>ysmcp03 新段落</p>\n<!-- /wp:paragraph -->";
+			$a    = YSPostTools::update_post( [ 'post_id' => $e19post, 'content' => $e19old . "\n\n" . $para ] );
+			clean_post_cache( $e19post );
+			$mid  = (string) get_post_field( 'post_content', $e19post );
+			$b    = YSPostTools::update_post( [ 'post_id' => $e19post, 'content' => str_replace( '_billing_phone', '_billing_email', $mid ) ] );
+			clean_post_cache( $e19post );
+			$end  = (string) get_post_field( 'post_content', $e19post );
+			$warn = is_array( $a ) ? implode( ' ', (array) ( $a['warnings'] ?? [] ) ) : '';
+			return is_array( $a ) && false !== strpos( $warn, 'wp:jet-engine/dynamic-field' ) && false !== strpos( $mid, 'ysmcp03 新段落' ) && false !== strpos( $mid, $e19blk )
+				&& is_wp_error( $b ) && YSShortcodeGuard::CODE === $b->get_error_code() && $end === $mid
+				? true : $e_json( [ is_wp_error( $a ) ? $a->get_error_code() . '：' . $a->get_error_message() : $warn, is_wp_error( $b ) ? $b->get_error_code() : 'written', $end === $mid ] );
+		}
+	);
+
+	/* ───── 20 第五次審查 F1：其他把 AI 給的字串寫進 meta／option／term／user 的路徑 ───── */
+	$g_sc   = static fn( $r ): bool => is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code();
+	$g_code = static fn( $r ): string => is_wp_error( $r ) ? $r->get_error_code() . '：' . mb_substr( $r->get_error_message(), 0, 160 ) : ( is_array( $r ) ? 'array' : (string) wp_json_encode( $r ) );
+	$g_has  = static fn( $r ): bool => is_wp_error( $r ) && false !== strpos( $r->get_error_message() . wp_json_encode( $r->get_error_data(), JSON_UNESCAPED_UNICODE ), '有會讀資料的短代碼' );
+	$g_new  = 'ysmcp03 [jet_engine component=option page=ysmcp03_140e_p field=ysmcp03_140e_f]';
+	$g_acf  = 'ysmcp03 [acf field="ysmcp03_140e_x" post_id="option"]';
+	$g_old  = 'ysmcp03 舊 [acf field="ysmcp03_140e_old" post_id="option"]';
+	$g_rm   = class_exists( '\RankMath\Helper' );
+	$g_pid  = 0;
+	if ( $g_rm ) {
+		$g_made = wp_insert_post(
+			[
+				'post_title'  => 'ysmcp03-140e RM 文章',
+				'post_status' => 'draft',
+				'post_type'   => 'post',
+			],
+			true
+		);
+		$g_pid  = is_wp_error( $g_made ) ? 0 : (int) $g_made;
+		if ( $g_pid > 0 ) {
+			$e_posts[] = $g_pid;
+		}
+	}
+	$g_made = wp_insert_attachment(
+		[
+			'post_title'     => 'ysmcp03-140e 圖 20',
+			'post_mime_type' => 'image/png',
+			'post_status'    => 'inherit',
+			'guid'           => home_url( '/wp-content/uploads/ysmcp03-140e-20.png' ),
+		],
+		'ysmcp03-140e-20.png',
+		0,
+		true
+	);
+	$g_att  = is_wp_error( $g_made ) ? 0 : (int) $g_made;
+	if ( $g_att > 0 ) {
+		$e_posts[] = $g_att;
+	}
+	$e_try(
+		'[20] F1 Rank Math 文章 SEO：title、description、breadcrumb_title、focus_keywords 有會讀資料的短代碼 → ys_mcp_data_shortcode、沒有寫入（舊版寫得進去）',
+		static function () use ( $g_rm, $g_pid, $g_sc, $g_code, $g_new, $g_acf ) {
+			if ( ! $g_rm || $g_pid <= 0 ) {
+				return [ 'skip' => '沒有 Rank Math' ];
+			}
+			$meta = [
+				'title'            => 'rank_math_title',
+				'description'      => 'rank_math_description',
+				'breadcrumb_title' => 'rank_math_breadcrumb_title',
+				'focus_keywords'   => 'rank_math_focus_keyword',
+			];
+			$bad  = [];
+			foreach ( [ 'title' => $g_new, 'description' => $g_acf, 'breadcrumb_title' => $g_new, 'focus_keywords' => [ $g_acf ] ] as $field => $value ) {
+				$got = \YangSheep\MCP\Tools\RankMath\YSRankMathTools::seo_get( [ 'post_id' => $g_pid ] );
+				$r   = \YangSheep\MCP\Tools\RankMath\YSRankMathTools::seo_update( [ 'post_id' => $g_pid, 'expected_hash' => is_array( $got ) ? (string) $got['hash'] : '', $field => $value ] );
+				$left = metadata_exists( 'post', $g_pid, $meta[ $field ] );
+				if ( ! $g_sc( $r ) || $left ) {
+					$bad[] = [ $field, $g_code( $r ), $left ];
+					delete_post_meta( $g_pid, $meta[ $field ] );
+				}
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[20] F1 Rank Math 文章 SEO：本來就有短代碼的標題原樣送回 → 照收並警告「既有內容」，一起改的描述寫進去',
+		static function () use ( $g_rm, $g_pid, $g_code, $g_old ) {
+			if ( ! $g_rm || $g_pid <= 0 ) {
+				return [ 'skip' => '沒有 Rank Math' ];
+			}
+			update_post_meta( $g_pid, 'rank_math_title', wp_slash( $g_old ) );
+			try {
+				$got  = \YangSheep\MCP\Tools\RankMath\YSRankMathTools::seo_get( [ 'post_id' => $g_pid ] );
+				$r    = \YangSheep\MCP\Tools\RankMath\YSRankMathTools::seo_update(
+					[
+						'post_id'       => $g_pid,
+						'expected_hash' => is_array( $got ) ? (string) $got['hash'] : '',
+						'title'         => $g_old,
+						'description'   => 'ysmcp03 描述 20',
+					]
+				);
+				$warn = is_array( $r ) ? implode( ' ', (array) ( $r['warnings'] ?? [] ) ) : '';
+				$desc = (string) get_post_meta( $g_pid, 'rank_math_description', true );
+				return is_array( $r ) && false !== strpos( $warn, '既有內容' ) && 'ysmcp03 描述 20' === $desc ? true : $g_code( $r ) . ' ' . $warn . ' ' . $desc;
+			} finally {
+				delete_post_meta( $g_pid, 'rank_math_title' );
+				delete_post_meta( $g_pid, 'rank_math_description' );
+			}
+		}
+	);
+	$e_try(
+		'[20] F1 Rank Math 分類項目、作者、社群分享、全站設定：有會讀資料的短代碼 → ys_mcp_data_shortcode、沒有寫入（舊版寫得進去）；canonical 經 esc_url_raw 後沒有 [ ]',
+		static function () use ( $g_rm, $g_pid, $g_sc, $g_code, $g_new, $g_acf, &$e_users ) {
+			if ( ! $g_rm || $g_pid <= 0 ) {
+				return [ 'skip' => '沒有 Rank Math' ];
+			}
+			$bad  = [];
+			$term = wp_insert_term( 'ysmcp03-140e RM 分類', 'category' );
+			$tid  = is_array( $term ) ? (int) $term['term_id'] : 0;
+			try {
+				$got = $tid > 0 ? \YangSheep\MCP\Tools\RankMath\YSRankMathTermTools::get( [ 'taxonomy' => 'category', 'term_id' => $tid ] ) : new \WP_Error( 'x', '建立分類失敗' );
+				if ( is_wp_error( $got ) ) {
+					$bad[] = [ 'term-get', $g_code( $got ) ];
+				} else {
+					$r = \YangSheep\MCP\Tools\RankMath\YSRankMathTermTools::update( [ 'taxonomy' => 'category', 'term_id' => $tid, 'expected_hash' => (string) $got['hash'], 'description' => $g_acf ] );
+					if ( ! $g_sc( $r ) || metadata_exists( 'term', $tid, 'rank_math_description' ) ) {
+						$bad[] = [ 'term', $g_code( $r ) ];
+					}
+				}
+			} finally {
+				if ( $tid > 0 ) {
+					wp_delete_term( $tid, 'category' );
+				}
+			}
+			$uid = wp_insert_user(
+				[
+					'user_login' => 'ysmcp03-140e-ra',
+					'user_email' => 'ysmcp03-140e-ra@example.com',
+					'user_pass'  => wp_generate_password( 24 ),
+					'role'       => 'author',
+				]
+			);
+			if ( is_wp_error( $uid ) ) {
+				$bad[] = [ 'user', $g_code( $uid ) ];
+			} else {
+				$e_users[] = (int) $uid;
+				$blocked   = \YangSheep\MCP\Tools\RankMath\YSRankMathAuthorTools::write_blocked();
+				$got       = \YangSheep\MCP\Tools\RankMath\YSRankMathAuthorTools::get( [ 'user_id' => (int) $uid ] );
+				if ( null === $blocked && is_array( $got ) ) {
+					$r = \YangSheep\MCP\Tools\RankMath\YSRankMathAuthorTools::update( [ 'user_id' => (int) $uid, 'expected_hash' => (string) $got['hash'], 'title' => $g_new ] );
+					if ( ! $g_sc( $r ) || metadata_exists( 'user', (int) $uid, 'rank_math_title' ) ) {
+						$bad[] = [ 'author', $g_code( $r ) ];
+					}
+				} else {
+					echo '      （作者：' . ( null !== $blocked ? $blocked->get_error_code() : $g_code( $got ) ) . '，略過這一段）' . "\n";
+				}
+			}
+			$got = \YangSheep\MCP\Tools\RankMath\YSRankMathSocialTools::get( [ 'post_id' => $g_pid ] );
+			$r   = \YangSheep\MCP\Tools\RankMath\YSRankMathSocialTools::update( [ 'post_id' => $g_pid, 'expected_hash' => is_array( $got ) ? (string) $got['hash'] : '', 'facebook_title' => $g_new ] );
+			if ( ! $g_sc( $r ) || metadata_exists( 'post', $g_pid, 'rank_math_facebook_title' ) ) {
+				$bad[] = [ 'social', $g_code( $r ) ];
+				delete_post_meta( $g_pid, 'rank_math_facebook_title' );
+			}
+			$got = \YangSheep\MCP\Tools\RankMath\YSRankMathSettingsTools::get( [ 'group' => 'knowledge_graph' ] );
+			$r   = \YangSheep\MCP\Tools\RankMath\YSRankMathSettingsTools::plan( [ 'group' => 'knowledge_graph', 'expected_hash' => is_array( $got ) ? (string) ( $got['hash'] ?? '' ) : '', 'settings' => [ 'website_name' => $g_new ] ] );
+			if ( ! $g_sc( $r ) ) {
+				$bad[] = [ 'settings', $g_code( $r ) ];
+			}
+			// canonical、選單網址、外部商品網址都過 esc_url_raw：[ ] 會變成 %5B %5D，拼不出短代碼（所以這些不另外檢查）。
+			$r = \YangSheep\MCP\Tools\RankMath\YSRankMathTools::validate_canonical( home_url( '/ysmcp03-140e/[jet_engine' . "\u{00A0}" . 'component=option]/' ) );
+			if ( ! is_string( $r ) || false !== strpos( $r, '[' ) || false !== strpos( $r, ']' ) ) {
+				$bad[] = [ 'canonical', $g_code( $r ) ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[20] F1 posts-import：rank_math.title、featured_image.alt 有會讀資料的短代碼 → 驗證就擋（舊版照收）；一般文字、本來就有的替代文字照收',
+		static function () use ( $g_rm, $g_att, $g_has, $g_code, $g_new, $g_acf, $g_old ) {
+			if ( $g_att <= 0 ) {
+				return '建立測試圖片失敗';
+			}
+			$base  = [
+				'import_key' => 'ysmcp03-140e-g20',
+				'title'      => 'ysmcp03-140e 匯入 20',
+				'post_type'  => 'post',
+			];
+			$bad   = [];
+			$cases = [ 'featured_image.alt' => [ 'featured_image' => [ 'attachment_id' => $g_att, 'alt' => $g_new ] ] ];
+			if ( $g_rm ) {
+				$cases['rank_math.title'] = [ 'rank_math' => [ 'title' => $g_acf ] ];
+			}
+			foreach ( $cases as $k => $extra ) {
+				$r = \YangSheep\MCP\Tools\Core\YSPostImportTools::validate( [ 'rows' => [ $base + $extra ] ] );
+				if ( ! $g_has( $r ) ) {
+					$bad[] = [ $k, $g_code( $r ) ];
+				}
+			}
+			$r = \YangSheep\MCP\Tools\Core\YSPostImportTools::validate( [ 'rows' => [ $base + [ 'featured_image' => [ 'attachment_id' => $g_att, 'alt' => 'ysmcp03 替代文字 [ 1 ]' ] ] ] ] );
+			if ( true !== $r ) {
+				$bad[] = [ 'plain', $g_code( $r ) ];
+			}
+			update_post_meta( $g_att, '_wp_attachment_image_alt', wp_slash( $g_old ) );
+			try {
+				$r = \YangSheep\MCP\Tools\Core\YSPostImportTools::validate( [ 'rows' => [ $base + [ 'featured_image' => [ 'attachment_id' => $g_att, 'alt' => $g_old ] ] ] ] );
+				if ( true !== $r ) {
+					$bad[] = [ 'legacy', $g_code( $r ) ];
+				}
+			} finally {
+				delete_post_meta( $g_att, '_wp_attachment_image_alt' );
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[20] F1 products-import：sku、屬性名稱與選項、要新建的分類名稱、圖片替代文字、rank_math 有會讀資料的短代碼 → 那一列不合格（舊版照收）；一般值照收',
+		static function () use ( $g_rm, $g_att, $g_new, $g_acf ) {
+			if ( ! class_exists( 'WooCommerce' ) ) {
+				return [ 'skip' => '沒有 WooCommerce' ];
+			}
+			$name  = 'ysmcp03-140e 商品 20';
+			$cases = [
+				'sku'          => [ 'sku' => 'ysmcp03-140e-g20 [jet_engine component=option page=p field=f]', 'name' => $name ],
+				'屬性名稱'     => [ 'sku' => 'ysmcp03-140e-g20a', 'name' => $name, 'attributes' => [ [ 'name' => $g_acf, 'options' => [ 'S' ] ] ] ],
+				'屬性選項'     => [ 'sku' => 'ysmcp03-140e-g20b', 'name' => $name, 'attributes' => [ [ 'name' => 'ysmcp03 尺寸', 'options' => [ 'S', $g_acf ] ] ] ],
+				'新分類名稱'   => [ 'sku' => 'ysmcp03-140e-g20c', 'name' => $name, 'categories' => [ 'ysmcp03-140e-g20 > ' . $g_new ] ],
+				'圖片替代文字' => [ 'sku' => 'ysmcp03-140e-g20d', 'name' => $name, 'images' => [ [ 'attachment_id' => $g_att, 'alt' => $g_new ] ] ],
+
+			];
+			if ( $g_rm ) {
+				$cases['rank_math.title']          = [ 'sku' => 'ysmcp03-140e-g20f', 'name' => $name, 'rank_math' => [ 'title' => $g_acf ] ];
+				$cases['rank_math.focus_keywords'] = [ 'sku' => 'ysmcp03-140e-g20g', 'name' => $name, 'rank_math' => [ 'focus_keywords' => [ $g_acf ] ] ];
+			}
+			$bad = [];
+			foreach ( $cases as $label => $row ) {
+				\YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportTools::forget();
+				$r    = \YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportTools::preview_tool( [ 'rows' => [ $row ], 'create_missing_terms' => true ] );
+				$pr   = is_array( $r ) ? (array) ( $r['rows'][0] ?? [] ) : [];
+				$errs = implode( ' ', (array) ( $pr['errors'] ?? [] ) );
+				if ( 'error' !== ( $pr['action'] ?? '' ) || false === strpos( $errs, '有會讀資料的短代碼' ) ) {
+					$bad[] = [ $label, $pr['action'] ?? ( is_wp_error( $r ) ? $r->get_error_code() : '?' ), mb_substr( $errs, 0, 200 ) ];
+				}
+			}
+			\YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportTools::forget();
+			$ok = \YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportTools::preview_tool(
+				[
+					'rows' => [
+						[
+							'sku'        => 'ysmcp03-140e-g20ok',
+							'name'       => $name . ' OK',
+							'attributes' => [ [ 'name' => 'ysmcp03 尺寸', 'options' => [ 'S', 'M' ] ] ],
+							'images'     => [ [ 'attachment_id' => $g_att, 'alt' => 'ysmcp03 替代文字 [ 1 ]' ] ],
+						],
+					],
+				]
+			);
+			if ( 'create' !== ( $ok['rows'][0]['action'] ?? '' ) ) {
+				$bad[] = [ 'plain', $ok['rows'][0]['action'] ?? '?', implode( ' ', (array) ( $ok['rows'][0]['errors'] ?? [] ) ) ];
+			}
+			\YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportTools::forget();
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[20] F1 退款原因、優惠券代碼、新使用者姓名、YS CART 改生日原因：有會讀資料的短代碼 → 驗證就擋 ys_mcp_data_shortcode（舊版照收）；一般文字照收',
+		static function () use ( $g_sc, $g_code, $g_new, $g_acf ) {
+			$bad = [];
+			if ( function_exists( 'wc_get_orders' ) ) {
+				$oids = wc_get_orders(
+					[
+						'limit'  => 1,
+						'return' => 'ids',
+					]
+				); // 只讀：退款的驗證不寫任何東西。
+				if ( is_array( $oids ) && isset( $oids[0] ) ) {
+					$r = \YangSheep\MCP\Tools\WooCommerce\YSWooOrderTools::validate_refund( [ 'order_id' => (int) $oids[0], 'amount' => '1', 'reason' => $g_acf ] );
+					if ( ! $g_sc( $r ) ) {
+						$bad[] = [ 'refund', $g_code( $r ) ];
+					}
+					$r = \YangSheep\MCP\Tools\WooCommerce\YSWooOrderTools::validate_refund( [ 'order_id' => (int) $oids[0], 'amount' => '1', 'reason' => 'ysmcp03 退款原因 [ 1 ]' ] );
+					if ( $g_sc( $r ) ) {
+						$bad[] = [ 'refund-plain', $g_code( $r ) ];
+					}
+				}
+				$r = \YangSheep\MCP\Tools\WooCommerce\YSWooCouponTools::validate_upsert( [ 'code' => 'ysmcp03-140e [jet_engine component=option page=p field=f]', 'discount_type' => 'percent', 'amount' => '10' ] );
+				if ( ! $g_sc( $r ) ) {
+					$bad[] = [ 'coupon', $g_code( $r ) ];
+				}
+				$r = \YangSheep\MCP\Tools\WooCommerce\YSWooCouponTools::validate_upsert( [ 'code' => 'ysmcp03-140e-g20', 'discount_type' => 'percent', 'amount' => '10' ] );
+				if ( $g_sc( $r ) ) {
+					$bad[] = [ 'coupon-plain', $g_code( $r ) ];
+				}
+			}
+			$user = [
+				'username' => 'ysmcp03-140e-u20',
+				'email'    => 'ysmcp03-140e-u20@example.com',
+			];
+			foreach ( [ 'first_name' => $g_acf, 'display_name' => $g_new ] as $key => $value ) {
+				$r = \YangSheep\MCP\Tools\Core\YSUserTools::validate_create( $user + [ $key => $value ] );
+				if ( ! $g_sc( $r ) ) {
+					$bad[] = [ 'user.' . $key, $g_code( $r ) ];
+				}
+			}
+			$r = \YangSheep\MCP\Tools\Core\YSUserTools::validate_create( $user + [ 'display_name' => 'ysmcp03 小明 [ 1 ]' ] );
+			if ( true !== $r ) {
+				$bad[] = [ 'user-plain', $g_code( $r ) ];
+			}
+			$plan = new \ReflectionMethod( \YangSheep\MCP\Tools\YSCart\YSCartCustomerTools::class, 'plan_birthday' );
+			$plan->setAccessible( true );
+			$r = $plan->invoke( null, [ 'customer_id' => 999999999, 'birthday' => '2000-01-01', 'reason' => $g_acf ] );
+			if ( ! $g_sc( $r ) ) {
+				$bad[] = [ 'yscart-birthday', $g_code( $r ) ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[20] F1 選單名稱、Blocksy 其他字串鍵與網址鍵：有會讀資料的短代碼 → 擋下、沒有建立（舊版建得出來）；Blocksy 本來就有的照收並警告；選單網址經 esc_url_raw 後沒有 [',
+		static function () use ( $g_sc, $g_code, $g_new ) {
+			$bad  = [];
+			$name = 'ysmcp03-140e [jet_engine component=option page=p field=f]';
+			$r    = \YangSheep\MCP\Tools\Core\YSMenuTools::create_menu( [ 'name' => $name ] );
+			if ( is_array( $r ) && (int) ( $r['menu_id'] ?? 0 ) > 0 ) {
+				$menu = wp_get_nav_menu_object( (int) $r['menu_id'] );
+				if ( $menu instanceof \WP_Term && 0 === strpos( $menu->name, 'ysmcp03-140e' ) ) {
+					wp_delete_nav_menu( (int) $r['menu_id'] ); // 舊版建出來了：刪掉。
+				}
+			}
+			if ( ! $g_sc( $r ) ) {
+				$bad[] = [ 'menu-name', $g_code( $r ) ];
+			}
+			$r = \YangSheep\MCP\Tools\Core\YSMenuTools::clean_url( 'https://example.com/ysmcp03-140e/[jet_engine' . "\u{00A0}" . 'component=option]' );
+			if ( ! is_string( $r ) || false !== strpos( $r, '[' ) ) {
+				$bad[] = [ 'menu-url（esc_url_raw 應把 [ 換成 %5B）', $g_code( $r ) ];
+			}
+			$w   = \YangSheep\MCP\Tools\Blocksy\YSBlocksyWhitelist::class;
+			$out = $w::check( 'blog_structure', $g_new, 'grid', null );
+			if ( [] === $out['errors'] || 'unsafe' !== $out['errors'][0]['kind'] || false === strpos( $out['errors'][0]['message'], '短代碼' ) ) {
+				$bad[] = [ 'blocksy-other', $out ];
+			}
+			$out = $w::check( 'blog_structure', [ 'button_link' => 'https://example.com/ysmcp03-140e/[jet_engine]' ], [], null );
+			if ( [] === $out['errors'] || 'unsafe' !== $out['errors'][0]['kind'] ) {
+				$bad[] = [ 'blocksy-url', $out ];
+			}
+			$out = $w::check( 'blog_structure', 'b ' . $g_new, 'a ' . $g_new, null );
+			if ( [] !== $out['errors'] || false === strpos( implode( ' ', $out['warnings'] ), '既有內容' ) ) {
+				$bad[] = [ 'blocksy-legacy', $out ];
+			}
+			$out = $w::check( 'blog_structure', 'grid', 'simple', null );
+			if ( [] !== $out['errors'] ) {
+				$bad[] = [ 'blocksy-plain', $out ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
 		}
 	);
 } catch ( \Throwable $e ) {

@@ -1281,6 +1281,58 @@ try {
 	}
 	$v = $t_val( $A['cct-item-save'], [ 'cct' => $cslug, 'fields' => [ 'title' => 'A & B > C', 'body' => '<p>段落 <strong>粗</strong> <a href="https://example.com/?a=1&amp;b=2">連結</a><img src="https://example.com/x.png" alt="x"></p>' ] ] );
 	$t_ok( '[4] 正常的文字與 HTML 照收', true === $v, $t_msg( $v ) );
+	// 1.4.0 第五次審查 F1：text、textarea（含 repeater 子欄位）與其他存字串的欄位也不收會讀資料的短代碼（以前只有 wysiwyg 過 YSHtmlGuard）。
+	$sc_opt = '[jet_engine component="option" page="ysmcp03j-none" field="ysmcp03j_none"]';
+	$sc_bad = [
+		'text 寫 [jet_engine …]'          => [ 'source' => $sc_opt ],
+		'text 開頭是名稱 jet_engine …]'      => [ 'source' => 'jet_engine component=option page=ysmcp03j-none field=ysmcp03j_none]' ],
+		'text 結尾單獨一個 ['               => [ 'source' => $T . ' 價格 [' ],
+		'repeater 子欄位 text 寫 [acf …]'   => [ 'slides' => [ [ 'label' => '[acf field="ysmcp03j_x" post_id="option"]' ] ] ],
+	];
+	$sc_count = $t_count( $T );
+	foreach ( $sc_bad as $label => $fields ) {
+		$in = [
+			'cct'    => $cslug,
+			'fields' => array_merge( [ 'title' => $T . '-短代碼' ], $fields ),
+		];
+		$v  = $t_val( $A['cct-item-save'], $in );
+		$x  = $t_run( $A['cct-item-save'], $in );
+		$t_ok( '[4] F1 短代碼拒絕（' . $label . '）：ys_validate 與執行都回 ys_mcp_data_shortcode、沒寫入（舊版寫得進去）', $t_err_has( $v, 'ys_mcp_data_shortcode' ) && $t_err_has( $x, 'ys_mcp_data_shortcode' ) && $sc_count === $t_count( $T ), $t_msg( $v ) );
+		if ( $sc_count !== $t_count( $T ) ) {
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$t_tc_table} WHERE title = %s", $T . '-短代碼' ) ); // phpcs:ignore WordPress.DB -- 舊版寫進去了：刪掉。
+		}
+	}
+	// 其他存字串的欄位（直接呼叫 prepare）：textarea、iconpicker、可自訂值的 radio、可自訂值的 checkbox（存成「選項 => true」，鍵也看）。
+	YSJetFields::html_begin( [], [] );
+	$sc_direct = [
+		'textarea'            => YSJetFields::prepare( [ 'name' => 'ta', 'type' => 'textarea' ], "說明\n" . $sc_opt, 'ta' ),
+		'iconpicker'          => YSJetFields::prepare( [ 'name' => 'ic', 'type' => 'iconpicker' ], 'acf field=ysmcp03j_x post_id=option]', 'ic' ),
+		'radio 自訂值'           => YSJetFields::prepare( [ 'name' => 'ra', 'type' => 'radio', 'allow_custom' => true, 'options' => $t_opts( [ 'a' => 'A' ] ) ], '[acf field=ysmcp03j_x post_id=option]', 'ra' ),
+		'checkbox 自訂值（鍵）'     => YSJetFields::prepare( [ 'name' => 'cb', 'type' => 'checkbox', 'allow_custom' => true, 'options' => $t_opts( [ 'a' => 'A' ] ) ], [ 'a', $sc_opt ], 'cb' ),
+	];
+	$sc_miss = array_keys( array_filter( $sc_direct, static fn( $r ) => ! ( is_wp_error( $r ) && 'ys_mcp_data_shortcode' === $r->get_error_code() ) ) );
+	$sc_ok   = YSJetFields::prepare( [ 'name' => 'ta', 'type' => 'textarea' ], "價格 [ 元\nACF 教學", 'ta' );
+	$t_ok( '[4] F1 prepare：textarea、iconpicker、可自訂的 radio 與 checkbox 有短代碼 → ys_mcp_data_shortcode；「價格 [ 元」「ACF 教學」照收', [] === $sc_miss && is_string( $sc_ok ), $t_json( [ $sc_miss, is_wp_error( $sc_ok ) ? $sc_ok->get_error_code() : $sc_ok ] ) );
+	// 舊值本來就有的照收並警告，改成別的短代碼就擋。
+	$sc_new = $t_run( $A['cct-item-save'], [ 'cct' => $cslug, 'fields' => [ 'title' => $T . '-舊短代碼' ] ] );
+	$sc_id  = (int) ( is_array( $sc_new ) ? ( $sc_new['item']['_ID'] ?? 0 ) : 0 );
+	if ( $sc_id > 0 ) {
+		$sc_old = '[acf field="ysmcp03j_old" post_id="option"]';
+		$wpdb->update( $t_tc_table, [ 'source' => $sc_old ], [ '_ID' => $sc_id ] ); // phpcs:ignore WordPress.DB
+		$sc_mod = (string) $t_raw( $sc_id )['cct_modified'];
+		$sc_in  = [ 'cct' => $cslug, 'item_id' => $sc_id, 'expected_modified' => $sc_mod, 'fields' => [ 'title' => $T . '-舊短代碼-改', 'source' => $sc_old ] ];
+		$sc_p   = $t_pre( $A['cct-item-save'], $sc_in );
+		$sc_v   = $t_val( $A['cct-item-save'], $sc_in );
+		$sc_b   = $t_val( $A['cct-item-save'], [ 'cct' => $cslug, 'item_id' => $sc_id, 'expected_modified' => $sc_mod, 'fields' => [ 'source' => '[acf field="ysmcp03j_new" post_id="option"]' ] ] );
+		$t_ok(
+			'[4] F1 舊值本來就有的短代碼照收、預覽附警告；改成新的短代碼 → ys_mcp_data_shortcode',
+			true === $sc_v && is_array( $sc_p ) && false !== mb_strpos( $t_json( $sc_p['warnings'] ?? [] ), '既有內容' ) && $t_err_has( $sc_b, 'ys_mcp_data_shortcode' ),
+			$t_msg( $sc_v ) . ' / ' . $t_json( is_array( $sc_p ) ? ( $sc_p['warnings'] ?? [] ) : $sc_p ) . ' / ' . $t_msg( $sc_b )
+		);
+		$wpdb->delete( $t_tc_table, [ '_ID' => $sc_id ] ); // phpcs:ignore WordPress.DB
+	} else {
+		$t_ok( '[4] F1 舊值測項：建立暫時資料', false, $t_msg( $sc_new ) );
+	}
 
 	// 個資與秘密、readable filter。
 	$pc9  = $t_run( $A['cct-item-save'], [ 'cct' => $cslug, 'fields' => [ 'title' => $T . '-pii' ] ] );
@@ -1515,6 +1567,39 @@ try {
 	$t_ok( '[5] 讀回不一致：回錯、option 還原成寫入前', $t_err_has( $m, 'ys_mcp_jet_readback_mismatch' ) && maybe_serialize( $before_raw ) === maybe_serialize( get_option( $hslug ) ), $t_msg( $m ) );
 	$e = $t_run( $A['options-update'], $base + [ 'values' => [ 'slide' => [] ] ] );
 	$t_ok( '[5] 清空輪播（[]）', is_array( $e ) && [] === get_option( $hslug )['slide'], $t_msg( $e ) );
+	// 1.4.0 第五次審查 F1：選項頁的 text 欄位也不收會讀資料的短代碼；本來就有的照收並警告。
+	$sg = $t_run( $A['options-get'], [ 'page' => $hslug ] );
+	$sb = [
+		'page'          => $hslug,
+		'expected_hash' => (string) ( is_array( $sg ) ? $sg['hash'] : '' ),
+	];
+	$so = get_option( $hslug );
+	foreach (
+		[
+			'text 寫 [jet_engine …]'     => '[jet_engine component="option" page="ysmcp03j-none" field="ysmcp03j_none"]',
+			'text 開頭是名稱 acf …]'       => 'acf field=ysmcp03j_x post_id=option]',
+			'text 寫 [jet-engine_data …]' => '[jet-engine_data dynamic_field_source="object" object_context="current_user"]',
+		] as $label => $val
+	) {
+		$v = $t_val( $A['options-update'], $sb + [ 'values' => [ 'banner' => $val ] ] );
+		$x = $t_run( $A['options-update'], $sb + [ 'values' => [ 'banner' => $val ] ] );
+		$t_ok( '[5] F1 短代碼拒絕（' . $label . '）：ys_validate 與執行都回 ys_mcp_data_shortcode、option 沒動（舊版寫得進去）', $t_err_has( $v, 'ys_mcp_data_shortcode' ) && $t_err_has( $x, 'ys_mcp_data_shortcode' ) && maybe_serialize( $so ) === maybe_serialize( get_option( $hslug ) ), $t_msg( $v ) );
+		if ( maybe_serialize( $so ) !== maybe_serialize( get_option( $hslug ) ) ) {
+			update_option( $hslug, $so ); // 舊版寫進去了：還原。
+		}
+	}
+	$so_old = '[acf field="ysmcp03j_old" post_id="option"]';
+	update_option( $hslug, array_merge( is_array( $so ) ? $so : [], [ 'banner' => $so_old ] ) );
+	$sg2 = $t_run( $A['options-get'], [ 'page' => $hslug ] );
+	$sb2 = [
+		'page'          => $hslug,
+		'expected_hash' => (string) ( is_array( $sg2 ) ? $sg2['hash'] : '' ),
+	];
+	$sp  = $t_pre( $A['options-update'], $sb2 + [ 'values' => [ 'banner' => $so_old ] ] );
+	$sv  = $t_val( $A['options-update'], $sb2 + [ 'values' => [ 'banner' => $so_old ] ] );
+	$sx  = $t_val( $A['options-update'], $sb2 + [ 'values' => [ 'banner' => '[acf field="ysmcp03j_new" post_id="option"]' ] ] );
+	$t_ok( '[5] F1 選項頁舊值本來就有的短代碼照收、預覽附警告；改成新的 → ys_mcp_data_shortcode', true === $sv && is_array( $sp ) && false !== mb_strpos( $t_json( $sp['warnings'] ?? [] ), '既有內容' ) && $t_err_has( $sx, 'ys_mcp_data_shortcode' ), $t_msg( $sv ) . ' / ' . $t_msg( $sx ) );
+	update_option( $hslug, $so );
 
 	// separate 儲存：每個欄位一個 option。
 	$sslug = $T . '-sep';

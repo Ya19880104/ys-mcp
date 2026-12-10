@@ -328,7 +328,8 @@ final class YSJetOptionsTools {
 		$errors          = [];
 		$submit          = [];
 		$expected        = [];
-		// wysiwyg 交給 YSHtmlGuard 跟選項頁目前的值比。
+		$codes           = [];
+		// wysiwyg 交給 YSHtmlGuard、其他字串欄位交給 YSShortcodeGuard，跟選項頁目前的值比。
 		YSJetFields::html_begin( $fields, $values );
 		foreach ( $given as $name => $value ) {
 			$name = (string) $name;
@@ -347,6 +348,7 @@ final class YSJetOptionsTools {
 			$prepared = YSJetFields::prepare( $fields[ $name ], $value, $name );
 			if ( is_wp_error( $prepared ) ) {
 				$errors[] = $prepared->get_error_message();
+				$codes[]  = $prepared->get_error_code();
 				continue;
 			}
 			$submit[ $name ] = $prepared;
@@ -354,7 +356,7 @@ final class YSJetOptionsTools {
 			$expected[ $name ] = $page->maybe_apply_sanitize_callback( wp_slash( $prepared ), $prepared_fields[ $name ] );
 		}
 		if ( [] !== $errors ) {
-			return YSJetCctTools::field_errors( $errors );
+			return YSJetCctTools::field_errors( $errors, $codes );
 		}
 		return [
 			'page'     => $page,

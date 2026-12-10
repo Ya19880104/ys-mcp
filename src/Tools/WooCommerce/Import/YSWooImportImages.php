@@ -62,6 +62,19 @@ final class YSWooImportImages {
 			$aid = isset( $img['attachment_id'] ) && is_numeric( $img['attachment_id'] ) ? (int) $img['attachment_id'] : 0;
 			$alt = is_scalar( $img['alt'] ?? null ) ? mb_substr( sanitize_text_field( (string) $img['alt'] ), 0, 300 ) : '';
 			$tit = is_scalar( $img['title'] ?? null ) ? mb_substr( sanitize_text_field( (string) $img['title'] ), 0, 200 ) : '';
+			// 1.4.0 第五次審查 F1：替代文字與標題也不收會讀資料的短代碼（存進附件，會被動態標籤、巨集接出去；給 attachment_id 時跟媒體目前的替代文字比）。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value(
+				[
+					'alt'   => $alt,
+					'title' => $tit,
+				],
+				$aid > 0 && metadata_exists( 'post', $aid, '_wp_attachment_image_alt' ) ? [ 'alt' => (string) get_post_meta( $aid, '_wp_attachment_image_alt', true ) ] : null,
+				$where
+			);
+			if ( is_wp_error( $sc ) ) {
+				$errors[] = $sc->get_error_message();
+				continue;
+			}
 			if ( ( '' === $url ) === ( $aid <= 0 ) ) {
 				$errors[] = "{$where}：url 與 attachment_id 要給一個（只能一個）。";
 				continue;
