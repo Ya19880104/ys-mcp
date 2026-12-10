@@ -4,7 +4,7 @@
 
 ### 批次上架與匯入、自訂欄位、JetEngine、ACF、Elementor 動態標籤
 
-升級影響：新增資料表 `ys_mcp_jobs`（資料表版本 10，放商品匯入的背景工作）；降回 1.3.0 不會刪這張表，可以直接降。
+升級影響：新增資料表 `ys_mcp_jobs`（資料表版本 10，放商品匯入的背景工作）；既有連線的 Blocksy 發布授權改成自動（見下）。降回 1.3.0 不會刪這張表，可以直接降（Blocksy 發布在 1.3.0 照舊一律要核准）。
 
 **WooCommerce 批次上架（取代匯入外掛）**
 
@@ -39,6 +39,19 @@
 - 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告；照字面顯示請寫 `&#91;`（兩層括號 `[[…]]` 不算跳脫，Elementor 文字編輯器會再執行一次）；用 HTML 標籤、`%xx`、反斜線把名稱拆開的也擋（看存檔過濾後的樣子）；JetEngine 會跑短代碼的欄位，`[` 後面名稱夾了標籤、`%`、反斜線的也擋；沒有閉合的開頭（例：標題「新品 [jet_engine」）也擋，純文字標題、meta、選項都一樣；已知限制：JetEngine 巨集換成的是站上既有資料，不是透過 MCP 寫入的資料不在檢查範圍；外掛可用 `ys_mcp_data_shortcodes` 再加。
 - `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
 - JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
+
+**站主自己維護全站外觀**
+
+- `blocksy-changeset-publish` 不再是「永遠要核准」，風險改成寫入：新授權預設自動，可以在授權表改成要核准。發布前照樣存整份主題設定與受影響小工具的快照，發布後逐鍵讀回，站上已被改過的鍵拒收；要復原用 `blocksy-restore`（仍然一律要核准）。
+- 升級時，已經在用的連線裡 `blocksy-changeset-publish` 的授權由「要核准」改成「自動」（只改這一支，只在從 1.4.0 以前的版本升上來時跑一次）；稽核紀錄寫一筆系統紀錄。要核准的話可以在授權表改回。
+- `greenshift-class-upsert` 不再是「永遠要核准」，維持破壞性：新授權預設要核准，管理員可以改成自動；核准規則是「自己核准」的帳號可以核准自己的單。
+
+**核准規則加「不用核准（直接執行）」**
+
+- 「核准規則」每個角色多一個選項「不用核准（直接執行）」。帳號有多個角色時取最寬的一個（不用核准 > 自己核准 > 只有管理員）。預設規則不變。
+- 規則是「不用核准」的帳號，AI 的呼叫不建核准單、直接執行，包含授權設成要核准的工具、破壞性工具與條件核准；稽核紀錄標「依核准規則不用核准」。
+- 例外照樣建核准單：「永遠要核准」的工具與依輸入判成破壞性的呼叫（可能動到金額或清掉資料），只有網站管理員能核准；寫入原始 HTML 仍要核准，本人可以核准。
+- 開了執行前備份（UpdraftPlus）時，要先備份的呼叫由系統代為核准，備份完成才執行。
 
 **修正（1.0.0 起就有）**
 
