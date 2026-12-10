@@ -1595,7 +1595,7 @@ try {
 			[ 'Dynamic Field meta＋JetEngine 文章欄位', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta' => 'ysmcp03_140e_jet' ] ],
 			[ 'Dynamic Field meta＋自填站上有的一般 meta 鍵', $e_wf, [ 'dynamic_field_source' => 'meta', 'dynamic_field_post_meta_custom' => 'ysmcp03_140e_plain' ] ],
 			[ 'Dynamic Field object＋文章欄位（選單與自填）', $e_wf, [ 'dynamic_field_source' => 'object', 'dynamic_field_post_object' => 'post_excerpt', 'dynamic_field_post_meta_custom' => 'post_title' ] ],
-			[ 'Dynamic Field callback date、格式只有 %s 與白名單巨集、情境 parent_object', $e_wf, $e_cb( 'date' ) + $e_fmt( '<b>%s</b> #%current_id% 50% off' ) + [ 'object_context' => 'parent_object' ] ],
+			[ 'Dynamic Field callback date、格式只有 %s 與白名單巨集、情境 parent_object', $e_wf, $e_cb( 'date' ) + $e_fmt( '<b>%s</b> #%%current_id%% 50%% off' ) /* 第四次審查 B：sprintf 欄位照字面的 % 要寫 %%（「% o」是八進位轉換） */ + [ 'object_context' => 'parent_object' ] ],
 			[ 'Dynamic Image JetEngine 媒體欄位＋文章連結', $e_wi, [ 'dynamic_image_source' => 'ysmcp03_140e_jimg', 'linked_image' => 'yes', 'image_link_source' => '_permalink' ] ],
 			[ 'Dynamic Link query 參數用 %current_id%', $e_wl, [ 'add_query_args' => 'yes', 'query_args' => '_post_id=%current_id%', 'link_label' => 'ysmcp03 看更多' ] ],
 			[ 'Dynamic Terms 公開分類法', $e_wt, [ 'from_tax' => 'category' ] ],
@@ -3141,9 +3141,9 @@ try {
 	);
 	// 結尾只寫名稱開頭幾個字（「[jet_e」）：AI 做不出這種標題給 %title% 補。
 	$e_try(
-		'[17] 3 結尾只寫名稱開頭：標題「[jet_e」「新品 [ac」「x [elementor-ele」→ ys_mcp_data_shortcode；結尾只有「[」、「[x」「[jet_e]」照收',
+		'[17] 3 結尾只寫名稱開頭：標題「[jet_e」「新品 [ac」「x [elementor-ele」（第四次審查起結尾只有「[」的也擋）→ ys_mcp_data_shortcode；「[x」「[jet_e]」「中間 [ 元」照收',
 		static function () use ( $e_json ) {
-			$deny = [ '[jet_e', '新品 [ac', 'x [elementor-ele' ];
+			$deny = [ '[jet_e', '新品 [ac', 'x [elementor-ele', '價格 [' ];
 			$miss = [];
 			foreach ( $deny as $title ) {
 				$r = YSHtmlGuard::check_document( $title, '', 'title' );
@@ -3151,7 +3151,7 @@ try {
 					$miss[ $title ] = is_wp_error( $r ) ? $r->get_error_code() : $r;
 				}
 			}
-			$open = [ YSHtmlGuard::check_document( '價格 [', '', 'title' ), YSHtmlGuard::check_document( '價格 [x', '', 'title' ), YSHtmlGuard::check_document( '[jet_e] 字面', '', 'title' ) ];
+			$open = [ YSHtmlGuard::check_document( '價格 [ 元', '', 'title' ), YSHtmlGuard::check_document( '價格 [x', '', 'title' ), YSHtmlGuard::check_document( '[jet_e] 字面', '', 'title' ) ];
 			return [] === $miss && [ [], [], [] ] === $open ? true : $e_json( [ $miss, $open ] );
 		}
 	);
@@ -3179,6 +3179,226 @@ try {
 			$ok    = ! $a['error'] && 'ysmcp03 新 [acf' === $title && false !== strpos( $warn, '既有內容含會讀資料的短代碼' )
 				&& $b['error'] && YSShortcodeGuard::CODE === $b['code'] && $c['error'] && YSShortcodeGuard::CODE === $c['code'] && $same;
 			return $ok ? true : $e_json( [ $a['code'], mb_substr( $a['text'], 0, 200 ), $title, $b['code'], $c['code'], $same ] );
+		}
+	);
+
+	// ═══════════════ 18. 第四次審查：[ 與名稱分兩段、巨集相鄰、sprintf 轉換、filter 名稱的字元、Listing Injections ═══════════════
+	// 直接改標題（不經過 MCP、不留修訂版），示範與還原用。
+	$e18title = static function ( int $pid, string $title ) use ( $wpdb ): void {
+		$wpdb->update( $wpdb->posts, [ 'post_title' => $title ], [ 'ID' => $pid ] ); // phpcs:ignore WordPress.DB
+		clean_post_cache( $pid );
+	};
+	$e18has  = null !== YSElementorDynamic::tag( 'post-title' );
+	$e18text = static fn( string $id, array $settings ): array => [ 'id' => $id, 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => [ 'editor' => '', '__dynamic__' => [ 'editor' => YSElementorDynamic::to_text( $id . 'd', 'post-title', $settings ) ] ], 'elements' => [] ];
+	$e_try(
+		'[18] 示範（前台渲染）：文字編輯器綁 post-title、before＝「[」，文章標題「jet_engine component=meta_field …]」→ 前台接起來執行、印出 meta 值；反方向（標題「x [」、after＝「jet_engine …]」）一樣',
+		static function () use ( $e17page, $e17write, $e18title, $e18text, $e18has, $e_render, $e_json ) {
+			if ( ! $e18has ) {
+				return [ 'skip' => '站上沒有 Elementor 的 post-title 動態標籤' ];
+			}
+			$out = [];
+			foreach ( [ 'before' => '前台 C 值 ysmcp03', 'after' => '前台 D 值 ysmcp03' ] as $side => $value ) {
+				[ $pid ] = $e17page( 'ysmcp03-140e 分兩段 ' . $side, [] );
+				update_post_meta( $pid, 'ysmcp03_140e_front', $value );
+				$code = 'jet_engine component=meta_field post_id=' . $pid . ' field=ysmcp03_140e_front]';
+				$e17write( $pid, [ $e18text( 'e18t' . $side, 'before' === $side ? [ 'before' => '[' ] : [ 'after' => $code ] ) ] );
+				$e18title( $pid, 'before' === $side ? $code : 'ysmcp03-140e x [' );
+				try {
+					$html = $e_render( $pid );
+				} finally {
+					$e18title( $pid, 'ysmcp03-140e 分兩段 ' . $side ); // 清理只刪標題有前綴的，先改回來。
+				}
+				$out[ $side ] = false !== strpos( $html . do_shortcode( $html ), $value ) ? true : mb_substr( wp_strip_all_tags( $html ), 0, 200 );
+			}
+			return [ 'before' => true, 'after' => true ] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[18] A1 element-set-content 動態標籤 post-title：before「[」「x [ 」、after「jet_engine component=option …]」「ngine component=option …]」「cf field=… post_id=option]」、fallback「jet_engine …]」→ ys_mcp_data_shortcode、頁面沒動（舊版 before「[」會寫進去）；before「價格：」、after「（含稅）」「engines 說明」「e 元」照寫',
+		static function () use ( $e17page, $e18has, $e_call, $e_lock, $e_raw, $e_json, $e17opt ) {
+			if ( ! $e18has ) {
+				return [ 'skip' => '站上沒有 Elementor 的 post-title 動態標籤' ];
+			}
+			[ $pid ] = $e17page( 'ysmcp03-140e 動態標籤邊界', [ [ 'id' => 'e18w1', 'elType' => 'widget', 'widgetType' => 'text-editor', 'settings' => [ 'editor' => '<p>ysmcp03</p>' ], 'elements' => [] ] ] );
+			$set     = static fn( array $s ): array => $e_call( 'element-set-content', [ 'post_id' => $pid, 'element_id' => 'e18w1', 'dynamic' => [ 'editor' => [ 'tag' => 'post-title', 'settings' => $s ] ] ] + $e_lock( $pid ) );
+			$bad     = [];
+			foreach (
+				[
+					[ 'before' => '[' ],
+					[ 'before' => 'x [ ' ],
+					[ 'after' => 'jet_engine ' . $e17opt . ']' ],
+					[ 'after' => 'ngine ' . $e17opt . ']' ],
+					[ 'after' => 'cf field="ysmcp03_x" post_id="option"]' ],
+					[ 'fallback' => 'jet_engine ' . $e17opt . ']' ],
+				] as $s
+			) {
+				$raw = $e_raw( $pid );
+				$r   = $set( $s );
+				if ( ! $r['error'] || YSShortcodeGuard::CODE !== $r['code'] || $raw !== $e_raw( $pid ) ) {
+					$bad[] = [ $s, $r['code'], $raw === $e_raw( $pid ) ];
+				}
+			}
+			foreach ( [ [ 'before' => '價格：' ], [ 'after' => '（含稅）' ], [ 'after' => 'engines 說明' ], [ 'after' => 'e 元' ] ] as $s ) {
+				$r = $set( $s );
+				if ( $r['error'] ) {
+					$bad[] = [ $s, $r['code'], mb_substr( $r['text'], 0, 200 ) ];
+				}
+			}
+			return [] === $bad ? true : $e_json( $bad );
+		}
+	);
+	$e_try(
+		'[18] A1／A2 post-update 標題「jet_engine component=option …]」「ysmcp03-140e x [」「jet_engine component=meta_field … ] [」→ ys_mcp_data_shortcode、標題沒動（舊版寫得進去）',
+		static function () use ( $e_json, $e15legacy, $e18title, $e17opt ) {
+			$before = (string) get_post_field( 'post_title', $e15legacy );
+			$bad    = [];
+			foreach ( [ 'jet_engine ' . $e17opt . ']', 'ysmcp03-140e x [', 'jet_engine component=meta_field post_id=1 field=ysmcp03_x] [' ] as $title ) {
+				$r = YSPostTools::update_post( [ 'post_id' => $e15legacy, 'title' => $title ] );
+				clean_post_cache( $e15legacy );
+				$now = (string) get_post_field( 'post_title', $e15legacy );
+				if ( ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() || $now !== $before ) {
+					$bad[] = [ $title, is_wp_error( $r ) ? $r->get_error_code() : 'written', $now ];
+					$e18title( $e15legacy, $before ); // 舊版寫進去了：還原。
+				}
+			}
+			return [] === $bad ? true : $e_json( $bad );
+		}
+	);
+	$e_try(
+		'[18] A 共用檢查：開頭是名稱（「  jet_engine …]」「<p>acf field=…]</p>」「jet-engine_data x]」、meta 值「acf …]」）、結尾單獨一個 [（「x [ 」「<p>說明 [</p>」）→ ys_mcp_data_shortcode；「ACF 教學」「acf 教學」「acf/testimonial」「jet_engine_note 說明」「acfx y」「jet-engine」「acf」「價格 [ 元」、ACF 區塊（屬性 name＝acf/testimonial）照收',
+		static function () use ( $e_json, $e17opt ) {
+			$deny = [
+				'lead-space' => [ '  jet_engine ' . $e17opt . ']', 'title' ],
+				'lead-tag'   => [ '<p>acf field="ysmcp03_x" post_id="option"]</p>', 'content' ],
+				'lead-alias' => [ 'jet-engine_data source=x]', 'title' ],
+				'tail-space' => [ 'x [ ', 'title' ],
+				'tail-tag'   => [ '<p>說明 [</p>', 'content' ],
+			];
+			$miss = [];
+			foreach ( $deny as $label => [ $text, $field ] ) {
+				$r = YSHtmlGuard::check_document( $text, '', $field );
+				if ( ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() ) {
+					$miss[ $label ] = is_wp_error( $r ) ? $r->get_error_code() : $r;
+				}
+			}
+			$meta = YSHtmlGuard::check_value( [ 'note' => 'acf field=ysmcp03_x post_id=option]' ], null, 'meta' );
+			if ( ! is_wp_error( $meta ) || YSShortcodeGuard::CODE !== $meta->get_error_code() ) {
+				$miss['meta'] = is_wp_error( $meta ) ? $meta->get_error_code() : $meta;
+			}
+			$open = [];
+			foreach ( [ 'ACF 教學', 'acf 教學', 'acf/testimonial', 'jet_engine_note 說明', 'acfx y', 'jet-engine', 'acf', '價格 [ 元' ] as $text ) {
+				$r = YSHtmlGuard::check_document( $text, '', 'title' );
+				if ( [] !== $r ) {
+					$open[ $text ] = is_wp_error( $r ) ? $r->get_error_code() : $r;
+				}
+			}
+			$block = YSShortcodeGuard::check_document( '<!-- wp:acf/testimonial {"name":"acf/testimonial","data":{"quote":"ysmcp03"},"mode":"preview"} /-->', '', 'content' );
+			if ( [] !== $block ) {
+				$open['acf-block'] = is_wp_error( $block ) ? $block->get_error_code() : $block;
+			}
+			return [] === $miss && [] === $open ? true : $e_json( [ $miss, $open ] );
+		}
+	);
+	// A2 與 (c)：巨集（或欄位值）相鄰。[ 說明, 元件, 設定, 設定路徑 ]
+	foreach (
+		[
+			[ 'Dynamic Field 格式 %%title%%%%title%%%s（正規化後全是萬用字元）', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%%title%%%%title%%%s' ], 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 %%title%% %s（中間只有空白）', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%%title%% %s' ], 'dynamic_field_format' ],
+			[ 'Multi-day Calendar event_content＝%title% %current_id%', $e15mc, [ 'event_content' => '%title% %current_id%' ], 'event_content' ],
+			// B：sprintf 欄位的其他轉換。
+			[ 'Dynamic Field 格式 %\'[11sjet_engine component=option …]（用 [ 補齊寬度）', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%\'[11sjet_engine ' . $e17opt . ']' ], 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 %c%s', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%c%s' ], 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 %d %s', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%d %s' ], 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 %5s', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%5s' ], 'dynamic_field_format' ],
+			[ 'Dynamic Field 格式 %05.1f 與 %s', $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => '%05.1f 與 %s' ], 'dynamic_field_format' ],
+			[ 'Maps Listing 標記自訂輸出 %c', $e15map, [ 'marker_label_custom' => 'yes', 'marker_label_custom_output' => '%c' ], 'marker_label_custom_output' ],
+		] as [ $e_l, $e_w, $e_s, $e_path ]
+	) {
+		$e_try(
+			'[18] ' . $e_l . ' → datasource_denied（' . $e_path . '）',
+			static function () use ( $e_json, $e_w, $e_s, $e_path, $e_has_jet ) {
+				if ( ! $e_has_jet ) {
+					return [ 'skip' => '站上沒有 JetEngine' ];
+				}
+				$errors = YSElementorDataSources::check( $e_w, $e_s, 'h18' );
+				return 'datasource_denied' === ( $errors[0]['code'] ?? '' ) && $e_path === ( $errors[0]['path'] ?? '' ) ? true : $e_json( $errors );
+			}
+		);
+	}
+	$e_try(
+		'[18] 照收：event_content「%title%」（預設值）、「%title%<br>%current_date%」；Dynamic Field 格式「%s」「%1$s 公里」「%2$s」「50%% %s」「<b>%s</b>（%%title%%）」「%title%：%s」；Maps 標記「%s km」',
+		static function () use ( $e_json, $e_has_jet, $e15mc, $e15wf, $e15map ) {
+			if ( ! $e_has_jet ) {
+				return [ 'skip' => '站上沒有 JetEngine' ];
+			}
+			$open = [];
+			foreach ( [ '%title%', '%title%<br>%current_date%' ] as $s ) {
+				$open[ 'mc ' . $s ] = YSElementorDataSources::check( $e15mc, [ 'event_content' => $s ], 'h18' );
+			}
+			foreach ( [ '%s', '%1$s 公里', '%2$s', '50%% %s', '<b>%s</b>（%%title%%）', '%title%：%s' ] as $s ) {
+				$open[ 'wf ' . $s ] = YSElementorDataSources::check( $e15wf, [ 'dynamic_field_custom' => 'yes', 'dynamic_field_format' => $s ], 'h18' );
+			}
+			$open['map'] = YSElementorDataSources::check( $e15map, [ 'marker_label_custom' => 'yes', 'marker_label_custom_output' => '%s km' ], 'h18' );
+			return [] === array_filter( $open ) ? true : $e_json( array_filter( $open ) );
+		}
+	);
+	$e_try(
+		'[18] 小 3：filter 加的名稱「ysmcp03.x:y」：標題結尾「[ysmcp03.x」、開頭「ysmcp03.x:y a=1]」→ ys_mcp_data_shortcode（舊版只認 [\w-]）；「[ysmcp03.z」照收',
+		static function () use ( $e_json ) {
+			$add = static fn( $list ): array => array_merge( (array) $list, [ 'ysmcp03.x:y' ] );
+			add_filter( YSShortcodeGuard::FILTER, $add );
+			try {
+				$a = YSHtmlGuard::check_document( 'ysmcp03 [ysmcp03.x', '', 'title' );
+				$b = YSHtmlGuard::check_document( 'ysmcp03.x:y a=1]', '', 'title' );
+				$c = YSHtmlGuard::check_document( 'ysmcp03 [ysmcp03.z', '', 'title' );
+			} finally {
+				remove_filter( YSShortcodeGuard::FILTER, $add );
+			}
+			$ok = is_wp_error( $a ) && YSShortcodeGuard::CODE === $a->get_error_code() && is_wp_error( $b ) && YSShortcodeGuard::CODE === $b->get_error_code() && [] === $c;
+			return $ok ? true : $e_json( [ is_wp_error( $a ) ? $a->get_error_code() : $a, is_wp_error( $b ) ? $b->get_error_code() : $b, $c ] );
+		}
+	);
+	// 4：JetEngine Listing Injections（插入的範本、依項目 meta 值的條件、靜態項目的情境）。
+	$e18lh = post_type_exists( 'jet-engine' ) ? $e_new_post( [ 'post_title' => 'ysmcp03-140e 注入 不公開類型', 'post_type' => 'jet-engine', 'post_status' => 'publish' ] ) : 0;
+	if ( $e18lh > 0 ) {
+		update_post_meta( $e18lh, '_elementor_page_settings', [ 'listing_source' => 'posts', 'listing_post_type' => 'ysmcp03_140e_hidden' ] );
+	}
+	foreach (
+		[
+			[ '插入的範本列不公開的文章類型', [ 'item' => '__LH__' ], 'datasource_denied', 'item' ],
+			[ '插入的範本不存在', [ 'item' => '999999999' ], 'datasource_not_found', 'item' ],
+			[ '依 meta 值：鍵像個資 billing_phone', [ 'item' => '__LIST__', 'item_condition_type' => 'item_meta', 'meta_key' => 'billing_phone', 'meta_key_val' => '1' ], 'datasource_field_denied', 'meta_key' ],
+			[ '依 meta 值：私有鍵 _edit_lock', [ 'item' => '__LIST__', 'item_condition_type' => 'item_meta', 'meta_key' => '_edit_lock', 'meta_key_val' => '1' ], 'datasource_field_not_found', 'meta_key' ],
+			[ '依 meta 值：值寫短代碼', [ 'item' => '__LIST__', 'item_condition_type' => 'item_meta', 'meta_key' => 'ysmcp03_140e_plain', 'meta_key_val' => '[jet_engine component=option option_name=ysmcp03_140e_none]' ], 'datasource_denied', 'meta_key_val' ],
+			[ '依 meta 值：值寫不開放的巨集', [ 'item' => '__LIST__', 'item_condition_type' => 'item_meta', 'meta_key' => 'ysmcp03_140e_plain', 'meta_key_val' => '%current_user_meta|billing_phone%' ], 'datasource_denied', 'meta_key_val' ],
+			[ '靜態項目情境 current_user', [ 'item' => '__LIST__', 'static_item' => 'yes', 'static_item_context' => 'current_user' ], 'datasource_denied', 'static_item_context' ],
+		] as [ $e_l, $e_row, $e_code, $e_key ]
+	) {
+		$e_try(
+			'[18] 4 Listing Injections：' . $e_l . ' → ' . $e_code . '（injection_items[0].' . $e_key . '）',
+			static function () use ( $e_json, $e_has_jet, $e_list, $e18lh, $e_row, $e_code, $e_key ) {
+				if ( ! $e_has_jet || $e_list <= 0 || $e18lh <= 0 ) {
+					return [ 'skip' => '站上沒有 JetEngine listing' ];
+				}
+				$row    = str_replace( [ '__LH__', '__LIST__' ], [ (string) $e18lh, (string) $e_list ], $e_row );
+				$errors = YSElementorDataSources::check( 'jet-listing-grid', [ 'lisitng_id' => (string) $e_list, 'inject_alternative_items' => 'yes', 'injection_items' => [ $row ] ], 'li18' );
+				return $e_code === ( $errors[0]['code'] ?? '' ) && 'injection_items[0].' . $e_key === ( $errors[0]['path'] ?? '' ) ? true : $e_json( $errors );
+			}
+		);
+	}
+	$e_try(
+		'[18] 4 Listing Injections 照收：插入公開範本、依 meta 值（站上有的一般鍵、值 %current_id%）、依分類、靜態項目情境 default_object',
+		static function () use ( $e_json, $e_has_jet, $e_list ) {
+			if ( ! $e_has_jet || $e_list <= 0 ) {
+				return [ 'skip' => '站上沒有 JetEngine listing' ];
+			}
+			$rows   = [
+				[ 'item' => (string) $e_list, 'item_condition_type' => 'item_meta', 'meta_key' => 'ysmcp03_140e_plain', 'meta_key_compare' => '=', 'meta_key_val' => '%current_id%' ],
+				[ 'item' => (string) $e_list, 'item_condition_type' => 'has_terms', 'tax' => 'category', 'terms' => '1' ],
+				[ 'item' => (string) $e_list, 'static_item' => 'yes', 'static_item_context' => 'default_object' ],
+			];
+			$errors = YSElementorDataSources::check( 'jet-listing-grid', [ 'lisitng_id' => (string) $e_list, 'inject_alternative_items' => 'yes', 'injection_items' => $rows ], 'li18' );
+			return [] === $errors ? true : $e_json( $errors );
 		}
 	);
 } catch ( \Throwable $e ) {

@@ -673,6 +673,15 @@ final class YSElementorDynamic {
 		if ( is_wp_error( $unsafe ) ) {
 			return $unsafe;
 		}
+		// 1.4.0 第四次審查 A：before＋欄位的值＋after 原樣接起來印在頁面上（再經過 do_shortcode）：「[」與名稱分在兩段也會拼成短代碼。
+		// 上面的檢查已經擋 before／after／fallback 本身（結尾單獨的 [、開頭是名稱）；這裡再看跟值接起來的邊界（after 以名稱的結尾幾個字開頭）。
+		$edge = \YangSheep\MCP\Security\YSShortcodeGuard::edge_problem(
+			is_string( $out['before'] ?? null ) ? $out['before'] : '',
+			is_string( $out['after'] ?? null ) ? $out['after'] : ''
+		);
+		if ( null !== $edge ) {
+			return new \WP_Error( \YangSheep\MCP\Security\YSShortcodeGuard::CODE, $where . '：標籤「' . $name . '」的 ' . $edge . '。' . \YangSheep\MCP\Security\YSShortcodeGuard::rule() );
+		}
 		return $out;
 	}
 
