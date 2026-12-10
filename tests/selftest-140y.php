@@ -905,16 +905,19 @@ try {
 		}
 	);
 	$t_try(
-		'[13] products-import 更新列改描述（保留原本的 jet_engine）：預覽的 notes 有舊短代碼警告；執行 updated、讀回一致',
+		'[13] products-import 更新列改描述（保留原本的 jet_engine）：沒先預覽、自動執行 updated，執行列 warnings 有舊短代碼警告（一次）、讀回一致；預覽的 notes 也有',
 		static function () use ( $t_call, $t_row, $t_je, $t_leg, $t_jh, $t_jd, &$t_jid ) {
-			$new  = '<p>舊描述（批次）</p>' . $t_je;
-			$args = [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => $new ] ] ];
-			$pv   = $t_call( 'products-import-preview', $args );
-			$n    = implode( ' ', (array) ( $t_row( $pv, 1 )['notes'] ?? [] ) );
-			$x    = $t_call( 'products-import', $args );
-			$res  = $t_row( $x, 1 );
-			return false !== mb_strpos( $n, $t_leg ) && ! $x['error'] && 'updated' === ( $res['result'] ?? '' ) && [ 'update' ] === ( $res['written'] ?? [] ) && $new === $t_jd( $t_jid )
-				? true : $n . ' / ' . $x['text'];
+			$up  = [ 'match_by' => 'id', 'on_existing' => 'update' ];
+			$new = '<p>舊描述（批次）</p>' . $t_je;
+			// 先直接執行（這一列之前沒有呼叫過預覽）。
+			$x   = $t_call( 'products-import', $up + [ 'rows' => [ [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => $new ] ] ] );
+			$res = $t_row( $x, 1 );
+			$w   = implode( ' ', (array) ( $res['warnings'] ?? [] ) );
+			$ok  = ! $x['error'] && 'updated' === ( $res['result'] ?? '' ) && [ 'update' ] === ( $res['written'] ?? [] ) && 1 === substr_count( $w, $t_leg ) && $new === $t_jd( $t_jid );
+			// 再預覽另一次修改：notes 也要有。
+			$pv  = $t_call( 'products-import-preview', $up + [ 'rows' => [ [ 'product_id' => $t_jid, 'expected_hash' => $t_jh( $t_jid ), 'description' => '<p>舊描述（批次預覽）</p>' . $t_je ] ] ] );
+			$n   = implode( ' ', (array) ( $t_row( $pv, 1 )['notes'] ?? [] ) );
+			return $ok && false !== mb_strpos( $n, $t_leg ) ? true : 'warnings ' . $w . ' / notes ' . $n . ' / ' . $x['text'];
 		}
 	);
 	$t_try(
