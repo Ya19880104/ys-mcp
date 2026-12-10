@@ -15,7 +15,10 @@
  *   條件核准的都直接執行、不開單，稽核寫一筆成功並標「依核准規則不用核准」；永遠要核准（名稱清單、filter、meta）與依輸入算破壞性的照樣開單、
  *   只限網站管理員；tools/list 的說明；規則改回自己核准或只有管理員後照樣要核准（含核准鎖）。
  * 7 執行前備份：決策（純函式）；站上沒有 UpdraftPlus 時，實際「系統代為核准、先備份」的流程記 SKIP。
- * 8 清理：帳號、代理、核准單、稽核；設定（approval_rules、access_policy、updraft_pre_backup）照原始列還原；讀回沒有 ysmcp03- 殘留。
+ * 9 升級遷移（資料表版本 10）：版本 9 存下的授權列（直接寫入模擬）→ Blocksy 發布由「要核准」改「自動」；已是自動的不動；
+ *   greenshift-class-upsert 與其他工具不動；冪等（記號在就不再跑、稽核只一筆）；只在從 <10 升上來時跑。
+ *   經 create_tables() 的整段升級只在站上沒有別人的連線把發布設成要核准時跑（會改到全站的授權列），否則記 SKIP。
+ * 8 清理：帳號、代理、核准單、稽核；設定（approval_rules、access_policy、updraft_pre_backup、_db_version、遷移記號）照原始列還原；讀回沒有 ysmcp03- 殘留。
  * 對外 HTTP 一律擋（pre_http_request）。每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
  *
  * @package YangSheep\MCP
@@ -84,7 +87,9 @@ add_filter( 'send_email_change_email', '__return_false' );
 // 設定表：測前原始列（結尾逐列還原、讀回）。
 $ap_settings = YSTableMaker::table( 'settings' );
 $ap_row      = static fn( string $key ): ?array => $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$ap_settings} WHERE setting_key = %s", $key ), ARRAY_A ); // phpcs:ignore WordPress.DB
-$ap_keys     = [ 'approval_rules', 'access_policy', 'updraft_pre_backup' ];
+$ap_mig_done = '_blocksy_publish_auto_done'; // YSBlocksyPublishMigration::DONE_KEY（base 沒有這個類別，寫字面值）。
+$ap_keys     = [ 'approval_rules', 'access_policy', 'updraft_pre_backup', YSTableMaker::VERSION_KEY, $ap_mig_done ];
+$ap_mig_mark = (int) $wpdb->get_var( 'SELECT COALESCE(MAX(id), 0) FROM ' . YSTableMaker::table( 'audit' ) ); // phpcs:ignore WordPress.DB
 $ap_orig     = [];
 foreach ( $ap_keys as $ap_k ) {
 	$ap_orig[ $ap_k ] = $ap_row( $ap_k );
@@ -635,6 +640,134 @@ try {
 	} else {
 		$ap_skipped( '[7] 不用核准＋要先備份：系統代為核准、備份完成才執行', '真的備份資料庫由 110b 的流程測；這裡只測決策' );
 	}
+
+	/* ═══════ 9. 升級遷移（資料表版本 10） ═══════ */
+	$ap_mig   = '\YangSheep\MCP\Policy\YSBlocksyPublishMigration';
+	$ap_pub   = 'ys-mcp/blocksy-changeset-publish';
+	$ap_gs    = 'ys-mcp/greenshift-class-upsert';
+	$ap_oth   = 'ys-mcp/posts-update';
+	$ap_old   = '2000-01-01 00:00:00';
+	$ap_gtbl  = YSTableMaker::table( 'grants' );
+	$ap_mk    = static function ( string $suffix ) use ( $ap_tag, $ap_adm, &$ap_agents ): int {
+		$made = YSAgentRepository::create( [ 'name' => $ap_tag . '-' . $suffix, 'user_id' => $ap_adm ], $ap_adm );
+		if ( is_wp_error( $made ) ) {
+			throw new \RuntimeException( '建立測試代理失敗：' . $made->get_error_message() );
+		}
+		$ap_agents[] = (int) $made[0];
+		return (int) $made[0];
+	};
+	// 直接寫授權列（模擬版本 9 存下的資料：舊版發布一律被存成要核准）；updated_at 放舊時間，看得出有沒有被改。
+	$ap_put  = static function ( int $agent, string $ability, string $mode ) use ( $wpdb, $ap_gtbl, $ap_old ): void {
+		$wpdb->delete( $ap_gtbl, [ 'agent_id' => $agent, 'ability' => $ability ], [ '%d', '%s' ] ); // phpcs:ignore WordPress.DB
+		$wpdb->insert( $ap_gtbl, [ 'agent_id' => $agent, 'resource_type' => 'ability', 'ability' => $ability, 'mode' => $mode, 'set_by' => 'self', 'created_at' => $ap_old, 'updated_at' => $ap_old ], [ '%d', '%s', '%s', '%s', '%s', '%s', '%s' ] ); // phpcs:ignore WordPress.DB
+	};
+	$ap_g    = static fn( int $agent, string $ability ): array => (array) $wpdb->get_row( $wpdb->prepare( "SELECT mode, set_by, updated_at FROM {$ap_gtbl} WHERE agent_id = %d AND ability = %s AND resource_type = 'ability'", $agent, $ability ), ARRAY_A ); // phpcs:ignore WordPress.DB
+	$ap_m1   = $ap_mk( 'mig1' );
+	$ap_m2   = $ap_mk( 'mig2' );
+	$ap_seed = static function () use ( $ap_put, $ap_m1, $ap_m2, $ap_pub, $ap_gs, $ap_oth ): void {
+		$ap_put( $ap_m1, $ap_pub, 'approval' );
+		$ap_put( $ap_m1, $ap_gs, 'approval' );
+		$ap_put( $ap_m1, $ap_oth, 'approval' );
+		$ap_put( $ap_m2, $ap_pub, 'auto' );
+		$ap_put( $ap_m2, $ap_gs, 'approval' );
+	};
+	// 遷移後應有的樣子：m1 的發布變自動（updated_at 更新、set_by 不動）；m2 的發布本來就自動、整列不動；greenshift 與其他工具都不動。
+	$ap_after = static function () use ( $ap_g, $ap_m1, $ap_m2, $ap_pub, $ap_gs, $ap_oth, $ap_old ) {
+		$now = [
+			'm1_pub' => $ap_g( $ap_m1, $ap_pub ),
+			'm1_gs'  => $ap_g( $ap_m1, $ap_gs ),
+			'm1_oth' => $ap_g( $ap_m1, $ap_oth ),
+			'm2_pub' => $ap_g( $ap_m2, $ap_pub ),
+			'm2_gs'  => $ap_g( $ap_m2, $ap_gs ),
+		];
+		$ok = 'auto' === ( $now['m1_pub']['mode'] ?? '' ) && 'self' === ( $now['m1_pub']['set_by'] ?? '' ) && $ap_old !== ( $now['m1_pub']['updated_at'] ?? $ap_old )
+			&& [ 'mode' => 'auto', 'set_by' => 'self', 'updated_at' => $ap_old ] === $now['m2_pub']
+			&& [ 'mode' => 'approval', 'set_by' => 'self', 'updated_at' => $ap_old ] === $now['m1_gs']
+			&& [ 'mode' => 'approval', 'set_by' => 'self', 'updated_at' => $ap_old ] === $now['m1_oth']
+			&& [ 'mode' => 'approval', 'set_by' => 'self', 'updated_at' => $ap_old ] === $now['m2_gs'];
+		return $ok ? true : wp_json_encode( $now, JSON_UNESCAPED_UNICODE );
+	};
+	$ap_mig_audit = static fn(): array => (array) $wpdb->get_col( $wpdb->prepare( 'SELECT message FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE id > %d AND error_code = %s AND agent_id = 0', $ap_mig_mark, 'system_publish_default_auto' ) ); // phpcs:ignore WordPress.DB
+	$ap_try(
+		'[9] 遷移類別：只改 blocksy-changeset-publish、從資料表版本 10 以前升上來才跑（9、1 跑；10、11、空字串、非數字不跑）',
+		static function () use ( $ap_mig, $ap_pub, $ap_mig_done ) {
+			if ( ! class_exists( $ap_mig ) ) {
+				return '沒有 YSBlocksyPublishMigration';
+			}
+			$ok = $ap_pub === $ap_mig::ABILITY && 10 === $ap_mig::SINCE && $ap_mig_done === $ap_mig::DONE_KEY && 'system_publish_default_auto' === $ap_mig::EVENT
+				&& $ap_mig::applies( '9' ) && $ap_mig::applies( '1' ) && ! $ap_mig::applies( '10' ) && ! $ap_mig::applies( '11' ) && ! $ap_mig::applies( '' ) && ! $ap_mig::applies( 'x9' ) && ! $ap_mig::applies( '0' );
+			return $ok ? true : '常數或 applies() 不對';
+		}
+	);
+	$ap_seed();
+	$ap_try(
+		'[9] 版本 9 的授權列 → 遷移：要核准的發布變自動；已是自動的不動；greenshift-class-upsert 與其他工具不動',
+		static function () use ( $ap_mig, $ap_m1, $ap_m2, $ap_after ) {
+			$n = $ap_mig::convert( [ $ap_m1, $ap_m2 ] );
+			if ( 1 !== $n ) {
+				return '改了 ' . wp_json_encode( $n ) . ' 列（應該 1）';
+			}
+			return $ap_after();
+		}
+	);
+	$ap_try(
+		'[9] 冪等：再跑一次一列都不改，結果一樣',
+		static function () use ( $ap_mig, $ap_m1, $ap_m2, $ap_after ) {
+			$n = $ap_mig::convert( [ $ap_m1, $ap_m2 ] );
+			return 0 === $n ? $ap_after() : '第二次改了 ' . wp_json_encode( $n ) . ' 列';
+		}
+	);
+	// 整段升級（create_tables）：會改全站的發布授權列，站上有別人的連線把發布設成要核准就不跑。
+	$ap_others = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$ap_gtbl} WHERE resource_type = 'ability' AND ability = %s AND mode = 'approval' AND agent_id NOT IN (%d, %d)", $ap_pub, $ap_m1, $ap_m2 ) ); // phpcs:ignore WordPress.DB
+	if ( $ap_others > 0 ) {
+		$ap_skipped( '[9] 從版本 9 升級（create_tables）', "站上有 {$ap_others} 個別人的連線把發布設成要核准，整段升級會改到他們的授權" );
+	} else {
+		$ap_seed();
+		$wpdb->delete( $ap_settings, [ 'setting_key' => $ap_mig_done ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+		$ap_try(
+			'[9] 從版本 9 升級（create_tables）：寫回版本 10、發布變自動、其他不動、記號寫入、稽核一筆系統紀錄「1.4.0：Blocksy 發布改為預設自動（依使用者要求）」',
+			static function () use ( $ap_after, $ap_mig_audit, $ap_row, $ap_mig_done ) {
+				if ( ! YSTableMaker::store_version( '9' ) ) {
+					return '版本 9 寫不進去';
+				}
+				$ct = YSTableMaker::create_tables();
+				if ( true !== $ct || YSTableMaker::DB_VERSION !== YSTableMaker::stored_version() ) {
+					return 'create_tables=' . wp_json_encode( $ct ) . ' 版本=' . YSTableMaker::stored_version();
+				}
+				$state = $ap_after();
+				if ( true !== $state ) {
+					return $state;
+				}
+				$audit = $ap_mig_audit();
+				if ( 1 !== count( $audit ) || false === mb_strpos( (string) $audit[0], '1.4.0：Blocksy 發布改為預設自動（依使用者要求）' ) || false === mb_strpos( (string) $audit[0], '1 個連線' ) ) {
+					return '稽核：' . wp_json_encode( $audit, JSON_UNESCAPED_UNICODE );
+				}
+				return is_array( $ap_row( $ap_mig_done ) ) ? true : '沒有記號';
+			}
+		);
+		$ap_try(
+			'[9] 已跑過：記號在時再從版本 9 升一次不再改（之後有人改回要核准的保留）、稽核不重複；從 10 升或新裝都不跑',
+			static function () use ( $ap_mig, $ap_put, $ap_g, $ap_m1, $ap_pub, $ap_mig_audit ) {
+				$ap_put( $ap_m1, $ap_pub, 'approval' );
+				YSTableMaker::store_version( '9' );
+				$ct = YSTableMaker::create_tables();
+				$r1 = $ap_mig::migrate( '10' );
+				$r2 = $ap_mig::migrate( '' );
+				$g  = $ap_g( $ap_m1, $ap_pub );
+				$ok = true === $ct && true === $r1 && true === $r2 && 'approval' === ( $g['mode'] ?? '' ) && 1 === count( $ap_mig_audit() ) && YSTableMaker::DB_VERSION === YSTableMaker::stored_version();
+				return $ok ? true : wp_json_encode( [ $ct, $r1, $r2, $g, count( $ap_mig_audit() ), YSTableMaker::stored_version() ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+		$ap_try(
+			'[9] 沒有記號、從版本 10 升（例：重新啟用）：不跑，要核准的發布保留',
+			static function () use ( $ap_mig, $ap_g, $ap_m1, $ap_pub, $ap_mig_done, $ap_settings, $wpdb ) {
+				$wpdb->delete( $ap_settings, [ 'setting_key' => $ap_mig_done ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+				$ct = YSTableMaker::create_tables();
+				$g  = $ap_g( $ap_m1, $ap_pub );
+				return true === $ct && 'approval' === ( $g['mode'] ?? '' ) && ! $ap_mig::done() ? true : wp_json_encode( [ $ct, $g ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+	}
 } catch ( \Throwable $e ) {
 	$ap_ok( '測具中斷：' . get_class( $e ) . '：' . $e->getMessage() . ' @' . basename( $e->getFile() ) . ':' . $e->getLine(), false );
 } finally {
@@ -666,6 +799,8 @@ try {
 		}
 	}
 	unset( $GLOBALS['ysmcp03_ap_calls'] );
+	// 遷移測項的系統稽核（agent_id 0，本輪新增、事件代碼對得上才刪）。
+	$wpdb->query( $wpdb->prepare( 'DELETE FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE id > %d AND agent_id = 0 AND error_code = %s', $ap_mig_mark, 'system_publish_default_auto' ) ); // phpcs:ignore WordPress.DB
 	// 設定：照原始列還原（逐列）。
 	foreach ( $ap_orig as $ap_k => $ap_r ) {
 		if ( is_array( $ap_r ) ) {
@@ -689,9 +824,10 @@ try {
 	$ap_left_appr   = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'approvals' ) . " WHERE agent_id IN ({$ap_in})" ); // phpcs:ignore WordPress.DB
 	$ap_left_audit  = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'audit' ) . " WHERE agent_id IN ({$ap_in})" ); // phpcs:ignore WordPress.DB
 	$ap_left_grants = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'grants' ) . " WHERE agent_id IN ({$ap_in}) OR ability LIKE 'ysmcp03-ap/%'" ); // phpcs:ignore WordPress.DB
+	$ap_left_audit += (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . YSTableMaker::table( 'audit' ) . ' WHERE id > %d AND agent_id = 0 AND error_code = %s', $ap_mig_mark, 'system_publish_default_auto' ) ); // phpcs:ignore WordPress.DB
 	$ap_left_reg    = array_values( array_filter( $ap_reg, $ap_has ) );
 	$ap_ok(
-		'[8] 清理：帳號、代理、授權、核准單、稽核都刪掉，測試用 ability 取消註冊，設定照原始列還原（approval_rules、access_policy、updraft_pre_backup）',
+		'[8] 清理：帳號、代理、授權、核准單、稽核（含遷移的系統紀錄）都刪掉，測試用 ability 取消註冊，設定照原始列還原（approval_rules、access_policy、updraft_pre_backup、_db_version、遷移記號）',
 		0 === $ap_left_users && 0 === $ap_left_agents && 0 === $ap_left_appr && 0 === $ap_left_audit && 0 === $ap_left_grants && [] === $ap_left_reg && [] === $ap_back,
 		$ap_json( [ 'users' => $ap_left_users, 'agents' => $ap_left_agents, 'approvals' => $ap_left_appr, 'audit' => $ap_left_audit, 'grants' => $ap_left_grants, 'abilities' => $ap_left_reg, 'settings' => $ap_back ] )
 	);

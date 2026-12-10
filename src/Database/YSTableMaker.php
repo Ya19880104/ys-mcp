@@ -26,6 +26,7 @@
  *   舊單 backup_state 是空字串＝不用備份。
  * 10＝jobs（商品匯入的背景工作：工作紀錄、進度、每段的列與結果、圖片物件，值是 JSON，1.4.0）。不是快取：
  *   每日清理只刪完成超過 7 天、或建立超過 30 天的工作（YSImportJobs::cleanup）。
+ *   從 10 以前升上來時另跑一次 YSBlocksyPublishMigration：Blocksy 發布的既有授權由「要核准」改成「自動」。
  *
  * MySQL 與 MariaDB 都要能建：InnoDB、utf8mb4、ROW_FORMAT=DYNAMIC；有索引的字串欄位最長 191
  * （utf8mb4 191 字 = 764 bytes，舊版 InnoDB 單欄索引上限 767 bytes）。
@@ -224,6 +225,8 @@ final class YSTableMaker {
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
+		$from = self::stored_version(); // 升級前的版本（1.4.0 的授權遷移要看；新裝是空字串）。
+
 		foreach ( self::table_sql() as $statement ) {
 			dbDelta( $statement );
 		}
@@ -251,6 +254,11 @@ final class YSTableMaker {
 		// v8：舊版放在 wp_options 的快取、快照、鎖與版本號（YSLegacyStorageMigration）。刪不掉就不寫版本，下次載入再試。
 		if ( ! YSLegacyStorageMigration::migrate() ) {
 			error_log( 'YS MCP：舊版留在 wp_options 的快取沒有清掉，沒有更新資料表版本，下次載入再試。' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return false;
+		}
+
+		// v10（1.4.0）：從 10 以前升上來時，Blocksy 發布的既有授權由「要核准」改成「自動」（跑一次）。失敗就不寫版本，下次載入再試。
+		if ( ! \YangSheep\MCP\Policy\YSBlocksyPublishMigration::migrate( $from ) ) {
 			return false;
 		}
 
