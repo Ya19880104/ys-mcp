@@ -455,6 +455,8 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | 代理、授權、核准單、稽核、OAuth、結構化內容的寫前備份 | 各自的表（agents、grants、approvals、audit、clients、codes、tokens、backups） |
 | 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時）、UpdraftPlus 備份工作紀錄（`updraft_job:<工作 ID>`，7 天，1.1.0） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |
 | 商品匯入的背景工作（工作紀錄、進度、每段結果；完成 7 天或建立 30 天後由每日清理刪，1.4.0） | `ys_mcp_jobs` |
+| 匯入的執行鎖（整批、單列、圖片，1.4.0） | 不存：資料庫 `GET_LOCK`（同一條連線拿多把，要 MySQL 5.7.5／MariaDB 10.0.2 以上） |
+| 匯入寫到一半的標記（1.4.0） | 商品的 post meta `_ys_mcp_import_partial`（帶工作、行號、時間與簽章）、文章的 `_ys_mcp_post_import_partial`；中斷後下一次匯入把核對通過的半成品移到垃圾桶，不永久刪除。`_ys_mcp_` 開頭的 meta 不能經受控 REST 通道寫入 |
 | AI 翻譯一頁的執行鎖 | 不存：資料庫 `GET_LOCK`（鎖名含站台雜湊，請求結束或中斷時資料庫自己放掉） |
 | 預覽連結權杖 | 文章的 post meta `_ys_mcp_preview_tokens`（跟著文章） |
 

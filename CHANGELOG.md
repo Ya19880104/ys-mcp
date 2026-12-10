@@ -9,12 +9,12 @@
 **WooCommerce 批次上架（取代匯入外掛）**
 
 - 新工具 `woocommerce-products-import-preview`、`woocommerce-products-import`：一次最多 50 列，簡單、可變、外部商品；規格與屬性、分類路徑（「父 > 子」，可自動建）、品牌、標籤、相關商品、圖片網址（背景下載）、庫存、運送、Rank Math、自訂欄位一起寫。用 ID、SKU、GTIN 或匯入鍵比對既有商品，`on_existing` 決定更新或略過，`update_fields` 只改指定的欄位群組（取代「匯出→改價→匯回」）。只建草稿自動執行；會上架或改到已上架商品要網站管理員核准。
-- 新工具 `woocommerce-products-import-file`：WooCommerce 匯出格式、`meta:`／`tax:` 欄的 CSV、或自訂欄位對應；先 `dry_run` 看前幾列解析結果與總列數，正式執行一律核准，背景分段跑。`woocommerce-import-job-get`、`woocommerce-import-job-cancel` 查進度、取消。
+- 新工具 `woocommerce-products-import-file`：WooCommerce 匯出格式、`meta:`／`tax:` 欄的 CSV、或自訂欄位對應；先 `dry_run` 看前幾列解析結果與總列數，正式執行一律核准，背景分段跑；中斷的工作會接續，新建到一半的商品核對標記後移到垃圾桶（不永久刪除）。資料庫要 MySQL 5.7.5／MariaDB 10.0.2 以上。`woocommerce-import-job-get`、`woocommerce-import-job-cancel` 查進度、取消。
 - 新工具 `woocommerce-products-bulk-status`：最多 200 個商品改狀態（上架、草稿、待審、私人、垃圾桶）；會上架或動到已上架的商品時要網站管理員核准。
 
 **文章批次匯入**
 
-- 新工具 `posts-import-preview`、`posts-import`：任何可寫的文章類型，一次最多 20 篇；分類與標籤、主圖網址、內文外部圖片下載進媒體庫並換網址、Rank Math、自訂欄位。用 ID、網址代稱或匯入鍵比對，可安全重送；圖片下載有時間預算，沒做完的列下次再送。全是草稿自動執行；發佈、排程或改到已上線文章要核准。
+- 新工具 `posts-import-preview`、`posts-import`：任何可寫的文章類型，一次最多 20 篇；分類與標籤、主圖網址、內文外部圖片下載進媒體庫並換網址、Rank Math、自訂欄位。用 ID、網址代稱或匯入鍵比對，可安全重送；圖片下載有時間預算，沒做完的列下次再送。全是草稿自動執行；發佈、排程或改到已上線文章要核准；清空自訂欄位或項目變少只限網站管理員核准。核准後比對結果變了（例如同代稱的文章被建立）整批不執行、請重新預覽。中斷時新建到一半的文章，下一次匯入移到垃圾桶。
 
 **YS CART 批次上架**
 
@@ -37,7 +37,9 @@
 **其他**
 
 - 新增操作指引：自訂欄位、文章匯入、WooCommerce 匯入、JetEngine、Elementor 動態標籤。
-- 解除安裝時清掉匯入的背景工作與排程；有開清除資料時一併清掉匯入鍵與圖片來源的 meta。
+- 解除安裝時把寫到一半的匯入商品移到垃圾桶、清掉背景工作與排程；有開清除資料時一併清掉匯入鍵與圖片來源的 meta。
+- 受控 REST 通道（`rest-request`）不接受寫入 `_ys_mcp_` 開頭的 meta。
+- ACF repeater／flexible：每列沒送的子欄位保留原值；ACF 雙向關聯要能編輯對方物件，失敗時對方一起還原。
 - YS CART 描述與商品頁籤：HTML 只差寫法（屬性順序、自閉合斜線、引號、實體寫法）時，不再警告「被安全過濾調整過」。
 
 ## 1.3.0（2026-12-08）
