@@ -84,17 +84,30 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 | 圖片與連結來源 | 精選圖片、文章連結、檔案連結、選項頁、ACF、WooCommerce 商品圖與加入購物車 | `user_avatar`、`delete_post_link` |
 | `object_context` | `default_object`、`wp_object`、`parent_object` | 目前登入者、被查看的使用者、文章作者這類情境 |
 | `filter_callback` | 日期、數字、ID 轉標題或連結、選項值轉標籤這類 JetEngine 內建轉換（錯誤訊息會列出全部） | `do_shortcode`、`wp_oembed_get`、`jet_engine_icon_html`、讀使用者資料的、外掛或主題加的自訂函式 |
-| 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`…） | 一般文字、`%s`；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定 |
-| Listing Grid 的 `lisitng_id`、`custom_query_id` | 來源是文章、分類（或它們的 repeater）的 listing，列的文章類型、分類法要公開；文章、分類類型的 Query Builder 查詢 | 使用者、留言、SQL、CCT 的 listing 或查詢；列不公開類型或分類法的 listing；列選項頁 repeater 但帳號沒有選項頁權限的 listing |
+| 會跑巨集或短代碼的文字（`dynamic_field_format`、repeater 格式、`query_args`、`link_label`、查詢值、`not_found_message`、Calendar 的 `start_year_select`／`end_year_select`、Multi-day Calendar 的 `event_content` 與 `dynamic_badge_*` 顏色、Maps Listing 的 `custom_center`、`marker_icon_color_dynamic`、`marker_label_custom_output`、`multiple_markers[].field_value`…） | 一般文字、`%s`；巨集只收 `%current_id%`、`%title%`、`%current_terms%`、`%queried_term%`、`%current_date%` 這類目前物件的 ID、標題、分類、日期 | 已註冊的短代碼（`[jet-engine` 寫法、加反斜線的寫法也算）、其他巨集（`%current_user_meta%`、`%query_var%`、`%current_meta%`、`%option_value%`…）、巨集後面的 `{…}` 設定（藏在參數後面的也算，例 `%current_id\|[x%y]%{…}`） |
+| Listing Grid 的 `lisitng_id`、`custom_query_id` | 已發布、沒有密碼的 listing 範本（或綁定帳號能編輯的），來源是文章、分類（或它們的 repeater），列的文章類型、分類法要公開；文章、分類、WooCommerce 商品類型的 Query Builder 查詢 | 使用者、留言、SQL、CCT 的 listing 或查詢；草稿、私密、有密碼又不能編輯的範本；列不公開類型或分類法的 listing；列選項頁 repeater 但帳號沒有選項頁權限的 listing |
+| WooCommerce 商品查詢（`wc-product-query`，Listing Grid 與動態標籤的 `query_id` 都一樣） | 狀態只選 `publish`、可見度選 `visible`、`catalog` 或 `search`；Specific 只篩商品特性（`featured`、`virtual`…） | 沒選狀態（WooCommerce 會連草稿、私密一起查）、可見度空白或 `hidden`、動態參數改狀態或可見度 |
 | Listing Grid 的文章狀態、文章類型 | `publish`（附件 `inherit`）；公開的文章類型 | 草稿、私密、`any`；不公開的類型 |
-| Listing Grid 的其他 | `hide_widget_if` 空白或 `empty_query` | 使用者查詢（`users_…`）、`jet_cct_query`、`meta_query_request_val`（網址參數當查詢值）、其他 `hide_widget_if` |
+| Listing Grid 的其他 | `hide_widget_if` 空白或 `empty_query`（照原值比：要小寫、前後不能有空白） | 使用者查詢（`users_…`）、`jet_cct_query`、`meta_query_request_val`（網址參數當查詢值）、其他 `hide_widget_if`（例 `EMPTY_QUERY`、` empty_query `） |
+| Maps Listing 的欄位 | 地址欄位（`address_field`、`lat_lng_address_field`，用 `+` 分開的每一個）、標記圖片與標記文字的欄位（`marker_image_field…`、`marker_label_field…`）、條件標記的 `field_name…`：JetEngine 文章或分類 meta box 的欄位，或站上有的一般 meta 鍵；`marker_label_type` 只收 `post_title`、`meta_field`、`static_text`；`marker_label_format_cb` 跟 `filter_callback` 同一份；條件標記的 `apply_type` 只收 `meta_field`、`post_term`、`has_dynamic_color` | 私有鍵、像秘密或個資的鍵（地址欄位名稱像地址照收，值只拿去標位置）；`user_data_to_get` 改成預設值 `display_name` 以外的 |
 | Dynamic Terms 的 `from_tax`、Post Info 的分類項目 | 公開的分類法 | 不公開的分類法 |
 
 - 型別要對：選單、文字、開關類的設定給文字（或數字、`"yes"`），不能給陣列或物件；`post_status`、`custom_post_types` 這類多選給文字陣列；`posts_query` 這類 repeater 給物件陣列。型別不對回 `datasource_invalid`。
 - 選項頁的欄位、`repeater_field` 來源的子欄位、ACF 欄位，跟動態標籤同一套（權限、使用者群組、子欄位存在）。
 - 頁面上原本就有的設定照原樣帶回會保留：元件的資料來源設定整組跟頁面上同一種元件的某一組一模一樣就放行。只要改了其中一個（含開關），整組重新檢查，不合規的舊設定要一起改掉或清空。
 - `element-insert` 插入的是新元素，沒有「原本就有的」可以比，整組都照規則檢查。
+- 任何元件的文字設定（例 `text-editor` 的 `editor`、`shortcode` 元件的 `shortcode`）都不能寫會讀資料的短代碼：`[jet_engine]`、`[jet_engine_data]`、`[jet_engine_condition]`、`[acf]`、`[elementor-element]`，以及未發布範本的 `[elementor-template]`（回 `ys_mcp_data_shortcode`，規則見 `core.md`）。頁面上原本就有、沒動到的照收，回應附警告。
+- `repeater_field` 來源（目前 repeater 項目）的子欄位名稱，跟使用者 meta box、ACF 使用者群組或帳號不能讀的選項頁 repeater 的子欄位同名時不開放（看不出列的是哪個 repeater）。
 - 需要的資料來源不在開放範圍時，請使用者在 Elementor 編輯器自己設定。
+
+### listing 範本的頁面設定（Elementor 官方 `update-page-settings`）
+
+用 Elementor 官方的 `update-page-settings` 改 listing 範本（文章類型 `jet-engine`）的頁面設定時，本外掛在送出前檢查這次有改的鍵（原本就有的照收）：
+
+- 來源（`listing_source`、`listing_post_type`、`listing_tax`、`_query_id`、`repeater_*`）跟 Listing Grid 的 `lisitng_id` 同一套。
+- 「整個項目可點」的連結：`listing_link_source` 跟 Dynamic Link 的連結來源同一套（另外開放 `object_prop`、`jet_popup`）；`listing_link_object_prop` 只收文章與分類欄位；`listing_link_option`、`acf_field_key` 跟選項頁、ACF 欄位同一套；`listing_link_custom_url`、`listing_link_url_anchor` 不能有短代碼與不開放的巨集，`listing_link_query_args` 不能有不開放的巨集。
+- 任何文件的頁面設定都不能改 `__dynamic__`（動態標籤請請使用者在編輯器設定）。
+- `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`）。
 
 ## 不開放的標籤
 
@@ -135,4 +148,6 @@ JetEngine 的 `jet-listing-dynamic-field`、`-dynamic-image`、`-dynamic-link`�
 | `datasource_denied` | 會自己取資料的元件用了不開放的來源、callback、巨集、短代碼、情境或查詢 | 照「會自己取資料的元件」換開放的；做不到請使用者在編輯器設定 |
 | `datasource_field_not_found`、`datasource_field_denied` | 欄位或 meta 鍵不存在、是私有鍵，或像秘密、個資 | 從 `widget-schema` 的選單挑；個資欄位不開放 |
 | `datasource_not_found`、`datasource_invalid` | listing 範本、查詢、分類法、文章類型不存在，或欄位類型不合 | 先查站上有的再填 |
+| `ys_mcp_data_shortcode` | 文字裡有會讀資料的短代碼（`[jet_engine]`、`[jet_engine_data]`、`[acf]`…） | 拿掉；要顯示欄位用動態標籤或 JetEngine 元件 |
+| `ys_mcp_meta_builder_owned` | 用 meta 工具直接寫 `_elementor_` 開頭的資料 | 用 elementor 工具或官方 `update-page-settings` |
 | `verify_failed` | 存檔後讀回對不上，已還原 | 重新 `page-read` 確認；可能有外掛在存檔時改掉了，請使用者在編輯器處理 |

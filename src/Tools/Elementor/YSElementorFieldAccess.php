@@ -166,6 +166,30 @@ final class YSElementorFieldAccess {
 	}
 
 	/**
+	 * 1.4.0 審查 E6：欄位群組的位置規則裡的 ACF 選項頁，綁定帳號都有它的能力（沒有選項頁規則的群組回 true）。
+	 *
+	 * @param array<string, mixed> $group 欄位群組。
+	 */
+	public static function acf_options_group_ok( array $group ): bool {
+		if ( ! function_exists( 'acf_options_page' ) ) {
+			return true;
+		}
+		foreach ( is_array( $group['location'] ?? null ) ? $group['location'] : [] as $and ) {
+			foreach ( is_array( $and ) ? $and : [] as $rule ) {
+				if ( ! is_array( $rule ) || 'options_page' !== (string) ( $rule['param'] ?? '' ) ) {
+					continue;
+				}
+				$page = acf_options_page()->get_page( (string) ( $rule['value'] ?? '' ) );
+				$cap  = is_array( $page ) && is_string( $page['capability'] ?? null ) && '' !== $page['capability'] ? $page['capability'] : self::ACF_DEFAULT_CAP;
+				if ( ! current_user_can( $cap ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * ACF 選項頁欄位：有這個欄位的每個選項頁，綁定帳號都要有它的能力。
 	 *
 	 * @param string $name 欄位名稱。

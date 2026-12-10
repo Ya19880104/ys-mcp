@@ -115,7 +115,59 @@ final class YSElementorRepeaterFields {
 			$names = array_map( static fn( array $c ): string => (string) ( $c['name'] ?? '' ), self::children( $repeater ) );
 			return in_array( $sub, $names, true ) ? true : new \WP_Error( 'dynamic_field_not_found', 'repeater「' . (string) ( $repeater['name'] ?? '' ) . '」沒有子欄位「' . $sub . '」；可用：' . implode( '、', array_filter( $names ) ) . '。' );
 		}
-		return isset( self::known_subs()[ $sub ] ) ? true : new \WP_Error( 'dynamic_field_not_found', '站上開放的 repeater（JetEngine 文章／分類、選項頁、ACF）都沒有子欄位「' . $sub . '」。' );
+		if ( ! isset( self::known_subs()[ $sub ] ) ) {
+			return new \WP_Error( 'dynamic_field_not_found', '站上開放的 repeater（JetEngine 文章／分類、選項頁、ACF）都沒有子欄位「' . $sub . '」。' );
+		}
+		// 1.4.0 審查 E6：「目前 repeater 項目」看不出是哪個 repeater；同名子欄位也在使用者的 repeater（JetEngine 使用者 meta box、
+		// ACF 使用者群組）或綁定帳號不能讀的選項頁 repeater 裡時，列的可能是那個 repeater，不開放。
+		if ( isset( self::closed_subs()[ $sub ] ) ) {
+			return new \WP_Error( 'dynamic_field_denied', '子欄位「' . $sub . '」也是使用者資料（JetEngine 使用者 meta box、ACF 使用者群組）或不開放的選項頁裡 repeater 的子欄位：「目前 repeater 項目」看不出列的是哪個 repeater，可能讀到那邊的值，不開放。請把子欄位改成不同名稱，或用指定 repeater 欄位的設定。' );
+		}
+		return true;
+	}
+
+	/**
+	 * 不開放的 repeater 的子欄位名稱（JetEngine 使用者等非文章／分類的 meta box、綁定帳號不能讀的 JetEngine 選項頁、
+	 * ACF 使用者群組、綁定帳號沒有能力的 ACF 選項頁；任何深度；名稱 => true）。
+	 *
+	 * @return array<string, bool>
+	 */
+	public static function closed_subs(): array {
+		$out = [];
+		if ( function_exists( 'jet_engine' ) ) {
+			$boxes = jet_engine()->meta_boxes ?? null;
+			if ( is_object( $boxes ) && method_exists( $boxes, 'get_registered_fields' ) ) {
+				foreach ( (array) $boxes->get_registered_fields() as $object => $fields ) {
+					if ( post_type_exists( (string) $object ) || taxonomy_exists( (string) $object ) ) {
+						continue;
+					}
+					foreach ( (array) $fields as $field ) {
+						if ( self::is_repeater( $field ) ) {
+							self::jet_collect( $field, $out, 0 );
+						}
+					}
+				}
+			}
+			$manager = jet_engine()->options_pages ?? null;
+			foreach ( is_object( $manager ) && is_array( $manager->registered_pages ?? null ) ? $manager->registered_pages : [] as $slug => $page ) {
+				if ( ! is_object( $page ) || true === YSElementorFieldAccess::jet_page( (string) $slug ) ) {
+					continue;
+				}
+				foreach ( is_array( $page->meta_box ?? null ) ? $page->meta_box : [] as $field ) {
+					if ( self::is_repeater( $field ) ) {
+						self::jet_collect( $field, $out, 0 );
+					}
+				}
+			}
+		}
+		if ( function_exists( 'acf_get_field_groups' ) && function_exists( 'acf_get_fields' ) ) {
+			foreach ( (array) acf_get_field_groups() as $group ) {
+				if ( is_array( $group ) && ( YSElementorFieldAccess::acf_user_group( $group ) || ! YSElementorFieldAccess::acf_options_group_ok( $group ) ) ) {
+					self::acf_collect( (array) acf_get_fields( $group ), $out, false, 0 );
+				}
+			}
+		}
+		return $out;
 	}
 
 	/**

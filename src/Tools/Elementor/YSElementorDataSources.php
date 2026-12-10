@@ -44,18 +44,27 @@ final class YSElementorDataSources {
 	/** Listing Grid 一族：Calendar、Multi-day Calendar、Maps Listing 都是 Listing Grid 的子類，查詢設定一樣。 */
 	private const GRID = [ 'jet-listing-grid', 'jet-listing-calendar', 'jet-listing-multiday-calendar', 'jet-engine-maps-listing' ];
 
-	/** Listing Grid 一族的資料來源設定。 */
+	/**
+	 * Listing Grid 一族的資料來源設定。
+	 * 1.4.0 審查 E2：加上 Calendar（年份選單會跑巨集）、Multi-day Calendar（事件內容與動態顏色會跑巨集與短代碼）、
+	 * Maps Listing（地址欄位、標記圖片欄位、標記文字的來源與 callback、條件標記）自己的設定。
+	 */
 	private const GRID_KEYS = [
 		'lisitng_id', 'post_status', 'use_custom_post_types', 'custom_post_types', 'custom_query', 'custom_query_id', 'posts_query',
 		'terms_object_ids', 'terms_include', 'terms_exclude', 'terms_parent', 'terms_child_of', 'terms_meta_query',
 		'users_role__in', 'users_role__not_in', 'users_include', 'users_exclude', 'users_search_query', 'users_search_columns', 'users_meta_query',
 		'jet_cct_query', 'hide_widget_if', 'not_found_message', 'group_by_key', 'end_date_key',
+		'start_year_select', 'end_year_select',
+		'event_content', 'use_dynamic_styles', 'dynamic_badge_color', 'dynamic_badge_bg_color', 'dynamic_badge_border_color', 'dynamic_badge_dot_color',
+		'address_field', 'add_lat_lng', 'lat_lng_address_field', 'custom_center', 'marker_type', 'marker_image_field', 'marker_image_field_custom',
+		'marker_icon_color_dynamic', 'marker_label_type', 'marker_label_field', 'marker_label_field_custom', 'marker_label_text', 'marker_label_format_cb',
+		'user_data_to_get', 'marker_label_custom', 'marker_label_custom_output', 'multiple_marker_types', 'multiple_markers',
 	];
 
 	/** 其他元件的資料來源設定（簽名只看這些鍵；開關也算，打開會讓下層設定生效）。 */
 	private const KEYS = [
-		'jet-listing-dynamic-field'    => [ 'dynamic_field_source', 'dynamic_field_post_object', 'dynamic_field_post_meta', 'dynamic_field_post_meta_custom', 'dynamic_field_option', 'acf_field_key', 'dynamic_field_var_name', 'dynamic_field_filter', 'filter_callback', 'filter_callbacks', 'dynamic_field_custom', 'dynamic_field_format', 'field_fallback', 'object_context' ],
-		'jet-listing-dynamic-image'    => [ 'dynamic_image_source', 'dynamic_field_option', 'acf_field_key', 'dynamic_image_source_custom', 'linked_image', 'image_link_source', 'image_link_option', 'acf_link_field_key', 'image_link_source_custom', 'object_context' ],
+		'jet-listing-dynamic-field'    => [ 'dynamic_field_source', 'dynamic_field_post_object', 'dynamic_field_post_meta', 'dynamic_field_post_meta_custom', 'dynamic_field_option', 'acf_field_key', 'dynamic_field_var_name', 'dynamic_field_filter', 'filter_callback', 'filter_callbacks', 'dynamic_field_custom', 'dynamic_field_format', 'field_fallback', 'object_context', 'user_data_to_get' ],
+		'jet-listing-dynamic-image'   => [ 'dynamic_image_source', 'dynamic_field_option', 'acf_field_key', 'dynamic_image_source_custom', 'linked_image', 'image_link_source', 'image_link_option', 'acf_link_field_key', 'image_link_source_custom', 'object_context' ],
 		'jet-listing-dynamic-link'     => [ 'dynamic_link_source', 'dynamic_link_option', 'acf_field_key', 'dynamic_link_source_custom', 'link_label', 'add_query_args', 'query_args', 'url_anchor', 'object_context' ],
 		'jet-listing-dynamic-terms'    => [ 'from_tax', 'object_context' ],
 		'jet-listing-dynamic-meta'     => [ 'meta_items' ],
@@ -98,8 +107,21 @@ final class YSElementorDataSources {
 			'meta_query_key' => 's',
 			'meta_query_val' => 's',
 		],
-		'filter_callbacks' => [ 'filter_callback' => 's' ],
+		'filter_callbacks' => [
+			'filter_callback'  => 's',
+			'user_data_to_get' => 's',
+		],
 		'meta_items'       => [ 'type' => 's' ],
+		// 1.4.0 審查 E2：Maps Listing 的條件標記（每列讀一個 meta 跟值比；值、動態顏色會跑巨集與短代碼）。
+		'multiple_markers' => [
+			'apply_type'                => 's',
+			'field_name'                => 's',
+			'field_name_custom'         => 's',
+			'field_value'               => 's',
+			'tax_name'                  => 's',
+			'term_name'                 => 's',
+			'marker_icon_color_dynamic' => 's',
+		],
 		'nested_templates' => [ 'template' => 's' ],
 		'icon_list'        => [
 			'type'     => 's',
@@ -139,6 +161,9 @@ final class YSElementorDataSources {
 
 	/** 連結來源（Dynamic Link、Dynamic Image 的連結）固定開放的（WooCommerce 的要在選單裡；JetEngine 一般欄位另外查）。 */
 	private const LINK_SOURCES = [ '_permalink', '_file', 'options_page', 'acf_field_groups', 'get_permalink', 'add_to_cart', 'remove_from_cart' ];
+
+	/** 1.4.0 審查 E10：listing 範本連結來源固定開放的（Dynamic Link 的那些，加上物件欄位與 JetPopup 彈窗；其他要是 JetEngine 文章類型或分類的 meta box 欄位）。 */
+	private const LISTING_LINK_SOURCES = [ ...self::LINK_SOURCES, 'object_prop', 'jet_popup' ];
 
 	/**
 	 * filter callback 白名單 => 原因：JetEngine 內建、只把欄位值換個格式（日期、數字、ID 轉標題或連結、選項值轉標籤），
@@ -213,8 +238,23 @@ final class YSElementorDataSources {
 	/** Query Builder 查詢類型（文章、分類、目前的主查詢、WooCommerce 商品）。 */
 	private const QUERY_TYPES = [ 'posts', 'terms', 'current-wp-query', 'wc-product-query' ];
 
-	/** 「什麼時候隱藏元件」：空白或查詢沒結果。其他值 JetEngine 會當函式名稱直接呼叫。 */
+	/**
+	 * 「什麼時候隱藏元件」：空白或查詢沒結果。其他值 JetEngine 會當函式名稱直接呼叫（PHP 函式名稱不分大小寫）。
+	 * 1.4.0 審查 E9：照原值比（不去空白、分大小寫）：JetEngine 用原值判斷。
+	 */
 	private const HIDE_IF = [ '', 'empty_query' ];
+
+	/** 1.4.0 審查 E2：Maps Listing 標記文字的來源（其他類型由外掛用 filter 加，例：CCT 欄位）。 */
+	private const MARKER_LABEL_TYPES = [ 'post_title', 'meta_field', 'static_text' ];
+
+	/** 1.4.0 審查 E2：Maps Listing 條件標記的判斷方式。 */
+	private const MARKER_APPLY_TYPES = [ 'meta_field', 'post_term', 'has_dynamic_color' ];
+
+	/** 1.4.0 審查 E3：WooCommerce 商品查詢的可見度（hidden＝隱藏商品；空白＝全部，含隱藏的）。 */
+	private const WC_VISIBILITY = [ 'visible', 'catalog', 'search' ];
+
+	/** 1.4.0 審查 E3：WooCommerce 商品查詢「Specific」可以篩的特性（其他鍵會直接蓋掉查詢參數，例 status、visibility）。 */
+	private const WC_FEATURES = [ 'virtual', 'downloadable', 'featured', 'sold_individually', 'manage_stock', 'reviews_allowed' ];
 
 	/** 一次回傳的錯誤上限（每個元件）。 */
 	private const MAX_ERRORS = 20;
@@ -444,6 +484,45 @@ final class YSElementorDataSources {
 					$out[] = [ $bad[0], 'Query Builder 查詢「' . $value . '」：' . $bad[1] ];
 				}
 			}
+		} elseif ( 'wc-product-query' === $type ) {
+			$out = self::wc_query_problems( $value, $args, is_array( $query->dynamic_query ?? null ) ? $query->dynamic_query : [] );
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 審查 E3：WooCommerce 商品查詢（WC_Product_Query）：狀態要明寫而且只有 publish（沒寫時 WooCommerce 預設會查草稿、待審、私密），
+	 * 可見度要明寫而且不是 hidden（空白＝全部，含隱藏商品）；「Specific」只能篩商品特性（它會把任意鍵直接蓋進查詢參數），
+	 * 動態參數（巨集）不能改狀態與可見度。
+	 *
+	 * @param string               $value   查詢 ID（訊息用）。
+	 * @param array<string, mixed> $args    查詢參數。
+	 * @param array<string, mixed> $dynamic 動態參數。
+	 * @return array<int, array{0: string, 1: string}>
+	 */
+	private static function wc_query_problems( string $value, array $args, array $dynamic ): array {
+		$out    = [];
+		$at     = 'Query Builder 查詢「' . $value . '」（WooCommerce 商品）';
+		$status = YSElementorDataSourceCheck::strs( $args['status'] ?? [] );
+		$extra  = array_diff( $status, [ 'publish' ] );
+		if ( [] === $status || [] !== $extra ) {
+			$out[] = [ 'datasource_denied', $at . '的商品狀態' . ( [] === $status ? '沒有指定（WooCommerce 預設會查草稿、待審、私密的商品）' : '有「' . implode( '、', $extra ) . '」' ) . '，不開放；請在查詢的 Status 只選 publish。' ];
+		}
+		$visibility = YSElementorDataSourceCheck::str( $args['visibility'] ?? '' );
+		if ( ! in_array( $visibility, self::WC_VISIBILITY, true ) ) {
+			$out[] = [ 'datasource_denied', $at . '的可見度是「' . ( '' === $visibility ? '（空白＝全部，含隱藏商品）' : $visibility ) . '」，不開放；請選 ' . implode( '、', self::WC_VISIBILITY ) . '（hidden 是隱藏商品）。' ];
+		}
+		foreach ( is_array( $args['specific_query'] ?? null ) ? $args['specific_query'] : [] as $row ) {
+			$feature = is_array( $row ) ? YSElementorDataSourceCheck::str( $row['feature'] ?? '' ) : '';
+			if ( ! is_array( $row ) || ( '' !== $feature && ! in_array( $feature, self::WC_FEATURES, true ) ) ) {
+				$out[] = [ 'datasource_denied', $at . '的 Specific 篩選「' . $feature . '」不開放（它會直接蓋掉查詢參數）；只收 ' . implode( '、', self::WC_FEATURES ) . '。' ];
+				break;
+			}
+		}
+		foreach ( [ 'status', 'visibility', 'post_status', 'specific_query' ] as $key ) {
+			if ( ! YSElementorDataSourceCheck::blank( $dynamic[ $key ] ?? null ) ) {
+				$out[] = [ 'datasource_denied', $at . '的動態參數改了「' . $key . '」，不開放（狀態與可見度要固定）。' ];
+			}
 		}
 		return $out;
 	}
@@ -567,8 +646,10 @@ final class YSElementorDataSources {
 			$v->add( 'dynamic_field_var_name', 'datasource_denied', '網址參數（query var）不開放：會直接印到頁面上。請拿掉這個設定或清空。' );
 		}
 		self::callback( $v, 'filter_callback', $v->text( 'filter_callback' ) );
+		self::user_data( $v, 'user_data_to_get', $v->get( 'user_data_to_get' ) );
 		foreach ( $v->items( 'filter_callbacks' ) as $i => $item ) {
 			self::callback( $v, "filter_callbacks[{$i}].filter_callback", YSElementorDataSourceCheck::str( $item['filter_callback'] ?? '' ) );
+			self::user_data( $v, "filter_callbacks[{$i}].user_data_to_get", $item['user_data_to_get'] ?? null );
 		}
 		self::text_rule( $v, 'dynamic_field_format', $v->text( 'dynamic_field_format' ), true, true );
 		self::text_rule( $v, 'field_fallback', $v->text( 'field_fallback' ), false, true );
@@ -714,9 +795,10 @@ final class YSElementorDataSources {
 		if ( ! YSElementorDataSourceCheck::blank( $v->get( 'jet_cct_query' ) ) ) {
 			$v->add( 'jet_cct_query', 'datasource_denied', 'JetEngine CCT 查詢不開放（自訂資料表，不是文章或分類）。請拿掉這個設定或清空。' );
 		}
-		$hide = $v->text( 'hide_widget_if' );
-		if ( ! in_array( $hide, self::HIDE_IF, true ) ) {
-			$v->add( 'hide_widget_if', 'datasource_denied', '「' . $hide . '」不開放：JetEngine 會把它當函式名稱直接呼叫。只收空白或 empty_query（查詢沒結果時隱藏）。' );
+		// 1.4.0 審查 E9：照原值比（不去空白、分大小寫）：JetEngine 拿原值判斷、呼叫（PHP 函式名稱不分大小寫，PHPINFO 一樣叫得到）。
+		$hide = $v->get( 'hide_widget_if' );
+		if ( null !== $hide && is_scalar( $hide ) && ! in_array( (string) $hide, self::HIDE_IF, true ) ) {
+			$v->add( 'hide_widget_if', 'datasource_denied', '「' . mb_substr( (string) $hide, 0, 60 ) . '」不開放：JetEngine 會把它當函式名稱直接呼叫。只收空白或 empty_query（查詢沒結果時隱藏；小寫、前後不能有空白）。' );
 		}
 		self::text_rule( $v, 'not_found_message', $v->text( 'not_found_message' ), false, true );
 		foreach ( [ 'group_by_key', 'end_date_key' ] as $key ) {
@@ -724,6 +806,112 @@ final class YSElementorDataSources {
 			if ( '' !== $value ) {
 				self::meta_key( $v, $key, $value, [ 'post' ] );
 			}
+		}
+		self::calendar_and_map( $v );
+	}
+
+	/**
+	 * 1.4.0 審查 E2：Calendar、Multi-day Calendar、Maps Listing 自己會讀資料、跑巨集或短代碼、呼叫 callback 的設定
+	 * （JetEngine calendar renders、maps-listings render.php；別的元件沒有這些鍵，空的不檢查）。
+	 *
+	 * @param YSElementorDataSourceCheck $v 檢查器。
+	 */
+	private static function calendar_and_map( YSElementorDataSourceCheck $v ): void {
+		// Calendar：年份選單的起訖年跑巨集。
+		foreach ( [ 'start_year_select', 'end_year_select' ] as $key ) {
+			self::text_rule( $v, $key, $v->text( $key ), true, false );
+		}
+		// Multi-day Calendar：事件內容（wp_kses_post 後跑巨集、把 [jet-engine 換回 [jet_engine、拿掉反斜線再跑短代碼）、動態顏色（同）。
+		foreach ( [ 'event_content', 'dynamic_badge_color', 'dynamic_badge_bg_color', 'dynamic_badge_border_color', 'dynamic_badge_dot_color' ] as $key ) {
+			self::text_rule( $v, $key, $v->text( $key ), true, true );
+		}
+		// Maps Listing：地址欄位（每個 + 分開的欄位讀 meta、地理編碼後把位置放在地圖上）。
+		foreach ( [ 'address_field', 'lat_lng_address_field' ] as $key ) {
+			foreach ( array_filter( array_map( 'trim', explode( '+', $v->text( $key ) ) ) ) as $field ) {
+				self::address_field( $v, $key, $field );
+			}
+		}
+		self::text_rule( $v, 'custom_center', $v->text( 'custom_center' ), true, false );
+		// 標記圖片（dynamic_image：讀 meta 當圖片）。
+		$image = $v->text( 'marker_image_field' );
+		if ( '' !== $image ) {
+			self::jet_field( $v, 'marker_image_field', $image, null );
+		}
+		$custom = $v->text( 'marker_image_field_custom' );
+		if ( '' !== $custom ) {
+			self::meta_key( $v, 'marker_image_field_custom', $custom, [ 'post', 'term' ] );
+		}
+		// 動態圖示顏色（拿掉反斜線後跑短代碼與巨集）。
+		self::text_rule( $v, 'marker_icon_color_dynamic', $v->text( 'marker_icon_color_dynamic' ), true, true );
+		// 標記文字：來源、meta 欄位、callback、自訂輸出（跑短代碼）。
+		$label = $v->text( 'marker_label_type' );
+		if ( '' !== $label && ! in_array( $label, self::MARKER_LABEL_TYPES, true ) ) {
+			$v->add( 'marker_label_type', 'datasource_denied', '標記文字來源「' . $label . '」不開放；只收 ' . implode( '、', self::MARKER_LABEL_TYPES ) . '（其他類型由外掛加，例如 CCT 欄位）。' );
+		}
+		$field = $v->text( 'marker_label_field' );
+		if ( '' !== $field ) {
+			self::jet_field( $v, 'marker_label_field', $field, null );
+		}
+		$custom = $v->text( 'marker_label_field_custom' );
+		if ( '' !== $custom ) {
+			self::meta_key( $v, 'marker_label_field_custom', $custom, [ 'post', 'term' ] );
+		}
+		self::callback( $v, 'marker_label_format_cb', $v->text( 'marker_label_format_cb' ) );
+		self::user_data( $v, 'user_data_to_get', $v->get( 'user_data_to_get' ) );
+		self::text_rule( $v, 'marker_label_custom_output', $v->text( 'marker_label_custom_output' ), false, true );
+		// 條件標記：每列讀一個 meta 跟值比（值跑巨集與短代碼）、分類、動態顏色。
+		foreach ( $v->items( 'multiple_markers' ) as $i => $item ) {
+			$at    = "multiple_markers[{$i}]";
+			$apply = YSElementorDataSourceCheck::str( $item['apply_type'] ?? '' );
+			if ( '' !== $apply && ! in_array( $apply, self::MARKER_APPLY_TYPES, true ) ) {
+				$v->add( $at . '.apply_type', 'datasource_denied', '條件「' . $apply . '」不開放；只收 ' . implode( '、', self::MARKER_APPLY_TYPES ) . '。' );
+			}
+			$name = YSElementorDataSourceCheck::str( $item['field_name'] ?? '' );
+			if ( '' !== $name ) {
+				self::jet_field( $v, $at . '.field_name', $name, null );
+			}
+			$name = YSElementorDataSourceCheck::str( $item['field_name_custom'] ?? '' );
+			if ( '' !== $name ) {
+				self::meta_key( $v, $at . '.field_name_custom', $name, [ 'post', 'term' ] );
+			}
+			self::text_rule( $v, $at . '.field_value', YSElementorDataSourceCheck::str( $item['field_value'] ?? '' ), true, true );
+			self::taxonomy( $v, $at . '.tax_name', YSElementorDataSourceCheck::str( $item['tax_name'] ?? '' ) );
+			self::text_rule( $v, $at . '.marker_icon_color_dynamic', YSElementorDataSourceCheck::str( $item['marker_icon_color_dynamic'] ?? '' ), true, true );
+		}
+	}
+
+	/**
+	 * Maps Listing 的地址欄位：JetEngine 文章類型或分類的 meta box 欄位，或站上有的 meta 鍵（不是私有鍵、不像秘密）。
+	 * 名稱像個資（address）照收：值不印在頁面上，只拿去地理編碼、在地圖上標出已經檢查過的公開文章的位置。
+	 *
+	 * @param YSElementorDataSourceCheck $v     檢查器。
+	 * @param string                     $path  設定。
+	 * @param string                     $field 欄位。
+	 */
+	private static function address_field( YSElementorDataSourceCheck $v, string $path, string $field ): void {
+		if ( isset( YSElementorDynamicFields::jet_fields()[ $field ] ) ) {
+			if ( \YangSheep\MCP\Security\YSSecretMasker::is_secret_name( $field ) ) {
+				$v->add( $path, 'datasource_field_denied', '「' . $field . '」看起來是秘密，不開放。' );
+			}
+			return;
+		}
+		$ok = YSElementorDynamicFields::meta_key_in( [ 'post', 'term' ], $field, '地址欄位', true );
+		if ( is_wp_error( $ok ) ) {
+			self::add_error( $v, $path, $ok );
+		}
+	}
+
+	/**
+	 * 「要讀的使用者資料」（jet_engine_get_user_data_by_id 這個 callback 的參數；那個 callback 不開放）：空白或 JetEngine 的預設值
+	 * display_name 照收（編輯器存檔會帶預設值，而且只有那個 callback 會用到），其他值拒收。
+	 *
+	 * @param YSElementorDataSourceCheck $v     檢查器。
+	 * @param string                     $path  設定。
+	 * @param mixed                      $value 值。
+	 */
+	private static function user_data( YSElementorDataSourceCheck $v, string $path, $value ): void {
+		if ( ! YSElementorDataSourceCheck::blank( $value ) && 'display_name' !== $value ) {
+			$v->add( $path, 'datasource_denied', '「要讀的使用者資料」不開放改（只給 jet_engine_get_user_data_by_id 用，那個 callback 會讀使用者資料，不開放）。請拿掉這個設定、清空，或用預設值 display_name。' );
 		}
 	}
 
@@ -898,21 +1086,37 @@ final class YSElementorDataSources {
 			$v->add( 'lisitng_id', 'datasource_not_found', '找不到 listing 範本 #' . $value . '（要是 JetEngine 的 listing，文章類型 jet-engine）。' );
 			return;
 		}
-		$page   = get_post_meta( $post->ID, '_elementor_page_settings', true );
-		$page   = is_array( $page ) ? $page : [];
-		$data   = get_post_meta( $post->ID, '_listing_data', true );
-		$data   = is_array( $data ) ? $data : [];
+		// 1.4.0 審查 E4：JetEngine 輸出 listing 範本不看文章狀態；範本要已發布（沒有密碼），或綁定帳號能編輯它（草稿、私密範本的內容會出現在頁面上）。
+		if ( ! ( 'publish' === $post->post_status && '' === (string) $post->post_password ) && ! current_user_can( 'edit_post', $post->ID ) ) {
+			$v->add( 'lisitng_id', 'datasource_denied', 'listing 範本 #' . $post->ID . ' 不是公開的已發布範本（狀態 ' . $post->post_status . ( '' !== (string) $post->post_password ? '、有密碼' : '' ) . '），綁定帳號也不能編輯它：JetEngine 輸出範本不看狀態，範本內容會出現在頁面上。請用已發布的 listing 範本。' );
+			return;
+		}
+		$page = get_post_meta( $post->ID, '_elementor_page_settings', true );
+		$data = get_post_meta( $post->ID, '_listing_data', true );
+		self::listing_source( $v, 'lisitng_id', 'listing 範本 #' . $post->ID . ' ', is_array( $page ) ? $page : [], is_array( $data ) ? $data : [] );
+	}
+
+	/**
+	 * listing 範本的來源設定（Listing Grid 的 lisitng_id、listing 範本頁面設定共用）：來源是文章或分類（query 的話查詢要合規），
+	 * 列的文章類型、分類法要公開；repeater 來源的欄位不像秘密或個資、選項頁的要有選項頁的能力。
+	 *
+	 * @param YSElementorDataSourceCheck $v    檢查器。
+	 * @param string                     $path 錯誤掛在哪個設定。
+	 * @param string                     $at   訊息開頭。
+	 * @param array<string, mixed>       $page 範本的頁面設定（_elementor_page_settings）。
+	 * @param array<string, mixed>       $data 範本的 _listing_data（頁面設定沒有時用它）。
+	 */
+	private static function listing_source( YSElementorDataSourceCheck $v, string $path, string $at, array $page, array $data ): void {
 		$pick   = static fn( string $a, string $b ): string => '' !== YSElementorDataSourceCheck::str( $page[ $a ] ?? '' ) ? YSElementorDataSourceCheck::str( $page[ $a ] ) : YSElementorDataSourceCheck::str( $data[ $b ] ?? '' );
 		$source = $pick( 'listing_source', 'source' );
 		$source = '' !== $source ? $source : 'posts';
-		$at     = 'listing 範本 #' . $post->ID . ' ';
 		if ( ! in_array( $source, self::LISTING_SOURCES, true ) ) {
-			$v->add( 'lisitng_id', 'datasource_denied', $at . '的來源是「' . $source . '」，不開放（使用者、留言、CCT 這類來源會列出使用者資料或自訂資料表）；只收文章、分類的 listing。' );
+			$v->add( $path, 'datasource_denied', $at . '的來源是「' . $source . '」，不開放（使用者、留言、CCT 這類來源會列出使用者資料或自訂資料表）；只收文章、分類的 listing。' );
 			return;
 		}
 		if ( 'query' === $source ) {
 			foreach ( self::query_problems( YSElementorDataSourceCheck::str( $page['_query_id'] ?? '' ) ) as $bad ) {
-				$v->add( 'lisitng_id', $bad[0], $at . $bad[1] );
+				$v->add( $path, $bad[0], $at . $bad[1] );
 			}
 			return;
 		}
@@ -920,28 +1124,115 @@ final class YSElementorDataSources {
 			$tax = $pick( 'listing_tax', 'tax' );
 			$bad = '' !== $tax ? self::taxonomy_problem( $tax ) : null;
 			if ( null !== $bad ) {
-				$v->add( 'lisitng_id', $bad[0], $at . '列的' . $bad[1] );
+				$v->add( $path, $bad[0], $at . '列的' . $bad[1] );
 			}
 			return;
 		}
 		$type = $pick( 'listing_post_type', 'post_type' );
 		$bad  = '' !== $type ? self::post_type_problem( $type ) : null;
 		if ( null !== $bad ) {
-			$v->add( 'lisitng_id', $bad[0], $at . '列的' . $bad[1] );
+			$v->add( $path, $bad[0], $at . '列的' . $bad[1] );
 		}
 		if ( 'repeater' === $source ) {
 			$field = YSElementorDataSourceCheck::str( $page['repeater_field'] ?? '' ) . YSElementorDataSourceCheck::str( $page['repeater_option'] ?? '' );
 			if ( YSElementorDynamicFields::secret_or_pii( (string) preg_replace( '/^.*::/', '', $field ) ) ) {
-				$v->add( 'lisitng_id', 'datasource_field_denied', $at . '列的 repeater 欄位「' . $field . '」看起來是秘密或個資。' );
+				$v->add( $path, 'datasource_field_denied', $at . '列的 repeater 欄位「' . $field . '」看起來是秘密或個資。' );
 			}
 			$option = YSElementorDataSourceCheck::str( $page['repeater_option'] ?? '' );
 			if ( 'jet_engine_options' === YSElementorDataSourceCheck::str( $page['repeater_source'] ?? '' ) && '' !== $option ) {
 				$ok = YSElementorFieldAccess::jet_option( $option );
 				if ( is_wp_error( $ok ) ) {
-					self::add_error( $v, 'lisitng_id', new \WP_Error( $ok->get_error_code(), $at . '列的選項頁 repeater：' . $ok->get_error_message() ) );
+					self::add_error( $v, $path, new \WP_Error( $ok->get_error_code(), $at . '列的選項頁 repeater：' . $ok->get_error_message() ) );
 				}
 			}
 		}
+	}
+
+	/* ───────────── listing 範本的頁面設定（1.4.0 審查 E10） ───────────── */
+
+	/** listing 範本頁面設定（_elementor_page_settings）裡決定列什麼資料的鍵。 */
+	private const LISTING_SOURCE_KEYS = [ 'listing_source', 'listing_post_type', 'listing_tax', '_query_id', 'repeater_source', 'repeater_field', 'repeater_option' ];
+
+	/**
+	 * listing 範本頁面設定裡的「整個項目可點」連結（JetEngine frontend add_listing_link_to_content：自訂網址與錨點跑短代碼與巨集，
+	 * query 參數跑巨集，連結來源可以是任意 meta、選項頁、物件欄位、ACF 欄位）。
+	 */
+	private const LISTING_LINK_KEYS = [
+		'listing_link', 'listing_link_source', 'listing_link_object_prop', 'listing_link_option', 'acf_field_key', 'listing_link_custom_url',
+		'listing_link_url_anchor', 'listing_link_add_query_args', 'listing_link_query_args', 'listing_link_prefix', 'listing_link_aria_label',
+		'listing_link_rel_attr', 'listing_link_open_in_new',
+	];
+
+	/**
+	 * Elementor 官方 update-page-settings 改 JetEngine listing 範本的頁面設定時的檢查（YSElementorListingSettings 呼叫）：
+	 * 只看這次有改的鍵（跟資料庫裡的比），用合併後的設定判斷：來源鍵同 Listing Grid 的 lisitng_id 規則、連結鍵同 Dynamic Link 的規則；
+	 * 這些鍵要是純量（頁面設定的 __dynamic__ 由 YSElementorListingSettings 另外擋）。回錯誤清單（{ id, path, code, message }），沒問題回空陣列。
+	 *
+	 * @param \WP_Post             $post     listing 範本。
+	 * @param array<string, mixed> $settings 這次要寫的頁面設定（部分；Elementor 會合併進原本的）。
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function listing_settings_errors( \WP_Post $post, array $settings ): array {
+		$old     = get_post_meta( $post->ID, '_elementor_page_settings', true );
+		$old     = is_array( $old ) ? $old : [];
+		$changed = [];
+		foreach ( $settings as $key => $value ) {
+			if ( ! array_key_exists( $key, $old ) || $old[ $key ] !== $value ) {
+				$changed[ (string) $key ] = true;
+			}
+		}
+		$merged = array_merge( $old, $settings );
+		$v      = new YSElementorDataSourceCheck( 'listing 範本 #' . $post->ID . ' 的頁面設定', $merged, '', [] );
+		foreach ( array_merge( self::LISTING_SOURCE_KEYS, self::LISTING_LINK_KEYS ) as $key ) {
+			if ( isset( $changed[ $key ] ) && null !== ( $merged[ $key ] ?? null ) ) {
+				self::shape( $v, $key, $merged[ $key ], 's' );
+			}
+		}
+		if ( [] !== array_intersect_key( $changed, array_flip( self::LISTING_SOURCE_KEYS ) ) ) {
+			$data = get_post_meta( $post->ID, '_listing_data', true );
+			self::listing_source( $v, 'listing_source', '這個 listing 範本', $merged, is_array( $data ) ? $data : [] );
+		}
+		if ( [] !== array_intersect_key( $changed, array_flip( self::LISTING_LINK_KEYS ) ) ) {
+			self::listing_link( $v );
+		}
+		return array_slice( $v->errors(), 0, self::MAX_ERRORS );
+	}
+
+	/**
+	 * listing 範本的連結設定（合併後的頁面設定）。
+	 *
+	 * @param YSElementorDataSourceCheck $v 檢查器。
+	 */
+	private static function listing_link( YSElementorDataSourceCheck $v ): void {
+		$source = $v->text( 'listing_link_source', '_permalink' );
+		if ( isset( self::DENIED_SOURCES[ $source ] ) ) {
+			$v->add( 'listing_link_source', 'datasource_denied', '連結來源「' . $source . '」不開放（' . self::DENIED_SOURCES[ $source ] . '）。' );
+		} elseif ( ! in_array( $source, self::LISTING_LINK_SOURCES, true ) ) {
+			self::jet_field( $v, 'listing_link_source', $source, null );
+		}
+		$prop = $v->text( 'listing_link_object_prop' );
+		if ( 'object_prop' === $source && '' !== $prop && ! self::object_prop_ok( $prop, false ) ) {
+			$v->add( 'listing_link_object_prop', 'datasource_denied', '物件欄位「' . $prop . '」不開放；只收文章與分類欄位（' . implode( '、', self::OBJECT_PROPS ) . '）。' );
+		}
+		$option = $v->text( 'listing_link_option' );
+		if ( 'options_page' === $source && '' !== $option ) {
+			$ok = YSElementorDynamicFields::secret_or_pii( (string) preg_replace( '/^.*(?:::|:)/', '', $option ) )
+				? new \WP_Error( 'dynamic_field_denied', '「' . $option . '」看起來是秘密或個資，不開放顯示在頁面上。' )
+				: YSElementorFieldAccess::jet_option( $option );
+			if ( is_wp_error( $ok ) ) {
+				self::add_error( $v, 'listing_link_option', $ok );
+			}
+		}
+		$acf = $v->text( 'acf_field_key' );
+		if ( 'acf_field_groups' === $source && '' !== $acf ) {
+			$ok = YSElementorFieldAccess::acf( $acf );
+			if ( is_wp_error( $ok ) ) {
+				self::add_error( $v, 'acf_field_key', $ok );
+			}
+		}
+		self::text_rule( $v, 'listing_link_custom_url', $v->text( 'listing_link_custom_url' ), true, true );
+		self::text_rule( $v, 'listing_link_url_anchor', $v->text( 'listing_link_url_anchor' ), true, true );
+		self::text_rule( $v, 'listing_link_query_args', $v->text( 'listing_link_query_args' ), true, false );
 	}
 
 	/**
@@ -970,30 +1261,78 @@ final class YSElementorDataSources {
 		if ( '' === $text ) {
 			return;
 		}
+		// 1.4.0 審查 E2：JetEngine 有些地方先拿掉反斜線（地圖的動態顏色、找不到時的訊息）、或把 [jet-engine 換回 [jet_engine
+		// （Multi-day Calendar）再執行；換回來之後的樣子也要看。
+		$texts = self::decoded_variants( $text );
 		if ( $shortcodes ) {
-			$tag = self::shortcode_in( $text );
-			if ( null !== $tag ) {
-				$v->add( $path, 'datasource_denied', '有短代碼 [' . $tag . ']：這段文字會被執行短代碼，不開放。' );
+			foreach ( $texts as $one ) {
+				$tag = self::shortcode_in( $one );
+				if ( null !== $tag ) {
+					$v->add( $path, 'datasource_denied', '有短代碼 [' . $tag . ']：這段文字會被執行短代碼，不開放。' );
+					break;
+				}
 			}
 		}
 		if ( ! $macros || false === strpos( $text, '%' ) ) {
 			return;
 		}
 		$names = self::macro_names();
-		// 每個 % 都當開頭看一次（前瞻、可重疊）：欄位格式先把 %s 換成值再跑巨集，「%s%current_user_id%」換完就是一個巨集。
-		if ( [] === $names || ! preg_match_all( '/%(?=([a-z_-]+)(\|[^%]*)?%(\{[^}]*\})?)/u', $text, $m, PREG_SET_ORDER ) ) {
+		if ( [] === $names ) {
 			return;
 		}
-		foreach ( $m as $one ) {
-			if ( ! isset( $names[ $one[1] ] ) ) {
-				continue; // 不是 JetEngine 巨集（例 %s），照字面。
-			}
-			if ( ! isset( self::MACROS[ $one[1] ] ) ) {
-				$v->add( $path, 'datasource_denied', 'JetEngine 巨集 %' . $one[1] . '% 不開放（會讀使用者資料、任意 meta 或 option、網址參數，或執行短代碼）；可用：' . implode( '、', array_map( static fn( string $n ): string => '%' . $n . '%', array_keys( self::MACROS ) ) ) . '。' );
-			} elseif ( isset( $one[3] ) && '' !== $one[3] ) {
-				$v->add( $path, 'datasource_denied', 'JetEngine 巨集後面的 {…} 設定不開放（可以把情境換成目前登入者、加 filter）。' );
+		$seen = [];
+		foreach ( $texts as $one ) {
+			foreach ( self::macro_uses( $one ) as $use ) {
+				[ $name, $config ] = $use;
+				if ( ! isset( $names[ $name ] ) ) {
+					continue; // 不是 JetEngine 巨集（例 %s），照字面。
+				}
+				$msg = ! isset( self::MACROS[ $name ] )
+					? 'JetEngine 巨集 %' . $name . '% 不開放（會讀使用者資料、任意 meta 或 option、網址參數，或執行短代碼）；可用：' . implode( '、', array_map( static fn( string $n ): string => '%' . $n . '%', array_keys( self::MACROS ) ) ) . '。'
+					: ( '' !== $config ? 'JetEngine 巨集 %' . $name . '% 後面的 {…} 設定不開放（可以把情境換成目前登入者、加 filter）。' : '' );
+				if ( '' !== $msg && ! isset( $seen[ $msg ] ) ) {
+					$seen[ $msg ] = true;
+					$v->add( $path, 'datasource_denied', $msg );
+				}
 			}
 		}
+	}
+
+	/**
+	 * 文字照 JetEngine 執行前的轉換換回來的幾種樣子（原文、拿掉反斜線、[jet-engine 換回 [jet_engine、兩種都做）。
+	 *
+	 * @param string $text 文字。
+	 * @return string[]
+	 */
+	private static function decoded_variants( string $text ): array {
+		$engine = str_replace( [ '[jet-engine', '[/jet-engine]' ], [ '[jet_engine', '[/jet_engine]' ], $text );
+		return array_values( array_unique( [ $text, stripslashes( $text ), $engine, stripslashes( $engine ) ] ) );
+	}
+
+	/**
+	 * 文字裡每個可能的巨集（名稱、後面的 {…} 設定）。每個 % 都當開頭看一次（前瞻、可重疊）：欄位格式先把 %s 換成值再跑巨集，
+	 * 「%s%current_user_id%」換完就是一個巨集。
+	 * 1.4.0 審查 E5：除了簡化的寫法，也用 JetEngine do_macros 自己的正則（參數可以是 [ … ]、裡面可以有 %），
+	 * 「%current_id|[x%y]%{"context":"current_user"}」這種把 {…} 設定藏在參數後面的寫法也找得到。
+	 *
+	 * @param string $text 文字。
+	 * @return array<int, array{0: string, 1: string}>
+	 */
+	private static function macro_uses( string $text ): array {
+		$patterns = [
+			'/%(?=([a-z_-]+)(\|[^%]*)?%(\{[^}]*\})?)/u',
+			'/%(?=([a-z_-]+)(\|(?:\[.*?\]|[a-zA-Z0-9_\-\,\.\+\:\/\s\(\)|\[\]\'\"=\{\}&\p{Sc}]+))?%(\{.*?\})?)/u',
+		];
+		$out = [];
+		foreach ( $patterns as $pattern ) {
+			if ( ! preg_match_all( $pattern, $text, $m, PREG_SET_ORDER ) ) {
+				continue;
+			}
+			foreach ( $m as $one ) {
+				$out[] = [ (string) $one[1], (string) ( $one[3] ?? '' ) ];
+			}
+		}
+		return $out;
 	}
 
 	/**

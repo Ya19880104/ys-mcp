@@ -90,7 +90,7 @@ final class YSElementorDynamic {
 	private const OBJECT_PROP_WHY = '只開放文章與分類的欄位、WooCommerce 商品的讀值方法（get_ 開頭等）；使用者與留言的欄位（Email、IP…）是個資，JetEngine 找不到同名屬性時會直接呼叫物件上同名的方法。';
 
 	/** 名稱像秘密或個資就不開放的文字設定（照設定鍵）：Query Builder 計算的屬性、CCT 欄位。 */
-	private const KEY_NAMES = [ 'query_property', 'content_type_field' ];
+	private const KEY_NAMES = [ 'query_property', 'content_type_field', 'rel_meta_key' ];
 
 	/** JetEngine 物件屬性標籤的類別（子類別 jet-object-property-image 等一樣套 object_prop 規則）。 */
 	private const OBJECT_PROPERTY_CLASS = 'Jet_Engine_Object_Property_Tag';
@@ -173,6 +173,29 @@ final class YSElementorDynamic {
 	 */
 	public static function group_of( $tag ): string {
 		return is_object( $tag ) && method_exists( $tag, 'get_group' ) ? (string) $tag->get_group() : '';
+	}
+
+	/** Elementor Pro ACF 標籤的共同父類別（別的外掛繼承它們、換到別的群組註冊，一樣讀 ACF 欄位）。 */
+	private const ACF_TAG_CLASSES = [
+		'ElementorPro\\Modules\\DynamicTags\\ACF\\Tags\\Base_ACF_Tag',
+		'ElementorPro\\Modules\\DynamicTags\\ACF\\Tags\\Base_ACF_Rendered_Tag',
+	];
+
+	/**
+	 * 欄位規則用的群組：ACF 標籤（群組是 acf，或是 Elementor Pro ACF 標籤的子類別）回 acf，其他照標籤自己的群組。
+	 * 1.4.0 審查 E7：子類別換到別的群組註冊時，key 一樣要照 ACF 欄位檢查（使用者群組、選項頁權限）。
+	 *
+	 * @param object $tag 標籤。
+	 */
+	public static function field_group( $tag ): string {
+		if ( is_object( $tag ) ) {
+			foreach ( self::ACF_TAG_CLASSES as $class ) {
+				if ( is_a( $tag, $class ) ) {
+					return 'acf';
+				}
+			}
+		}
+		return self::group_of( $tag );
 	}
 
 	/**
@@ -608,7 +631,7 @@ final class YSElementorDynamic {
 		$controls = self::tag_controls( $tag );
 		$rule     = self::rule_name( $name, $tag );
 		$denied   = self::denied_settings( $name, $tag );
-		$fields   = YSElementorDynamicFields::field_controls( $rule, self::group_of( $tag ) );
+		$fields   = YSElementorDynamicFields::field_controls( $rule, self::field_group( $tag ) );
 		$out      = [];
 		foreach ( $in as $key => $value ) {
 			$key = (string) $key;
@@ -797,7 +820,7 @@ final class YSElementorDynamic {
 				return new \WP_Error( 'datasource_denied' === $bad[0][0] ? 'dynamic_setting_denied' : 'dynamic_setting_invalid', $at . '：' . $bad[0][1] );
 			}
 		}
-		if ( in_array( $key, self::KEY_NAMES, true ) && is_string( $value ) && YSElementorDynamicFields::secret_or_pii( (string) preg_replace( '/^.*__/', '', $value ) ) ) {
+		if ( in_array( $key, self::KEY_NAMES, true ) && is_string( $value ) && YSElementorDynamicFields::secret_or_pii( (string) preg_replace( '/^.*(?:__|::)/', '', $value ) ) ) {
 			return new \WP_Error( 'dynamic_field_denied', $at . '：「' . $value . '」看起來是秘密或個資，不開放顯示在頁面上。' );
 		}
 		return $value;

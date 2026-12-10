@@ -155,6 +155,8 @@ add_action( 'wp_abilities_api_init', [ \YangSheep\MCP\Tools\YSPackRegistry::clas
 add_filter( \YangSheep\MCP\Approvals\YSApprovalPreview::FILTER, [ \YangSheep\MCP\Tools\YSPackRegistry::class, 'approval_preview' ], 5, 4 );
 // 1.4.0：JetEngine meta box 欄位提供者（JetEngine 有載入才掛上欄位層；不依賴工具包建構）。
 add_action( 'plugins_loaded', [ \YangSheep\MCP\Tools\JetEngine\YSJetEnginePack::class, 'boot' ], 20 );
+// 1.4.0：Elementor 官方 update-page-settings 的頁面設定也走資料來源規則（JetEngine listing 範本的連結與來源、頁面設定的動態標籤）。
+add_filter( 'wp_register_ability_args', [ \YangSheep\MCP\Tools\Elementor\YSElementorListingSettings::class, 'ability_args' ], 10, 2 );
 
 /* ──────────────────────────────────────────────
  * 自建模組註冊點 ys_mcp_register（0.3.0-beta.1）：wp_loaded 之後第一次需要模組資訊時收集（YSModuleRegistrations::collect）。

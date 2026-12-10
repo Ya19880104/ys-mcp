@@ -375,12 +375,15 @@ final class YSElementorDynamicFields {
 	 * 文字輸入的 meta 鍵（可以是文章或分類其中一種，例：JetEngine 元件的目前物件可能是文章也可能是分類）。
 	 * 1.4.0：JetEngine 資料元件（YSElementorDataSources）共用同一套檢查。
 	 *
-	 * @param string[] $types post、term 其中幾種（有一種表裡有這個鍵就算存在）。
-	 * @param string   $key   meta 鍵。
-	 * @param string   $at    訊息開頭。
+	 * 1.4.0 審查 E2：Maps Listing 的地址欄位名稱本來就像個資（address），值只拿去地理編碼、不印在頁面上，可以放行個資名稱（秘密名稱照擋）。
+	 *
+	 * @param string[] $types     post、term 其中幾種（有一種表裡有這個鍵就算存在）。
+	 * @param string   $key       meta 鍵。
+	 * @param string   $at        訊息開頭。
+	 * @param bool     $allow_pii 放行像個資的名稱（秘密名稱照擋）。
 	 * @return string|\WP_Error
 	 */
-	public static function meta_key_in( array $types, string $key, string $at ) {
+	public static function meta_key_in( array $types, string $key, string $at, bool $allow_pii = false ) {
 		$types = array_values( array_intersect( [ 'post', 'term' ], $types ) );
 		if ( [] === $types ) {
 			return new \WP_Error( 'dynamic_setting_unsupported', $at . '的欄位種類不支援。' );
@@ -392,7 +395,7 @@ final class YSElementorDynamicFields {
 		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_\-]{0,190}$/', $key ) || $private ) {
 			return new \WP_Error( 'dynamic_field_not_found', $at . '：「' . $key . '」不能用（底線開頭的私有鍵與格式不對的鍵不開放；只收英數字、底線、連字號）。' );
 		}
-		if ( self::secret_or_pii( $key ) ) {
+		if ( $allow_pii ? YSSecretMasker::is_secret_name( $key ) : self::secret_or_pii( $key ) ) {
 			return new \WP_Error( 'dynamic_field_denied', $at . '：「' . $key . '」看起來是秘密或個資，不開放顯示在頁面上。' );
 		}
 		global $wpdb;

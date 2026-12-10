@@ -338,6 +338,11 @@ final class YSRestTools {
 		if ( '' !== $internal ) {
 			return new \WP_Error( 'ys_mcp_rest_internal_meta', 'params 裡有 YS MCP 內部用的 meta 鍵（' . $internal . '，_ys_mcp_ 開頭），不能透過 rest-request 寫。' );
 		}
+		// 1.4.0 審查 E10：Elementor 自己的 meta（_elementor_data、_elementor_page_settings…）不收，同 post-meta-update（任何深度、不分大小寫）。
+		$builder = 'GET' === $plan['method'] ? '' : self::internal_meta( self::params( $input ), 0, '_elementor_' );
+		if ( '' !== $builder ) {
+			return YSPostMetaTools::builder_meta_error( $builder ) ?? new \WP_Error( 'ys_mcp_meta_builder_owned', 'params 裡有 Elementor 自己的 meta（' . $builder . '），不能透過 rest-request 寫。' );
+		}
 		$blocks = self::content_check( $plan, self::params( $input ) );
 		return is_wp_error( $blocks ) ? $blocks : true;
 	}
@@ -346,16 +351,18 @@ final class YSRestTools {
 	 * 1.4.0：參數裡有沒有本外掛內部用的 meta 鍵（_ys_mcp_ 開頭；不分大小寫、忽略前後空白：資料庫比對 meta_key 不分大小寫、
 	 * 也不看結尾空白）。看任何深度（批次的 create／update／requests[].body）的 meta（鍵＝meta key）、meta_data（每項的 key）
 	 * 與 meta_key。
+	 * 1.4.0 審查 E10：前綴可以換（_elementor_：Elementor 自己的 meta 也不能從 REST 通道寫）。
 	 *
 	 * @param array<mixed> $params 參數。
 	 * @param int          $depth  第幾層。
+	 * @param string       $prefix 要找的前綴（小寫）。
 	 * @return string 第一個找到的鍵（空字串＝沒有）。
 	 */
-	public static function internal_meta( array $params, int $depth = 0 ): string {
+	public static function internal_meta( array $params, int $depth = 0, string $prefix = '_ys_mcp_' ): string {
 		if ( $depth > 10 ) {
 			return '';
 		}
-		$bad = static fn( $key ): bool => is_string( $key ) && 0 === stripos( trim( $key ), '_ys_mcp_' );
+		$bad = static fn( $key ): bool => is_string( $key ) && 0 === stripos( trim( $key ), $prefix );
 		foreach ( $params as $key => $value ) {
 			$key = strtolower( (string) $key );
 			if ( 'meta' === $key && is_array( $value ) ) {
@@ -376,7 +383,7 @@ final class YSRestTools {
 				return (string) $value;
 			}
 			if ( is_array( $value ) ) {
-				$found = self::internal_meta( $value, $depth + 1 );
+				$found = self::internal_meta( $value, $depth + 1, $prefix );
 				if ( '' !== $found ) {
 					return $found;
 				}

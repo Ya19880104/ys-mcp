@@ -105,7 +105,8 @@ final class YSElementorWriteTools {
 
 	/**
 	 * 新寫入內容的守門（原本就有的照指紋放行）：寫死的顏色與字型（管理員允許時轉成警告）、原始 __dynamic__、
-	 * 1.4.0 起會自己取資料的元件的資料來源設定（YSElementorDataSources）。後兩種不管管理員允不允許寫死樣式都拒收。
+	 * 1.4.0 起會自己取資料的元件的資料來源設定（YSElementorDataSources）、設定裡會讀資料的短代碼（YSShortcodeGuard，原本就有的照收並警告）。
+	 * 後三種不管管理員允不允許寫死樣式都拒收。
 	 *
 	 * @param array<int, mixed>                             $nodes    要寫的元素。
 	 * @param array<string, array{id: string, key: string}> $allowed  原本就有的指紋。
@@ -130,7 +131,16 @@ final class YSElementorWriteTools {
 			$soft = [];
 		}
 		$errors = array_merge( $hard, $soft );
-		return [] === $errors ? true : YSElementorRules::to_error( $errors );
+		if ( [] !== $errors ) {
+			return YSElementorRules::to_error( $errors );
+		}
+		// 1.4.0：頁面上原本就有的會讀資料的短代碼（YSShortcodeGuard）照收，但要警告。
+		foreach ( YSElementorRules::literal_fingerprints( $nodes ) as $fp => $where ) {
+			if ( 0 === strpos( (string) $fp, YSElementorRules::SHORTCODE_FP ) && isset( $allowed[ $fp ] ) ) {
+				$warnings[] = '元素 ' . $where['id'] . '（' . $where['key'] . '）：既有內容含會讀資料的短代碼（頁面上原本就有，這次照收、沒有拿掉）：' . ( $where['what'] ?? '' ) . '。';
+			}
+		}
+		return true;
 	}
 
 	/**

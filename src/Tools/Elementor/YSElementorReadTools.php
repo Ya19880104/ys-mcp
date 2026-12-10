@@ -347,7 +347,7 @@ final class YSElementorReadTools {
 			if ( ( '' !== $group && $g !== $group ) || ( '' !== $search && false === strpos( strtolower( $tag_name . ' ' . $title ), $search ) ) ) {
 				continue;
 			}
-			$fields = YSElementorDynamicFields::field_controls( YSElementorDynamic::rule_name( (string) $tag_name, $tag ), $g );
+			$fields = YSElementorDynamicFields::field_controls( YSElementorDynamic::rule_name( (string) $tag_name, $tag ), YSElementorDynamic::field_group( $tag ) );
 			$item   = [
 				'name'       => $tag_name,
 				'title'      => $title,
@@ -386,7 +386,7 @@ final class YSElementorReadTools {
 		$group    = YSElementorDynamic::group_of( $tag );
 		$why      = YSElementorDynamic::tag_denied_reason( $name, $tag );
 		$rule     = YSElementorDynamic::rule_name( $name, $tag );
-		$fields   = YSElementorDynamicFields::field_controls( $rule, $group );
+		$fields   = YSElementorDynamicFields::field_controls( $rule, YSElementorDynamic::field_group( $tag ) );
 		$denied   = YSElementorDynamic::denied_settings( $name, $tag );
 		$settings = [];
 		foreach ( YSElementorDynamic::tag_controls( $tag ) as $key => $control ) {

@@ -25,6 +25,9 @@ final class YSElementorRules {
 	/** 不開放的設定鍵（Pro 自訂 CSS、自訂屬性、自訂 JS）。 */
 	private const FORBIDDEN_KEYS = [ 'custom_css', '_attributes', 'custom_attributes', 'attributes', 'custom_js' ];
 
+	/** 1.4.0：會讀資料的短代碼的指紋前綴（literal_fingerprints；YSShortcodeGuard 的 sig）。 */
+	public const SHORTCODE_FP = 'shortcode:';
+
 	/** 只有 UI、不存值的控制項類型。 */
 	public const UI_CONTROL_TYPES = [ 'section', 'tab', 'tabs', 'heading', 'raw_html', 'divider', 'notice', 'alert', 'deprecated_notice', 'button', 'hidden' ];
 
@@ -221,7 +224,8 @@ final class YSElementorRules {
 		// 0.3.0-beta.9：整份設定跑一次 YSHtmlGuard::check_value（任何深度）：字串本身是 javascript: 網址（連結控制項的 url，
 		// 含實體編碼）、{name: onclick} 成對寫法、事件鍵名、字串裡的 JSON、逃出引號、太深的設定，下面逐字串的 html_violation 看不到。
 		// 0.3.0-beta.12：每個設定（第 1 層）不管鍵名都看危險網址（url_depth 1），只有 text_settings() 列的純文字控制項不看。
-		$unsafe = \YangSheep\MCP\Security\YSHtmlGuard::check_value( $settings, null, 'settings', false, 1, self::text_settings( $type ) );
+		// 1.4.0：會讀資料的短代碼不在這裡查（沒有舊值會連頁面上原本就有的也擋）：由寫入工具照整頁指紋比（literal_fingerprints 的 shortcode:）。
+		$unsafe = \YangSheep\MCP\Security\YSHtmlGuard::check_value( $settings, null, 'settings', false, 1, self::text_settings( $type ), false );
 		if ( is_wp_error( $unsafe ) ) {
 			$this->error( $id, $path, 'unsafe_html', $unsafe->get_error_message() );
 		}
@@ -499,6 +503,15 @@ final class YSElementorRules {
 						$out[ 'color:' . strtolower( $color ) ] = [ 'id' => $id, 'key' => 'styles' ];
 					}
 				}
+				// 1.4.0：設定裡會讀資料的短代碼（文字編輯器、短代碼元件、按鈕文字…任何字串；YSShortcodeGuard）。指紋只看短代碼本身：
+				// 頁面上原本就有的同一個短代碼照收（換到別的元素也算原本的），新的拒收。
+				foreach ( \YangSheep\MCP\Security\YSShortcodeGuard::scan_value( $settings ) as $f ) {
+					$out[ self::SHORTCODE_FP . $f['sig'] ] = [
+						'id'   => $id,
+						'key'  => '' !== $f['path'] ? $f['path'] : 'settings',
+						'what' => \YangSheep\MCP\Security\YSShortcodeGuard::describe_one( $f ),
+					];
+				}
 			}
 		);
 		// 1.4.0：會自己取資料的元件（JetEngine Dynamic Field…、Listing Grid）的資料來源設定，同一份指紋（YSElementorDataSources 檢查）。
@@ -552,6 +565,15 @@ final class YSElementorRules {
 		foreach ( self::literal_fingerprints( $nodes ) as $fp => $where ) {
 			if ( isset( $allowed[ $fp ] ) || 0 === strpos( $fp, YSElementorDataSources::FP ) ) {
 				continue; // 資料來源設定由 YSElementorDataSources::violations 檢查（不是寫死的樣式）。
+			}
+			if ( 0 === strpos( $fp, self::SHORTCODE_FP ) ) {
+				$errors[] = [
+					'id'      => $where['id'],
+					'path'    => $where['key'],
+					'code'    => \YangSheep\MCP\Security\YSShortcodeGuard::CODE,
+					'message' => '會讀資料的短代碼 ' . ( $where['what'] ?? '' ) . '。' . \YangSheep\MCP\Security\YSShortcodeGuard::rule(),
+				];
+				continue;
 			}
 			[ $kind, $value ] = explode( ':', $fp, 2 );
 			$code     = 'color' === $kind ? 'literal_color_rejected' : ( 'font' === $kind ? 'literal_font_rejected' : 'dynamic_tag_rejected' );
