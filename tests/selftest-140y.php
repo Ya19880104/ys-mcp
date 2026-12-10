@@ -210,7 +210,7 @@ try {
 		throw new \RuntimeException( '建立代理失敗' );
 	}
 	$t_agent = (int) $a[0];
-	foreach ( [ 'products-import' => 'auto', 'products-import-preview' => 'auto', 'product-tabs-get' => 'auto', 'product-get' => 'auto', 'product-content-update' => 'auto', 'product-update' => 'auto' ] as $tool => $mode ) {
+	foreach ( [ 'products-import' => 'auto', 'products-import-preview' => 'auto', 'product-tabs-get' => 'auto', 'product-get' => 'auto', 'product-content-update' => 'auto', 'product-update' => 'auto', 'product-tabs-update' => 'auto' ] as $tool => $mode ) {
 		YSGrantRepository::set( $t_agent, 'ys-mcp/yscart-' . $tool, $mode, YSGrantRepository::SET_BY_ADMIN );
 	}
 	YSRequestContext::set( (array) YSAgentRepository::find( $t_agent ), '127.0.0.1' );
@@ -1027,6 +1027,80 @@ try {
 			return ! $r['error'] && false === ( $r['data']['readback']['verified'] ?? null ) && in_array( 'description', (array) ( $r['data']['readback']['differs'] ?? [] ), true )
 				&& ! $x['error'] && false !== mb_strpos( $w, $t_rbw ) && false === strpos( $t_jd( $t_rid ), '<ys-x>' )
 				? true : wp_json_encode( $r['data']['readback'] ?? null, JSON_UNESCAPED_UNICODE ) . ' / ' . $w . ' / ' . $r['text'] . ' / ' . $x['text'] . ' 讀回 ' . $t_jd( $t_rid );
+		}
+	);
+
+	/* ═══════ 15. 拆開寫法的短代碼照擋、[[…]] 不再豁免、&#91; 照收；舊短描述有 jet_engine 的商品照常修改 ═══════ */
+	$t_split = '[jet<x></x>_engine component=meta_field post_id=1 field=x]';
+	$t_code  = static fn( array $r ): string => (string) ( $r['data']['code'] ?? '' );
+	$t_short = static fn( int $id ): string => (string) ( YSCartProductTools::fresh_product( $id )->short_description ?? '' );
+	$t_try(
+		'[15] 名稱用標籤拆開的 jet_engine：描述、短描述（product-content-update）、頁籤（product-tabs-update）都回 ys_mcp_data_shortcode，內容沒變',
+		static function () use ( $t_call, $t_split, $t_jh, $t_jd, $t_tabs, $t_code, $t_short, &$t_rid ) {
+			$d0    = $t_jd( $t_rid );
+			$s0    = $t_short( $t_rid );
+			$tb    = $t_tabs( $t_rid );
+			$a     = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'description' => '<p>拆開</p>' . $t_split ] );
+			$b     = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'short_description' => '拆開 ' . $t_split ] );
+			$c     = $t_call( 'product-tabs-update', [ 'product_id' => $t_rid, 'expected_baseline' => $tb, 'custom' => [ [ 'title' => '規格', 'content' => '<p>拆開</p>' . $t_split ] ] ] );
+			$codes = [ $t_code( $a ), $t_code( $b ), $t_code( $c ) ];
+			return [ 'ys_mcp_data_shortcode', 'ys_mcp_data_shortcode', 'ys_mcp_data_shortcode' ] === $codes && $d0 === $t_jd( $t_rid ) && $s0 === $t_short( $t_rid ) && $tb === $t_tabs( $t_rid )
+				? true : implode( ',', $codes ) . ' / ' . $a['text'] . ' / ' . $b['text'] . ' / ' . $c['text'];
+		}
+	);
+	$t_try(
+		'[15] 短描述寫 [jet%5F_engine …]（%xx 拆開）：product-content-update 回 ys_mcp_data_shortcode、短描述沒變',
+		static function () use ( $t_call, $t_jh, $t_code, $t_short, &$t_rid ) {
+			$s0 = $t_short( $t_rid );
+			$r  = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'short_description' => '編碼 [jet%5F_engine component=meta_field post_id=1 field=x]' ] );
+			return 'ys_mcp_data_shortcode' === $t_code( $r ) && $s0 === $t_short( $t_rid ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[15] [[jet_engine …]] 不再豁免：描述回 ys_mcp_data_shortcode；&#91;jet_engine …] 照收（寫入成功、讀回只差寫法）',
+		static function () use ( $t_call, $t_jh, $t_jd, $t_code, &$t_rid ) {
+			$a   = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'description' => '<p>兩層</p>[[jet_engine component="meta_field" post_id="1" field="x"]]' ] );
+			$new = '<p>照字面</p>&#91;jet_engine component="meta_field" post_id="1" field="x"]';
+			$b   = $t_call( 'product-content-update', [ 'product_id' => $t_rid, 'expected_hash' => $t_jh( $t_rid ), 'description' => $new ] );
+			return 'ys_mcp_data_shortcode' === $t_code( $a ) && ! $b['error'] && \YangSheep\MCP\Security\YSHtmlEquivalence::same( $new, $t_jd( $t_rid ) )
+				? true : $a['text'] . ' / ' . $b['text'] . ' 讀回 ' . $t_jd( $t_rid );
+		}
+	);
+	$t_sid = 0;
+	$t_jes = '舊短描述 [jet_engine component="meta_field" post_id="1" field="x"]';
+	$t_try(
+		'[15] 準備：草稿商品的短描述直接用 YS CART 設成含 jet_engine（模擬原本就有）',
+		static function () use ( $t_call, $t_tag, $t_row, $t_jes, $t_short, &$t_sid ) {
+			$r     = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $t_tag . '-s5', 'title' => $t_tag . ' 舊短描述' ] ] ] );
+			$t_sid = (int) ( $t_row( $r, 1 )['product_id'] ?? 0 );
+			if ( $t_sid <= 0 ) {
+				return $r['text'];
+			}
+			\YangSheep\Ecommerce\Models\YSProduct::update( $t_sid, [ 'short_description' => $t_jes ] );
+			return $t_jes === $t_short( $t_sid ) ? true : $t_short( $t_sid );
+		}
+	);
+	$t_try(
+		'[15] 舊短描述有 jet_engine：product-update 改名稱（帶短描述原值）寫入成功、回舊短代碼警告、短描述沒變',
+		static function () use ( $t_call, $t_tag, $t_jes, $t_jh, $t_leg, $t_warn, $t_short, &$t_sid ) {
+			$title = $t_tag . ' 舊短描述改名';
+			$r     = $t_call( 'product-update', [ 'product_id' => $t_sid, 'expected_hash' => $t_jh( $t_sid ), 'title' => $title, 'short_description' => $t_jes ] );
+			$p     = YSCartProductTools::fresh_product( $t_sid );
+			return ! $r['error'] && false !== mb_strpos( $t_warn( $r ), $t_leg ) && $t_jes === $t_short( $t_sid ) && $title === (string) ( $p->title ?? '' )
+				? true : $r['text'] . ' 讀回 ' . $t_short( $t_sid );
+		}
+	);
+	$t_try(
+		'[15] 舊短描述有 jet_engine：批次上架重匯同樣短描述，預覽 notes 與執行列 warnings 都有舊短代碼警告、updated、短描述沒變',
+		static function () use ( $t_call, $t_row, $t_jes, $t_jh, $t_leg, $t_short, &$t_sid ) {
+			$up  = [ 'match_by' => 'id', 'on_existing' => 'update' ];
+			$pv  = $t_call( 'products-import-preview', $up + [ 'rows' => [ [ 'product_id' => $t_sid, 'expected_hash' => $t_jh( $t_sid ), 'short_description' => $t_jes ] ] ] );
+			$n   = implode( ' ', (array) ( $t_row( $pv, 1 )['notes'] ?? [] ) );
+			$x   = $t_call( 'products-import', $up + [ 'rows' => [ [ 'product_id' => $t_sid, 'expected_hash' => $t_jh( $t_sid ), 'short_description' => $t_jes ] ] ] );
+			$res = $t_row( $x, 1 );
+			$w   = implode( ' ', (array) ( $res['warnings'] ?? [] ) );
+			return false !== mb_strpos( $n, $t_leg ) && ! $x['error'] && 'updated' === ( $res['result'] ?? '' ) && false !== mb_strpos( $w, $t_leg ) && $t_jes === $t_short( $t_sid )
+				? true : $n . ' / ' . $w . ' / ' . $x['text'];
 		}
 	);
 } catch ( \Throwable $e ) {
