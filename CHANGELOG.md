@@ -77,12 +77,6 @@
 - 新工具 `rankmath-404-list`、`rankmath-404-delete`（404 Monitor 模組開著才有）：清空全部要核准。建立轉址可以帶 `from_404_id`，直接把某筆 404 轉走。
 - 新工具 `rankmath-indexnow-submit`（Instant Indexing 模組開著才有）：送本站網址給 IndexNow，最多 100 筆，一律核准；輸出不含 IndexNow 金鑰。
 
-**安全性**
-
-- 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告；`[[…]]` 照收；外掛可用 `ys_mcp_data_shortcodes` 再加。
-- `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
-- JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
-
 **其他**
 
 - 新增操作指引「Rank Math 全站設定」與「Rank Math 轉址與 404」。
