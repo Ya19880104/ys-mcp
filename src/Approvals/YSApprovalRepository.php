@@ -212,6 +212,24 @@ final class YSApprovalRepository {
 	}
 
 	/**
+	 * 1.4.0：待核准的單標成「系統依核准規則代為核准」（human_preview 加 YSApprovalPreview::BY_RULE_KEY），
+	 * 接著由 YSToolCaller::rule_ticket() 核准；規則改掉後執行時就失效。只改待核准的單；讀回確認有標記才回 true。
+	 *
+	 * @param int $id 核准單 ID。
+	 */
+	public static function mark_by_rule( int $id ): bool {
+		global $wpdb;
+		$row = self::find( $id );
+		if ( ! is_array( $row ) || self::STATUS_PENDING !== (string) $row['status'] ) {
+			return false;
+		}
+		$json = YSApprovalPreview::with_by_rule( (string) ( $row['human_preview'] ?? '' ) );
+		$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . ' SET human_preview = %s WHERE id = %d AND status = %s', $json, $id, self::STATUS_PENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名固定、值都是 placeholder
+		$back = self::find( $id );
+		return is_array( $back ) && YSApprovalPreview::by_rule( $back );
+	}
+
+	/**
 	 * 1.1.0：寫執行前備份的狀態。$only_from 有給時，目前狀態在清單裡才寫（條件式 UPDATE，避免兩個請求互蓋）。
 	 *
 	 * @param int      $id        核准單 ID。

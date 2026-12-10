@@ -124,6 +124,16 @@
 		}
 	} );
 
+	// 1.4.0：核准規則頁某角色選「不用核准」時，那一列顯示「多個角色取最寬」的提醒；改回其他規則就收起來。
+	document.addEventListener( 'change', function ( event ) {
+		var select = event.target && event.target.closest ? event.target.closest( '[data-ys-mcp-rule-select]' ) : null;
+		var row    = select && select.closest( 'tr' );
+		var hint   = row && row.querySelector( '[data-ys-mcp-rule-none-hint]' );
+		if ( hint ) {
+			hint.hidden = 'none' !== select.value;
+		}
+	} );
+
 	// Esc 關閉；Tab／Shift＋Tab 鎖在彈窗內。
 	document.addEventListener( 'keydown', function ( event ) {
 		if ( ! openModal ) {

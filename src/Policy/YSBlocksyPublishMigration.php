@@ -9,7 +9,8 @@
  * 1. 只在從 < 10 升上來時跑（設定表的 _db_version 是 1～9 的整數）；新裝（讀不到版本）與已是 10 以上的不跑。
  * 2. 只改這一支（resource_type＝ability、mode＝approval）；已是自動的不動，set_by 不動。
  *    greenshift-class-upsert 不動：它維持破壞性、預設要核准。
- * 3. 冪等：先在設定表記「已跑過」（讀回確認）再改；改失敗就把記號拿掉、回 false（呼叫端不寫資料表版本，下次載入再試）。
+ * 3. 冪等：先改授權、讀回確認沒有剩下「要核准」的列，最後才在設定表記「已跑過」（讀回確認）；任何一步失敗回 false
+ *    （呼叫端不寫資料表版本，下次載入再試）。改成自動本身冪等，中途中斷時記號不在，下次照樣重跑。
  *    記號在就不再跑，所以版本號寫入失敗重跑時不會重複寫稽核，也不會把之後有人改回「要核准」的授權再改掉。
  * 4. 稽核寫一筆系統紀錄（ability 空白、error_code＝EVENT），說明改了幾個連線。
  *
@@ -51,14 +52,13 @@ final class YSBlocksyPublishMigration {
 		if ( ! self::applies( $from_version ) || self::done() ) {
 			return true;
 		}
-		// 先記已跑過：記不進去就整個不做（下次載入再試）。
-		if ( ! self::mark_done() ) {
+		// 先改授權、讀回確認，最後才記已跑過：中途中斷（程序被殺、資料庫斷線）時記號不在，下次載入照樣重跑。
+		$changed = self::convert();
+		if ( false === $changed || self::remaining() !== 0 ) {
+			error_log( 'YS MCP：Blocksy 發布的授權沒有全部改成自動（資料庫寫入或讀回失敗），下次載入再試。' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			return false;
 		}
-		$changed = self::convert();
-		if ( false === $changed ) {
-			self::unmark();
-			error_log( 'YS MCP：Blocksy 發布的授權沒有改成自動（資料庫寫入失敗），下次載入再試。' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		if ( ! self::mark_done() ) {
 			return false;
 		}
 		YSAuditRepository::record(
@@ -108,6 +108,18 @@ final class YSBlocksyPublishMigration {
 		return false === $rows ? false : (int) $rows;
 	}
 
+	/**
+	 * 還有幾列是「要核准」（讀回確認用；查詢失敗回 -1）。
+	 */
+	public static function remaining(): int {
+		global $wpdb;
+		$table = YSTableMaker::table( 'grants' );
+		$prev  = $wpdb->suppress_errors( true );
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE resource_type = %s AND ability = %s AND mode = %s", 'ability', self::ABILITY, 'approval' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名固定（前綴＋常數）
+		$wpdb->suppress_errors( $prev );
+		return null === $count ? -1 : (int) $count;
+	}
+
 	/** 已經跑過了嗎。 */
 	public static function done(): bool {
 		global $wpdb;
@@ -133,11 +145,5 @@ final class YSBlocksyPublishMigration {
 		);
 		$wpdb->suppress_errors( $prev );
 		return $ok && self::done();
-	}
-
-	/** 拿掉記號（改失敗時，讓下次載入再試）。 */
-	private static function unmark(): void {
-		global $wpdb;
-		$wpdb->delete( YSTableMaker::table( 'settings' ), [ 'setting_key' => self::DONE_KEY ], [ '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 }
