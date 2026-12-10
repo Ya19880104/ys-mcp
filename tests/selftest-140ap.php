@@ -19,6 +19,8 @@
  *   這一路開單失敗、備份失敗的稽核標「依核准規則不用核准」。
  *   第四次審查 C：綁定帳號是網站管理員、規則不用核准，系統代核單重送時這次的輸入升級成破壞性（ys_risk_when 或條件判斷出錯）
  *   → 拒絕、單沒有消耗、沒有執行；不帶單號重送 → 開只限網站管理員的新單。
+ *   第五次審查：代核時核准失敗（模擬）→ 記號拿掉、單留待核准，管理員親自核准後升級的呼叫照樣能用；新開的代核單核准失敗也一樣；
+ *   記號寫不進去（模擬）→ 不核准、不開新單、沒有執行。
  * 6 另：條件核准的判斷出錯（回呼拋例外）fail closed：開單、只限網站管理員核准，不用核准與自己核准的帳號都一樣。
  * 5b 另：核准規則頁某角色是「不用核准」時，那一列提醒多個角色取最寬（其他列收起來；ys-mcp-admin.js 依選單切換）。
  * 9 升級遷移（資料表版本 10）：版本 9 存下的授權列（直接寫入模擬）→ Blocksy 發布由「要核准」改「自動」；已是自動的不動；
@@ -820,6 +822,113 @@ try {
 		};
 		$ap_try( '[7] 審查 C：管理員＋不用核准的代核單，重送時依輸入升級成破壞性（ys_risk_when）→ 拒絕、單沒消耗、沒有執行；不帶單號重送開只限網站管理員的新單', static fn() => $ap_c( 'esc-flag', 41 ) );
 		$ap_try( '[7] 審查 C：管理員＋不用核准的代核單，重送時條件核准的判斷出錯 → 拒絕、單沒消耗、沒有執行；不帶單號重送開只限網站管理員的新單', static fn() => $ap_c( 'cond-flag', 42 ) );
+		// 第五次審查：rule_ticket 先標記再核准。模擬核准或標記的 UPDATE 寫不進去（query filter 回空字串＝這句不送出）。
+		$ap_atbl    = YSTableMaker::table( 'approvals' );
+		$ap_block   = static function ( string $prefix ) use ( $ap_atbl ) {
+			return static fn( $q ) => is_string( $q ) && 0 === strpos( ltrim( $q ), 'UPDATE ' . $ap_atbl . ' SET ' . $prefix ) ? '' : $q;
+		};
+		$ap_pending = static function ( string $short, int $n ) use ( $ap_agent, $ap_adm, $ap_ns ): int {
+			$input = [ 'n' => $n ];
+			return YSApprovalRepository::create(
+				[
+					'agent_id'      => $ap_agent,
+					'user_id'       => $ap_adm,
+					'ability'       => $ap_ns . $short,
+					'risk'          => YSAbilityPolicy::RISK_DESTRUCTIVE,
+					'input_hash'    => \YangSheep\MCP\Security\YSCanonicalJson::hash( $input ),
+					'input_preview' => (string) wp_json_encode( $input ),
+					'backup_state'  => YSApprovalRepository::BACKUP_REQUIRED,
+				],
+				24
+			);
+		};
+		$ap_rt_any  = static function ( string $short, int $n ) use ( $ap_agent, $ap_adm, $ap_ns ) {
+			$m = new \ReflectionMethod( YSToolCaller::class, 'rule_ticket' );
+			$m->setAccessible( true );
+			$input = [ 'n' => $n ];
+			return $m->invoke( null, wp_get_ability( $ap_ns . $short ), YSAbilityPolicy::RISK_DESTRUCTIVE, $input, \YangSheep\MCP\Security\YSCanonicalJson::hash( $input ), $ap_agent, $ap_adm );
+		};
+		$ap_try(
+			'[7] 第五次審查：代核既有的待核准單時核准失敗（模擬）→ 回錯、記號拿掉、單留待核准；管理員親自核准後，升級成破壞性的重送照樣執行',
+			static function () use ( $ap_rules, $ap_ctx, $ap_block, $ap_pending, $ap_rt_any, $ap_by_rule, $ap_status, $ap_call, $ap_calls, $ap_adm, $ap_ns ) {
+				$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'none' ] );
+				$ap_ctx();
+				$pid = $ap_pending( 'esc-flag', 51 );
+				if ( $pid <= 0 ) {
+					return '前提：待核准單開不出來';
+				}
+				$f = $ap_block( "status = 'approved'" );
+				add_filter( 'query', $f );
+				try {
+					$t = $ap_rt_any( 'esc-flag', 51 );
+				} finally {
+					remove_filter( 'query', $f );
+				}
+				$mid = [ is_wp_error( $t ), $ap_status( $pid ), $ap_by_rule( $pid ) ];
+				if ( [ true, YSApprovalRepository::STATUS_PENDING, false ] !== $mid ) {
+					return '核准失敗後（回錯、狀態、記號）：' . wp_json_encode( [ $mid, is_wp_error( $t ) ? $t->get_error_message() : $t ], JSON_UNESCAPED_UNICODE );
+				}
+				if ( ! YSApprovalRepository::approve( $pid, $ap_adm, 24 ) ) {
+					return '管理員核准失敗';
+				}
+				$GLOBALS['ysmcp03_ap_flag'] = true;
+				try {
+					$n0 = $ap_calls( 'esc-flag' );
+					$r  = $ap_call( $ap_ns . 'esc-flag', [ 'n' => 51, YSToolCatalog::APPROVAL_ARG => $pid ] );
+				} finally {
+					unset( $GLOBALS['ysmcp03_ap_flag'] );
+				}
+				$ok = ! $r['error'] && $n0 + 1 === $ap_calls( 'esc-flag' ) && YSApprovalRepository::STATUS_CONSUMED === $ap_status( $pid );
+				return $ok ? true : '管理員親核後重送：' . wp_json_encode( [ $r, 'calls' => $ap_calls( 'esc-flag' ) - $n0, 'status' => $ap_status( $pid ) ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+		$ap_try(
+			'[7] 第五次審查：新開的代核單核准失敗（模擬）→ 回錯、記號拿掉、預覽的代核說明改回一般說明、單留待核准',
+			static function () use ( $ap_rules, $ap_ctx, $ap_block, $ap_rt_any, $ap_by_rule, $ap_status, $ap_agent, $wpdb, $ap_atbl ) {
+				$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'none' ] );
+				$ap_ctx();
+				$last = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(MAX(id), 0) FROM {$ap_atbl} WHERE agent_id = %d", $ap_agent ) ); // phpcs:ignore WordPress.DB
+				$f    = $ap_block( "status = 'approved'" );
+				add_filter( 'query', $f );
+				try {
+					$t = $ap_rt_any( 'destroy', 53 );
+				} finally {
+					remove_filter( 'query', $f );
+				}
+				$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$ap_atbl} WHERE agent_id = %d AND id > %d", $ap_agent, $last ) ) ); // phpcs:ignore WordPress.DB
+				$row = 1 === count( $ids ) ? YSApprovalRepository::find( $ids[0] ) : null;
+				$hp  = is_array( $row ) ? (string) $row['human_preview'] : '';
+				$ok  = is_wp_error( $t ) && is_array( $row ) && YSApprovalRepository::STATUS_PENDING === $ap_status( $ids[0] ) && ! $ap_by_rule( $ids[0] )
+					&& false === mb_strpos( $hp, '系統已代為核准' ) && false !== mb_strpos( $hp, '核准後會先備份資料庫' );
+				return $ok ? true : wp_json_encode( [ is_wp_error( $t ) ? $t->get_error_code() : $t, $ids, is_array( $row ) ? $row['status'] : null, mb_substr( $hp, 0, 300 ) ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+		$ap_try(
+			'[7] 第五次審查：代核既有的待核准單時記號寫不進去（模擬）→ 不核准、不開新單、沒有執行，稽核標「依核准規則不用核准」',
+			static function () use ( $ap_rules, $ap_ctx, $ap_block, $ap_pending, $ap_by_rule, $ap_status, $ap_calls, $ap_audit, $ap_agent, $ap_ns, $wpdb, $ap_atbl ) {
+				$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'none' ] );
+				$ap_ctx();
+				$pid = $ap_pending( 'destroy', 52 );
+				if ( $pid <= 0 ) {
+					return '前提：待核准單開不出來';
+				}
+				$f = $ap_block( 'human_preview' );
+				add_filter( 'query', $f );
+				try {
+					$m = new \ReflectionMethod( YSToolCaller::class, 'approval_gate' );
+					$m->setAccessible( true );
+					$n0 = $ap_calls( 'destroy' );
+					$g  = $m->invoke( null, 1, wp_get_ability( $ap_ns . 'destroy' ), YSAbilityPolicy::RISK_DESTRUCTIVE, [ 'n' => 52 ], [ 'n' => 52 ], '', true );
+				} finally {
+					remove_filter( 'query', $f );
+				}
+				$more = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$ap_atbl} WHERE agent_id = %d AND id > %d", $ap_agent, $pid ) ); // phpcs:ignore WordPress.DB
+				$au   = $ap_audit( $ap_agent );
+				$ok   = is_array( $g ) && $n0 === $ap_calls( 'destroy' ) && 0 === $more && YSApprovalRepository::STATUS_PENDING === $ap_status( $pid ) && ! $ap_by_rule( $pid )
+					&& 'approval_create_failed' === ( $au['error_code'] ?? '' ) && 0 === mb_strpos( (string) ( $au['message'] ?? '' ), '依核准規則不用核准' );
+				return $ok ? true : wp_json_encode( [ is_array( $g ) ? 'array' : $g, 'new' => $more, 'status' => $ap_status( $pid ), 'audit' => $au ], JSON_UNESCAPED_UNICODE );
+			}
+		);
 		$ap_rules( [ 'administrator' => 'self', 'subscriber' => 'admin' ] );
 	}
 

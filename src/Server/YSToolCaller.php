@@ -780,8 +780,16 @@ final class YSToolCaller {
 				return $open_id;
 			}
 			// 待核准、要備份的單（規則改成不用核准之前開的）：先標成系統代為核准（規則改掉就失效，rule_ticket_stale()），再核准。
-			if ( YSApprovalRepository::BACKUP_REQUIRED === (string) ( $open['backup_state'] ?? '' ) && YSApprovalRepository::mark_by_rule( $open_id ) && YSApprovalRepository::approve( $open_id, $user_id, $ttl ) ) {
-				return $open_id;
+			// 記號寫不進去就不核准（代核單在記號寫進去之前絕不核准，也就不會執行）；核准失敗就把記號拿掉（之後由人親自核准的照一般單處理）。
+			if ( YSApprovalRepository::BACKUP_REQUIRED === (string) ( $open['backup_state'] ?? '' ) ) {
+				if ( ! YSApprovalRepository::mark_by_rule( $open_id ) ) {
+					return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但核准單 #{$open_id} 標不上「系統依核准規則代為核准」，沒有核准、也沒有執行。請稍後再試。" );
+				}
+				if ( YSApprovalRepository::approve( $open_id, $user_id, $ttl ) ) {
+					return $open_id;
+				}
+				YSApprovalRepository::unmark_by_rule( $open_id );
+				return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但系統代為核准核准單 #{$open_id} 失敗，沒有執行。請稍後再試。" );
 			}
 		}
 		if ( YSApprovalRepository::count_pending_for_agent( $agent_id ) >= YSApprovalRepository::MAX_PENDING_PER_AGENT ) {
@@ -807,7 +815,16 @@ final class YSToolCaller {
 			],
 			$ttl
 		);
-		if ( $new_id <= 0 || ! YSApprovalRepository::approve( $new_id, $user_id, $ttl ) ) {
+		if ( $new_id <= 0 ) {
+			return new \WP_Error( 'approval_create_failed', '要先備份資料庫，但核准單建立失敗，沒有執行。請稍後再試。' );
+		}
+		// 讀回確認記號在才核准（代核單在記號寫進去之前絕不核准）；核准失敗就把記號拿掉，單留著待核准（由人親自核准的照一般單處理）。
+		$created = YSApprovalRepository::find( $new_id );
+		if ( ! is_array( $created ) || ! YSApprovalPreview::by_rule( $created ) ) {
+			return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但核准單 #{$new_id} 標不上「系統依核准規則代為核准」，沒有核准、也沒有執行。請稍後再試。" );
+		}
+		if ( ! YSApprovalRepository::approve( $new_id, $user_id, $ttl ) ) {
+			YSApprovalRepository::unmark_by_rule( $new_id );
 			return new \WP_Error( 'approval_create_failed', '要先備份資料庫，但核准單建立失敗，沒有執行。請稍後再試。' );
 		}
 		return $new_id;

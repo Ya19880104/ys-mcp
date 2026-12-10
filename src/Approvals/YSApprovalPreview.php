@@ -68,6 +68,9 @@ final class YSApprovalPreview {
 	 */
 	public const BY_RULE_KEY = 'ys_by_rule';
 
+	/** 1.4.0：系統代核單沒有預覽時補的說明（with_by_rule()；without_by_rule() 拿掉）。 */
+	public const BY_RULE_NOTE = '依核准規則不用核准，由系統代為核准。';
+
 	/**
 	 * 產生預覽（不會丟例外）。
 	 *
@@ -267,11 +270,48 @@ final class YSApprovalPreview {
 				'rows'     => [],
 				'warnings' => [],
 				'error'    => '',
-				'notes'    => [ '依核准規則不用核准，由系統代為核准。' ],
+				'notes'    => [ self::BY_RULE_NOTE ],
 			];
 		}
 		$data[ self::BY_RULE_KEY ] = true;
 		$out                       = wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		// 編不成 JSON 時只存標記與說明（標記不能跟著不見：沒有標記的代核單會被當成人親自核准的）。
+		return is_string( $out ) ? $out : (string) wp_json_encode(
+			[
+				'summary'         => '',
+				'rows'            => [],
+				'warnings'        => [],
+				'error'           => '',
+				'notes'           => [ self::BY_RULE_NOTE ],
+				self::BY_RULE_KEY => true,
+			],
+			JSON_UNESCAPED_UNICODE
+		);
+	}
+
+	/**
+	 * 1.4.0：拿掉「系統依核准規則代為核准」的標記（系統代核失敗、單還在待核准時用：之後由人親自核准的照一般單處理）。
+	 * 預覽裡的代核說明一起改掉：備份列改回「核准後會先備份」、拿掉 with_by_rule() 補的說明。純函式；解不開回原字串。
+	 *
+	 * @param string $json 存檔的 human_preview。
+	 */
+	public static function without_by_rule( string $json ): string {
+		$data = '' !== $json ? json_decode( $json, true ) : null;
+		if ( ! is_array( $data ) ) {
+			return $json;
+		}
+		unset( $data[ self::BY_RULE_KEY ] );
+		if ( isset( $data['rows'] ) && is_array( $data['rows'] ) ) {
+			foreach ( $data['rows'] as $i => $row ) {
+				if ( is_array( $row ) && YSPreBackup::NOTE_BY_RULE === ( $row['value'] ?? null ) ) {
+					$data['rows'][ $i ]['value'] = YSPreBackup::NOTE_WILL_BACKUP;
+				}
+			}
+		}
+		if ( isset( $data['notes'] ) && is_array( $data['notes'] ) ) {
+			$data['notes'] = array_values( array_filter( $data['notes'], static fn( $note ): bool => self::BY_RULE_NOTE !== $note ) );
+		}
+		$out = wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
 		return is_string( $out ) ? $out : $json;
 	}
 

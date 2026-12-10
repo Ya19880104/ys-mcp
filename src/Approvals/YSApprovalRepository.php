@@ -230,6 +230,25 @@ final class YSApprovalRepository {
 	}
 
 	/**
+	 * 1.4.0：拿掉「系統依核准規則代為核准」的標記（YSToolCaller::rule_ticket() 標了記號、核准卻失敗時用）。
+	 * 只改還在待核准的單：已經被核准了（同時有別的請求代核，或管理員剛好核准）就留著記號——分不出是誰核准的，留著只會更嚴。
+	 * 回 true＝讀回已經沒有標記。
+	 *
+	 * @param int $id 核准單 ID。
+	 */
+	public static function unmark_by_rule( int $id ): bool {
+		global $wpdb;
+		$row = self::find( $id );
+		if ( ! is_array( $row ) || self::STATUS_PENDING !== (string) $row['status'] ) {
+			return false;
+		}
+		$json = YSApprovalPreview::without_by_rule( (string) ( $row['human_preview'] ?? '' ) );
+		$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . ' SET human_preview = %s WHERE id = %d AND status = %s', $json, $id, self::STATUS_PENDING ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名固定、值都是 placeholder
+		$back = self::find( $id );
+		return is_array( $back ) && ! YSApprovalPreview::by_rule( $back );
+	}
+
+	/**
 	 * 1.1.0：寫執行前備份的狀態。$only_from 有給時，目前狀態在清單裡才寫（條件式 UPDATE，避免兩個請求互蓋）。
 	 *
 	 * @param int      $id        核准單 ID。
