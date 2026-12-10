@@ -316,12 +316,16 @@ final class YSMenuTools {
 	}
 
 	/**
-	 * 選單網址檢查。
+	 * 選單網址檢查（menu-item-add、menu-item-update、導覽區塊的連結共用）。
+	 * 1.4.0 第六次審查 B1：清理後的網址再過 YSShortcodeGuard::check_url（esc_url_raw 不會編碼帳號密碼段與主機的方括號，
+	 * Elementor 導覽選單放在頁面內容裡時，href 裡的短代碼會被執行）；跟目前的網址比，原樣送回的照收。
 	 *
-	 * @param string $url 網址。
+	 * @param string        $url      網址。
+	 * @param string        $old      目前的網址（新增時空字串）。
+	 * @param string[]|null $warnings （傳址）原樣送回的既有網址照收時的警告。
 	 * @return string|\WP_Error 清理過的網址。
 	 */
-	public static function clean_url( string $url ) {
+	public static function clean_url( string $url, string $old = '', ?array &$warnings = null ) {
 		$url = trim( $url );
 		if ( '' === $url ) {
 			return new \WP_Error( 'ys_mcp_menu_url', '要給網址。' );
@@ -330,14 +334,23 @@ final class YSMenuTools {
 			return new \WP_Error( 'ys_mcp_menu_url', '網址裡有控制字元。' );
 		}
 		if ( '#' === $url[0] || ( '/' === $url[0] && '//' !== substr( $url, 0, 2 ) ) ) {
-			return esc_url_raw( $url );
+			$clean = esc_url_raw( $url );
+		} else {
+			$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+			if ( ! in_array( $scheme, [ 'http', 'https', 'mailto', 'tel' ], true ) ) {
+				return new \WP_Error( 'ys_mcp_menu_url', '選單網址只收 http、https、mailto、tel、/站內路徑或 #錨點。' );
+			}
+			$clean = esc_url_raw( $url, [ 'http', 'https', 'mailto', 'tel' ] );
+			if ( '' === $clean ) {
+				return new \WP_Error( 'ys_mcp_menu_url', '網址格式不對。' );
+			}
 		}
-		$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
-		if ( ! in_array( $scheme, [ 'http', 'https', 'mailto', 'tel' ], true ) ) {
-			return new \WP_Error( 'ys_mcp_menu_url', '選單網址只收 http、https、mailto、tel、/站內路徑或 #錨點。' );
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_url( $clean, $old, 'url' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
 		}
-		$clean = esc_url_raw( $url, [ 'http', 'https', 'mailto', 'tel' ] );
-		return '' === $clean ? new \WP_Error( 'ys_mcp_menu_url', '網址格式不對。' ) : $clean;
+		$warnings = $sc;
+		return $clean;
 	}
 
 	/* ───────────── 讀 ───────────── */
@@ -513,9 +526,10 @@ final class YSMenuTools {
 		if ( is_wp_error( $found ) ) {
 			return $found;
 		}
-		$input = is_array( $input ) ? $input : [];
-		$args  = self::item_args( $found['item'] );
-		$map   = [
+		$input    = is_array( $input ) ? $input : [];
+		$args     = self::item_args( $found['item'] );
+		$url_warn = [];
+		$map      = [
 			'title'       => 'menu-item-title',
 			'target'      => 'menu-item-target',
 			'attr_title'  => 'menu-item-attr-title',
@@ -533,7 +547,7 @@ final class YSMenuTools {
 			if ( 'custom' !== $args['menu-item-type'] ) {
 				return new \WP_Error( 'ys_mcp_menu_url_type', '只有自訂網址（custom）項目能改網址；指向內容的項目網址跟著內容走。' );
 			}
-			$url = self::clean_url( (string) $input['url'] );
+			$url = self::clean_url( (string) $input['url'], (string) ( $args['menu-item-url'] ?? '' ), $url_warn );
 			if ( is_wp_error( $url ) ) {
 				return $url;
 			}
@@ -561,7 +575,8 @@ final class YSMenuTools {
 		if ( is_wp_error( $unsafe ) ) {
 			return $unsafe;
 		}
-		$id = wp_update_nav_menu_item( $found['menu_id'], (int) $found['item']->ID, wp_slash( $args ) );
+		$unsafe = array_values( array_unique( array_merge( (array) $unsafe, (array) $url_warn ) ) );
+		$id     = wp_update_nav_menu_item( $found['menu_id'], (int) $found['item']->ID, wp_slash( $args ) );
 		if ( is_wp_error( $id ) ) {
 			return $id;
 		}

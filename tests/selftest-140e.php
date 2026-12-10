@@ -33,6 +33,8 @@
  * 16～19 第二到第五次審查：Elementor 元件邊界、sprintf 格式欄位、過濾後的開頭與 before／after、JetEngine 的 Gutenberg 區塊。
  * 20 第五次審查 F1：Rank Math（文章、分類項目、作者、社群分享、全站設定、canonical）、posts-import 與 products-import 的文字欄位、
  *   退款原因、優惠券代碼、新使用者姓名、YS CART 改生日原因、選單名稱與網址、Blocksy 字串鍵：會讀資料的短代碼擋下、舊的照收並警告。
+ * 21 第六次審查 B1：網址的帳號密碼段、主機藏短代碼（esc_url_raw 不編碼這一段，屬性用 U+00A0 隔開）：YSShortcodeGuard::check_url、
+ *   選單自訂網址（新增、修改）、products-import 的 external_url、Elementor 連結擋下，舊的照收並警告；S1 訂單改狀態的備註。
  * 自建的東西一律帶 ysmcp03-140e／ysmcp03_140e 前綴：頁面、listing 範本、附件、投稿者帳號、代理（含核准單與稽核）、
  * 只在這個程序註冊的 ACF 本機欄位群組、JetEngine meta box 欄位與選項頁、Elementor 標籤、短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。外部 HTTP 一律擋。
  * WP-CLI 下 Elementor 會省略控制項的選項（前台最佳化）；測具在開頭關掉，跟 MCP 端點（REST 請求）一樣看得到選項，結尾還原。
@@ -3861,6 +3863,195 @@ try {
 				$bad[] = [ 'blocksy-plain', $out ];
 			}
 			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+
+	/* ───── 21 第六次審查 B1：網址的帳號密碼段、主機藏短代碼（esc_url_raw 只把路徑之後的 [ ] 換成 %5B %5D） ───── */
+	$h_nb   = "\u{00A0}";
+	// 名稱後面接「=1」（do_shortcode 抓名稱停在 =；名稱後面直接接 NBSP 會被當成名稱的一部分而不執行），屬性之間用 NBSP（短代碼解析當空白）。
+	$h_ui   = 'https://[jet_engine=1' . $h_nb . 'component=meta_field' . $h_nb . 'post_id=1' . $h_nb . 'field=ysmcp03_140e_x]@example.com/';
+	$h_host = 'https://[jet_engine=1' . $h_nb . 'component=option' . $h_nb . 'page=ysmcp03_140e_p' . $h_nb . 'field=ysmcp03_140e_f]/';
+	$h_bare = 'https://[ysmcp03-140e]@example.com/'; // 名稱不在清單裡：只靠「帳號密碼段有方括號」擋。
+	$e_try(
+		'[21] B1 YSShortcodeGuard::check_url：esc_url_raw 之後帳號密碼段、主機還留著 [ ]（含 NBSP）→ 拒收；路徑的 [ ] 清理成 %5B、IPv6 位址、一般網址照收；原樣送回的舊值照收並警告；還沒清理的值空白隔開主機也擋',
+		static function () use ( $g_sc, $g_code, $h_ui, $h_host, $h_bare ) {
+			if ( ! method_exists( YSShortcodeGuard::class, 'check_url' ) ) {
+				return '沒有 YSShortcodeGuard::check_url';
+			}
+			$bad = [];
+			foreach ( [ 'userinfo' => $h_ui, 'host' => $h_host, 'bare' => $h_bare, 'relative' => '//[ysmcp03]@example.com/x' ] as $label => $url ) {
+				$clean = esc_url_raw( $url );
+				if ( false === strpos( $clean, '[' ) ) {
+					$bad[] = [ 'esc_url_raw 已經編碼（前提不成立）', $label, $clean ];
+				}
+				$r = YSShortcodeGuard::check_url( $clean, '', 'url' );
+				if ( ! $g_sc( $r ) || false === strpos( $r->get_error_message(), '方括號' ) ) {
+					$bad[] = [ $label, $g_code( $r ) ];
+				}
+			}
+			foreach ( [ 'https://example.com/ysmcp03-140e/[jet_engine' . "\u{00A0}" . 'component=option]', 'http://[::1]:8080/ysmcp03-140e', 'https://u@[2001:db8::1]/ysmcp03', 'https://example.com/ysmcp03-140e/?a=[1]', 'mailto:ysmcp03@example.com', '#ysmcp03' ] as $url ) {
+				$r = YSShortcodeGuard::check_url( esc_url_raw( $url ), '', 'url' );
+				if ( [] !== $r ) {
+					$bad[] = [ 'ok', $url, $g_code( $r ) ];
+				}
+			}
+			$clean = esc_url_raw( $h_ui );
+			$r     = YSShortcodeGuard::check_url( $clean, $clean, 'url' );
+			if ( ! is_array( $r ) || false === strpos( implode( ' ', $r ), '既有' ) ) {
+				$bad[] = [ 'legacy', $g_code( $r ) ];
+			}
+			$r = YSShortcodeGuard::check_url( esc_url_raw( $h_host ), $clean, 'url' );
+			if ( ! $g_sc( $r ) ) {
+				$bad[] = [ 'legacy+new', $g_code( $r ) ];
+			}
+			// 還沒清理、存檔時才 esc_url_raw 的值（例 YS CART 自己存）：主機中間有空白，清理後變 %20，方括號還在主機裡。
+			$raw = 'https://example.com ysmcp03[x]';
+			$r   = YSShortcodeGuard::check_value( $raw, null, 'url' );
+			if ( false === strpos( esc_url_raw( $raw ), '[' ) || ! $g_sc( $r ) ) {
+				$bad[] = [ 'raw-space', esc_url_raw( $raw ), $g_code( $r ) ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[21] B1 選單自訂網址：帳號密碼段、方括號主機藏短代碼（屬性用 NBSP 隔開）、帳號密碼段只有方括號 → menu-item-add、menu-item-update 擋下 ys_mcp_data_shortcode、沒有寫入（舊版寫得進去，存的網址還是 [ ]）；一般網址、IPv6 照收；本來就有的原樣送回照收並警告',
+		static function () use ( $g_sc, $g_code, $h_ui, $h_host, $h_bare ) {
+			$bad  = [];
+			$menu = wp_create_nav_menu( 'ysmcp03-140e 選單 21' );
+			if ( is_wp_error( $menu ) ) {
+				return 'menu：' . $menu->get_error_message();
+			}
+			try {
+				foreach ( [ 'userinfo' => $h_ui, 'host' => $h_host, 'bare' => $h_bare ] as $label => $url ) {
+					$r = \YangSheep\MCP\Tools\Core\YSMenuTools::add_item( [ 'menu_id' => $menu, 'type' => 'custom', 'title' => 'ysmcp03 21 ' . $label, 'url' => $url ] );
+					if ( ! $g_sc( $r ) ) {
+						$bad[] = [ 'add.' . $label, $g_code( $r ), is_array( $r ) ? (string) ( $r['item']['url'] ?? '' ) : '' ];
+					}
+				}
+				$ok  = \YangSheep\MCP\Tools\Core\YSMenuTools::add_item( [ 'menu_id' => $menu, 'type' => 'custom', 'title' => 'ysmcp03 21 ok', 'url' => 'https://example.com/ysmcp03-140e/' ] );
+				$six = \YangSheep\MCP\Tools\Core\YSMenuTools::add_item( [ 'menu_id' => $menu, 'type' => 'custom', 'title' => 'ysmcp03 21 v6', 'url' => 'http://[::1]:8080/ysmcp03-140e' ] );
+				$iid = is_array( $ok ) ? (int) ( $ok['item']['id'] ?? 0 ) : 0;
+				if ( $iid <= 0 || ! is_array( $six ) ) {
+					$bad[] = [ 'plain', $g_code( $ok ), $g_code( $six ) ];
+				} else {
+					$r = \YangSheep\MCP\Tools\Core\YSMenuTools::update_item( [ 'item_id' => $iid, 'url' => $h_ui ] );
+					$now = (string) get_post_meta( $iid, '_menu_item_url', true );
+					if ( ! $g_sc( $r ) || 'https://example.com/ysmcp03-140e/' !== $now ) {
+						$bad[] = [ 'update', $g_code( $r ), $now ];
+					}
+					update_post_meta( $iid, '_menu_item_url', esc_url_raw( $h_ui ) ); // 模擬網站原本就有的網址。
+					$r = \YangSheep\MCP\Tools\Core\YSMenuTools::update_item( [ 'item_id' => $iid, 'url' => $h_ui, 'title' => 'ysmcp03 21 改' ] );
+					if ( ! is_array( $r ) || false === strpos( implode( ' ', (array) ( $r['warnings'] ?? [] ) ), '既有' ) ) {
+						$bad[] = [ 'legacy', $g_code( $r ), is_array( $r ) ? $r['warnings'] ?? null : null ];
+					}
+					$r = \YangSheep\MCP\Tools\Core\YSMenuTools::update_item( [ 'item_id' => $iid, 'url' => $h_host ] );
+					if ( ! $g_sc( $r ) ) {
+						$bad[] = [ 'legacy→new', $g_code( $r ) ];
+					}
+				}
+				$left = [];
+				foreach ( (array) wp_get_nav_menu_items( $menu, [ 'post_status' => 'any' ] ) as $item ) {
+					$left[] = (string) $item->url;
+				}
+				if ( 2 !== count( $left ) ) {
+					$bad[] = [ 'items', $left ];
+				}
+			} finally {
+				$obj = wp_get_nav_menu_object( $menu );
+				if ( $obj instanceof \WP_Term && 'ysmcp03-140e 選單 21' === $obj->name ) {
+					wp_delete_nav_menu( $menu );
+				}
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[21] B1 products-import external_url：帳號密碼段、方括號主機藏短代碼、帳號密碼段只有方括號 → 那一列不合格（舊版照收，清理後還是 [ ]）；一般網址照收；商品本來就有的網址原樣送回照收並警告、換成別的拒收',
+		static function () use ( $h_ui, $h_host, $h_bare ) {
+			if ( ! class_exists( 'WooCommerce' ) ) {
+				return [ 'skip' => '沒有 WooCommerce' ];
+			}
+			$t   = \YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportTools::class;
+			$bad = [];
+			$row = static function ( array $r ) use ( $t ): array {
+				$t::forget();
+				$out = $t::preview_tool( [ 'rows' => [ $r ] ] );
+				$t::forget();
+				$pr = is_array( $out ) ? (array) ( $out['rows'][0] ?? [] ) : [];
+				return [ (string) ( $pr['action'] ?? ( is_wp_error( $out ) ? $out->get_error_code() : '?' ) ), implode( ' ', (array) ( $pr['errors'] ?? [] ) ), implode( ' ', (array) ( $pr['warnings'] ?? [] ) ) ];
+			};
+			foreach ( [ 'userinfo' => $h_ui, 'host' => $h_host, 'bare' => $h_bare ] as $label => $url ) {
+				[ $action, $errs ] = $row( [ 'sku' => 'ysmcp03-140e-h21' . $label, 'name' => 'ysmcp03-140e 商品 21', 'type' => 'external', 'external_url' => $url ] );
+				if ( 'error' !== $action || false === strpos( $errs, 'external_url' ) || false === strpos( $errs, '沒有寫入' ) ) {
+					$bad[] = [ $label, $action, mb_substr( $errs, 0, 200 ) ];
+				}
+			}
+			[ $action, $errs ] = $row( [ 'sku' => 'ysmcp03-140e-h21ok', 'name' => 'ysmcp03-140e 商品 21', 'type' => 'external', 'external_url' => 'https://example.com/ysmcp03-140e/[1]' ] );
+			if ( 'create' !== $action ) {
+				$bad[] = [ 'plain', $action, $errs ];
+			}
+			$p = new \WC_Product_External();
+			$p->set_name( 'ysmcp03-140e 商品 21 舊' );
+			$p->set_sku( 'ysmcp03-140e-h21old' );
+			$p->set_status( 'draft' );
+			$p->set_product_url( esc_url_raw( $h_ui ) ); // 模擬網站原本就有的網址。
+			$pid = (int) $p->save();
+			try {
+				[ $action, $errs, $warn ] = $row( [ 'sku' => 'ysmcp03-140e-h21old', 'external_url' => $h_ui, 'button_text' => 'ysmcp03 去買' ] );
+				if ( 'update' !== $action || false === strpos( $warn, '既有' ) ) {
+					$bad[] = [ 'legacy', $action, $errs, $warn ];
+				}
+				[ $action, $errs ] = $row( [ 'sku' => 'ysmcp03-140e-h21old', 'external_url' => $h_host ] );
+				if ( 'error' !== $action || false === strpos( $errs, '沒有寫入' ) ) {
+					$bad[] = [ 'legacy→new', $action, $errs ];
+				}
+			} finally {
+				$post = get_post( $pid );
+				if ( $post instanceof \WP_Post && 0 === strpos( $post->post_title, 'ysmcp03-140e' ) ) {
+					wp_delete_post( $pid, true );
+				}
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[21] B1 Elementor 按鈕連結：帳號密碼段藏短代碼、帳號密碼段只有方括號 → element-set-content 擋下 ys_mcp_data_shortcode、頁面沒動（後者舊版寫得進去）',
+		static function () use ( $e_call, $e_lock, $e_raw, $e_json, $e_page, $h_ui, $h_bare ) {
+			$before = $e_raw( $e_page );
+			$out    = [];
+			foreach ( [ 'userinfo' => $h_ui, 'bare' => $h_bare ] as $label => $url ) {
+				$r = $e_call( 'element-set-content', [ 'post_id' => $e_page, 'element_id' => 'e140b1', 'settings' => [ 'link' => [ 'url' => $url ] ] ] + $e_lock( $e_page ) );
+				if ( ! $r['error'] || YSShortcodeGuard::CODE !== $r['code'] ) {
+					$out[] = [ $label, $r['code'], mb_substr( $r['text'], 0, 200 ) ];
+				}
+			}
+			$same = $before === $e_raw( $e_page );
+			return [] === $out && $same ? true : $e_json( [ 'written' => ! $same, $out ] );
+		}
+	);
+	$e_try(
+		'[21] S1 訂單改狀態附帶的備註有會讀資料的短代碼 → 驗證就擋 ys_mcp_data_shortcode（舊版照收）；一般備註照收',
+		static function () use ( $g_sc, $g_code, $g_acf ) {
+			if ( ! function_exists( 'wc_get_orders' ) ) {
+				return [ 'skip' => '沒有 WooCommerce' ];
+			}
+			$oids = wc_get_orders(
+				[
+					'limit'  => 1,
+					'return' => 'ids',
+					'status' => [ 'wc-pending', 'wc-processing', 'wc-on-hold', 'wc-completed', 'wc-cancelled', 'wc-failed' ],
+				]
+			); // 只讀：改狀態的驗證不寫任何東西。
+			if ( ! is_array( $oids ) || ! isset( $oids[0] ) ) {
+				return [ 'skip' => '沒有訂單' ];
+			}
+			$order = wc_get_order( (int) $oids[0] );
+			$cur   = $order ? $order->get_status() : '';
+			$to    = 'on-hold' === $cur ? 'processing' : 'on-hold';
+			$base  = [ 'order_id' => (int) $oids[0], 'expected_status' => $cur, 'new_status' => $to ];
+			$a     = \YangSheep\MCP\Tools\WooCommerce\YSWooOrderTools::validate_status( $base + [ 'note' => $g_acf ] );
+			$b     = \YangSheep\MCP\Tools\WooCommerce\YSWooOrderTools::validate_status( $base + [ 'note' => 'ysmcp03 改狀態 [ 1 ]' ] );
+			return $g_sc( $a ) && true === $b ? true : (string) wp_json_encode( [ $cur, $to, $g_code( $a ), $g_code( $b ) ], JSON_UNESCAPED_UNICODE );
 		}
 	);
 } catch ( \Throwable $e ) {

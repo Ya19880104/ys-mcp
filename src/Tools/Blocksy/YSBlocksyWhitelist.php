@@ -754,7 +754,8 @@ final class YSBlocksyWhitelist {
 				return;
 			}
 			// 1.4.0 第五次審查 F1：網址也不收會讀資料的短代碼（Blocksy 照原字串存，不經 esc_url_raw；跟目前存的值比）。
-			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $new, is_string( $old ) ? $old : null, $path );
+			// 1.4.0 第六次審查 B1：走網址共用的 check_url（帳號密碼段、主機有方括號的也擋）。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_url( $new, is_string( $old ) ? $old : '', $path );
 			if ( is_wp_error( $sc ) ) {
 				self::err( $out, $path, self::UNSAFE, self::guard_message( $sc ) );
 				return;

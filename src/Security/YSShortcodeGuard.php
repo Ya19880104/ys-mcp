@@ -63,6 +63,13 @@ final class YSShortcodeGuard {
 	/** JetEngine 區塊的原因。 */
 	private const JET_BLOCK_WHY = 'JetEngine 的 Gutenberg 區塊照區塊屬性直接讀欄位、listing 範本、使用者資料，MCP 不檢查區塊屬性；要顯示動態資料請用 Elementor 工具（elementor-dynamic 指引的資料來源規則）或 JetEngine 工具（選項頁、CCT、listing 範本）';
 
+	/** 1.4.0 第六次審查 B1：網址的帳號密碼段或主機有方括號（發現的名稱）。 */
+	private const URL_TAG = 'url:authority';
+
+	/** 網址的原因。 */
+	private const URL_WHY = 'esc_url_raw／sanitize_url 只把路徑之後的 [ ] 換成 %5B %5D，帳號密碼段與主機的方括號原樣保留（U+00A0 也留著，短代碼解析當空白）；'
+		. '這種網址放進導覽選單、按鈕連結，頁面內容輸出時 href 裡的短代碼會被執行';
+
 	/** 遞迴上限。 */
 	private const MAX_DEPTH = 24;
 
@@ -112,6 +119,22 @@ final class YSShortcodeGuard {
 		}
 		$split = YSHtmlGuard::diff( $new, null === $old ? [] : self::scan_value( $old ) );
 		return self::decide( $split['fresh'], $split['legacy'], $field );
+	}
+
+	/**
+	 * 1.4.0 第六次審查 B1：網址欄位。給清理（esc_url_raw、sanitize_url）之後、真正要存的值：清理只把路徑之後的 [ ] 換成 %5B %5D，
+	 * 帳號密碼段與主機照原樣保留（例 https://[jet_engine component=meta_field …]@example.com/，屬性之間用 U+00A0），
+	 * 這種 href 放進頁面內容會被 do_shortcode 執行。看會讀資料的短代碼，也直接擋帳號密碼段或主機有方括號的網址（IPv6 位址 [::1] 照收）；
+	 * 跟目前存的值比，舊的照收並警告。後者在共用的掃描（scan_url_authority）裡：已經對清理後的值跑 check_value、check_fields、
+	 * check_document 的寫入點（內容模型、Rank Math 全站設定、翻譯、Elementor 元素指紋）也一起擋。
+	 *
+	 * @param string $clean 清理後的網址。
+	 * @param string $old   目前存的網址（沒有時空字串）。
+	 * @param string $path  訊息裡的欄位名。
+	 * @return string[]|\WP_Error 警告。
+	 */
+	public static function check_url( string $clean, string $old, string $path ) {
+		return self::check_value( $clean, '' === $old ? null : $old, $path );
 	}
 
 	/**
@@ -214,6 +237,9 @@ final class YSShortcodeGuard {
 		if ( 0 === strpos( $f['tag'], 'wp:' ) ) {
 			return '區塊 <!-- ' . $f['tag'] . ' -->（' . $f['why'] . '）';
 		}
+		if ( self::URL_TAG === $f['tag'] ) {
+			return '網址的帳號密碼段或主機有方括號「' . $f['text'] . '」（' . $f['why'] . '）';
+		}
 		return ( '' === $f['tag'] ? '單獨的 [' : '[' . $f['tag'] . ']' ) . '（' . $f['why'] . '）：' . $f['text'];
 	}
 
@@ -270,6 +296,10 @@ final class YSShortcodeGuard {
 		// 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊（屬性裡不一定有 [），也放在前面。
 		if ( false !== strpos( $text, 'wp:' . self::JET_BLOCKS ) ) {
 			self::scan_jet_blocks( $text, $path, $out );
+		}
+		// 1.4.0 第六次審查 B1：整串是網址、帳號密碼段或主機有方括號（清理後還留著，見 check_url）。
+		if ( false !== strpos( $text, '[' ) || false !== strpos( $text, ']' ) ) {
+			self::scan_url_authority( $text, $path, $out );
 		}
 		// 沒有 [ 也沒有 JSON 跳脫的 [（區塊屬性解開後會變成 [）就不用看。
 		// 1.4.0 複審：實體（&#91;）與反斜線跳脫（\x5b、\133）也會變回 [，有這兩種的也要看。
@@ -524,6 +554,28 @@ final class YSShortcodeGuard {
 	}
 
 	/**
+	 * 1.4.0 第六次審查 B1：整串是網址（scheme:// 或 // 開頭）而且帳號密碼段或主機（// 之後到第一個 / ? # 或換行之前）有 [ 或 ]：
+	 * esc_url_raw 不會把這一段的方括號編碼，短代碼可以藏在這裡。空白、tab 不當結尾：esc_url_raw 把空白換成 %20、刪掉 tab 與控制字元，
+	 * 「https://a b[x]」清理後主機就是「a%20b[x]」（給還沒清理、存檔時才清理的值用）。沒有 scheme 的 // 開頭只看到空白為止、// 後面不能緊接空白
+	 * （程式碼註解「// 說明 [x]」不算網址）。IPv6 位址（[ ] 裡只有 0-9a-f : .，而且有 :）照收；裡面的字一樣會被一般的短代碼檢查看到。
+	 * 指紋看那一段的原文（同一個網址原樣送回算舊的）。
+	 *
+	 * @param string                            $text 字串。
+	 * @param string                            $path 鍵路徑。
+	 * @param array<int, array<string, string>> $out  發現。
+	 */
+	private static function scan_url_authority( string $text, string $path, array &$out ): void {
+		if ( 1 !== preg_match( '#^\s*(?|[a-z][a-z0-9+.\-]*://([^/?\#\r\n]*)|//(?!\s)([^/?\#\s]*))#i', $text, $m ) ) {
+			return;
+		}
+		$authority = $m[1];
+		if ( false === strpbrk( $authority, '[]' ) || 1 === preg_match( '/^(?:[^\[\]@]*@)?\[(?=[0-9a-f.]*:)[0-9a-f:.]+\](?::\d*)?$/i', $authority ) ) {
+			return;
+		}
+		$out[] = self::finding( self::URL_TAG, self::URL_WHY, $authority, $path, 'url' );
+	}
+
+	/**
 	 * 1.4.0 第四次審查 A：字串開頭（去掉前面的空白；有 HTML 標籤時也看拿掉標籤後的）是被拒的名稱，後面接著不是名稱字元的字
 	 * （「jet_engine component=option …]」「<p>acf field=… post_id=option]」）：前面接上「[」（動態標籤的 before、
 	 * 結尾是 [ 的另一段文字、巨集的值）就是完整的短代碼。整串就只是名稱（例：文章類型 jet-engine）不算：屬性要從別處來，那些地方另外擋。
@@ -693,7 +745,8 @@ final class YSShortcodeGuard {
 	private static function decide( array $fresh, array $legacy, string $field ) {
 		$warnings = [];
 		if ( [] !== $legacy ) {
-			$warnings[] = $field . '：既有內容含會讀資料的短代碼（沒有變動，這次照收、沒有拿掉）：' . self::listing( $legacy ) . '。';
+			$only_url   = [] === array_filter( $legacy, static fn( array $f ): bool => self::URL_TAG !== $f['tag'] );
+			$warnings[] = $field . ( $only_url ? '：既有網址的帳號密碼段或主機有方括號' : '：既有內容含會讀資料的短代碼' ) . '（沒有變動，這次照收、沒有拿掉）：' . self::listing( $legacy ) . '。';
 		}
 		if ( [] === $fresh ) {
 			return $warnings;
@@ -721,10 +774,12 @@ final class YSShortcodeGuard {
 			$details[] = $item;
 		}
 		$blocks = [] !== array_filter( $fresh, static fn( array $f ): bool => 0 === strpos( $f['tag'], 'wp:' ) );
+		$urls   = [] !== array_filter( $fresh, static fn( array $f ): bool => self::URL_TAG === $f['tag'] );
 		return new \WP_Error(
 			self::CODE,
-			$field . ( $blocks ? ' 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：' : ' 有會讀資料的短代碼，沒有寫入：' ) . self::listing( $fresh ) . '。' . self::rule()
-				. ( $blocks ? 'JetEngine 的 Gutenberg 區塊（jet-engine/…）也不收新的：請用 Elementor 工具或 JetEngine 工具；頁面上原本就有、沒改屬性的照收。' : '' ),
+			$field . ( $blocks ? ' 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：' : ( $urls ? ' 有會讀資料的短代碼或帳號密碼段、主機有方括號的網址，沒有寫入：' : ' 有會讀資料的短代碼，沒有寫入：' ) ) . self::listing( $fresh ) . '。' . self::rule()
+				. ( $blocks ? 'JetEngine 的 Gutenberg 區塊（jet-engine/…）也不收新的：請用 Elementor 工具或 JetEngine 工具；頁面上原本就有、沒改屬性的照收。' : '' )
+				. ( $urls ? '網址的帳號密碼段與主機不能有 [ ]（IPv6 位址除外）：清理網址只會把路徑之後的方括號換成 %5B %5D。' : '' ),
 			[ 'details' => $details ]
 		);
 	}

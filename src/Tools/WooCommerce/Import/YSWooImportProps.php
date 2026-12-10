@@ -127,12 +127,19 @@ final class YSWooImportProps {
 			$props['reviews_allowed'] = $reviews;
 		}
 		if ( array_key_exists( 'external_url', $row ) ) {
-			$url = is_scalar( $row['external_url'] ) ? trim( (string) $row['external_url'] ) : '';
-			$ok  = '' === $url ? true : YSHtmlGuard::check_url( $url, 'external_url' );
+			$url   = is_scalar( $row['external_url'] ) ? trim( (string) $row['external_url'] ) : '';
+			$ok    = '' === $url ? true : YSHtmlGuard::check_url( $url, 'external_url' );
+			$clean = esc_url_raw( $url );
+			// 1.4.0 第六次審查 B1：清理後的網址再過 check_url（帳號密碼段與主機的方括號 esc_url_raw 不編碼）；跟商品目前的網址比（CSV 匯入同一條路）。
+			$was = $product && is_callable( [ $product, 'get_product_url' ] ) ? (string) $product->get_product_url( 'edit' ) : '';
+			$sc  = '' === $clean ? [] : \YangSheep\MCP\Security\YSShortcodeGuard::check_url( $clean, $was, 'external_url' );
 			if ( '' !== $url && ( true !== $ok || ! preg_match( '#^https?://#i', $url ) || strlen( $url ) > 2000 ) ) {
 				$errors[] = 'external_url 要是 http:// 或 https:// 開頭的網址（最多 2000 字）。';
+			} elseif ( is_wp_error( $sc ) ) {
+				$errors[] = $sc->get_error_message();
 			} else {
-				$props['product_url'] = esc_url_raw( $url );
+				$props['product_url'] = $clean;
+				$warnings             = array_merge( $warnings, $sc );
 			}
 		}
 		if ( array_key_exists( 'button_text', $row ) ) {

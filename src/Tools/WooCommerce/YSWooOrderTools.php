@@ -836,6 +836,11 @@ final class YSWooOrderTools {
 			return new \WP_Error( 'ys_mcp_nothing_to_update', '訂單已經是「' . $current . '」。' );
 		}
 		$note_raw = is_array( $input ) && isset( $input['note'] ) && is_string( $input['note'] ) ? $input['note'] : '';
+		// 1.4.0 第六次審查 S1：附帶的備註也不收會讀資料的短代碼（跟退款原因一致）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( YSWooHelper::plain_text( $note_raw, self::MAX_NOTE ), null, 'note' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
 		return [
 			'order' => $order,
 			'from'  => $current,

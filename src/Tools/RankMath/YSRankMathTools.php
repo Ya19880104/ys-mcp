@@ -181,7 +181,10 @@ final class YSRankMathTools {
 		if ( strtolower( (string) ( $parts['host'] ?? '' ) ) !== strtolower( (string) ( $home['host'] ?? '' ) ) ) {
 			return new \WP_Error( 'ys_mcp_rm_canonical_offsite', 'canonical 只能指向本站（' . (string) ( $home['host'] ?? '' ) . '）；指向別站會把排名轉給別人。' );
 		}
-		return esc_url_raw( $url );
+		// 1.4.0 第六次審查 B1：清理後的網址也過 check_url（wp_http_validate_url 已經不收帳號密碼段、主機只能是本站，這裡是同一套檢查）。
+		$clean = esc_url_raw( $url );
+		$sc    = \YangSheep\MCP\Security\YSShortcodeGuard::check_url( $clean, '', 'canonical_url' );
+		return is_wp_error( $sc ) ? $sc : $clean;
 	}
 
 	/* ───────────── 工具 ───────────── */
