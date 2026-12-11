@@ -163,8 +163,9 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
+		// 導到的頁面上有錯誤（例如列表讀不到資料）時先找新的那一筆，找到才不當成被拒（見 YSCartFormOps::redirected()）。
 		$fail = YSCartFormOps::failure( $result['notices'], '建立' . $def['label'] );
-		if ( null !== $fail ) {
+		if ( null !== $fail && ! YSCartFormOps::redirected( $result ) ) {
 			return $fail;
 		}
 		$id = (int) ( $result['query']['id'] ?? 0 );
@@ -172,10 +173,10 @@ final class YSCartRecordTools {
 			$id = self::max_id( $kind );
 		}
 		if ( $id <= $max_before ) {
-			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立' . $def['label'] . self::hint( $result['notices'] ) . '。' );
+			return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立' . $def['label'] . self::hint( $result['notices'] ) . '。' );
 		}
 		YSCartFormOps::log( "YS MCP 建立{$def['label']} #{$id}", [ 'kind' => $kind, 'fields' => array_keys( $changes ) ] );
-		return [
+		$out = [
 			'kind'    => $kind,
 			'id'      => $id,
 			'created' => true,
@@ -183,6 +184,10 @@ final class YSCartRecordTools {
 			'notices' => $result['notices'],
 			'note'    => ! empty( $def['promotion'] ) ? '已建立為停用狀態；確認內容後用 yscart-promotion-set-active 啟用。' : '',
 		];
+		if ( null !== $fail ) {
+			$out['warnings'] = [ YSCartFormOps::landed_note( $result['notices'] ) ];
+		}
+		return $out;
 	}
 
 	/* ───────────── 修改（永遠核准） ───────────── */
@@ -245,7 +250,7 @@ final class YSCartRecordTools {
 					},
 					null
 				);
-				if ( is_wp_error( $res ) || null !== YSCartFormOps::failure( $res['notices'], '' ) ) {
+				if ( is_wp_error( $res ) || ( null !== YSCartFormOps::failure( $res['notices'], '' ) && ! YSCartFormOps::redirected( $res ) ) ) {
 					return $res;
 				}
 				$res['readback'] = YSCartFormOps::readback( $s, $path, [ 'id' => $def['form'] ], $plan['changes'] );
@@ -255,12 +260,13 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
+		// 導到的頁面上有錯誤時看讀回：讀回一致才不當成被拒（見 YSCartFormOps::redirected()）。
 		$fail = YSCartFormOps::failure( $result['notices'], '修改' . $def['label'] );
-		if ( null !== $fail ) {
+		if ( null !== $fail && true !== ( $result['readback']['verified'] ?? null ) ) {
 			return $fail;
 		}
 		YSCartFormOps::log( "YS MCP 修改{$def['label']} #{$plan['id']}", [ 'kind' => $kind, 'fields' => array_keys( $plan['changes'] ) ] );
-		return [
+		$out = [
 			'kind'     => $kind,
 			'id'       => $plan['id'],
 			'updated'  => true,
@@ -268,6 +274,10 @@ final class YSCartRecordTools {
 			'record'   => self::row( $kind, $plan['id'] ),
 			'notices'  => $result['notices'],
 		];
+		if ( null !== $fail ) {
+			$out['warnings'] = [ YSCartFormOps::landed_note( $result['notices'] ) ];
+		}
+		return $out;
 	}
 
 	/* ───────────── 啟用停用、刪除（永遠核准） ───────────── */

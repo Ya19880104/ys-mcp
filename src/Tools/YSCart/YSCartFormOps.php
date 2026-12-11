@@ -297,6 +297,28 @@ final class YSCartFormOps {
 	}
 
 	/**
+	 * 送出後 YS CART 有沒有導頁（code 3xx，含腳本轉址；純函式）。
+	 * YS CART 存好會導到編輯頁或列表，導到的那一頁上的錯誤可能是那一頁自己讀不到資料（例如購物金活動列表讀不到事件規則），
+	 * 不一定是這次被拒。但有的頁被拒時也導頁（例如會員生日），所以導頁本身不算成功：呼叫端要再看事實（讀回、找得到新的那一筆），
+	 * 事實證明寫進去了才不當成被拒；沒有證明照舊用 failure()。
+	 *
+	 * @param array<string, mixed> $res submit_form() 的結果。
+	 */
+	public static function redirected( array $res ): bool {
+		$code = (int) ( $res['code'] ?? 0 );
+		return $code >= 300 && $code < 400;
+	}
+
+	/**
+	 * 導到的那一頁有錯誤、但事實證明這次已經寫進去時，給呼叫端的一句說明（放進 warnings；純函式）。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 */
+	public static function landed_note( array $notices ): string {
+		return 'YS CART 存好後導到的頁面上有錯誤訊息：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . ' 這次的寫入已經讀回確認；這則訊息是導到的那一頁顯示的，請另外照它說的確認。';
+	}
+
+	/**
 	 * 讀回驗證：重開表單，比對每個改過的欄位（YS CART 可能會正規化，例如取整數）。
 	 *
 	 * @param YSCartAdminSession   $session 工作階段。

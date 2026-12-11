@@ -394,7 +394,7 @@ final class YSCartSettingsTools {
 					},
 					null
 				);
-				if ( is_wp_error( $res ) || null !== YSCartFormOps::failure( $res['notices'], '' ) ) {
+				if ( is_wp_error( $res ) || ( null !== YSCartFormOps::failure( $res['notices'], '' ) && ! YSCartFormOps::redirected( $res ) ) ) {
 					return $res;
 				}
 				$res['readback'] = YSCartFormOps::readback( $s, $sec['path'], $sec['match'], $plan['changes'] );
@@ -404,8 +404,9 @@ final class YSCartSettingsTools {
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
+		// 存好後導回的頁面上有錯誤時看讀回：讀回一致才不當成被拒（見 YSCartFormOps::redirected()）。
 		$fail = YSCartFormOps::failure( $result['notices'], '儲存「' . $sec['label'] . '」' );
-		if ( null !== $fail ) {
+		if ( null !== $fail && true !== ( $result['readback']['verified'] ?? null ) ) {
 			return $fail;
 		}
 		$rb = $result['readback'];
@@ -425,6 +426,9 @@ final class YSCartSettingsTools {
 		];
 		if ( ! $rb['verified'] ) {
 			$out['warning'] = '有欄位讀回後和送出的值不同（YS CART 可能正規化或拒收）：' . implode( '、', $rb['differs'] ) . '。';
+		}
+		if ( null !== $fail ) {
+			$out['warnings'] = [ YSCartFormOps::landed_note( $result['notices'] ) ];
 		}
 		return $out;
 	}

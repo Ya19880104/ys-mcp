@@ -186,7 +186,7 @@ final class YSCartShippingTools {
 		}
 		$after = self::current();
 		if ( is_wp_error( $after ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已儲存，但讀回自訂物流失敗：' . $after->get_error_message() . ' 請先用 yscart-custom-shipping-list 確認，不要重送。' );
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已儲存，但讀回自訂物流失敗：' . $after->get_error_message() . ' 請先用 yscart-custom-shipping-list 讀，比對：已經是要的就不用再送；不是的話用新的 hash 再送一次。' );
 		}
 		$warnings = array_values( (array) ( $plan['warnings'] ?? [] ) );
 		if ( count( $after['methods'] ) !== count( $plan['methods'] ) ) {

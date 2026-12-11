@@ -50,6 +50,9 @@ final class YSCartTabTools {
 	/** 商店設定的表單（每個分頁共用 id；是不是商品頁籤分頁另外核）。 */
 	public const GLOBAL_MATCH = [ 'id' => 'ys-ec-settings-form' ];
 
+	/** 全站頁籤送出後讀不到結果時的下一步：改既有的頁籤先讀再比；新增的頁籤先找剛建立的那一個，找到就不要再用 new 送。 */
+	public const GLOBAL_NEXT = '請用 yscart-global-tabs-get 讀一次目前的設定（會拿到新的 hash），比對這次要改的頁籤：改既有的頁籤，已經是要的就不用再送；這次新增的頁籤（key: "new"），先看清單裡有沒有剛建立的那一個（同名），有就不要再用 new 送一次。還沒改到的，用新的 hash 再送一次。';
+
 	/** YS CART 的上限（YSProductTabState）。 */
 	public const MAX_GLOBAL = 30;
 
@@ -286,7 +289,11 @@ final class YSCartTabTools {
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		$fail = YSCartFormOps::failure( $result['notices'], '儲存全站商品頁籤' );
+		// 送出的回應頁本身讀不到頁籤設定（YS CART 同一個請求先存再畫頁，畫頁時讀不到全域表就只印一句錯誤、表單只剩 read_failed 標記）：
+		// 那句說的是這一頁讀不到，不是這次被拒。不走 failure()，改看重開設定頁的讀回：一致照成功回、讀不到回 uncertain、
+		// 沒有存檔成功的提示又讀回不同回沒存。
+		$unreadable = self::page_unreadable( $result );
+		$fail       = $unreadable ? null : YSCartFormOps::failure( $result['notices'], '儲存全站商品頁籤' );
 		if ( null !== $fail ) {
 			return $fail;
 		}
@@ -296,7 +303,7 @@ final class YSCartTabTools {
 			if ( $unconfirmed ) {
 				return self::global_unconfirmed( $result['after'], null );
 			}
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', '這次的全站頁籤設定已經送出，送出後重開設定頁讀不到：' . $result['after']->get_error_message() . ' 請用 yscart-global-tabs-get 讀一次目前的設定，比對這次要改的頁籤：已經是要的就不用再送；不是的話用新的 hash 再送一次。' );
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', '這次的全站頁籤設定已經送出，送出後重開設定頁讀不到：' . $result['after']->get_error_message() . ' ' . self::GLOBAL_NEXT );
 		}
 		$check   = self::verify_global( (array) $used['rows'], $result['after'] );
 		$same    = $unconfirmed ? self::global_unconfirmed( $result['after'], $check ) : '';
@@ -304,8 +311,8 @@ final class YSCartTabTools {
 			return $same;
 		}
 		$success = YSCartAdmin::has_tone( $result['notices'], 'success' );
-		if ( ! $check['verified'] && ! $success && $check['structural'] ) {
-			$hint = YSCartAdmin::first_text( $result['notices'], [ 'warning', 'info', 'neutral' ] );
+		if ( ! $check['verified'] && ! $success && ( $check['structural'] || $unreadable ) ) {
+			$hint = YSCartAdmin::first_text( $result['notices'], $unreadable ? [ 'danger', 'warning', 'info', 'neutral' ] : [ 'warning', 'info', 'neutral' ] );
 			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改（讀回的頁籤和送出的不同）' . ( '' !== $hint ? '（YS CART：' . $hint . '）' : '' ) . '。請用 yscart-global-tabs-get 重讀。' );
 		}
 		YSCartFormOps::log(
@@ -330,6 +337,9 @@ final class YSCartTabTools {
 		];
 		if ( '' !== $same ) {
 			$out['warnings'][] = $same;
+		}
+		if ( $unreadable ) {
+			$out['warnings'][] = '送出後的回應頁讀不到頁籤設定（YS CART：' . YSCartAdmin::first_text( $result['notices'], [ 'danger' ] ) . '），這次的結果是照重開設定頁讀回的內容判斷的。';
 		}
 		if ( ! $check['verified'] ) {
 			$out['warning'] = '讀回後有地方和送出的不同（YS CART 可能過濾或正規化了）：' . implode( '；', array_slice( $check['differs'], 0, 8 ) ) . '。';
@@ -1151,6 +1161,17 @@ final class YSCartTabTools {
 	}
 
 	/**
+	 * 送出的回應頁本身讀不到頁籤設定（純函式）：回應頁的設定表單上有 ys_ec_global_tabs_read_failed=1。
+	 * YS CART 存設定是同一個請求先存再畫頁，畫頁時讀不到全域表就只印一句錯誤（3.0.5 起是紅字段落，以前是提示框）。
+	 *
+	 * @param array<string, mixed> $result submit_form() 的結果（html、final_url）。
+	 */
+	public static function page_unreadable( array $result ): bool {
+		$form = YSCartForm::from_html( (string) ( $result['html'] ?? '' ), (string) ( $result['final_url'] ?? '' ), self::GLOBAL_MATCH );
+		return null !== $form && '1' === (string) $form->value( 'ys_ec_global_tabs_read_failed' );
+	}
+
+	/**
 	 * 驗證、預覽用的計畫（核准前不開工作階段：讀資料表，照後台表單的規則整理）。
 	 *
 	 * @param array<string, mixed> $input 輸入。
@@ -1368,7 +1389,7 @@ final class YSCartTabTools {
 	public static function global_unconfirmed( $after, ?array $check ) {
 		$head = 'YS CART 回報儲存頁籤設定時資料庫沒有正常回覆；';
 		if ( is_wp_error( $after ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '送出後重開設定頁也讀不到：' . $after->get_error_message() . ' 請用 yscart-global-tabs-get 讀一次目前的設定，比對這次要改的頁籤：已經是要的就不用再送；不是的話用新的 hash 再送一次。' );
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '送出後重開設定頁也讀不到：' . $after->get_error_message() . ' ' . self::GLOBAL_NEXT );
 		}
 		if ( null !== $check && true === $check['verified'] ) {
 			return $head . '送出後重開設定頁讀回，全站頁籤跟這次送出的一致。';

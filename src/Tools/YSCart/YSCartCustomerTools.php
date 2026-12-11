@@ -153,20 +153,25 @@ final class YSCartCustomerTools {
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
+		// YS CART 存好、被拒都導回詳情頁；導到的頁面上有錯誤時看生日讀回，是要的才不當成被拒（見 YSCartFormOps::redirected()）。
 		$fail = YSCartFormOps::failure( $res['notices'], '修改生日' );
-		if ( null !== $fail ) {
+		if ( null !== $fail && ! YSCartFormOps::redirected( $res ) ) {
 			return $fail;
 		}
 		$after = (string) self::current_birthday( $cid );
 		if ( substr( $after, 0, 10 ) !== $birthday ) {
-			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有更新生日' . ( [] !== $res['notices'] ? '（YS CART：' . $res['notices'][0]['text'] . '）' : '' ) . '。' );
+			return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有更新生日' . ( [] !== $res['notices'] ? '（YS CART：' . $res['notices'][0]['text'] . '）' : '' ) . '。' );
 		}
 		YSCartFormOps::log( "YS MCP 修改會員 #{$cid} 生日", [ 'customer_id' => $cid ] );
-		return [
+		$out = [
 			'customer_id' => $cid,
 			'birthday'    => $birthday,
 			'notices'     => $res['notices'],
 		];
+		if ( null !== $fail ) {
+			$out['warnings'] = [ YSCartFormOps::landed_note( $res['notices'] ) ];
+		}
+		return $out;
 	}
 
 	/**
