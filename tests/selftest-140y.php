@@ -219,7 +219,7 @@ try {
 		throw new \RuntimeException( '建立代理失敗' );
 	}
 	$t_agent = (int) $a[0];
-	foreach ( [ 'products-import' => 'auto', 'products-import-preview' => 'auto', 'product-tabs-get' => 'auto', 'product-get' => 'auto', 'product-content-update' => 'auto', 'product-update' => 'auto', 'product-tabs-update' => 'auto' ] as $tool => $mode ) {
+	foreach ( [ 'products-import' => 'auto', 'products-import-preview' => 'auto', 'product-tabs-get' => 'auto', 'product-get' => 'auto', 'product-content-update' => 'auto', 'product-update' => 'auto', 'product-tabs-update' => 'auto', 'product-create' => 'auto' ] as $tool => $mode ) {
 		YSGrantRepository::set( $t_agent, 'ys-mcp/yscart-' . $tool, $mode, YSGrantRepository::SET_BY_ADMIN );
 	}
 	YSRequestContext::set( (array) YSAgentRepository::find( $t_agent ), '127.0.0.1' );
@@ -1316,7 +1316,6 @@ try {
 	);
 
 	/* ═══════ 18. YS CART 停在半路（沒有 updated=1）：可能已寫入，先讀回再檢查，不當成拒絕（1.4.0 複審 D2 L5-7、L5-2、A-3） ═══════ */
-	YSGrantRepository::set( $t_agent, 'ys-mcp/yscart-product-create', 'auto', YSGrantRepository::SET_BY_ADMIN );
 	$t_MARK   = 'YSMCP03MARK';
 	$t_SC     = '[jet_engine component=meta_field post_id=1 field=ysmcp03_test]';
 	$t_halt_t = '商品已儲存，但頁籤的寫入結果還不確定，已停止後面的處理。請不要直接再送一次；請從「商品」→「所有商品」重新打開這件商品，核對頁籤後再決定。（ysmcp03 模擬）';
