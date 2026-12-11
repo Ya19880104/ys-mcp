@@ -36,13 +36,18 @@ namespace {
 		/** @var string */
 		private $message;
 
+		/** @var mixed */
+		private $data;
+
 		/**
 		 * @param string $code    代碼。
 		 * @param string $message 訊息。
+		 * @param mixed  $data    資料（跟 WordPress 一樣可以不給）。
 		 */
-		public function __construct( $code = '', $message = '' ) {
+		public function __construct( $code = '', $message = '', $data = '' ) {
 			$this->code    = (string) $code;
 			$this->message = (string) $message;
+			$this->data    = $data;
 		}
 
 		/** 代碼。 */
@@ -53,6 +58,11 @@ namespace {
 		/** 訊息。 */
 		public function get_error_message() {
 			return $this->message;
+		}
+
+		/** 資料（跟 WordPress 一樣，給的是空的就不存，回 null）。 */
+		public function get_error_data() {
+			return empty( $this->data ) ? null : $this->data;
 		}
 	}
 
@@ -163,6 +173,23 @@ namespace {
 		public $tables = [];
 
 		/**
+		 * 讀了會失敗的表（模擬資料庫沒有正常回覆）：查這些表回 null、last_error 有字。跟真的 wpdb 一樣，每次查詢先清掉 last_error。
+		 *
+		 * @var string[]
+		 */
+		public $fail_tables = [];
+
+		/**
+		 * 這次查詢的表在 $fail_tables 裡就記下錯誤、回 true。
+		 *
+		 * @param string $table 表名。
+		 */
+		private function failed( string $table ): bool {
+			$this->last_error = in_array( $table, $this->fail_tables, true ) ? "Table '{$table}' is marked as crashed and should be repaired" : '';
+			return '' !== $this->last_error;
+		}
+
+		/**
 		 * @param string $query   SQL（%d、%s）。
 		 * @param mixed  ...$args 值（也可以是一個陣列）。
 		 */
@@ -188,7 +215,8 @@ namespace {
 		 * @return array<string, mixed>|object|null
 		 */
 		public function get_row( $sql, $output = 'OBJECT' ) {
-			if ( 1 !== preg_match( '/FROM\s+(\S+)\s+WHERE\s+id\s*=\s*(\d+)/i', (string) $sql, $m ) ) {
+			$this->last_error = '';
+			if ( 1 !== preg_match( '/FROM\s+(\S+)\s+WHERE\s+id\s*=\s*(\d+)/i', (string) $sql, $m ) || $this->failed( $m[1] ) ) {
 				return null;
 			}
 			$row = $this->tables[ $m[1] ][ (int) $m[2] ] ?? null;
@@ -203,7 +231,11 @@ namespace {
 		 * @return string|null
 		 */
 		public function get_var( $sql ) {
+			$this->last_error = '';
 			if ( 1 === preg_match( '/SELECT\s+MAX\(id\)\s+FROM\s+(\S+)/i', (string) $sql, $m ) ) {
+				if ( $this->failed( $m[1] ) ) {
+					return null;
+				}
 				$ids = array_keys( $this->tables[ $m[1] ] ?? [] );
 				return [] === $ids ? null : (string) max( $ids );
 			}

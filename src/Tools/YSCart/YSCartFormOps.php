@@ -287,8 +287,9 @@ final class YSCartFormOps {
 
 	/**
 	 * YS CART 後台說「可能已經寫入」、要另外核對的用語（1.4.0 複審 D2 L5-7；比對 YS CART 印出來的原文）。明說沒有存的（確認不了而且說未儲存、或「沒有變更」）不算。
+	 * 「儲存結果尚未確認」：品牌存完讀回對不上時同一頁重畫的那一句（YSBrandAdmin，新增時資料可能已經寫進去）。
 	 */
-	public const UNCERTAIN_MARKERS = [ '還不確定', '結果待確認', '可能已寫入', '可能已經寫入', '未能確認儲存' ];
+	public const UNCERTAIN_MARKERS = [ '還不確定', '結果待確認', '可能已寫入', '可能已經寫入', '未能確認儲存', '儲存結果尚未確認' ];
 
 	/**
 	 * 這句提示是不是在說「可能已經寫入、要另外核對」（純函式）。
@@ -348,21 +349,49 @@ final class YSCartFormOps {
 	}
 
 	/**
+	 * 讀回本身失敗的原因（readback() 重開表單讀不到；純函式）。讀到了回空字串。
+	 *
+	 * @param mixed $readback readback() 的結果。
+	 */
+	public static function read_error( $readback ): string {
+		return is_array( $readback ) ? (string) ( $readback['read_error'] ?? '' ) : '';
+	}
+
+	/**
+	 * 送出了、但讀回本身失敗（重開表單讀不到、讀資料表失敗）時回的錯誤（純函式）。
+	 * 讀回失敗不是被拒的證據，也沒有證明寫進去了：回 ys_mcp_yscart_uncertain。送出後的頁面上有紅字就一起給（可能是導到的那一頁自己讀不到資料）。
+	 *
+	 * @param string                                     $what    這次做了什麼（例：修改品牌 #5 的內容）。
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 * @param string                                     $error   讀回失敗的原因。
+	 * @param string                                     $next    下一步。
+	 */
+	public static function unread_error( string $what, array $notices, string $error, string $next ): \WP_Error {
+		$text = YSCartAdmin::first_text( $notices, [ 'danger' ] );
+		return new \WP_Error(
+			'ys_mcp_yscart_uncertain',
+			"這次{$what}已經送出" . ( '' !== $text ? "，送出後的頁面上有錯誤訊息（YS CART：{$text}）" : '' ) . "，但送出後讀回失敗：{$error} {$next}"
+		);
+	}
+
+	/**
 	 * 讀回驗證：重開表單，比對每個改過的欄位（YS CART 可能會正規化，例如取整數）。
+	 * 重開表單讀不到時另外帶 read_error（原因）：讀回本身失敗，呼叫端回 ys_mcp_yscart_uncertain，不當成被拒（見 unread_error()）。
 	 *
 	 * @param YSCartAdminSession   $session 工作階段。
 	 * @param string               $path    表單頁。
 	 * @param array<string, mixed> $match   表單條件。
 	 * @param array<string, mixed> $changes 改了什麼。
-	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[]}
+	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[], read_error?:string}
 	 */
 	public static function readback( YSCartAdminSession $session, string $path, array $match, array $changes ): array {
 		$page = YSCartAdmin::load_form( $session, $path, $match );
 		if ( is_wp_error( $page ) ) {
 			return [
-				'verified' => false,
-				'stored'   => [],
-				'differs'  => [ '讀回失敗：' . $page->get_error_message() ],
+				'verified'   => false,
+				'stored'     => [],
+				'differs'    => [ '讀回失敗：' . $page->get_error_message() ],
+				'read_error' => $page->get_error_message(),
 			];
 		}
 		$stored  = [];

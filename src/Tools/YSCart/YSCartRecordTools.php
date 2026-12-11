@@ -147,7 +147,7 @@ final class YSCartRecordTools {
 			}
 			$changes[ $active ] = false;
 		}
-		$max_before = self::max_id( $kind );
+		$max_before = (int) self::max_id( $kind );
 		$path       = self::form_path( $kind, 0, $input );
 		$result     = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $path, $def, $changes ) {
@@ -166,11 +166,17 @@ final class YSCartRecordTools {
 		// 導到的頁面上有錯誤（例如列表讀不到資料）時先找新的那一筆，找到才不當成被拒（見 YSCartFormOps::redirected()）。
 		$fail = YSCartFormOps::failure( $result['notices'], '建立' . $def['label'] );
 		if ( null !== $fail && ! YSCartFormOps::redirected( $result ) ) {
-			return $fail;
+			// YS CART 說可能已經寫入（例：品牌「儲存結果尚未確認」）：先找比送出前新的那一筆，免得呼叫端重複建立。
+			return 'ys_mcp_yscart_uncertain' === $fail->get_error_code() ? self::create_unconfirmed( $kind, $max_before, $result['notices'] ) : $fail;
 		}
 		$id = (int) ( $result['query']['id'] ?? 0 );
 		if ( $id <= $max_before ) {
-			$id = self::max_id( $kind );
+			$max = self::max_id( $kind );
+			if ( null === $max ) {
+				// 讀回本身失敗（讀資料表找新的那一筆時資料庫沒有正常回覆）：不是被拒的證據，回 uncertain。
+				return YSCartFormOps::unread_error( '建立' . $def['label'], $result['notices'], '讀' . $def['label'] . '的資料表找新的那一筆時，資料庫沒有正常回覆。', self::find_next( $kind ) );
+			}
+			$id = $max;
 		}
 		if ( $id <= $max_before ) {
 			return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立' . $def['label'] . self::hint( $result['notices'] ) . '。' );
@@ -262,8 +268,17 @@ final class YSCartRecordTools {
 		}
 		// 導到的頁面上有錯誤時看讀回：讀回一致才不當成被拒（見 YSCartFormOps::redirected()）。
 		$fail = YSCartFormOps::failure( $result['notices'], '修改' . $def['label'] );
+		$what = '修改' . $def['label'] . ' #' . $plan['id'] . ' 的內容';
+		$read = YSCartFormOps::read_error( $result['readback'] ?? null );
+		if ( '' !== $read ) {
+			// 讀回本身失敗（重開表單讀不到）：不是被拒的證據，也沒有證明寫進去了，回 uncertain。
+			return YSCartFormOps::unread_error( $what, $result['notices'], $read, self::update_next( $kind, $plan['id'] ) );
+		}
 		if ( null !== $fail && true !== ( $result['readback']['verified'] ?? null ) ) {
-			return $fail;
+			// YS CART 說可能已經寫入（例：品牌「儲存結果尚未確認」）：回 uncertain，下一步照修改寫。
+			return 'ys_mcp_yscart_uncertain' === $fail->get_error_code()
+				? new \WP_Error( 'ys_mcp_yscart_uncertain', '這次' . $what . '已經送出，YS CART 回報儲存結果還沒確認（YS CART：' . YSCartAdmin::first_text( $result['notices'], [ 'danger' ] ) . '）。' . self::update_next( $kind, $plan['id'] ) )
+				: $fail;
 		}
 		YSCartFormOps::log( "YS MCP 修改{$def['label']} #{$plan['id']}", [ 'kind' => $kind, 'fields' => array_keys( $plan['changes'] ) ] );
 		$out = [
@@ -996,14 +1011,78 @@ final class YSCartRecordTools {
 	}
 
 	/**
-	 * 最大 ID（找新建的那筆）。
+	 * 最大 ID（找新建的那筆）。空表回 0；讀資料表時資料庫回錯誤（$wpdb->last_error 有字）回 null。
 	 *
 	 * @param string $kind 種類。
 	 */
-	private static function max_id( string $kind ): int {
+	private static function max_id( string $kind ): ?int {
 		global $wpdb;
 		$table = $wpdb->prefix . self::KINDS[ $kind ]['table'];
-		return (int) $wpdb->get_var( "SELECT MAX(id) FROM {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀
+		$max   = $wpdb->get_var( "SELECT MAX(id) FROM {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀
+		return null === $max && '' !== (string) $wpdb->last_error ? null : (int) $max;
+	}
+
+	/**
+	 * YS CART 說建立的結果要另外核對（例：品牌「儲存結果尚未確認」，資料可能已經寫進去）時回的錯誤。
+	 * 先找比送出前新的那一筆：有就寫出 ID 與名稱，叫呼叫端先讀它、不要再建立一次；沒有或讀不到資料表就叫呼叫端先用列表找。
+	 *
+	 * @param string                                     $kind       種類。
+	 * @param int                                        $max_before 送出前的最大 ID。
+	 * @param array<int, array{tone:string,text:string}> $notices    送出後才出現的提示。
+	 */
+	private static function create_unconfirmed( string $kind, int $max_before, array $notices ): \WP_Error {
+		$def  = self::KINDS[ $kind ];
+		$head = 'YS CART 回報這次建立' . $def['label'] . '的儲存結果還沒確認（YS CART：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . '）。';
+		$max  = self::max_id( $kind );
+		if ( null === $max ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '送出後讀' . $def['label'] . '的資料表找新的那一筆時，資料庫沒有正常回覆。' . self::find_next( $kind ) );
+		}
+		if ( $max <= $max_before ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '送出後資料表裡沒有比送出前新的' . $def['label'] . '。' . self::find_next( $kind ) );
+		}
+		$row = self::row( $kind, $max );
+		return new \WP_Error(
+			'ys_mcp_yscart_uncertain',
+			$head . '資料表裡已經有一筆比送出前新的' . $def['label'] . ' #' . $max . '「' . (string) ( $row[ $def['title'] ] ?? '' ) . '」，可能就是這次建立的：請先用 yscart-admin-form-get（kind=' . $kind . '，id=' . $max . '）讀它，比對這次要的欄位。'
+				. '是這次的就不要再建立一次；有欄位不對，用 ' . self::update_tool( $kind ) . '（id=' . $max . '）改那一筆。',
+			[
+				'kind'   => $kind,
+				'id'     => $max,
+				'record' => $row,
+			]
+		);
+	}
+
+	/**
+	 * 建立送出了、找不到新的那一筆時的下一步：先用列表找，免得重複建立。
+	 *
+	 * @param string $kind 種類。
+	 */
+	private static function find_next( string $kind ): string {
+		$list = ! empty( self::KINDS[ $kind ]['promotion'] ) ? 'yscart-promotions-list（kind=' . $kind . '，' : ( 'brand' === $kind ? 'yscart-brands-list（' : 'yscart-categories-list（' );
+		return '請先用 ' . $list . 'search 帶這次的名稱）找一次：已經有這次建立的那一筆就不要再建立一次；沒有再送一次。';
+	}
+
+	/**
+	 * 修改送出了、結果要另外核對時的下一步：先讀這一筆比對。
+	 *
+	 * @param string $kind 種類。
+	 * @param int    $id   ID。
+	 */
+	private static function update_next( string $kind, int $id ): string {
+		return '請先用 yscart-admin-form-get（kind=' . $kind . '，id=' . $id . '）讀一次目前的值，比對這次要改的欄位：已經是要的就不用再送；還沒改到的，expected 換成讀到的值再送一次。';
+	}
+
+	/**
+	 * 改這一種資料的工具名。
+	 *
+	 * @param string $kind 種類。
+	 */
+	private static function update_tool( string $kind ): string {
+		if ( ! empty( self::KINDS[ $kind ]['promotion'] ) ) {
+			return 'yscart-promotion-update';
+		}
+		return 'brand' === $kind ? 'yscart-brand-save' : 'yscart-category-save';
 	}
 
 	/**

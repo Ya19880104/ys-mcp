@@ -158,7 +158,12 @@ final class YSCartCustomerTools {
 		if ( null !== $fail && ! YSCartFormOps::redirected( $res ) ) {
 			return $fail;
 		}
-		$after = (string) self::current_birthday( $cid );
+		$now = self::current_birthday( $cid );
+		if ( false === $now ) {
+			// 讀回本身失敗（讀不到這位會員的資料）：不是被拒的證據，也沒有證明寫進去了，回 uncertain。
+			return YSCartFormOps::unread_error( '修改會員 #' . $cid . ' 的生日', $res['notices'], '讀不到會員 #' . $cid . ' 的資料。', '請先用 yscart-customer-get（customer_id=' . $cid . '）讀一次生日：已經是要的就不用再送；不是的話再送一次。' );
+		}
+		$after = (string) $now;
 		if ( substr( $after, 0, 10 ) !== $birthday ) {
 			return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有更新生日' . ( [] !== $res['notices'] ? '（YS CART：' . $res['notices'][0]['text'] . '）' : '' ) . '。' );
 		}

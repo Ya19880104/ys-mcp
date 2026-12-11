@@ -22,6 +22,8 @@
  *    設定頁被拒時，舊版與 3.0.5 都回 write_refused 並帶 YS CART 的說明，不報成功。
  * H. 存好後導到別的頁（編輯頁或列表），那一頁自己有讀取錯誤：找得到新的那一筆、讀回一致時照成功回、那句放進 warnings；
  *    導頁本身不算成功（有的頁被拒也導頁），事實沒有證明時照舊回 write_refused；沒有導頁時頁上的錯誤就是被拒。
+ * J. 導頁後頁上有紅字、一次改多個欄位只存進一部分：照舊回 write_refused。送出後讀回本身失敗：回 uncertain（頁上有沒有紅字都一樣）。
+ *    品牌頁「儲存結果尚未確認」：回 uncertain；新增時先看資料表裡有沒有比送出前新的那一筆，下一步避免重複建立。
  * 任何一項失敗：印出 FAIL 並以非 0 結束。
  *
  * @package YangSheep\MCP
@@ -787,11 +789,15 @@ $sc_pt_want = is_array( $sc_pt_prep ) ? YSCartTabTools::state_baseline( (array) 
 // 1.4.0 起「商品已儲存，但…」「提交結果待確認」算停在半路：讀回是送出前的、或已經是要的，都不當成拒絕、也不照成功回。
 $sc_e['p_halt_before'] = $sc_pt_run( $sc_pt_saved_but, 'B0' );
 $sc_e['p_halt_want']   = $sc_pt_run( $sc_pt_pending, $sc_pt_want );
+// 一般拒絕（不是停在半路）：讀回是送出前的就是沒存；已經是要的照成功回、說明放進 warnings。
+$sc_pt_refusal          = '自訂頁籤的標題不能空白，這次沒有儲存。';
+$sc_e['p_refused']      = $sc_pt_run( $sc_pt_refusal, 'B0' );
+$sc_e['p_refused_want'] = $sc_pt_run( $sc_pt_refusal, $sc_pt_want );
 
 /** E 的對外文字（D15 掃禁用詞、E9 核對工具名稱）。 */
 $sc_e_outputs = static function () use ( $sc_e, $sc_text_of ): array {
 	$out = [];
-	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'save_unavailable', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet', 'g_differ', 'g_unknown', 'g_saved', 'p_third', 'p_halt_before', 'p_halt_want', 'g_p2', 'g_p6' ] as $k ) {
+	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'save_unavailable', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet', 'g_differ', 'g_unknown', 'g_saved', 'p_third', 'p_halt_before', 'p_halt_want', 'p_refused', 'g_p2', 'g_p6' ] as $k ) {
 		$out[] = $sc_text_of( $sc_e[ $k ] );
 	}
 	$out[] = is_array( $sc_e['rest_call'] ) ? (string) ( $sc_e['rest_call']['message'] ?? '' ) : '';
@@ -1312,6 +1318,17 @@ $sc_try( '[G4b] 商品頁籤（整段流程）：YS CART 停在半路（「商�
 		&& $sc_is_err( $sc_e['p_halt_want'], 'ys_mcp_yscart_uncertain' ) && $sc_has( $sc_e['p_halt_want'], [ '（YS CART：' . $sc_pt_pending . '）', 'yscart-product-tabs-get', '不要直接再送' ] );
 	if ( ! $ok ) {
 		$sc_say( $sc_pt_want . '｜' . $sc_dump( $sc_e['p_halt_before'] ) . '｜' . $sc_dump( $sc_e['p_halt_want'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[G4c] 商品頁籤（整段流程）：沒有回到存檔成功頁、YS CART 一般拒絕（不是停在半路）→ 讀回是送出前的回 write_refused、帶 YS CART 的說明；讀回已經是要的照成功回、說明放進 warnings', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_dump, $sc_say, $sc_pt_refusal ): bool {
+	$r  = $sc_e['p_refused'];
+	$w  = $sc_e['p_refused_want'];
+	$ws = is_array( $w ) ? implode( ' ', array_map( 'strval', (array) ( $w['warnings'] ?? [] ) ) ) : '';
+	$ok = $sc_is_err( $r, 'ys_mcp_yscart_write_refused' ) && $sc_has( $r, [ '（YS CART：' . $sc_pt_refusal . '）', '還是送出前的內容' ] )
+		&& is_array( $w ) && true === ( $w['updated'] ?? null ) && false !== strpos( $ws, '已經是這次送出的內容' ) && false !== strpos( $ws, $sc_pt_refusal );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $r ) . '｜' . $sc_dump( $w ) );
 	}
 	return $ok;
 } );
@@ -2159,6 +2176,461 @@ $sc_try( '[H4b] 會員生日：YS CART 拒絕時也導回詳情頁（說明在�
 	$ok = $sc_refused( $sc_land['birthday_old_unsaved'], '拒絕了這次修改生日：' . $sc_mb_deny ) && $sc_refused( $sc_land['birthday_v305_unsaved'], '拒絕了這次修改生日：' . $sc_mb_deny );
 	if ( ! $ok ) {
 		$sc_say( $sc_dump( $sc_land['birthday_old_unsaved'] ) . ' ／ ' . $sc_dump( $sc_land['birthday_v305_unsaved'] ) );
+	}
+	return $ok;
+} );
+
+// ═══════════════ J. 導頁後的紅字與讀回、品牌「儲存結果尚未確認」 ═══════════════
+// J1：導頁、頁上有紅字、一次改多個欄位但只存進一部分 → 被拒（帶紅字）。導頁本身、有一部分讀回一致都不算存好。
+// J2、J3：YS CART 的品牌存完讀回對不上時同一頁重畫，印「品牌儲存結果尚未確認，請檢查資料後再重試。」（YSBrandAdmin）：
+//   可能已經寫入，回 uncertain、不回被拒；下一步照新增或修改寫，新增時先找比送出前新的那一筆，免得重複建立品牌。
+// J4：導頁之後讀回本身失敗（重開表單讀不到、讀資料表失敗）→ uncertain，不回被拒。
+$sc_x = [];
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	// J1a：購物金活動修改，名稱與倍率一起改，YS CART 只存了倍率；導回列表，列表有紅字。
+	$sc_st = (object) [
+		'name' => '週年慶加碼',
+		'mult' => '2',
+	];
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_st, $sc_core, $sc_cc_form, $sc_cc_read ): array {
+				$body = false !== strpos( $url, 'action=edit' )
+					? $sc_cc_form( $sc_st->name, $sc_st->mult )
+					: '<html><body><div class="wrap">' . ( 'old' === $sc_core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( $sc_core, $sc_cc_read ) . '<table><tr><td>週年慶加碼</td></tr></table></div></body></html>';
+				return [
+					'code'     => 200,
+					'body'     => $body,
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( $sc_st ): array {
+				unset( $url );
+				foreach ( $pairs as [ $n, $v ] ) {
+					if ( 'multiplier' === $n ) {
+						$sc_st->mult = (string) $v;
+					}
+				}
+				return [
+					'code'     => 302,
+					'body'     => '',
+					'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-campaigns',
+				];
+			},
+		]
+	);
+	$sc_x[ 'j1_record_' . $sc_core ] = $sc_call(
+		YSCartRecordTools::class,
+		'update',
+		[
+			'kind'     => 'credit_campaign',
+			'id'       => 3,
+			'changes'  => [
+				'campaign_name' => '週年慶大加碼',
+				'multiplier'    => '3',
+			],
+			'expected' => [
+				'campaign_name' => '週年慶加碼',
+				'multiplier'    => '2',
+			],
+		]
+	);
+	// J1b：設定頁兩個欄位一起改，YS CART 只存了到期天數；導回同一頁（saved=1），那一頁有紅字。
+	$sc_st = (object) [
+		'days'   => '180',
+		'remind' => '7',
+	];
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_st, $sc_core, $sc_cs_read ): array {
+				$err = false !== strpos( $url, 'saved=1' ) ? ( 'old' === $sc_core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( 'old' === $sc_core ? 'old' : 'v305_kh', $sc_cs_read ) : '';
+				return [
+					'code'     => 200,
+					'body'     => '<html><body><div class="wrap">' . $err . '<form method="post" id="ys-ec-credit-settings-form" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-settings">'
+						. '<input type="hidden" name="_ys_ec_credit_settings_nonce" value="n-credit">'
+						. '<input type="number" name="credit_expire_days" value="' . $sc_st->days . '">'
+						. '<input type="number" name="credit_expiry_reminder_days" value="' . $sc_st->remind . '">'
+						. '<button type="submit" name="save_credit_settings" value="1">儲存設定</button></form></div></body></html>',
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( $sc_st ): array {
+				unset( $url );
+				foreach ( $pairs as [ $n, $v ] ) {
+					if ( 'credit_expire_days' === $n ) {
+						$sc_st->days = (string) $v;
+					}
+				}
+				return [
+					'code'     => 302,
+					'body'     => '',
+					'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-settings&saved=1',
+				];
+			},
+		]
+	);
+	$sc_x[ 'j1_settings_' . $sc_core ] = $sc_call(
+		\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
+		'update',
+		[
+			'section'  => 'credit_settings',
+			'changes'  => [
+				'credit_expire_days'          => '365',
+				'credit_expiry_reminder_days' => '14',
+			],
+			'expected' => [
+				'credit_expire_days'          => '180',
+				'credit_expiry_reminder_days' => '7',
+			],
+		]
+	);
+}
+$sc_try( '[J1] 導頁、頁上有紅字、一次改兩個欄位但只存進一個（後台紀錄修改、設定頁；提示框、紅字段落各一）→ 回 write_refused、帶那句紅字，不照成功回', static function () use ( $sc_x, $sc_refused, $sc_cc_read, $sc_cs_read, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		foreach ( [ 'j1_record_' . $core => $sc_cc_read, 'j1_settings_' . $core => $sc_cs_read ] as $k => $text ) {
+			if ( ! $sc_refused( $sc_x[ $k ], $text ) ) {
+				$ok = false;
+				$sc_say( $k . '：' . $sc_dump( $sc_x[ $k ] ) );
+			}
+		}
+	}
+	return $ok;
+} );
+
+// J2、J3：品牌。存完讀回對不上時 YS CART 同一頁重畫（不導頁），新增時表單的 brand_id 帶資料庫給的新 ID。
+$GLOBALS['wpdb']->tables['wp_ys_ec_brands'] = [
+	5 => [
+		'id'         => 5,
+		'name'       => '既有品牌',
+		'slug'       => 'old-brand',
+		'sort_order' => 0,
+		'is_active'  => 1,
+	],
+];
+$sc_brand_unconfirmed = '品牌儲存結果尚未確認，請檢查資料後再重試。';
+/**
+ * 品牌的新增／編輯表單（YSBrandAdmin::render_form）。
+ *
+ * @param int    $id   brand_id（0＝新增）。
+ * @param string $name 品牌名稱。
+ */
+$sc_brand_form = static function ( int $id, string $name ): string {
+	return '<form method="post" id="ys-ec-brand-form" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-brands&amp;action=' . ( $id > 0 ? 'edit&amp;id=' . $id : 'add' ) . '">'
+		. '<input type="hidden" name="ys_ec_brand_nonce" value="n-brand">'
+		. '<input type="hidden" name="brand_id" value="' . $id . '">'
+		. '<input type="text" name="brand_name" value="' . $name . '">'
+		. '<input type="text" name="brand_slug" value="">'
+		. '<input type="checkbox" name="brand_is_active" value="1" checked>'
+		. '<button type="submit" name="save_brand" value="1">儲存品牌</button></form>';
+};
+/**
+ * 品牌送出一次：YS CART 存完讀回對不上，同一頁重畫、印「品牌儲存結果尚未確認」。
+ *
+ * @param string $core    old｜v305。
+ * @param bool   $writes  資料表真的寫進去了（新增：多一筆 #6；修改：#5 的名稱改成送出的）。
+ * @param int    $edit_id 0＝新增；其他＝修改這一筆。
+ */
+$sc_brand_script = static function ( string $core, bool $writes, int $edit_id ) use ( $sc_brand_form, $sc_brand_unconfirmed ): void {
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static fn( string $url ): array => [
+				'code'     => 200,
+				'body'     => '<html><body><div class="wrap">' . ( 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE ) . $sc_brand_form( $edit_id, $edit_id > 0 ? '既有品牌' : '' ) . '</div></body></html>',
+				'location' => '',
+			],
+			'post' => static function ( string $url, array $pairs ) use ( $core, $writes, $edit_id, $sc_brand_form, $sc_brand_unconfirmed ): array {
+				unset( $url );
+				$name = '';
+				foreach ( $pairs as [ $n, $v ] ) {
+					if ( 'brand_name' === $n ) {
+						$name = (string) $v;
+					}
+				}
+				$id = $edit_id;
+				if ( $writes && 0 === $edit_id ) {
+					$id = 6;
+					$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] = [
+						'id'         => 6,
+						'name'       => $name,
+						'slug'       => 'new-brand',
+						'sort_order' => 0,
+						'is_active'  => 1,
+					];
+				} elseif ( $writes ) {
+					$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][ $edit_id ]['name'] = $name;
+				}
+				return [
+					'code'     => 200,
+					'body'     => '<html><body><div class="wrap">' . ( 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( $core, $sc_brand_unconfirmed ) . $sc_brand_form( $id, $name ) . '</div></body></html>',
+					'location' => '',
+				];
+			},
+		]
+	);
+};
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	foreach ( [ true, false ] as $sc_writes ) {
+		$sc_brand_script( $sc_core, $sc_writes, 0 );
+		$sc_x[ 'j2_' . $sc_core . ( $sc_writes ? '' : '_none' ) ] = $sc_call( YSCartRecordTools::class, 'save_brand', [ 'fields' => [ 'brand_name' => '新品牌' ] ] );
+		unset( $GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] );
+	}
+	$sc_brand_script( $sc_core, true, 5 );
+	$sc_x[ 'j3_' . $sc_core ] = $sc_call(
+		YSCartRecordTools::class,
+		'save_brand',
+		[
+			'id'       => 5,
+			'fields'   => [ 'brand_name' => '新名稱' ],
+			'expected' => [ 'brand_name' => '既有品牌' ],
+		]
+	);
+	$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][5]['name'] = '既有品牌';
+}
+/**
+ * 送出了、結果要另外核對：錯誤碼 uncertain、帶這幾段、沒有禁用詞、不說拒絕、不帶每頁都有的紅字。
+ *
+ * @param mixed    $r     工具回傳。
+ * @param string[] $parts 要有的字句。
+ */
+$sc_unconfirmed = static function ( $r, array $parts ) use ( $sc_is_err, $sc_has, $sc_text_of, $sc_clean ): bool {
+	$t = $sc_text_of( $r );
+	return $sc_is_err( $r, 'ys_mcp_yscart_uncertain' ) && $sc_has( $r, $parts ) && $sc_clean( $t )
+		&& false === strpos( $t, '拒絕' ) && false === strpos( $t, '重新產生' ) && false === strpos( $t, '通知狀態' );
+};
+$sc_try( '[J2] 品牌新增：YS CART 回「品牌儲存結果尚未確認」（同一頁重畫）→ 回 uncertain、不回被拒；資料表有比送出前新的那一筆時寫出 ID 與名稱、叫呼叫端先讀它、不要再建立一次，沒有時叫呼叫端先用品牌列表找', static function () use ( $sc_x, $sc_unconfirmed, $sc_brand_unconfirmed, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		$r = $sc_x[ 'j2_' . $core ];
+		$n = $sc_x[ 'j2_' . $core . '_none' ];
+		$d = $r instanceof \WP_Error ? (array) $r->get_error_data() : [];
+		if ( ! $sc_unconfirmed( $r, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「新品牌」', 'yscart-admin-form-get（kind=brand，id=6）', '不要再建立一次' ] ) || 6 !== ( $d['id'] ?? null )
+			|| ! $sc_unconfirmed( $n, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '沒有比送出前新的品牌', 'yscart-brands-list（search 帶這次的名稱）', '不要再建立一次' ] ) || false !== strpos( $sc_dump( $n ), '#6' ) ) {
+			$ok = false;
+			$sc_say( $core . '：' . $sc_dump( $r ) . ' ／ ' . $sc_dump( $n ) );
+		}
+	}
+	return $ok;
+} );
+$sc_try( '[J3] 品牌修改：YS CART 回「品牌儲存結果尚未確認」→ 回 uncertain、不回被拒，下一步照修改寫（先用 yscart-admin-form-get 讀這一筆比對，已經是要的就不用再送）', static function () use ( $sc_x, $sc_unconfirmed, $sc_brand_unconfirmed, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		if ( ! $sc_unconfirmed( $sc_x[ 'j3_' . $core ], [ '修改品牌 #5', '（YS CART：' . $sc_brand_unconfirmed . '）', 'yscart-admin-form-get（kind=brand，id=5）', '已經是要的就不用再送' ] ) ) {
+			$ok = false;
+			$sc_say( $core . '：' . $sc_dump( $sc_x[ 'j3_' . $core ] ) );
+		}
+	}
+	return $ok;
+} );
+
+// J4：導頁之後讀回本身失敗。
+foreach ( [ 'red', 'plain' ] as $sc_page ) {
+	// J4a：購物金活動修改，存好導回列表；重開編輯頁讀不到表單。
+	$sc_st = (object) [ 'edit_gets' => 0 ];
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_st, $sc_page, $sc_cc_form, $sc_cc_read ): array {
+				if ( false !== strpos( $url, 'action=edit' ) ) {
+					++$sc_st->edit_gets;
+					$body = 1 === $sc_st->edit_gets ? $sc_cc_form( '週年慶加碼', '2' ) : '<html><body><div class="wrap"><p>頁面暫時打不開。</p></div></body></html>';
+				} else {
+					$body = '<html><body><div class="wrap">' . ( 'red' === $sc_page ? YSCartAdminSession::PAGE_NOISE . YSCartAdminSession::error_html( 'v305', $sc_cc_read ) : '' ) . '<table><tr><td>週年慶加碼</td></tr></table></div></body></html>';
+				}
+				return [
+					'code'     => 200,
+					'body'     => $body,
+					'location' => '',
+				];
+			},
+			'post' => static fn( string $url, array $pairs ): array => [
+				'code'     => 302,
+				'body'     => '',
+				'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-campaigns',
+			],
+		]
+	);
+	$sc_x[ 'j4_record_' . $sc_page ] = $sc_call(
+		YSCartRecordTools::class,
+		'update',
+		[
+			'kind'     => 'credit_campaign',
+			'id'       => 3,
+			'changes'  => [ 'multiplier' => '3' ],
+			'expected' => [ 'multiplier' => '2' ],
+		]
+	);
+	// J4b：設定頁存好導回 saved=1；重開設定頁讀不到表單。
+	$sc_st = (object) [ 'posted' => false ];
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_st, $sc_page, $sc_cs_read ): array {
+				$form = '<form method="post" id="ys-ec-credit-settings-form" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-settings"><input type="hidden" name="_ys_ec_credit_settings_nonce" value="n-credit"><input type="number" name="credit_expire_days" value="180"><input type="number" name="credit_expiry_reminder_days" value="7"><button type="submit" name="save_credit_settings" value="1">儲存設定</button></form>';
+				if ( false !== strpos( $url, 'saved=1' ) ) {
+					$body = ( 'red' === $sc_page ? YSCartAdminSession::PAGE_NOISE . YSCartAdminSession::error_html( 'v305_kh', $sc_cs_read ) : '' ) . $form;
+				} else {
+					$body = $sc_st->posted ? '<p>頁面暫時打不開。</p>' : $form;
+				}
+				return [
+					'code'     => 200,
+					'body'     => '<html><body><div class="wrap">' . $body . '</div></body></html>',
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( $sc_st ): array {
+				unset( $url, $pairs );
+				$sc_st->posted = true;
+				return [
+					'code'     => 302,
+					'body'     => '',
+					'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-settings&saved=1',
+				];
+			},
+		]
+	);
+	$sc_x[ 'j4_settings_' . $sc_page ] = $sc_call(
+		\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
+		'update',
+		[
+			'section'  => 'credit_settings',
+			'changes'  => [ 'credit_expire_days' => '365' ],
+			'expected' => [ 'credit_expire_days' => '180' ],
+		]
+	);
+	// J4c：會員生日存好導回詳情頁；讀會員資料表失敗。
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_page, $sc_mb_read ): array {
+				$err = false !== strpos( $url, 'ys_ec_notice=' ) && 'red' === $sc_page ? YSCartAdminSession::PAGE_NOISE . YSCartAdminSession::error_html( 'v305', $sc_mb_read ) : '';
+				return [
+					'code'     => 200,
+					'body'     => '<html><body><div class="wrap">' . $err . '<form method="post" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-members&amp;action=detail&amp;id=3">'
+						. '<input type="hidden" name="customer_id" value="3"><input type="hidden" name="_wpnonce" value="n-mb">'
+						. '<input type="date" name="birthday" value=""><input type="text" name="birthday_reason" value="">'
+						. '<button type="submit" name="save_birthday" value="1">儲存生日</button></form></div></body></html>',
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ): array {
+				unset( $url, $pairs );
+				$GLOBALS['wpdb']->fail_tables = [ 'wp_ys_ec_customers' ];
+				return [
+					'code'     => 302,
+					'body'     => '',
+					'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-members&action=detail&id=3&ys_ec_notice=k1',
+				];
+			},
+		]
+	);
+	$sc_x[ 'j4_birthday_' . $sc_page ] = $sc_call(
+		\YangSheep\MCP\Tools\YSCart\YSCartCustomerTools::class,
+		'update_birthday',
+		[
+			'customer_id' => 3,
+			'birthday'    => '1990-05-01',
+			'reason'      => '會員來電更正',
+		]
+	);
+	$GLOBALS['wpdb']->fail_tables = [];
+	// J4d：購物金活動建立，存好導回列表（網址沒有 id）；讀活動資料表找新的那一筆時失敗。
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_page, $sc_cc_form, $sc_cc_read ): array {
+				$body = false !== strpos( $url, 'action=new' )
+					? $sc_cc_form( '', '' )
+					: '<html><body><div class="wrap">' . ( 'red' === $sc_page ? YSCartAdminSession::PAGE_NOISE . YSCartAdminSession::error_html( 'v305', $sc_cc_read ) : '' ) . '<table><tr><td>週年慶加碼</td></tr></table></div></body></html>';
+				return [
+					'code'     => 200,
+					'body'     => $body,
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ): array {
+				unset( $url, $pairs );
+				$GLOBALS['wpdb']->fail_tables = [ 'wp_ys_ec_credit_campaigns' ];
+				return [
+					'code'     => 302,
+					'body'     => '',
+					'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-campaigns',
+				];
+			},
+		]
+	);
+	$sc_x[ 'j4_create_' . $sc_page ] = $sc_call(
+		YSCartRecordTools::class,
+		'create',
+		[
+			'kind'   => 'credit_campaign',
+			'fields' => [
+				'campaign_name' => '新會員加碼',
+				'multiplier'    => '3',
+			],
+		]
+	);
+	$GLOBALS['wpdb']->fail_tables = [];
+}
+$sc_try( '[J4] 導頁之後讀回本身失敗（重開表單讀不到、讀資料表失敗；導到的頁面有紅字、沒有紅字各一）→ 回 uncertain、不回被拒；有紅字就一起給，下一步照各工具的讀取工具寫', static function () use ( $sc_x, $sc_unconfirmed, $sc_cc_read, $sc_cs_read, $sc_mb_read, $sc_dump, $sc_say ): bool {
+	$want = [
+		'j4_record_'   => [ $sc_cc_read, [ '修改購物金活動 #3', '讀回失敗', 'yscart-admin-form-get（kind=credit_campaign，id=3）', '已經是要的就不用再送' ] ],
+		'j4_settings_' => [ $sc_cs_read, [ '讀回失敗', 'yscart-settings-get（section=credit_settings）', '已經是要的就不用再送' ] ],
+		'j4_birthday_' => [ $sc_mb_read, [ '修改會員 #3 的生日', '讀回失敗', 'yscart-customer-get（customer_id=3）', '已經是要的就不用再送' ] ],
+		'j4_create_'   => [ $sc_cc_read, [ '建立購物金活動', '讀回失敗', 'yscart-promotions-list（kind=credit_campaign，search 帶這次的名稱）', '不要再建立一次' ] ],
+	];
+	$ok = true;
+	foreach ( $want as $k => [ $red, $parts ] ) {
+		$r = $sc_x[ $k . 'red' ];
+		$p = $sc_x[ $k . 'plain' ];
+		if ( ! $sc_unconfirmed( $r, array_merge( $parts, [ '（YS CART：' . $red . '）' ] ) ) || ! $sc_unconfirmed( $p, $parts ) || false !== strpos( $sc_dump( $p ), 'YS CART：' ) ) {
+			$ok = false;
+			$sc_say( $k . '：' . $sc_dump( $r ) . ' ／ ' . $sc_dump( $p ) );
+		}
+	}
+	return $ok;
+} );
+// J5：空表（還沒有任何品牌）時 MAX(id) 是 NULL、資料庫沒有回錯誤：照 0 算，不當成讀資料表失敗。
+foreach ( [ true, false ] as $sc_writes ) {
+	$GLOBALS['wpdb']->tables['wp_ys_ec_brands'] = [];
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static fn( string $url ): array => [
+				'code'     => 200,
+				'body'     => '<html><body><div class="wrap">' . ( false !== strpos( $url, 'action=add' ) ? $sc_brand_form( 0, '' ) : '<table></table>' ) . '</div></body></html>',
+				'location' => '',
+			],
+			'post' => static function ( string $url, array $pairs ) use ( $sc_writes ): array {
+				unset( $url, $pairs );
+				if ( $sc_writes ) {
+					$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][1] = [
+						'id'         => 1,
+						'name'       => '第一個品牌',
+						'slug'       => 'first-brand',
+						'sort_order' => 0,
+						'is_active'  => 1,
+					];
+				}
+				return [
+					'code'     => 302,
+					'body'     => '',
+					'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-brands' . ( $sc_writes ? '&saved=1' : '' ),
+				];
+			},
+		]
+	);
+	$sc_x[ 'j5_' . ( $sc_writes ? 'saved' : 'none' ) ] = $sc_call( YSCartRecordTools::class, 'save_brand', [ 'fields' => [ 'brand_name' => '第一個品牌' ] ] );
+}
+$sc_try( '[J5] 空表時建立品牌（MAX(id) 是 NULL、資料庫沒有回錯誤）：照 0 算，建好了回 created #1；沒建回 write_refused，不當成讀資料表失敗', static function () use ( $sc_x, $sc_is_err, $sc_dump, $sc_say ): bool {
+	$r  = $sc_x['j5_saved'];
+	$n  = $sc_x['j5_none'];
+	$ok = is_array( $r ) && true === ( $r['created'] ?? null ) && 1 === ( $r['id'] ?? null ) && $sc_is_err( $n, 'ys_mcp_yscart_write_refused' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $r ) . ' ／ ' . $sc_dump( $n ) );
 	}
 	return $ok;
 } );
