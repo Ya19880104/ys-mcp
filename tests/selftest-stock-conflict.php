@@ -2737,12 +2737,14 @@ $sc_nonum_red = '讀不到列表的統計資料，請重新整理後再確認。
  * @param string $kind    種類（$sc_nonum 的鍵）。
  * @param string $landing clean＝存好了（導到別的頁面、網址沒帶 id，或沒有 land 時同一頁出現成功提示），沒有紅字｜red＝導到的頁面有紅字｜
  *                        same＝不導頁、同一頁沒有提示｜url＝導回的網址帶這次的 id｜zero＝導回編輯頁、網址帶的 id 是 0（YS CART 沒有拿到新的 ID）｜
- *                        ided＝不導頁、同一頁出現成功提示，重畫的編輯表單上帶這次的 ID｜stale＝同上，但表單上帶的是送出前就有的那一筆的 ID。
+ *                        ided＝不導頁、同一頁出現成功提示，重畫的編輯表單上帶這次的 ID｜stale＝同上，但表單上帶的是送出前就有的那一筆的 ID｜
+ *                        lost＝跟 clean 一樣說存好了，但這次的那一筆其實沒寫進去（只有別人的那一筆）。
  * @param bool   $pre_bad 送出前讀最大 ID 失敗。
- * @param string $other   別人那一筆的名稱（跟這次送的「這次的名稱」一樣＝名稱相符）。
+ * @param string $other   別人那一筆的名稱（跟這次送的一樣＝名稱相符）。
+ * @param string $mine    這次送的名稱。
  * @return array{0:mixed, 1:int} 工具回傳、這次的那一筆的 ID（別人的是下一個）。
  */
-$sc_nonum_go = static function ( string $core, string $kind, string $landing, bool $pre_bad = true, string $other = '別人建的' ) use ( $sc_nonum, $sc_nonum_red, $sc_call ): array {
+$sc_nonum_go = static function ( string $core, string $kind, string $landing, bool $pre_bad = true, string $other = '別人建的', string $mine = '這次的名稱' ) use ( $sc_nonum, $sc_nonum_red, $sc_call ): array {
 	$k     = $sc_nonum[ $kind ];
 	$noise = 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE;
 	$new   = max( array_keys( $k['keep'] ) ) + 1;
@@ -2770,7 +2772,7 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing, bo
 					}
 				}
 				$sent->yes = true;
-				if ( 'zero' !== $landing ) {
+				if ( 'zero' !== $landing && 'lost' !== $landing ) {
 					$GLOBALS['wpdb']->tables[ $k['table'] ][ $new ] = [
 						'id'        => $new,
 						$k['title'] => $name,
@@ -2790,7 +2792,7 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing, bo
 				if ( 'same' === $landing || '' === $k['land'] ) {
 					return [
 						'code'     => 200,
-						'body'     => $page( ( 'clean' === $landing ? '<div class="ysca-notice ysca-notice--success"><p>已儲存</p></div>' : '' ) . $form ),
+						'body'     => $page( ( in_array( $landing, [ 'clean', 'lost' ], true ) ? '<div class="ysca-notice ysca-notice--success"><p>已儲存</p></div>' : '' ) . $form ),
 						'location' => '',
 					];
 				}
@@ -2804,7 +2806,7 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing, bo
 		]
 	);
 	$GLOBALS['wpdb']->fail_tables = $pre_bad ? [ $k['table'] ] : [];
-	$r                            = $sc_call( YSCartRecordTools::class, 'create', [ 'kind' => $kind, 'fields' => [ $k['name'] => '這次的名稱' ] ] );
+	$r                            = $sc_call( YSCartRecordTools::class, 'create', [ 'kind' => $kind, 'fields' => [ $k['name'] => $mine ] ] );
 	$GLOBALS['wpdb']->fail_tables = [];
 	$GLOBALS['wpdb']->tables[ $k['table'] ] = $k['keep'];
 	return [ $r, $new ];
@@ -2940,6 +2942,214 @@ $sc_try( '[J12] 後台紀錄新增（品牌、購物金活動、優惠券；新�
 		}
 	}
 	return $ok;
+} );
+
+// J13：YS CART 說存好了，但這次的那一筆不一定寫進去。回已建立之前要先用這次送的名稱讀資料表：讀不到這個名稱、讀資料表失敗、沒送名稱都不回已建立。
+// 會員等級（3.0.2 以前）：存檔不檢查有沒有寫進去，一律在同一頁印「會員等級已儲存」。
+// 品牌、優惠券（新舊兩版核心）：說存好了，資料表裡只有別人同時建的那一筆（送出前讀得到、讀不到最大 ID 各一）。
+// 購物金活動（3.0.2 以前）：存檔不檢查有沒有寫進去，直接把 insert_id 放進導回網址，寫入失敗時網址上的 ID 是舊的，導到的編輯頁也是那一筆。
+// 網址上的 ID 要再讀那一筆，名稱對得上才採用；對不上照沒拿到編號處理。
+$sc_tier_table = 'wp_ys_ec_member_tiers';
+$sc_tier_form  = '<form method="post" id="ysca-tier-form" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-member-tiers&amp;action=new">'
+	. '<input type="hidden" name="_wpnonce" value="n-tier">'
+	. '<input type="hidden" name="ys_ec_tier_save" value="1">'
+	. '<input type="hidden" name="tier_id" value="0">'
+	. '<input type="text" name="name" value="">'
+	. '<input type="checkbox" name="is_active" value="1" checked>'
+	. '<button type="submit" name="save" value="1">儲存</button></form>';
+/**
+ * 會員等級新增（3.0.2 以前的核心）：資料表本來只有 #5，送出後同一頁一律印「會員等級已儲存」。
+ *
+ * @param bool   $restore 開新增頁時資料庫恢復（只有送出前讀最大 ID 失敗）；false＝資料表一直讀寫失敗。
+ * @param bool   $insert  送出時真的寫進去（#6）。
+ * @param string $name    這次送的名稱（'' 不送）。
+ * @return mixed 工具回傳。
+ */
+$sc_tier_go = static function ( bool $restore, bool $insert, string $name = '這次的等級' ) use ( $sc_tier_table, $sc_tier_form, $sc_call ) {
+	$page                                      = static fn( string $inner ): string => '<html><body><div class="wrap">' . $inner . '</div></body></html>';
+	$GLOBALS['wpdb']->tables[ $sc_tier_table ] = [
+		5 => [
+			'id'   => 5,
+			'name' => '既有等級',
+		],
+	];
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $restore, $page, $sc_tier_form ): array {
+				unset( $url );
+				if ( $restore ) {
+					$GLOBALS['wpdb']->fail_tables = [];
+				}
+				return [
+					'code'     => 200,
+					'body'     => $page( $sc_tier_form ),
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( $insert, $page, $sc_tier_form, $sc_tier_table ): array {
+				unset( $url );
+				$sent = '';
+				foreach ( $pairs as [ $n, $v ] ) {
+					if ( 'name' === $n ) {
+						$sent = (string) $v;
+					}
+				}
+				if ( $insert ) {
+					$GLOBALS['wpdb']->tables[ $sc_tier_table ][6] = [
+						'id'   => 6,
+						'name' => $sent,
+					];
+				}
+				return [
+					'code'     => 200,
+					'body'     => $page( '<div class="ysca-notice ysca-notice--success"><p>會員等級已儲存</p></div>' . $sc_tier_form ),
+					'location' => '',
+				];
+			},
+		]
+	);
+	$GLOBALS['wpdb']->fail_tables = [ $sc_tier_table ];
+	$r                            = $sc_call( YSCartRecordTools::class, 'create', [ 'kind' => 'member_tier', 'fields' => '' !== $name ? [ 'name' => $name ] : [ 'is_active' => false ] ] );
+	$GLOBALS['wpdb']->fail_tables = [];
+	unset( $GLOBALS['wpdb']->tables[ $sc_tier_table ] );
+	return $r;
+};
+/**
+ * 購物金活動新增（3.0.2 以前的核心）：存好、沒存好都導回 action=edit&id=網址上的 ID&saved=1，導到的編輯頁是那一筆（表單上的 campaign_id 是那個 ID）。
+ *
+ * @param bool        $pre_bad 送出前讀最大 ID 失敗（開新增頁時恢復）。
+ * @param int         $url_id  導回網址上的 ID（-1＝這次寫進去的那一筆）。
+ * @param string|null $stored  送出時寫進去的那一筆（送出前最大 ID 的下一個）存成的名稱；null＝沒寫進去。
+ * @param string      $sent    這次送的名稱（'' 不送）。
+ * @return array{0:mixed, 1:int} 工具回傳、這次寫進去的話是哪個 ID。
+ */
+$sc_cc_url_go = static function ( bool $pre_bad, int $url_id, ?string $stored, string $sent ) use ( $sc_cc_form, $sc_call ): array {
+	$table  = 'wp_ys_ec_credit_campaigns';
+	$keep   = $GLOBALS['wpdb']->tables[ $table ];
+	$new    = max( array_keys( $keep ) ) + 1;
+	$url_id = -1 === $url_id ? $new : $url_id;
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_cc_form, $table ): array {
+				$GLOBALS['wpdb']->fail_tables = [];
+				$q                            = [];
+				parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
+				$id   = (int) ( $q['id'] ?? 0 );
+				$form = $sc_cc_form( (string) ( $GLOBALS['wpdb']->tables[ $table ][ $id ]['campaign_name'] ?? '' ), '2' );
+				if ( $id > 0 ) {
+					$form = str_replace( 'value="n-cc">', 'value="n-cc"><input type="hidden" name="campaign_id" value="' . $id . '">', $form );
+				}
+				return [
+					'code'     => 200,
+					'body'     => $form,
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( $table, $new, $stored, $url_id ): array {
+				unset( $url, $pairs );
+				if ( null !== $stored ) {
+					$GLOBALS['wpdb']->tables[ $table ][ $new ] = [
+						'id'            => $new,
+						'campaign_name' => $stored,
+					];
+				}
+				return [
+					'code'     => 302,
+					'body'     => '',
+					'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-campaigns&action=edit&id=' . $url_id . '&saved=1',
+				];
+			},
+		]
+	);
+	$GLOBALS['wpdb']->fail_tables      = $pre_bad ? [ $table ] : [];
+	$r                                 = $sc_call( YSCartRecordTools::class, 'create', [ 'kind' => 'credit_campaign', 'fields' => '' !== $sent ? [ 'campaign_name' => $sent ] : [ 'multiplier' => '3' ] ] );
+	$GLOBALS['wpdb']->fail_tables      = [];
+	$GLOBALS['wpdb']->tables[ $table ] = $keep;
+	return [ $r, $new ];
+};
+$sc_x['j13_tier_lost']   = $sc_tier_go( true, false );
+$sc_x['j13_tier_broken'] = $sc_tier_go( false, false );
+$sc_x['j13_tier_noname'] = $sc_tier_go( true, true, '' );
+$sc_x['j13_tier_wrote']  = $sc_tier_go( true, true );
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	foreach ( [ 'brand', 'coupon' ] as $sc_kind ) {
+		$sc_x[ 'j13_lost_known_' . $sc_kind . '_' . $sc_core ] = $sc_nonum_go( $sc_core, $sc_kind, 'lost', false );
+		$sc_x[ 'j13_lost_nomax_' . $sc_kind . '_' . $sc_core ] = $sc_nonum_go( $sc_core, $sc_kind, 'lost' );
+	}
+	// 送的名稱跟送出前就有的 #5 一樣：只看比送出前新的那幾筆，不拿 #5 當成這次寫進去的。
+	$sc_x[ 'j13_lost_dupe_brand_' . $sc_core ] = $sc_nonum_go( $sc_core, 'brand', 'lost', false, '別人建的', '既有品牌' );
+}
+$sc_cc_old_id                = max( array_keys( $GLOBALS['wpdb']->tables['wp_ys_ec_credit_campaigns'] ) );
+$sc_x['j13_cc_gone']         = $sc_cc_url_go( false, $sc_cc_old_id + 7, null, '這次的活動' );
+$sc_x['j13_cc_old']          = $sc_cc_url_go( true, $sc_cc_old_id, null, '這次的活動' );
+$sc_x['j13_cc_old_noname']   = $sc_cc_url_go( true, $sc_cc_old_id, null, '' );
+$sc_x['j13_cc_wrote']        = $sc_cc_url_go( true, -1, '這次的活動', '這次的活動' );
+$sc_x['j13_cc_wrote_spaced'] = $sc_cc_url_go( true, -1, '春節 雙倍', '春節  雙倍' );
+$sc_try( '[J13] YS CART 說存好了但不一定寫進去：會員等級（3.0.2 以前一律印已儲存）資料表沒寫進去、讀寫一直失敗、沒送名稱都不回已建立，回 uncertain、下一步用列表找；品牌、優惠券資料表裡只有別人的那一筆也一樣；購物金活動（3.0.2 以前）網址上的 ID 讀回名稱對不上就不採用、導到的編輯頁也不看；對照：真的寫進去照舊', static function () use ( $sc_x, $sc_nonum, $sc_cc_old_id, $sc_unconfirmed, $sc_text_of, $sc_edata, $sc_dump, $sc_say ): bool {
+	$bad  = [];
+	$tier = 'yscart-promotions-list（kind=member_tier，search 帶這次的名稱）';
+	$none = static fn( $r, string $t ): bool => false === strpos( $t, '已建立，' ) && false === strpos( $t, '#' ) && false === strpos( $t, '既有' ) && [] === $sc_edata( $r );
+	$r    = $sc_x['j13_tier_lost'];
+	if ( ! ( $sc_unconfirmed( $r, [ '回了已儲存的提示', '讀回資料表確認不了這次的會員等級有寫進去', '沒有名稱是「這次的等級」的會員等級', '這次沒有拿到新紀錄的編號', $tier ] ) && $none( $r, $sc_text_of( $r ) ) ) ) {
+		$bad[] = '沒寫進去＝' . $sc_dump( $r );
+	}
+	$r = $sc_x['j13_tier_broken'];
+	if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的會員等級有寫進去', '用這次的名稱讀會員等級的資料表時，資料庫也沒有正常回覆', $tier ] ) && $none( $r, $sc_text_of( $r ) ) ) ) {
+		$bad[] = '讀寫一直失敗＝' . $sc_dump( $r );
+	}
+	$r = $sc_x['j13_tier_noname'];
+	if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的會員等級有寫進去', '這次送出的欄位裡也沒有名稱', $tier ] ) && $none( $r, $sc_text_of( $r ) ) ) ) {
+		$bad[] = '沒送名稱＝' . $sc_dump( $r );
+	}
+	$r = $sc_x['j13_tier_wrote'];
+	$w = is_array( $r ) ? implode( ' ', (array) ( $r['warnings'] ?? [] ) ) : '';
+	if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && array_key_exists( 'id', $r ) && null === $r['id'] && array_key_exists( 'record', $r ) && null === $r['record'] && ! isset( $r['candidate'] )
+		&& false !== strpos( $w, '已建立，但這次沒有拿到新紀錄的編號（YS CART 回了已儲存的提示）' ) && false !== strpos( $w, $tier ) && false === strpos( $w, '#' ) ) ) {
+		$bad[] = '真的寫進去＝' . $sc_dump( $r );
+	}
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		foreach ( [ 'brand', 'coupon' ] as $kind ) {
+			foreach ( [ 'known' => '比送出前新的' . ( 'brand' === $kind ? '品牌' : '優惠券' ) . '沒有一筆名稱是「這次的名稱」', 'nomax' => '也沒有名稱是「這次的名稱」的' . ( 'brand' === $kind ? '品牌' : '優惠券' ) ] as $pre => $says ) {
+				[ $r, $new ] = $sc_x[ 'j13_lost_' . $pre . '_' . $kind . '_' . $core ];
+				$d           = $sc_dump( $r );
+				if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的', $says, '這次沒有拿到新紀錄的編號', $sc_nonum[ $kind ]['tool'] ] )
+					&& false === strpos( $d, '#' . ( $new + 1 ) ) && false === strpos( $d, '別人建的' ) && false === strpos( $d, 'candidate' ) && false === strpos( $sc_text_of( $r ), '已建立，' ) ) ) {
+					$bad[] = $core . ' ' . $kind . ' ' . $pre . '＝' . $d;
+				}
+			}
+		}
+	}
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		[ $r, $new ] = $sc_x[ 'j13_lost_dupe_brand_' . $core ];
+		$d           = $sc_dump( $r );
+		if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的品牌有寫進去', '比送出前新的品牌沒有一筆名稱是「既有品牌」', $sc_nonum['brand']['tool'] ] )
+			&& false === strpos( $d, '#5' ) && false === strpos( $d, '#' . ( $new + 1 ) ) && false === strpos( $sc_text_of( $r ), '已建立，' ) ) ) {
+			$bad[] = $core . ' 送的名稱跟送出前就有的那一筆一樣＝' . $d;
+		}
+	}
+	[ $r ] = $sc_x['j13_cc_gone'];
+	if ( ! ( $r instanceof \WP_Error && 'ys_mcp_yscart_write_refused' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'YS CART 沒有建立購物金活動' ) ) ) {
+		$bad[] = '網址上的 ID 是不存在的那一筆＝' . $sc_dump( $r );
+	}
+	foreach ( [ 'j13_cc_old' => '讀回那一筆，沒有對上這次送的名稱', 'j13_cc_old_noname' => '這次送出的欄位裡沒有名稱，沒辦法核對那一筆', 'j13_cc_wrote_spaced' => '讀回那一筆，沒有對上這次送的名稱' ] as $key => $says ) {
+		[ $r, $new ] = $sc_x[ $key ];
+		$t           = $sc_text_of( $r );
+		$id          = 'j13_cc_wrote_spaced' === $key ? $new : $sc_cc_old_id;
+		if ( ! ( $sc_unconfirmed( $r, [ 'YS CART 導回的網址上帶的 ID 是 ' . $id . '，這版 YS CART 存檔不檢查有沒有寫進去，網址上的 ID 可能是舊的', $says, '不當成這次建立的', 'yscart-promotions-list（kind=credit_campaign，search 帶這次的名稱）' ] )
+			&& false === strpos( $t, '已建立，' ) && false === strpos( $t, '週年慶加碼' ) && [] === $sc_edata( $r ) ) ) {
+			$bad[] = $key . '＝' . $sc_dump( $r );
+		}
+	}
+	[ $r, $new ] = $sc_x['j13_cc_wrote'];
+	if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && '這次的活動' === ( $r['record']['campaign_name'] ?? null ) && ! isset( $r['warnings'] ) ) ) {
+		$bad[] = '真的寫進去＝' . $sc_dump( $r );
+	}
+	if ( [] !== $bad ) {
+		$sc_say( implode( ' ／ ', $bad ) );
+	}
+	return [] === $bad;
 } );
 
 // J10：品牌新增，送出前讀得到最大 ID（#5）、送出後讀品牌表失敗。
@@ -3309,10 +3519,25 @@ $sc_try( '[J5] 空表時建立品牌（MAX(id) 是 NULL、資料庫沒有回錯�
 	}
 	return $ok;
 } );
+
+// J14：核心 3.0.2 起購物金活動存檔會檢查有沒有寫進去，導回網址上的 ID 就是這次的那一筆，不再讀回核對名稱
+// （YS CART 存名稱時會整理空白，跟送的不一定一字不差）。定義核心版本之後收不回來，這一格要放在最後。
+define( 'YS_ECOMMERCE_VERSION', '3.0.2' );
+$GLOBALS['wpdb']->tables['wp_ys_ec_credit_campaigns'] = $sc_cc_keep;
+$sc_x['j14_cc_wrote_spaced'] = $sc_cc_url_go( true, -1, '春節 雙倍', '春節  雙倍' );
+$sc_try( '[J14] 核心 3.0.2 的購物金活動新增：導回網址上帶這次的 ID、存成的名稱空白跟送的不同 → 照網址的 ID 回建立成功，不讀回核對名稱', static function () use ( $sc_x, $sc_dump, $sc_say ): bool {
+	[ $r, $new ] = $sc_x['j14_cc_wrote_spaced'];
+	$ok          = is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && '春節 雙倍' === ( $r['record']['campaign_name'] ?? null ) && ! isset( $r['warnings'] );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $r ) );
+	}
+	return $ok;
+} );
 unset( $GLOBALS['wpdb'] );
 
 if ( is_file( $sc_errlog ) ) {
 	unlink( $sc_errlog );
 }
+
 echo "\n" . $sc_pass . ' PASS／' . $sc_fail . " FAIL\n";
 exit( $sc_fail > 0 ? 1 : 0 );

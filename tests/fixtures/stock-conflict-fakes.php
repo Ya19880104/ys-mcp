@@ -282,11 +282,18 @@ namespace {
 		 */
 		public function get_var( $sql ) {
 			$this->last_error = '';
-			if ( 1 === preg_match( '/SELECT\s+MAX\(id\)\s+FROM\s+(\S+)/i', (string) $sql, $m ) ) {
+			// 也認「WHERE id > N AND 欄位 = '值'」（用名稱找比 N 新的那幾筆）；沒有符合的回 null、last_error 是空的，跟真的資料庫一樣。
+			if ( 1 === preg_match( "/SELECT\\s+MAX\\(id\\)\\s+FROM\\s+(\\S+)(?:\\s+WHERE\\s+id\\s*>\\s*(\\d+)\\s+AND\\s+(\\w+)\\s*=\\s*'((?:[^'\\\\]|\\\\.)*)')?/is", (string) $sql, $m ) ) {
 				if ( $this->failed( $m[1] ) ) {
 					return null;
 				}
-				$ids = array_keys( $this->tables[ $m[1] ] ?? [] );
+				$ids = [];
+				foreach ( $this->tables[ $m[1] ] ?? [] as $id => $row ) {
+					if ( isset( $m[3] ) && ( (int) $id <= (int) $m[2] || stripslashes( $m[4] ) !== (string) ( $row[ $m[3] ] ?? '' ) ) ) {
+						continue;
+					}
+					$ids[] = (int) $id;
+				}
 				return [] === $ids ? null : (string) max( $ids );
 			}
 			return null;
