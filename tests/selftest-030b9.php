@@ -1206,7 +1206,9 @@ try {
 			}
 			$a = YSHtmlGuard::check_value( $deep, null, 'value' );
 			$b = YSBlockTools::check_content( '<!-- wp:ysmcp03b9/none ' . wp_json_encode( [ 'x' => $deep ] ) . ' /-->', [ 'field' => 'content' ] );
-			return $b9_err( $a, $b9_unsafe ) && $b9_err( $b, $b9_unsafe ) ? true : $b9_json( [ $a, $b ] );
+			// 1.4.0：太深的值會先被短代碼檢查以「太深」拒收（ys_mcp_data_shortcode），兩種錯誤碼都算拒收。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::CODE;
+			return ( $b9_err( $a, $b9_unsafe ) || $b9_err( $a, $sc ) ) && ( $b9_err( $b, $b9_unsafe ) || $b9_err( $b, $sc ) ) ? true : $b9_json( [ $a, $b ] );
 		}
 	);
 	$b9_try(
