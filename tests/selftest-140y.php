@@ -1760,7 +1760,8 @@ try {
 			$keep = [];
 			$drop = [];
 			foreach ( $tabs as $tab ) {
-				if ( 0 === strpos( (string) ( $tab['title'] ?? '' ), 'ysmcp03 讀不回' ) && (int) ( $tab['id'] ?? 0 ) > 0 ) {
+				// global_get 的列名稱在 label（不是 title）。
+				if ( 0 === strpos( (string) ( $tab['label'] ?? $tab['title'] ?? '' ), 'ysmcp03 讀不回' ) && (int) ( $tab['id'] ?? 0 ) > 0 ) {
 					$drop[] = (int) $tab['id'];
 				} else {
 					$keep[] = [ 'key' => (string) $tab['key'] ];
