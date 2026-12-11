@@ -9,8 +9,9 @@
  *   沒有隱藏欄時不寫庫存，轉址帶 ys_ec_stock_unapplied＝送來的值。
  * - v305_note：判斷同 v305，但轉址網址不帶代碼、只在編輯頁出紅字（測只靠紅字段落也認得出來）。
  * - v305_code：判斷同 v305，但編輯頁沒有紅字、只有轉址網址的代碼（測只靠代碼也認得出來）。
- * - legacy：3.0.2.1 以前。表單沒有隱藏欄，庫存照送來的值直接寫。
- * - legacy_keep：3.0.2.1 以前，但這次沒有寫庫存（舊版因為其他原因沒套用；讀回不一致要照舊回報）。
+ * - v305_titledrop：判斷同 v305，但名稱沒有存進去（測其他欄位讀回不一致時照實回報）。
+ * - legacy：3.0.5 以前（例如 3.0.2.1.x）。表單沒有隱藏欄，庫存照送來的值直接寫。
+ * - legacy_keep：3.0.5 以前，但這次沒有寫庫存（舊版因為其他原因沒套用；讀回不一致要照舊回報）。
  * 另有商品模型替身（YSProduct，讀同一份「資料庫」）與系統日誌替身（YSLogger，記下每一筆給測試核對）。
  *
  * @package YangSheep\MCP
@@ -208,7 +209,7 @@ namespace YangSheep\MCP\Tools\YSCart {
 		 */
 		public static array $row = [];
 
-		/** v305｜v305_note｜v305_code｜legacy｜legacy_keep。 */
+		/** v305｜v305_note｜v305_code｜v305_titledrop｜legacy｜legacy_keep。 */
 		public static string $mode = 'v305';
 
 		/**
@@ -312,7 +313,7 @@ namespace YangSheep\MCP\Tools\YSCart {
 			foreach ( $pairs as $pair ) {
 				$in[ $pair[0] ] = $pair[1];
 			}
-			if ( isset( $in['title'] ) ) {
+			if ( isset( $in['title'] ) && 'v305_titledrop' !== self::$mode ) {
 				self::$row['title'] = $in['title'];
 			}
 			$args = [
@@ -395,6 +396,7 @@ namespace YangSheep\MCP\Tools\YSCart {
 			if ( 0 === strpos( self::$mode, 'v305' ) ) {
 				$html .= '<input type="hidden" name="stock_qty_original" value="' . $now . '">';
 			}
+			$html .= '<input type="hidden" name="image_url" value="' . $e( $row['image_url'] ?? '' ) . '">';
 			$html .= '<label for="ys-f-title">商品名稱</label><input type="text" id="ys-f-title" name="title" value="' . $e( $row['title'] ) . '">';
 			$html .= '<label for="ys-f-stock">庫存數量</label><input type="number" id="ys-f-stock" name="stock_qty" value="' . $now . '" min="' . min( -1, $now ) . '">';
 			$html .= '<button type="submit" name="save_product" value="1">更新商品</button>';

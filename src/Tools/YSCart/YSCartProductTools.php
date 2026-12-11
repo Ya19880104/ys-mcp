@@ -94,6 +94,12 @@ final class YSCartProductTools {
 		'no_credit'           => 'no_credit',
 	];
 
+	/** product-stock-update 一次能加減的上限（delta 的範圍是正負這個數；庫存沒有套用時的下一步也照這個範圍建議）。 */
+	public const STOCK_DELTA_MAX = 100000;
+
+	/** product-stock-update 的 mode=set 能設的最大數量（quantity 的上限）。 */
+	public const STOCK_QUANTITY_MAX = 10000000;
+
 	/** 一次最多幾個規格。 */
 	private const MAX_VARIANTS = 100;
 
@@ -281,6 +287,7 @@ final class YSCartProductTools {
 		$payload['media']    = self::media_report( $media );
 		$log                 = [ 'fields' => $payload['changed'] ];
 		if ( null !== $stock ) {
+			$stock['message']         = self::stock_message( $stock['message'], $payload['changed'], array_keys( $payload['media'] ), (array) $payload['readback'] );
 			$payload['warnings'][]    = $stock['message'];
 			$payload['stock']         = $stock;
 			$log['stock_not_applied'] = [
@@ -1468,7 +1475,11 @@ final class YSCartProductTools {
 	 * YS CART 3.0.5 起，後台存檔改成條件式寫入庫存：開表單之後庫存被訂單或其他人改過，就不蓋掉、其他欄位照存，
 	 * 轉址帶 ys_ec_stock_conflict（表單沒有開表單時的庫存時帶 ys_ec_stock_unapplied），編輯頁出 data-ys-ec-stock-conflict 的紅字。
 	 * 這次有要設庫存、看得到上面任何一個訊號、而且現在的庫存不是要設的值，才算「沒有套用」，回現在的庫存與下一步；
-	 * 其他情況回 null，照原本的讀回比對（舊版沒有這些訊號，行為不變）。規格的代碼不算：這裡只看商品本身的庫存。
+	 * 其他情況回 null，照原本的讀回比對（舊版沒有這些訊號，行為不變）。
+	 * 轉址上的規格代碼（ys_ec_variant_stock_*）不算訊號；但 YS CART 的規格紅字跟商品紅字用同一個 data-ys-ec-stock-conflict 屬性，
+	 * 所以編輯頁有規格紅字時也會收進 yscart_notes、也算訊號（判斷仍以商品本身現在的庫存是不是要設的值為準）。
+	 * 商品修改送回的規格庫存跟載入值相同，YS CART 不會寫、也不會出規格紅字，實際上碰不到這個情況。
+	 * message 只講庫存；其他欄位存了沒有由 stock_message() 照讀回結果補在前面。
 	 * 只回報、不重送：自動重送會蓋掉存檔期間的訂單扣量，要不要再設由呼叫端依最新的值決定。
 	 *
 	 * @param array<string, mixed>  $changes 這次送出的欄位。
@@ -1492,14 +1503,53 @@ final class YSCartProductTools {
 			'applied'      => false,
 			'requested'    => $requested,
 			'current'      => $current,
-			'message'      => "其他欄位已存；庫存沒有套用。YS CART 為了不蓋掉存檔期間被訂單或其他人改過的庫存，保留了現在的值：{$now}（這次要設的是 {$requested}）。",
+			'message'      => "庫存沒有套用。YS CART 為了不蓋掉存檔期間被訂單或其他人改過的庫存，保留了現在的值：{$now}（這次要設的是 {$requested}）。",
 			'next_step'    => self::stock_next_step( $requested, $current ),
 			'yscart_notes' => $notes,
 		];
 	}
 
 	/**
+	 * 庫存沒有套用時的完整說明（純函式）：先照讀回結果講其他欄位，再接庫存那一句。
+	 *
+	 * 扣掉庫存之後沒有送其他欄位、也沒有圖片，就只講庫存。讀回一致才說已存；有不一致時列出沒存進去的欄位；
+	 * 讀回失敗時說不確定。圖片不在讀回比對裡，只說已送出。
+	 *
+	 * @param string               $stock_text stock_unapplied() 的 message（只講庫存）。
+	 * @param string[]             $fields     這次送出、扣掉 stock_qty 之後的欄位。
+	 * @param string[]             $media      這次送出的圖片（image、gallery）。
+	 * @param array<string, mixed> $readback   扣掉庫存之後的讀回結果。
+	 */
+	public static function stock_message( string $stock_text, array $fields, array $media, array $readback ): string {
+		if ( [] === $fields && [] === $media ) {
+			return $stock_text;
+		}
+		$differs = array_map( 'strval', (array) ( $readback['differs'] ?? [] ) );
+		foreach ( $differs as $d ) {
+			if ( 0 === strpos( $d, '讀回失敗' ) ) {
+				return '其他欄位讀回失敗，不確定有沒有存進去（' . implode( '；', $differs ) . '）；' . $stock_text;
+			}
+		}
+		if ( [] !== $differs ) {
+			return '其他欄位有沒存進去的：' . implode( '、', $differs ) . '（讀回跟送出的不一樣）；' . $stock_text;
+		}
+		if ( true !== ( $readback['verified'] ?? null ) ) {
+			return '其他欄位已送出，沒有讀回確認；' . $stock_text;
+		}
+		$parts = [];
+		if ( [] !== $fields ) {
+			$parts[] = '其他欄位已存（讀回一致）';
+		}
+		if ( [] !== $media ) {
+			$parts[] = '圖片已送出（讀回不比對圖片）';
+		}
+		return implode( '，', $parts ) . '；' . $stock_text;
+	}
+
+	/**
 	 * 庫存沒有套用時的下一步：用最新的庫存值重新送一次（純函式）。
+	 *
+	 * 只建議 product-update、product-stock-update 參數範圍內的值；超出範圍時請到 YS CART 後台改。
 	 *
 	 * @param int      $requested 這次要設的值（-1＝不管理庫存）。
 	 * @param int|null $current   現在的庫存（讀不到是 null）。
@@ -1516,7 +1566,13 @@ final class YSCartProductTools {
 		}
 		if ( $current < -1 ) {
 			$delta = $requested - $current;
+			if ( $delta > self::STOCK_DELTA_MAX ) {
+				return "庫存現在是負數（{$current}），要設成 {$requested} 得加 {$delta}，超過 yscart-product-stock-update 一次最多加減 " . self::STOCK_DELTA_MAX . ' 的範圍；還是要改的話，請到 YS CART 後台的商品編輯頁改庫存。';
+			}
 			return "庫存現在是負數（{$current}）；還是要設成 {$requested} 的話，用 yscart-product-stock-update（mode=adjust、delta={$delta}）以最新的庫存重新送一次（mode=set 的 expected_stock 不收負數）。";
+		}
+		if ( $requested > self::STOCK_QUANTITY_MAX ) {
+			return "庫存已經在管理中；要設的 {$requested} 超過 yscart-product-stock-update 能設的上限 " . self::STOCK_QUANTITY_MAX . '；還是要改的話，請到 YS CART 後台的商品編輯頁改庫存。';
 		}
 		return "庫存已經在管理中；還是要設成 {$requested} 的話，用 yscart-product-stock-update（mode=set、quantity={$requested}、expected_stock={$current}）以最新的庫存重新送一次。";
 	}

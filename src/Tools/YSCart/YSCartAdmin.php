@@ -234,6 +234,7 @@ final class YSCartAdmin {
 	/**
 	 * 商品存檔時庫存沒有套用的說明（純函式）：YS CART 3.0.5 起，存檔期間庫存被訂單或其他人改過時，
 	 * 編輯頁會出帶 data-ys-ec-stock-conflict 的一般紅字段落（src/Admin/YSProductAdmin.php render_stock_conflict_notes()）。
+	 * 商品與規格的句子用同一個屬性（規格的句子以「規格「…」」開頭），這裡兩種都收、照頁面順序。
 	 * 這些段落不在提示框裡，notices() 不收，也就不會被當成失敗；舊版沒有，回空陣列。
 	 *
 	 * @param string $html HTML。

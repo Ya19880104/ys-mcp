@@ -7,10 +7,11 @@
  * YS CART 3.0.5 起，後台商品存檔改成條件式寫入庫存：開表單之後庫存被訂單或其他人改過，就不蓋掉、其他欄位照存，
  * 轉址帶 ys_ec_stock_conflict，編輯頁出帶 data-ys-ec-stock-conflict 的紅字。這裡用替身後台（tests/fixtures/stock-conflict-fakes.php）
  * 跑 yscart-product-update 的 manage_stock：
- * A. 有衝突：不算失敗、只送一次；其他欄位已存，回「庫存沒有套用、現在是多少、下一步怎麼做」，讀回不把庫存當成不一致。
+ * A. 有衝突：不算失敗、只送一次；回「庫存沒有套用、現在是多少、下一步怎麼做」，讀回不把庫存當成不一致；
+ *    其他欄位照讀回的結果講（讀回一致才說已存、不一致列出沒存進去的欄位、只送庫存就不提）。
  * B. 沒有衝突：照常寫入，回傳跟以前一樣（沒有 stock）。
- * C. 舊版（3.0.2.1 以前，沒有這個機制）：回傳跟以前一樣；庫存讀回不一致照舊回報。
- * D. 純函式：紅字段落解析（不算提示、不算失敗）、判斷條件、下一步的寫法。
+ * C. 舊版（3.0.5 以前，例如 3.0.2.1.x，沒有這個機制）：回傳跟以前一樣；庫存讀回不一致照舊回報。
+ * D. 純函式：紅字段落解析（不算提示、不算失敗）、判斷條件、下一步的寫法（不超出工具參數的範圍）、說明的開頭。
  * 任何一項失敗：印出 FAIL 並以非 0 結束。
  *
  * @package YangSheep\MCP
@@ -147,9 +148,9 @@ $sc_try( '[A1c] 回 stock：沒有套用、要設 -1、現在 4', static functio
 	}
 	return $ok;
 } );
-$sc_try( '[A1d] message 說其他欄位已存、現在的庫存；next_step 是用最新的值重送停止管理庫存', static function () use ( $sc_a1 ): bool {
+$sc_try( '[A1d] message：送了名稱而且讀回一致，才以「其他欄位已存（讀回一致）」開頭，再講庫存與現在的值；next_step 是用最新的值重送停止管理庫存', static function () use ( $sc_a1 ): bool {
 	$s = is_array( $sc_a1 ) ? ( $sc_a1['stock'] ?? [] ) : [];
-	return false !== strpos( (string) ( $s['message'] ?? '' ), '其他欄位已存' )
+	return 0 === strpos( (string) ( $s['message'] ?? '' ), '其他欄位已存（讀回一致）；庫存沒有套用。' )
 		&& false !== strpos( (string) ( $s['message'] ?? '' ), '現在的庫存是 4' )
 		&& false !== strpos( (string) ( $s['next_step'] ?? '' ), 'manage_stock=false' )
 		&& false !== strpos( (string) ( $s['next_step'] ?? '' ), 'yscart-product-get' );
@@ -192,9 +193,11 @@ $sc_try( '[A1i] 系統日誌：fields 只有存進去的欄位，另記庫存沒
 } );
 
 $sc_a2 = $sc_run( 'v305', -1, [ 'manage_stock' => true, 'initial_stock' => 10 ], $sc_order( 7 ) );
-$sc_try( '[A2] 開始管理庫存、開表單後有人先設了 7：不算失敗、現在 7、next_step 用 product-stock-update 以 7 為準重送', static function () use ( $sc_a2, $sc_say, $sc_dump ): bool {
+$sc_try( '[A2] 開始管理庫存、開表單後有人先設了 7：不算失敗、現在 7、next_step 用 product-stock-update 以 7 為準重送；只送庫存，message 不提其他欄位', static function () use ( $sc_a2, $sc_say, $sc_dump ): bool {
 	$s  = is_array( $sc_a2 ) ? ( $sc_a2['stock'] ?? [] ) : [];
+	$m  = (string) ( $s['message'] ?? '' );
 	$ok = is_array( $sc_a2 ) && 1 === YSCartAdminSession::$posts && 7 === YSCartAdminSession::$row['stock_qty']
+		&& 0 === strpos( $m, '庫存沒有套用。' ) && false === strpos( $m, '其他欄位' ) && [ $m ] === $sc_a2['warnings']
 		&& false === ( $s['applied'] ?? null ) && 10 === ( $s['requested'] ?? null ) && 7 === ( $s['current'] ?? null )
 		&& false !== strpos( (string) ( $s['next_step'] ?? '' ), 'yscart-product-stock-update' )
 		&& false !== strpos( (string) ( $s['next_step'] ?? '' ), 'quantity=10' )
@@ -225,6 +228,38 @@ $sc_try( '[A4] 編輯頁沒有紅字、只有轉址代碼：一樣認得出來�
 		&& true === $sc_a4['readback']['verified'] && [ 'title' ] === $sc_a4['changed'];
 	if ( ! $ok ) {
 		$sc_say( $sc_dump( $sc_a4 ) );
+	}
+	return $ok;
+} );
+
+$sc_a5 = $sc_run( 'v305_titledrop', 5, [ 'title' => '新名稱', 'manage_stock' => false ], $sc_order( 4 ) );
+$sc_try( '[A5] 庫存沒套用、名稱也沒存進去：只送一次、讀回照實回不一致（verified=false、differs 只剩 title）', static function () use ( $sc_a5, $sc_say, $sc_dump ): bool {
+	$rb = is_array( $sc_a5 ) ? ( $sc_a5['readback'] ?? null ) : null;
+	$ok = is_array( $sc_a5 ) && 1 === YSCartAdminSession::$posts && '測試商品' === YSCartAdminSession::$row['title'] && 4 === YSCartAdminSession::$row['stock_qty']
+		&& is_array( $rb ) && false === $rb['verified'] && [ 'title' ] === $rb['differs'] && '測試商品' === ( $rb['stored']['title'] ?? null ) && '4' === ( $rb['stored']['stock_qty'] ?? null )
+		&& false === ( $sc_a5['stock']['applied'] ?? null ) && 4 === ( $sc_a5['stock']['current'] ?? null ) && [ 'title' ] === $sc_a5['changed'];
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_a5 ) );
+	}
+	return $ok;
+} );
+$sc_try( '[A5b] 名稱沒存進去時，message 寫出 title 沒存進去、不說已存；warnings 同一句', static function () use ( $sc_a5, $sc_say ): bool {
+	$m  = is_array( $sc_a5 ) ? (string) ( $sc_a5['stock']['message'] ?? '' ) : '';
+	$ok = 0 === strpos( $m, '其他欄位有沒存進去的：title（讀回跟送出的不一樣）；庫存沒有套用。' ) && false === strpos( $m, '已存' ) && [ $m ] === $sc_a5['warnings'];
+	if ( ! $ok ) {
+		$sc_say( $m );
+	}
+	return $ok;
+} );
+
+$sc_a6 = $sc_run( 'v305', 5, [ 'image' => null, 'manage_stock' => false ], $sc_order( 4 ) );
+$sc_try( '[A6] 只送圖片（拿掉主圖）加停止管理庫存：changed 是空的，message 說圖片已送出、不說其他欄位已存', static function () use ( $sc_a6, $sc_say, $sc_dump ): bool {
+	$m  = is_array( $sc_a6 ) ? (string) ( $sc_a6['stock']['message'] ?? '' ) : '';
+	$ok = is_array( $sc_a6 ) && 1 === YSCartAdminSession::$posts && 4 === YSCartAdminSession::$row['stock_qty'] && [] === $sc_a6['changed']
+		&& [ 'image' => null ] === $sc_a6['media'] && true === $sc_a6['readback']['verified']
+		&& 0 === strpos( $m, '圖片已送出（讀回不比對圖片）；庫存沒有套用。' ) && [ $m ] === $sc_a6['warnings'];
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_a6 ) );
 	}
 	return $ok;
 } );
@@ -347,6 +382,10 @@ $sc_try( '[D6] ys_ec_stock_unapplied（表單沒有載入值）：現在不是�
 	return is_array( YSCartProductTools::stock_unapplied( $sc_want, [ 'ys_ec_stock_unapplied' => '-1' ], '', 4 ) )
 		&& null === YSCartProductTools::stock_unapplied( $sc_want, [ 'ys_ec_stock_unapplied' => '-1' ], '', -1 );
 } );
+$sc_try( '[D6b] ys_ec_stock_unapplied=0（開始管理庫存、初始 0、表單沒有載入值）：0 也算訊號', static function (): bool {
+	$s = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 0 ], [ 'ys_ec_stock_unapplied' => '0' ], '', -1 );
+	return is_array( $s ) && 0 === $s['requested'] && -1 === $s['current'] && false !== strpos( $s['next_step'], 'initial_stock=0' );
+} );
 $sc_try( '[D7] 只有紅字段落也算訊號', static function () use ( $sc_want, $sc_red ): bool {
 	$s = YSCartProductTools::stock_unapplied( $sc_want, [], $sc_red, 4 );
 	return is_array( $s ) && 2 === count( $s['yscart_notes'] );
@@ -354,8 +393,20 @@ $sc_try( '[D7] 只有紅字段落也算訊號', static function () use ( $sc_wan
 $sc_try( '[D8] 有訊號但現在剛好就是要設的值：不回', static function () use ( $sc_want ): bool {
 	return null === YSCartProductTools::stock_unapplied( $sc_want, [ 'ys_ec_stock_conflict' => 'changed' ], '', -1 );
 } );
-$sc_try( '[D9] 只有規格的代碼：不算商品庫存的訊號', static function () use ( $sc_want ): bool {
-	return null === YSCartProductTools::stock_unapplied( $sc_want, [ 'ys_ec_variant_stock_conflict' => '31', 'ys_ec_variant_stock_unapplied' => '31:9' ], '', 4 );
+// YS CART 規格衝突時，轉址帶規格代碼、編輯頁同時出規格紅字；規格紅字跟商品紅字用同一個 data-ys-ec-stock-conflict。
+$sc_variant_q   = [ 'ys_ec_variant_stock_conflict' => '31', 'ys_ec_variant_stock_unapplied' => '32:9' ];
+$sc_variant_red = '<div class="wrap"><div class="ysca-notice ysca-notice--success"><p>商品已更新成功。</p></div>'
+	. '<p class="text-danger mb-0" data-ys-ec-stock-conflict="">規格「XL」的庫存在你編輯期間已變成 6，這次沒有套用你填的庫存，請確認後再存。</p>'
+	. '<p class="text-danger mb-0" data-ys-ec-stock-conflict="">規格「L」目前庫存是 3，這次沒有套用你填的 9。請確認庫存後再存一次。</p></div>';
+$sc_try( '[D9] 規格：轉址的規格代碼本身不算訊號；規格紅字跟商品紅字同一個屬性，會收進來也算訊號（現在的商品庫存剛好是要設的值就不回）', static function () use ( $sc_want, $sc_variant_q, $sc_variant_red, $sc_say ): bool {
+	$s  = YSCartProductTools::stock_unapplied( $sc_want, $sc_variant_q, $sc_variant_red, 4 );
+	$ok = null === YSCartProductTools::stock_unapplied( $sc_want, $sc_variant_q, '', 4 )
+		&& is_array( $s ) && [ '規格「XL」的庫存在你編輯期間已變成 6，這次沒有套用你填的庫存，請確認後再存。', '規格「L」目前庫存是 3，這次沒有套用你填的 9。請確認庫存後再存一次。' ] === $s['yscart_notes']
+		&& null === YSCartProductTools::stock_unapplied( $sc_want, $sc_variant_q, $sc_variant_red, -1 );
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( $s, JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
 } );
 $sc_try( '[D10] 下一步：開始管理庫存但現在沒在管理 → product-update（manage_stock=true、initial_stock）', static function (): bool {
 	$s = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 10 ], [ 'ys_ec_stock_conflict' => 'changed' ], '', -1 );
@@ -369,10 +420,77 @@ $sc_try( '[D11b] 下一步：設數量但現在是負數（-3）→ product-stoc
 	$s = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 10 ], [ 'ys_ec_stock_conflict' => 'changed' ], '', -3 );
 	return is_array( $s ) && false !== strpos( $s['next_step'], 'mode=adjust' ) && false !== strpos( $s['next_step'], 'delta=13' ) && false === strpos( $s['next_step'], 'expected_stock=-3' );
 } );
+$sc_try( '[D11c] 負數的邊界：現在 -2 也走 mode=adjust（delta=12），不建議 quantity／expected_stock', static function (): bool {
+	$s = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 10 ], [ 'ys_ec_stock_conflict' => 'changed' ], '', -2 );
+	return is_array( $s ) && false !== strpos( $s['next_step'], 'mode=adjust、delta=12）' ) && false === strpos( $s['next_step'], 'quantity=' ) && false === strpos( $s['next_step'], 'expected_stock=' );
+} );
+$sc_try( '[D11d] 下一步不超出工具範圍：quantity 剛好 10000000 照常建議 mode=set；10000001 不建議任何 mode，請到 YS CART 後台改', static function () use ( $sc_say ): bool {
+	$at  = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 10000000 ], [ 'ys_ec_stock_conflict' => 'changed' ], '', 3 );
+	$big = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 10000001 ], [ 'ys_ec_stock_conflict' => 'changed' ], '', 3 );
+	$ok  = is_array( $at ) && false !== strpos( $at['next_step'], 'mode=set、quantity=10000000、expected_stock=3' )
+		&& is_array( $big ) && false === strpos( $big['next_step'], 'mode=' ) && false === strpos( $big['next_step'], 'quantity=' )
+		&& false !== strpos( $big['next_step'], '10000000' ) && false !== strpos( $big['next_step'], 'YS CART 後台' );
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( [ $at['next_step'] ?? null, $big['next_step'] ?? null ], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[D11e] 下一步不超出工具範圍：現在負數、delta 剛好 100000 照常建議 mode=adjust；100001 不建議任何 mode，請到 YS CART 後台改', static function () use ( $sc_say ): bool {
+	$at  = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 99997 ], [ 'ys_ec_stock_conflict' => 'changed' ], '', -3 );
+	$big = YSCartProductTools::stock_unapplied( [ 'stock_qty' => 99998 ], [ 'ys_ec_stock_conflict' => 'changed' ], '', -3 );
+	$ok  = is_array( $at ) && false !== strpos( $at['next_step'], 'mode=adjust、delta=100000）' )
+		&& is_array( $big ) && false === strpos( $big['next_step'], 'mode=' ) && false === strpos( $big['next_step'], 'delta=' )
+		&& false !== strpos( $big['next_step'], '100001' ) && false !== strpos( $big['next_step'], '100000' ) && false !== strpos( $big['next_step'], 'YS CART 後台' );
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( [ $at['next_step'] ?? null, $big['next_step'] ?? null ], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
 $sc_try( '[D12] 讀不到現在的庫存：仍回沒有套用，下一步先重讀', static function () use ( $sc_want ): bool {
 	$s = YSCartProductTools::stock_unapplied( $sc_want, [ 'ys_ec_stock_conflict' => 'changed' ], '', null );
 	return is_array( $s ) && null === $s['current'] && false !== strpos( $s['message'], '讀不到現在的庫存' )
 		&& false !== strpos( $s['next_step'], 'yscart-product-get' ) && false === strpos( $s['next_step'], 'manage_stock' );
+} );
+$sc_try( '[D12b] stock_unapplied 的 message 只講庫存：以「庫存沒有套用。」開頭，不提其他欄位', static function () use ( $sc_want ): bool {
+	$s = YSCartProductTools::stock_unapplied( $sc_want, [ 'ys_ec_stock_conflict' => 'changed' ], '', 4 );
+	return is_array( $s ) && '庫存沒有套用。YS CART 為了不蓋掉存檔期間被訂單或其他人改過的庫存，保留了現在的值：現在的庫存是 4（這次要設的是 -1）。' === $s['message'];
+} );
+
+// 說明的開頭：照「扣掉庫存之後還送了什麼」與讀回結果組句。
+$sc_text = '庫存沒有套用。（庫存那一句）';
+$sc_rb   = static fn( array $differs, bool $verified ): array => [
+	'verified' => $verified,
+	'stored'   => [],
+	'differs'  => $differs,
+];
+$sc_try( '[D13] 只送庫存（沒有其他欄位、沒有圖片）：不提其他欄位；讀回失敗也一樣', static function () use ( $sc_text, $sc_rb ): bool {
+	return $sc_text === YSCartProductTools::stock_message( $sc_text, [], [], $sc_rb( [], true ) )
+		&& $sc_text === YSCartProductTools::stock_message( $sc_text, [], [], $sc_rb( [ '讀回失敗：逾時' ], false ) );
+} );
+$sc_try( '[D13b] 送了其他欄位、讀回一致：「其他欄位已存（讀回一致）；」', static function () use ( $sc_text, $sc_rb ): bool {
+	return '其他欄位已存（讀回一致）；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], $sc_rb( [], true ) );
+} );
+$sc_try( '[D13c] 只送圖片：讀回不比對圖片，只說已送出、不說已存', static function () use ( $sc_text, $sc_rb ): bool {
+	return '圖片已送出（讀回不比對圖片）；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [], [ 'image' ], $sc_rb( [], true ) );
+} );
+$sc_try( '[D13d] 其他欄位加圖片、讀回一致：兩件事都寫', static function () use ( $sc_text, $sc_rb ): bool {
+	return '其他欄位已存（讀回一致），圖片已送出（讀回不比對圖片）；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [ 'gallery' ], $sc_rb( [], true ) );
+} );
+$sc_try( '[D13e] 其他欄位讀回不一致：照順序列出沒存進去的欄位，不說已存', static function () use ( $sc_text, $sc_rb ): bool {
+	return '其他欄位有沒存進去的：seo_title、category_ids[]（讀回跟送出的不一樣）；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'seo_title', 'title', 'category_ids[]' ], [ 'image' ], $sc_rb( [ 'seo_title', 'category_ids[]' ], false ) );
+} );
+$sc_try( '[D13f] 讀回失敗：說不確定有沒有存進去，附上原因', static function () use ( $sc_text, $sc_rb ): bool {
+	return '其他欄位讀回失敗，不確定有沒有存進去（讀回失敗：逾時）；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], $sc_rb( [ '讀回失敗：逾時' ], false ) );
+} );
+$sc_try( '[D13g] 沒有不一致、但讀回沒有確認（verified 不是 true）：不說已存', static function () use ( $sc_text, $sc_rb ): bool {
+	return '其他欄位已送出，沒有讀回確認；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], $sc_rb( [], false ) )
+		&& '其他欄位已送出，沒有讀回確認；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], [] );
+} );
+$sc_try( '[D14] 下一步用的範圍跟 product-stock-update 的參數範圍是同一組常數（delta ±100000、quantity 0～10000000）', static function (): bool {
+	$pack = (string) file_get_contents( dirname( __DIR__ ) . '/src/Tools/YSCart/YSCartPack.php' );
+	return 100000 === YSCartProductTools::STOCK_DELTA_MAX && 10000000 === YSCartProductTools::STOCK_QUANTITY_MAX
+		&& 1 === preg_match( "/'delta'\s*=>\s*\[\s*'type'\s*=>\s*'integer',\s*'minimum'\s*=>\s*-YSCartProductTools::STOCK_DELTA_MAX,\s*'maximum'\s*=>\s*YSCartProductTools::STOCK_DELTA_MAX\s*\]/", $pack )
+		&& 1 === preg_match( "/'quantity'\s*=>\s*\[\s*'type'\s*=>\s*'integer',\s*'minimum'\s*=>\s*0,\s*'maximum'\s*=>\s*YSCartProductTools::STOCK_QUANTITY_MAX\s*\]/", $pack );
 } );
 echo "\n" . $sc_pass . ' PASS／' . $sc_fail . " FAIL\n";
 exit( $sc_fail > 0 ? 1 : 0 );

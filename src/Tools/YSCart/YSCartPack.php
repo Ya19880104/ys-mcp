@@ -541,8 +541,8 @@ final class YSCartPack extends YSAbstractPack {
 					'product_id'     => $pid,
 					'variant_id'     => [ 'type' => 'integer', 'minimum' => 1 ],
 					'mode'           => [ 'type' => 'string', 'enum' => [ 'adjust', 'set' ], 'default' => 'adjust' ],
-					'delta'          => [ 'type' => 'integer', 'minimum' => -100000, 'maximum' => 100000 ],
-					'quantity'       => [ 'type' => 'integer', 'minimum' => 0, 'maximum' => 10000000 ],
+					'delta'          => [ 'type' => 'integer', 'minimum' => -YSCartProductTools::STOCK_DELTA_MAX, 'maximum' => YSCartProductTools::STOCK_DELTA_MAX ],
+					'quantity'       => [ 'type' => 'integer', 'minimum' => 0, 'maximum' => YSCartProductTools::STOCK_QUANTITY_MAX ],
 					'expected_stock' => [ 'type' => 'integer', 'minimum' => 0 ],
 				],
 				[ 'product_id' ]
