@@ -248,7 +248,7 @@ final class YSWooImportTools {
 		if ( self::creates_objects( $plan['rows'] ) ) {
 			$marks = YSWooImportPartial::sync_job();
 			if ( '' === $marks ) {
-				return new \WP_Error( 'ys_mcp_import_job_write', '工作資料寫不進資料庫（資料表 ' . YSImportJobs::table() . '），沒有寫入任何商品；請稍後再試或聯絡網站管理員。' );
+				return new \WP_Error( 'ys_mcp_import_job_write', '工作資料寫不進資料庫（資料表 ' . YSImportJobs::table() . '），沒有寫入任何商品。請再送一次；一直出現請網站管理員檢查資料庫（這張資料表要能寫入）。' );
 			}
 		}
 		$job       = '';

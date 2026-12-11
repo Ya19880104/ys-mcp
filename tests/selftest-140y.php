@@ -1659,14 +1659,14 @@ try {
 		}
 	);
 	$t_try(
-		'[18] L5-2 products-import 更新列＋「商品已儲存，但頁籤…還不確定」（乾淨內容）：這一列 result=uncertain（不是 failed）；整批錯誤 ys_mcp_yscart_uncertain，開頭「有 1 列可能已寫入、結果不確定」，不說「沒有寫入任何商品」',
+		'[18] L5-2 products-import 更新列＋「商品已儲存，但頁籤…還不確定」（乾淨內容）：這一列 result=uncertain（不是 failed）；整批錯誤 ys_mcp_yscart_uncertain，開頭「有 1 列可能已寫入（YS CART 停在半路）」，不說「沒有寫入任何商品」',
 		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_halt_t, $t_hset, &$t_hid ) {
 			$new = '<p>H6 批次 ysmcp03</p>';
 			$t_arm( false, 'halt', $t_halt_t );
 			$r   = $t_call( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => $new ] ] ] );
 			$s   = $t_disarm();
 			$d   = (array) ( $r['data']['details'] ?? [] );
-			$at  = mb_strpos( $r['text'], '有 1 列可能已寫入、結果不確定' );
+			$at  = mb_strpos( $r['text'], '有 1 列可能已寫入（YS CART 停在半路）' );
 			$now = $t_jd( $t_hid );
 			$ok  = 1 === $s['rewrote'] && $r['error'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && false !== $at && $at <= 10 && false === mb_strpos( $r['text'], '沒有寫入任何商品' )
 				&& 'uncertain' === ( $d[0]['result'] ?? '' ) && $new === $now;

@@ -106,14 +106,14 @@
 
 - 有任何一列不合格，整批不執行、不開核准單；錯誤訊息寫是第幾列。
 - 同一個網站同時只跑一批：另一批還在執行時，等幾秒後回 `ys_mcp_yscart_import_busy`、這批沒有寫入。等一下，先用預覽確認前一批寫了什麼再重送。
-- 執行時逐列寫入，**一列失敗不影響其他列**，已寫好的列不會因為後面失敗而還原。每列的 `result`：`created`、`updated`、`skipped`、`partial`（前面的步驟寫好了、後面某一步失敗）、`uncertain`（YS CART 停在半路，`failed_step` 那一步可能已經寫入、結果不確定）、`failed`（這一列沒有寫入）、`not_run`（時間預算用完，這一列沒有寫入）。`written` 是已寫入的步驟（`create`、`update`、`price`、`stock`、`status`），`failed_step` 是失敗的那一步；`partially_written` 有值表示那一步本身寫了一部分（例：商品存了、規格沒存好；`stock` 裡前幾項已調）。
+- 執行時逐列寫入，**一列失敗不影響其他列**，已寫好的列不會因為後面失敗而還原。每列的 `result`：`created`、`updated`、`skipped`、`partial`（前面的步驟寫好了、後面某一步失敗）、`uncertain`（YS CART 停在半路，`failed_step` 那一步可能已經寫入，要先重讀核對）、`failed`（這一列沒有寫入）、`not_run`（時間預算用完，這一列沒有寫入）。`written` 是已寫入的步驟（`create`、`update`、`price`、`stock`、`status`），`failed_step` 是失敗的那一步；`partially_written` 有值表示那一步本身寫了一部分（例：商品存了、規格沒存好；`stock` 裡前幾項已調）。
 - 時間預算最多 60 秒（主機的 PHP 執行時間比較短時更短）：用完就不開始下一列，也不再下載這一列剩下的圖片；那一列與之後的列標 `not_run`。已經下載進媒體庫的圖片列在那一列的 `media`，重送時改用其中的 `attachment_id`，不用再下載。圖片多的商品分小批送。
 - 每列回 `hash`、`status`，有頁籤的回 `tabs_baseline` 與 `tabs_verified`（讀回和送出的一致）；有 `retry` 的列照它說的處理。`partial`、`failed`、`not_run` 的列，重新預覽後只送那幾列，不要整批重送。`uncertain` 的列**不要直接重送**：先用 `yscart-product-get`（有頁籤再用 `yscart-product-tabs-get`）重讀，把實際結果告訴使用者，確認後再決定要不要補送。
 - 重送前注意：
   - 已經 `created` 的列不要再送。有 SKU 的列重送會對到那件商品（`on_existing: "skip"` 略過、`"update"` 要帶新的 `expected_hash`）；沒有 SKU 的列（`match_by: "id"` 又沒帶 `product_id` 也一樣）重送會再建立一件。
   - `stock` 用 `mode: "adjust"`（加減）的列，結果的 `stock_applied` 是已經套用的項目（規格、加減多少、前後數量）。後面的項目失敗時，重送前把 `stock_applied` 裡的項目拿掉，不然會再加減一次；`mode: "set"` 有 `expected_stock` 擋著，不會重複。
   - 新增那一步沒有正常完成、但送出之後站上出現了同 SKU（沒有 SKU 時同名稱）的商品，結果會標 `uncertain`、`partially_written: "create"` 並帶 `product_id`：先用 `yscart-product-get` 核對，不要直接重送。
-- 全部列都沒寫入時工具回錯誤，逐列的 `result`、`error`、`media_ids`（已下載進媒體庫的圖片）放在錯誤的 `details`。沒有寫好的列、但有 `uncertain` 的列時，錯誤是結果不確定（`uncertain`），開頭寫有幾列可能已寫入：先重讀核對，不要整批重送。
+- 全部列都沒寫入時工具回錯誤，逐列的 `result`、`error`、`media_ids`（已下載進媒體庫的圖片）放在錯誤的 `details`。沒有寫好的列、但有 `uncertain` 的列時，錯誤是 `uncertain`（送出了、還沒讀回結果），開頭寫有幾列可能已寫入：先重讀核對，不要整批重送。
 
 ### 訂單、出貨、發票
 

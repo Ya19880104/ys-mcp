@@ -570,15 +570,21 @@ final class YSCartTabTools {
 		$query = $result['query'];
 		$same = '';
 		if ( '1' !== (string) ( $query['updated'] ?? '' ) || $id !== (int) ( $query['id'] ?? 0 ) ) {
-			// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（頁籤有未儲存的部分〔導回帶 ys_ec_children_failed〕、「商品已儲存，但…還不確定」、
-			// 「提交結果待確認」）：頁籤可能已經寫了一部分。先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定，不當成拒絕。
+			// 沒有回到存檔成功頁：先讀回再寫結果。YS CART 3.0.5 起中止處理的說明是紅字段落（不在提示框裡），一起給。
 			$halt = YSCartProductTools::form_halt( $result );
+			$seen = self::product_unsaved( $result['notices'], YSCartAdmin::danger_lines( (string) ( $result['html'] ?? '' ) ), $baseline, self::state_baseline( $plan ), self::product_read( $id ) );
 			if ( null !== $halt ) {
-				return self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get' );
+				// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（頁籤有未儲存的部分〔導回帶 ys_ec_children_failed〕、「商品已儲存，但…」、
+				// 「提交結果待確認」）：頁籤可能已經寫了一部分。先讀回再檢查（有新的會讀資料的短代碼就換回），再回 ys_mcp_yscart_uncertain，
+				// 不當成拒絕、也不照成功回。讀回跟送出前、跟這次要的都不同（或讀不到）時，照讀回的事實寫。
+				$recheck = self::recheck_product_tabs( $id, $prep['state'], $plan );
+				if ( null !== $recheck ) {
+					return $recheck;
+				}
+				return is_wp_error( $seen ) && 'ys_mcp_yscart_uncertain' === $seen->get_error_code() ? $seen : YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get' );
 			}
-			// 其他沒有回到存檔成功頁的情況：先讀回再寫結果。YS CART 3.0.5 起中止處理的說明是紅字段落（不在提示框裡），一起給。
 			// 讀回還是送出前的內容就是沒存（不用再檢查）；其他情況頁籤可能已經寫了，先照上面再檢查一次再回。
-			$same = self::product_unsaved( $result['notices'], YSCartAdmin::danger_lines( (string) ( $result['html'] ?? '' ) ), $baseline, self::state_baseline( $plan ), self::product_read( $id ) );
+			$same = $seen;
 			if ( is_wp_error( $same ) ) {
 				return 'ys_mcp_yscart_write_refused' === $same->get_error_code() ? $same : ( self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? $same );
 			}
@@ -646,7 +652,7 @@ final class YSCartTabTools {
 	}
 
 	/**
-	 * 1.4.0 複審 D2：全站頁籤存完讀回再檢查（資料表裡的列；也用在 YS CART 回報結果不確定、送出後讀不回表單的時候）。
+	 * 1.4.0 複審 D2：全站頁籤存完讀回再檢查（資料表裡的列；也用在 YS CART 回報資料庫沒有正常回覆、送出後讀不回表單的時候）。
 	 * 有新的會讀資料的短代碼就換回寫入前的列，回錯誤；沒有、或讀不到資料表回 null。
 	 *
 	 * @param array<int, array<string, mixed>>           $prior 寫入前的列。
@@ -664,7 +670,7 @@ final class YSCartTabTools {
 		}
 		$unread = false;
 		$error  = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $after, $stored, $unread ) );
-		// 1.4.0 複審 D2 低項：表單讀不回、沒有寫回時，寫進去的內容可能還在：回結果不確定（訊息一樣把沒有換回放在最前面）。
+		// 1.4.0 複審 D2 低項：表單讀不回、沒有寫回時，寫進去的內容可能還在：回 ys_mcp_yscart_uncertain（訊息一樣把沒有換回放在最前面）。
 		return $unread ? new \WP_Error( 'ys_mcp_yscart_uncertain', $error->get_error_message(), $error->get_error_data() ) : $error;
 	}
 
@@ -765,7 +771,7 @@ final class YSCartTabTools {
 	 * 開關、順序；這次新增的列刪掉；這次刪掉的列沒辦法復原（id 已經沒了）。讀回核對，清整站的頁面快取。
 	 *
 	 * 1.4.0 複審 D2 低項：送出後讀不回表單（$after 是錯誤）時現在再讀一次，表單上的列跟存完從資料表讀到的一致，才當成這次存完的列
-	 * 寫回寫入前的快照；不一致不動（可能有人同時在改）；再讀也讀不回就不寫，$unread 設 true（呼叫端回結果不確定）。
+	 * 寫回寫入前的快照；不一致不動（可能有人同時在改）；再讀也讀不回就不寫，$unread 設 true（呼叫端回 ys_mcp_yscart_uncertain）。
 	 *
 	 * @param array<int, array<string, mixed>>           $prior  寫入前的列。
 	 * @param array<int, array<string, mixed>>|\WP_Error $after  這次存完從表單讀回的列。
@@ -1459,11 +1465,13 @@ final class YSCartTabTools {
 	 * 送出的回應頁本身讀不到頁籤設定（純函式）：回應頁的設定表單上有 ys_ec_global_tabs_read_failed=1。
 	 * YS CART 存設定是同一個請求先存再畫頁，畫頁時讀不到全域表就只印一句錯誤（3.0.5 起是紅字段落，以前是提示框）。
 	 *
+	 * 回應頁上的表單本身解析不了（YSCartForm 回錯誤）時看不到標記，回 false，照一般流程走（讀回照樣會比）。
+	 *
 	 * @param array<string, mixed> $result submit_form() 的結果（html、final_url）。
 	 */
 	public static function page_unreadable( array $result ): bool {
 		$form = YSCartForm::from_html( (string) ( $result['html'] ?? '' ), (string) ( $result['final_url'] ?? '' ), self::GLOBAL_MATCH );
-		return null !== $form && '1' === (string) $form->value( 'ys_ec_global_tabs_read_failed' );
+		return $form instanceof YSCartForm && '1' === (string) $form->value( 'ys_ec_global_tabs_read_failed' );
 	}
 
 	/**
@@ -1763,7 +1771,7 @@ final class YSCartTabTools {
 	}
 
 	/**
-	 * 全域頁籤表（讀不到回 null）：全部列、一般全域頁籤列（含未知 apply_to）與它們的 id，照位置順序。
+	 * 全域頁籤表（讀不到回 null）：全部列、一般全域頁籤列（含不認得的 apply_to）與它們的 id，照位置順序。
 	 *
 	 * @return array{global_rows: array<int, array<string, mixed>>, globals: array<int, array<string, mixed>>, global_ids: int[]}|null
 	 */

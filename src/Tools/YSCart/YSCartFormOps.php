@@ -286,12 +286,12 @@ final class YSCartFormOps {
 	}
 
 	/**
-	 * YS CART 後台說「可能已經寫入、結果不確定」的用語（1.4.0 複審 D2 L5-7）。明說沒有存的（「無法確認…未儲存」「沒有變更」）不算。
+	 * YS CART 後台說「可能已經寫入」、要另外核對的用語（1.4.0 複審 D2 L5-7；比對 YS CART 印出來的原文）。明說沒有存的（確認不了而且說未儲存、或「沒有變更」）不算。
 	 */
 	public const UNCERTAIN_MARKERS = [ '還不確定', '結果待確認', '可能已寫入', '可能已經寫入', '未能確認儲存' ];
 
 	/**
-	 * 這句提示是不是「可能已經寫入、結果不確定」（純函式）。
+	 * 這句提示是不是在說「可能已經寫入、要另外核對」（純函式）。
 	 *
 	 * @param string $text 提示文字。
 	 */
@@ -319,7 +319,7 @@ final class YSCartFormOps {
 		}
 		foreach ( $notices as $n ) {
 			if ( 'danger' === $n['tone'] && self::is_uncertain_text( (string) $n['text'] ) ) {
-				return new \WP_Error( 'ys_mcp_yscart_uncertain', "YS CART 回報這次{$what}的結果不確定（可能已經寫入）：{$n['text']} 請先用讀取工具重讀核對，不要直接再送一次。" );
+				return new \WP_Error( 'ys_mcp_yscart_uncertain', "YS CART 回報這次{$what}停在半路，可能已經寫入：{$n['text']} 請先用讀取工具重讀核對，不要直接再送一次。" );
 			}
 		}
 		return new \WP_Error( 'ys_mcp_yscart_write_refused', "YS CART 拒絕了這次{$what}：{$text}" );

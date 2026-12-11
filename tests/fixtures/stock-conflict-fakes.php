@@ -137,6 +137,19 @@ namespace {
 		return 'https://shop.test/' . ltrim( (string) $path, '/' );
 	}
 
+	/**
+	 * 沒有掛任何過濾器：原值照回（1.4.0 的短代碼檢查用它讀時間上限）。
+	 *
+	 * @param string $hook  過濾器名稱。
+	 * @param mixed  $value 原值。
+	 * @param mixed  ...$args 其他參數。
+	 * @return mixed
+	 */
+	function apply_filters( $hook, $value, ...$args ) {
+		unset( $hook, $args );
+		return $value;
+	}
+
 	/** $wpdb 替身：只認工具會用到的幾種唯讀查詢，資料放在 $tables（表名 → id → 列）。 */
 	class YSTestWpdb {
 
@@ -428,6 +441,20 @@ namespace YangSheep\Ecommerce\Services\ProductTabs {
 		public static function positions( $global_rows ): array {
 			unset( $global_rows );
 			return [];
+		}
+
+		/**
+		 * 商品描述的全站開關（照 YS CART YSProductTabState::description_enabled，3.0.2 起都一樣）。
+		 *
+		 * @param array<int, array<string, mixed>> $positions positions() 的結果。
+		 */
+		public static function description_enabled( array $positions ): bool {
+			foreach ( $positions as $position ) {
+				if ( 'description' === $position['type'] ) {
+					return null === $position['row'] || 0 !== (int) ( $position['row']['is_active'] ?? 1 );
+				}
+			}
+			return true;
 		}
 
 		/**

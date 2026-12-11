@@ -82,7 +82,7 @@ final class YSCartImportRunner {
 			'results' => $results,
 			'counts'  => $counts,
 			'note'    => '逐列執行：一列失敗不影響其他列；partial 的列前面的步驟已寫入（written），從 failed_step 那一步起沒有寫入，不會自動還原。要補做請重新預覽後只送那幾列。'
-				. 'uncertain 的列 failed_step 那一步可能已經寫入、結果不確定（YS CART 停在半路），先用 yscart-product-get 重讀核對，不要直接重送。',
+				. 'uncertain 的列 failed_step 那一步可能已經寫入（YS CART 停在半路），先用 yscart-product-get 重讀核對，不要直接重送。',
 		];
 		if ( [] !== $retry ) {
 			$out['retry'] = implode( ' ', $retry );
@@ -148,7 +148,7 @@ final class YSCartImportRunner {
 			$out['written'][] = $step;
 		}
 		if ( null !== $out['failed_step'] ) {
-			// 1.4.0 複審 D2 L5-2：YS CART 回報結果不確定（可能已寫入）的那一步標 uncertain，不標 failed（failed＝這一列沒有寫入，AI 會直接重送）。
+			// 1.4.0 複審 D2 L5-2：YS CART 回報停在半路（可能已寫入）的那一步標 uncertain，不標 failed（failed＝這一列沒有寫入，AI 會直接重送）。
 			// 這一步本身寫了一部分（商品本體已存、子項目沒存好、前幾項庫存已調）也算 partial。
 			if ( $unsure ) {
 				$out['result'] = 'uncertain';
@@ -160,7 +160,7 @@ final class YSCartImportRunner {
 		}
 		$retry = [];
 		if ( 'uncertain' === $out['result'] ) {
-			$retry[] = $out['failed_step'] . ' 這一步可能已經寫入、結果不確定：先用 yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) . ( null !== $out['product_id'] ? '（商品 #' . (int) $out['product_id'] . '）' : '' ) . ' 重讀核對，不要直接重送這一列。';
+			$retry[] = $out['failed_step'] . ' 這一步可能已經寫入（YS CART 停在半路）：先用 yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) . ( null !== $out['product_id'] ? '（商品 #' . (int) $out['product_id'] . '）' : '' ) . ' 重讀核對，不要直接重送這一列。';
 		}
 		if ( $creating && '' === (string) $plan['sku'] && null !== $out['product_id'] ) {
 			$retry[] = '這一列沒有 SKU，已建立商品 #' . (int) $out['product_id'] . '；不要再送這一列（沒有 SKU 對不到，重送會再建立一件）。';
@@ -305,7 +305,7 @@ final class YSCartImportRunner {
 		}
 		$id = (int) ( $res['query']['id'] ?? 0 );
 		if ( ! YSCartProductTools::created_ok( $res['query'] ) || $id <= 0 ) {
-			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（商品可能已建立）回結果不確定，不當成拒絕。
+			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（商品可能已建立）回 ys_mcp_yscart_uncertain，不當成拒絕。
 			$halt = YSCartProductTools::form_halt( $res );
 			$fail = null !== $halt
 				? YSCartProductTools::halt_error( $halt, '新增商品', 'yscart-product-get' )
@@ -364,7 +364,7 @@ final class YSCartImportRunner {
 		}
 		if ( '1' !== ( $res['query']['updated'] ?? '' ) || $id !== (int) ( $res['query']['id'] ?? 0 ) ) {
 			// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（子項目沒存好、「商品已儲存，但…」、「提交結果待確認」）：可能已經寫入，
-			// 先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定（這一列標 uncertain，不是 failed）。
+			// 先讀回再檢查（有新的會讀資料的短代碼就換回），再回 ys_mcp_yscart_uncertain（這一列標 uncertain，不是 failed）。
 			$halt = YSCartProductTools::form_halt( $res );
 			if ( null !== $halt ) {
 				$recheck = self::recheck_row( $plan, $out, $prior ? $prior : null );

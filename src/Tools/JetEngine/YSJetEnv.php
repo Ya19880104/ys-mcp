@@ -54,7 +54,7 @@ final class YSJetEnv {
 		}
 		$manager = $class::instance()->manager ?? null;
 		if ( ! is_object( $manager ) || ! method_exists( $manager, 'get_content_types' ) ) {
-			return new \WP_Error( 'ys_mcp_jet_not_ready', 'JetEngine 的內容類型還沒載入完成，請稍後再試。' );
+			return new \WP_Error( 'ys_mcp_jet_not_ready', 'JetEngine 的內容類型（CCT）管理器在這個請求裡還沒載入完成，這次沒有讀寫。請再送一次；一直出現請網站管理員確認 JetEngine 的版本與「Custom Content Types」模組。' );
 		}
 		return $manager;
 	}
@@ -268,7 +268,7 @@ final class YSJetEnv {
 		}
 		$manager = $class::instance();
 		if ( ! is_object( $manager ) || ! is_object( $manager->data ?? null ) || ! function_exists( 'jet_engine_safe_unserialize_array' ) ) {
-			return new \WP_Error( 'ys_mcp_jet_not_ready', 'JetEngine 的 Query Builder 還沒載入完成，請稍後再試。' );
+			return new \WP_Error( 'ys_mcp_jet_not_ready', 'JetEngine 的 Query Builder 在這個請求裡還沒載入完成，這次沒有讀寫。請再送一次；一直出現請網站管理員確認 JetEngine 的版本。' );
 		}
 		return $manager;
 	}

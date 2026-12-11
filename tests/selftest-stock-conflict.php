@@ -735,45 +735,63 @@ $sc_pt_page = static function ( string $top ) use ( $sc_h, $sc_pt_url ): string 
 		. $sc_h( 'ys_ec_tabs_description_active', '1' ) . $sc_h( 'ys_ec_form_end', 'ysf1.x' )
 		. '<button type="submit" name="save_product" value="1">儲存</button></form></div></body></html>';
 };
-\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
-YSCartAdminSession::script(
-	[
-		'id'     => 12,
-		'status' => 'publish',
-		'title'  => '測試商品',
-	],
-	[
-		'get'  => static fn( string $url ): array => [
-			'code'     => 200,
-			'body'     => $sc_pt_page( '' ),
-			'location' => '',
+/**
+ * 商品頁籤送出一次（關掉商品描述）：送出後頁面上有 $said 那句 YS CART 的紅字、不回到存檔成功頁，資料表的 baseline 變成 $after。
+ *
+ * @param string $said  YS CART 的說明（3.0.5 的紅字段落）。
+ * @param string $after 送出後資料表裡的 baseline。
+ */
+$sc_pt_run = static function ( string $said, string $after ) use ( $sc_pt_page, $sc_call ) {
+	\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
+	YSCartAdminSession::script(
+		[
+			'id'     => 12,
+			'status' => 'publish',
+			'title'  => '測試商品',
 		],
-		'post' => static function ( string $url, array $pairs ) use ( $sc_pt_page ): array {
-			unset( $url, $pairs );
-			\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B9';
-			return [
+		[
+			'get'  => static fn( string $url ): array => [
 				'code'     => 200,
-				'body'     => $sc_pt_page( YSCartAdminSession::error_html( 'v305', '商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。' ) ),
+				'body'     => $sc_pt_page( '' ),
 				'location' => '',
-			];
-		},
-	]
-);
-$sc_e['p_third'] = $sc_call(
-	YSCartTabTools::class,
-	'product_update',
-	[
-		'product_id'         => 12,
-		'expected_baseline'  => 'B0',
-		'description_active' => false,
-	]
-);
-\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
+			],
+			'post' => static function ( string $url, array $pairs ) use ( $sc_pt_page, $said, $after ): array {
+				unset( $url, $pairs );
+				\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = $after;
+				return [
+					'code'     => 200,
+					'body'     => $sc_pt_page( YSCartAdminSession::error_html( 'v305', $said ) ),
+					'location' => '',
+				];
+			},
+		]
+	);
+	$r = $sc_call(
+		YSCartTabTools::class,
+		'product_update',
+		[
+			'product_id'         => 12,
+			'expected_baseline'  => 'B0',
+			'description_active' => false,
+		]
+	);
+	\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
+	return $r;
+};
+$sc_pt_saved_but = '商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。';
+$sc_pt_pending   = '商品資料提交結果待確認，已停止本次處理，請勿重複送出。';
+$sc_e['p_third'] = $sc_pt_run( $sc_pt_saved_but, 'B9' );
+// 這次要的 baseline（替身後台已經有 #12 這件商品，照 MCP 的算法算）。
+$sc_pt_prep = YSCartTabTools::product_plan_input( [ 'product_id' => 12, 'expected_baseline' => 'B0', 'description_active' => false ] );
+$sc_pt_want = is_array( $sc_pt_prep ) ? YSCartTabTools::state_baseline( (array) $sc_pt_prep['plan'] ) : 'B0';
+// 1.4.0 起「商品已儲存，但…」「提交結果待確認」算停在半路：讀回是送出前的、或已經是要的，都不當成拒絕、也不照成功回。
+$sc_e['p_halt_before'] = $sc_pt_run( $sc_pt_saved_but, 'B0' );
+$sc_e['p_halt_want']   = $sc_pt_run( $sc_pt_pending, $sc_pt_want );
 
 /** E 的對外文字（D15 掃禁用詞、E9 核對工具名稱）。 */
 $sc_e_outputs = static function () use ( $sc_e, $sc_text_of ): array {
 	$out = [];
-	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'save_unavailable', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet', 'g_differ', 'g_unknown', 'g_saved', 'p_third', 'g_p2', 'g_p6' ] as $k ) {
+	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'save_unavailable', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet', 'g_differ', 'g_unknown', 'g_saved', 'p_third', 'p_halt_before', 'p_halt_want', 'g_p2', 'g_p6' ] as $k ) {
 		$out[] = $sc_text_of( $sc_e[ $k ] );
 	}
 	$out[] = is_array( $sc_e['rest_call'] ) ? (string) ( $sc_e['rest_call']['message'] ?? '' ) : '';
@@ -790,6 +808,7 @@ $sc_exceptions = [
 	[ 'guides/wordpress-basics.md', '**不確定就問**', 1, '給呼叫端的做法：要求有兩種解讀時先問使用者' ],
 	[ 'src/Security/YSSecretMasker.php', '太深無法確認', 1, '程式註解' ],
 	[ 'src/Tools/Modules/YSModuleDetector.php', '暫存裡沒有的不列（未知）', 1, '程式註解' ],
+	[ 'src/Tools/YSCart/YSCartFormOps.php', "'還不確定'", 1, 'YS CART 後台提示的原文（比對用，要跟 YS CART 印出來的字一樣）' ],
 ];
 /** 要掃的資料夾（測具不掃）。 */
 $sc_tree_dirs = [ 'src', 'guides', 'assets', 'templates' ];
@@ -1284,6 +1303,41 @@ $sc_try( '[G4] 商品頁籤（整段流程）：沒有回到存檔成功頁、�
 	$ok = $sc_is_err( $r, 'ys_mcp_yscart_uncertain' ) && $sc_has( $r, [ '（YS CART：商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。）', '跟送出前、跟這次要的都不同', 'yscart-product-tabs-get' ] );
 	if ( ! $ok ) {
 		$sc_say( $sc_dump( $r ) );
+	}
+	return $ok;
+} );
+$sc_try( '[G4b] 商品頁籤（整段流程）：YS CART 停在半路（「商品已儲存，但…」「提交結果待確認」）、讀回是送出前的或已經是要的 → 照 1.4.0 回 uncertain（停在半路、帶 YS CART 的說明與重讀工具），不回被拒、不照成功回', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_dump, $sc_say, $sc_pt_saved_but, $sc_pt_pending, $sc_pt_want ): bool {
+	$ok = 'B0' !== $sc_pt_want
+		&& $sc_is_err( $sc_e['p_halt_before'], 'ys_mcp_yscart_uncertain' ) && $sc_has( $sc_e['p_halt_before'], [ '（YS CART：' . $sc_pt_saved_but . '）', 'yscart-product-tabs-get', '不要直接再送' ] )
+		&& $sc_is_err( $sc_e['p_halt_want'], 'ys_mcp_yscart_uncertain' ) && $sc_has( $sc_e['p_halt_want'], [ '（YS CART：' . $sc_pt_pending . '）', 'yscart-product-tabs-get', '不要直接再送' ] );
+	if ( ! $ok ) {
+		$sc_say( $sc_pt_want . '｜' . $sc_dump( $sc_e['p_halt_before'] ) . '｜' . $sc_dump( $sc_e['p_halt_want'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[G9] 全站頁籤：送出的回應頁上的表單讀不到（YSCartForm 回錯誤，例如多行文字欄位超過解析上限）時 page_unreadable() 回 false、不出錯（照一般流程走）', static function () use ( $sc_gt_page, $sc_dump, $sc_say ): bool {
+	$html = str_replace( '</form>', '<textarea name="x">' . str_repeat( 'a', 5000 ) . '</textarea></form>', $sc_gt_page( '', '1', 'p' ) );
+	$jit  = ini_get( 'pcre.jit' );
+	$lim  = ini_get( 'pcre.backtrack_limit' );
+	ini_set( 'pcre.jit', '0' );
+	ini_set( 'pcre.backtrack_limit', '10' );
+	try {
+		$form = YSCartForm::from_html( $html, YSCartAdminSession::BASE . 'admin.php?page=ys-ec-settings&tab=product_tabs', YSCartTabTools::GLOBAL_MATCH );
+		$r    = YSCartTabTools::page_unreadable(
+			[
+				'html'      => $html,
+				'final_url' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-settings&tab=product_tabs',
+			]
+		);
+	} catch ( \Throwable $e ) {
+		$r = $e;
+	} finally {
+		ini_set( 'pcre.jit', (string) $jit );
+		ini_set( 'pcre.backtrack_limit', (string) $lim );
+	}
+	$ok = isset( $form ) && $form instanceof \WP_Error && false === $r;
+	if ( ! $ok ) {
+		$sc_say( ( isset( $form ) ? $sc_dump( $form ) : '' ) . '｜' . ( $r instanceof \Throwable ? get_class( $r ) . '：' . $r->getMessage() : $sc_dump( $r ) ) );
 	}
 	return $ok;
 } );

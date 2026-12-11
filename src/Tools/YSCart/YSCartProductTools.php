@@ -167,7 +167,7 @@ final class YSCartProductTools {
 		);
 		if ( is_wp_error( $result ) ) {
 			// 1.4.0 複審 D2：送出後連線中斷這類錯誤（submit_form 回錯誤）時商品可能已經建立：比照批次上架找回這次建立的商品，
-			// 找到就讀回再檢查並回結果不確定（帶商品 ID）；找不到才回原來的錯誤（送出前就出錯的也找不到）。
+			// 找到就讀回再檢查並回 ys_mcp_yscart_uncertain（帶商品 ID）；找不到才回原來的錯誤（送出前就出錯的也找不到）。
 			$found = YSCartImportRunner::find_created( (string) ( $changes['sku'] ?? '' ), (string) ( $changes['title'] ?? '' ), $since[0], $since[1] );
 			return null === $found ? $result : self::create_found( $found, $changes, '但這次送出沒有拿到 YS CART 的結果（' . mb_substr( $result->get_error_message(), 0, 120 ) . '）。', false );
 		}
@@ -195,7 +195,7 @@ final class YSCartProductTools {
 	/**
 	 * 1.4.0 複審 D2 L5-7：新增商品時 YS CART 停在半路（form_halt()）：商品可能已經建立。導回網址有 id 就用它，沒有就找這次送出之後
 	 * 才出現的同 SKU（沒有 SKU 時同名稱）商品；找到就照存好的路徑讀回再檢查（有新的會讀資料的短代碼就整筆刪掉），
-	 * 再回結果不確定並帶商品 ID；找不到也回結果不確定（不當成沒建立，AI 重送會多建一件）。
+	 * 再回 ys_mcp_yscart_uncertain 並帶商品 ID；找不到也回 ys_mcp_yscart_uncertain（不當成沒建立，AI 重送會多建一件）。
 	 *
 	 * @param array{saved: bool, part: string, text: string} $halt    form_halt()。
 	 * @param int                                             $id      導回網址的商品 ID（沒有＝0）。
@@ -213,12 +213,12 @@ final class YSCartProductTools {
 			$e = self::halt_error( $halt, '新增商品', 'yscart-products-list（用' . ( '' !== $sku ? ' SKU' : '名稱' ) . '搜尋）' );
 			return new \WP_Error( $e->get_error_code(), $e->get_error_message() . '送出之後還找不到這件新商品，但可能已經建立；重送前先搜尋，避免多建一件。' );
 		}
-		return self::create_found( $id, $changes, '但 YS CART 停在半路（' . mb_substr( $halt['text'], 0, 160 ) . '），' . ( $halt['saved'] ? ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好或結果不確定。' : '結果待確認。' ), $own );
+		return self::create_found( $id, $changes, '但 YS CART 停在半路（' . mb_substr( $halt['text'], 0, 160 ) . '），' . ( $halt['saved'] ? ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好，或停在半路沒有寫完。' : '結果待確認。' ), $own );
 	}
 
 	/**
 	 * 新增商品沒有正常完成、但找到這次建立的商品：照存好的路徑讀回再檢查（有新的會讀資料的短代碼就整筆刪掉，回那個錯誤），
-	 * 沒有就回結果不確定並帶商品 ID（create_halted() 與送出後連線中斷共用）。
+	 * 沒有就回 ys_mcp_yscart_uncertain 並帶商品 ID（create_halted() 與送出後連線中斷共用）。
 	 *
 	 * @param int                  $id      找到的商品 ID。
 	 * @param array<string, mixed> $changes 送出的欄位。
@@ -350,7 +350,7 @@ final class YSCartProductTools {
 		}
 		$halt = null;
 		if ( '1' !== ( $result['query']['updated'] ?? '' ) || $id !== (int) ( $result['query']['id'] ?? 0 ) ) {
-			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（商品本體可能已經存了）不當成拒絕：下面照存好的路徑先讀回再檢查，再回結果不確定。
+			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（商品本體可能已經存了）不當成拒絕：下面照存好的路徑先讀回再檢查，再回 ys_mcp_yscart_uncertain。
 			$halt = self::form_halt( $result );
 			if ( null === $halt ) {
 				return YSCartFormOps::failure( $result['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::notice_hint( $result['notices'] ) );
@@ -367,7 +367,7 @@ final class YSCartProductTools {
 		if ( null !== $recheck ) {
 			$rest = array_diff( array_keys( $changes ), array_keys( $old ) );
 			$tail = ( [] === $rest && [] === $media ? '' : '這次其他欄位（' . implode( '、', array_slice( array_merge( $rest, [] === $media ? [] : [ 'image／gallery' ] ), 0, 10 ) ) . '）的修改' . ( null === $halt ? '已經存了' : '可能已經存了' ) . '，沒有還原，請用 yscart-product-get 確認。' )
-				. ( null === $halt ? '' : 'YS CART 這次送出停在半路（' . mb_substr( $halt['text'], 0, 60 ) . '），其他部分的結果不確定，請先重讀核對，不要直接再送一次。' );
+				. ( null === $halt ? '' : 'YS CART 這次送出停在半路（' . mb_substr( $halt['text'], 0, 60 ) . '），其他部分可能只寫了一部分，請先重讀核對，不要直接再送一次。' );
 			return '' === $tail ? $recheck : new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $tail, $recheck->get_error_data() );
 		}
 		if ( null !== $halt ) {
@@ -1595,11 +1595,11 @@ final class YSCartProductTools {
 
 	/**
 	 * 1.4.0 複審 D2 L5-7：商品表單送出後沒有回到「已儲存」（沒有 updated=1／created=1），但 YS CART 說商品可能已經存了（純函式）：
-	 * 子項目沒存好（導回帶 ys_ec_children_failed，不帶 updated）、「商品已儲存，但…」（頁籤等寫入結果還不確定、無法載入編輯頁）、
+	 * 子項目沒存好（導回帶 ys_ec_children_failed，不帶 updated）、「商品已儲存，但…」（頁籤等可能只寫了一部分、無法載入編輯頁）、
 	 * 「提交結果待確認」這類停在半路的提示。這些不能當成拒絕（AI 看到拒絕會直接重送）：呼叫端先讀回再檢查，再回 halt_error()。
 	 *
 	 * @param array<string, mixed> $result YSCartFormOps::submit_form() 的結果（query、notices）。
-	 * @return array{saved: bool, part: string, text: string}|null saved＝商品本體（名稱、描述等主欄位）已存；part＝沒存好或不確定的部分；
+	 * @return array{saved: bool, part: string, text: string}|null saved＝商品本體（名稱、描述等主欄位）已存；part＝沒存好或可能只寫了一部分的部分；
 	 *                                                              null＝YS CART 沒說可能已寫入（照拒絕處理）。
 	 */
 	public static function form_halt( array $result ): ?array {
@@ -1640,7 +1640,7 @@ final class YSCartProductTools {
 	];
 
 	/**
-	 * 1.4.0 複審 D2 L5-7：form_halt() 的情況回 ys_mcp_yscart_uncertain（純函式）：說清楚哪些已經存了、哪部分不確定、先重讀不要直接重送。
+	 * 1.4.0 複審 D2 L5-7：form_halt() 的情況回 ys_mcp_yscart_uncertain（純函式）：說清楚哪些已經存了、哪部分可能只寫了一部分、先重讀不要直接重送。
 	 *
 	 * @param array{saved: bool, part: string, text: string} $halt   form_halt()。
 	 * @param string                                          $what   做什麼（新增商品、修改商品、修改規格、修改商品頁籤）。
@@ -1648,7 +1648,7 @@ final class YSCartProductTools {
 	 */
 	public static function halt_error( array $halt, string $what, string $reread ): \WP_Error {
 		$head = $halt['saved']
-			? 'YS CART 回報這次' . $what . '時商品本體（名稱、描述等主欄位）已儲存，但' . ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好或寫入結果不確定'
+			? 'YS CART 回報這次' . $what . '時商品本體（名稱、描述等主欄位）已儲存，但' . ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好，或停在半路沒有寫完'
 			: 'YS CART 回報這次' . $what . '的結果待確認（可能已經寫入，也可能沒有）';
 		return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '（YS CART：' . mb_substr( $halt['text'], 0, 160 ) . '）。請先用 ' . $reread . ' 重讀核對，不要直接再送一次。' );
 	}
