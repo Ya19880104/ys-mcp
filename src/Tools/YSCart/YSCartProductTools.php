@@ -163,7 +163,7 @@ final class YSCartProductTools {
 			// 1.4.0 複審 D2：送出後連線中斷這類錯誤（submit_form 回錯誤）時商品可能已經建立：比照批次上架找回這次建立的商品，
 			// 找到就讀回再檢查並回結果不確定（帶商品 ID）；找不到才回原來的錯誤（送出前就出錯的也找不到）。
 			$found = YSCartImportRunner::find_created( (string) ( $changes['sku'] ?? '' ), (string) ( $changes['title'] ?? '' ), $since[0], $since[1] );
-			return null === $found ? $result : self::create_found( $found, $changes, '但這次送出沒有拿到 YS CART 的結果（' . mb_substr( $result->get_error_message(), 0, 120 ) . '）。' );
+			return null === $found ? $result : self::create_found( $found, $changes, '但這次送出沒有拿到 YS CART 的結果（' . mb_substr( $result->get_error_message(), 0, 120 ) . '）。', false );
 		}
 		$id = (int) ( $result['query']['id'] ?? 0 );
 		if ( ! self::created_ok( $result['query'] ) || $id <= 0 ) {
@@ -198,14 +198,16 @@ final class YSCartProductTools {
 	 */
 	private static function create_halted( array $halt, int $id, array $changes, array $since ): \WP_Error {
 		$sku = (string) ( $changes['sku'] ?? '' );
-		if ( $id <= 0 ) {
+		// 導回網址帶的 id 要比送出前的最大 ID 大才算這次建立的（同批次上架）；不是就改用 SKU／名稱找。
+		$own = $id > $since[0];
+		if ( ! $own ) {
 			$id = (int) YSCartImportRunner::find_created( $sku, (string) ( $changes['title'] ?? '' ), $since[0], $since[1] );
 		}
 		if ( $id <= 0 ) {
 			$e = self::halt_error( $halt, '新增商品', 'yscart-products-list（用' . ( '' !== $sku ? ' SKU' : '名稱' ) . '搜尋）' );
 			return new \WP_Error( $e->get_error_code(), $e->get_error_message() . '送出之後還找不到這件新商品，但可能已經建立；重送前先搜尋，避免多建一件。' );
 		}
-		return self::create_found( $id, $changes, '但 YS CART 停在半路（' . mb_substr( $halt['text'], 0, 160 ) . '），' . ( $halt['saved'] ? ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好或結果不確定。' : '結果待確認。' ) );
+		return self::create_found( $id, $changes, '但 YS CART 停在半路（' . mb_substr( $halt['text'], 0, 160 ) . '），' . ( $halt['saved'] ? ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好或結果不確定。' : '結果待確認。' ), $own );
 	}
 
 	/**
@@ -215,9 +217,10 @@ final class YSCartProductTools {
 	 * @param int                  $id      找到的商品 ID。
 	 * @param array<string, mixed> $changes 送出的欄位。
 	 * @param string               $why     YS CART 回了什麼（接在商品 ID 那句後面）。
+	 * @param bool                 $own     商品 ID 是 YS CART 導回網址帶的（確定是這次建立的）；事後用 SKU／名稱找到的 false：再檢查不過時不整筆刪掉，只清空描述。
 	 */
-	private static function create_found( int $id, array $changes, string $why ): \WP_Error {
-		$recheck = YSCartWriteTools::recheck_saved( $id, null, $changes, '商品 #' . $id );
+	private static function create_found( int $id, array $changes, string $why, bool $own ): \WP_Error {
+		$recheck = YSCartWriteTools::recheck_saved( $id, null, $changes, '商品 #' . $id, $own );
 		if ( null !== $recheck ) {
 			return $recheck;
 		}

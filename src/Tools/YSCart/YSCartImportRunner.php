@@ -397,8 +397,9 @@ final class YSCartImportRunner {
 	 * @param array<string, mixed> $plan  計畫。
 	 * @param array<string, mixed> $out   結果（就地補上）。
 	 * @param object|null          $prior 修改前的商品列（新增 null）。
+	 * @param bool                 $may_delete 新增的不過時可不可以整筆刪掉（事後用 SKU／名稱找到的不一定是這次建立的：false，只清空描述）。
 	 */
-	private static function recheck_row( array $plan, array &$out, ?object $prior ): ?\WP_Error {
+	private static function recheck_row( array $plan, array &$out, ?object $prior, bool $may_delete = true ): ?\WP_Error {
 		$id   = (int) $out['product_id'];
 		$form = (array) $plan['form'];
 		$old  = null;
@@ -413,7 +414,7 @@ final class YSCartImportRunner {
 		// 1.4.0 複審 D2 S4：描述與頁籤兩個都檢查、不過的都換回（以前描述不過就不看頁籤，修改時頁籤裡的新短代碼留著）。
 		// 先描述（直接寫資料表），再頁籤（後台表單送出時描述已經是換回的值）；新增的描述不過時商品已經刪掉，頁籤讀不到就不用看。
 		$errors = [];
-		$desc   = null === $old || [] !== $old ? YSCartWriteTools::recheck_saved( $id, $old, $form, '商品 #' . $id ) : null;
+		$desc   = null === $old || [] !== $old ? YSCartWriteTools::recheck_saved( $id, $old, $form, '商品 #' . $id, $may_delete ) : null;
 		if ( null !== $desc ) {
 			$errors[] = $desc;
 		}
@@ -421,7 +422,12 @@ final class YSCartImportRunner {
 			$tabs = YSCartTabTools::recheck_product_tabs( $id, (array) ( $plan['tabs']['state'] ?? [] ), (array) $plan['tabs']['plan'], null !== $prior );
 			if ( null !== $tabs && null === $prior ) {
 				$row  = \YangSheep\Ecommerce\Models\YSProduct::find( $id );
-				$tabs = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $tabs, $row ? YSCartWriteTools::drop_new( $id, [ 'description' => '', 'short_description' => '' ], $row ) : '剛建立的商品 #' . $id . ' 已刪除。' );
+				$tabs = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome(
+					$tabs,
+					! $row ? '剛建立的商品 #' . $id . ' 已刪除。' : ( $may_delete
+						? YSCartWriteTools::drop_new( $id, [ 'description' => '', 'short_description' => '' ], $row )
+						: '商品 #' . $id . ' 是送出後用 SKU／名稱找到的，不一定是這次建立的，所以沒有刪除、頁籤也沒動（仍是草稿）；請立刻到 YS CART 後台核對：是這次建立的就刪掉。' )
+				);
 			}
 			if ( null !== $tabs ) {
 				$errors[] = $tabs;
@@ -551,10 +557,11 @@ final class YSCartImportRunner {
 	 * @return true|\WP_Error
 	 */
 	private static function maybe_created( array $plan, array &$out, \WP_Error $err, array $since, int $hint = 0 ) {
-		$id = $hint > $since[0] ? $hint : self::find_created( (string) $plan['sku'], (string) $plan['title'], $since[0], $since[1] );
+		$own = $hint > $since[0];
+		$id  = $own ? $hint : self::find_created( (string) $plan['sku'], (string) $plan['title'], $since[0], $since[1] );
 		if ( null !== $id ) {
 			$out['product_id'] = $id;
-			$recheck           = self::recheck_row( $plan, $out, null );
+			$recheck           = self::recheck_row( $plan, $out, null, $own );
 			if ( null !== $recheck ) {
 				return $recheck;
 			}

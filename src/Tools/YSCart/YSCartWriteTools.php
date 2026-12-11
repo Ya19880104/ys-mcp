@@ -368,7 +368,7 @@ final class YSCartWriteTools {
 	 * @param array<string, mixed>       $intended 送出的原文（欄位 => 值；只看 RECHECK_FIELDS）。
 	 * @param string                     $label    訊息用的名稱。
 	 */
-	public static function recheck_saved( int $id, ?array $before, array $intended, string $label ): ?\WP_Error {
+	public static function recheck_saved( int $id, ?array $before, array $intended, string $label, bool $may_delete = true ): ?\WP_Error {
 		$intended = array_intersect_key( $intended, array_flip( self::RECHECK_FIELDS ) );
 		if ( [] === $intended ) {
 			return null;
@@ -387,7 +387,7 @@ final class YSCartWriteTools {
 		if ( null === $error ) {
 			return null;
 		}
-		$undo = null === $old ? self::drop_new( $id, $stored, $row ) : self::undo_saved( $id, $old, $stored, $row );
+		$undo = null === $old ? ( $may_delete ? self::drop_new( $id, $stored, $row ) : self::blank_found( $id, $stored, $row ) ) : self::undo_saved( $id, $old, $stored, $row );
 		return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $error, $undo );
 	}
 
@@ -454,6 +454,37 @@ final class YSCartWriteTools {
 		if ( ! YSProduct::find( $id ) ) {
 			return '剛建立的商品 #' . $id . ' 已刪除。';
 		}
+		[ $ok, $purge ] = self::blank_fields( $id, $stored, $row );
+		return $ok
+			? '剛建立的商品 #' . $id . ' 刪不掉，已清空' . self::field_labels( array_keys( $stored ) ) . '（仍是草稿），請到 YS CART 後台刪除。' . $purge
+			: '剛建立的商品 #' . $id . ' 刪不掉、也清不掉內容，請立刻到 YS CART 後台刪除。' . $purge;
+	}
+
+	/**
+	 * 1.4.0 審查：送出沒有正常完成、事後用 SKU／名稱找到的商品（不一定是這次建立的：同一時間別人可能建了同 SKU、同名稱的商品），
+	 * 再檢查不過時不整筆刪掉，只清空描述、短描述（保持草稿），讀回核對，訊息照實說明。
+	 *
+	 * @param int                   $id     找到的商品 ID。
+	 * @param array<string, string> $stored 存完讀回的值（清空這些欄位）。
+	 * @param object                $row    讀回的商品列。
+	 * @return string 給 AI 的說明。
+	 */
+	public static function blank_found( int $id, array $stored, object $row ): string {
+		[ $ok, $purge ] = self::blank_fields( $id, $stored, $row );
+		return '商品 #' . $id . ' 是送出後用 SKU／名稱找到的，不一定是這次建立的，所以沒有刪除；'
+			. ( $ok ? '已清空' . self::field_labels( array_keys( $stored ) ) . '（狀態沒動），' : '清不掉' . self::field_labels( array_keys( $stored ) ) . '，' )
+			. '請立刻到 YS CART 後台核對這件商品：是這次建立的就刪掉；不是的話，它原本的內容已被清空，請建立的人補回。' . $purge;
+	}
+
+	/**
+	 * 清空商品的指定欄位，讀回核對，清商品頁快取。
+	 *
+	 * @param int                   $id     商品 ID。
+	 * @param array<string, string> $stored 要清空的欄位。
+	 * @param object                $row    讀回的商品列。
+	 * @return array{0: bool, 1: string} 是否清空、清快取的說明。
+	 */
+	private static function blank_fields( int $id, array $stored, object $row ): array {
 		$blank = array_map( static fn(): string => '', $stored );
 		$saved = self::save( $id, $blank );
 		$after = YSProduct::find( $id );
@@ -461,10 +492,7 @@ final class YSCartWriteTools {
 		foreach ( array_keys( $blank ) as $field ) {
 			$ok = $ok && '' === (string) ( $after->{$field} ?? '' );
 		}
-		$purge = self::purge_product( $after ? $after : $row );
-		return $ok
-			? '剛建立的商品 #' . $id . ' 刪不掉，已清空' . self::field_labels( array_keys( $blank ) ) . '（仍是草稿），請到 YS CART 後台刪除。' . $purge
-			: '剛建立的商品 #' . $id . ' 刪不掉、也清不掉內容，請立刻到 YS CART 後台刪除。' . $purge;
+		return [ (bool) $ok, self::purge_product( $after ? $after : $row ) ];
 	}
 
 	/**

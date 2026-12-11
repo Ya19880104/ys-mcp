@@ -2350,13 +2350,13 @@ final class YSShortcodeGuard {
 				foreach ( $counts as $k => $n ) {
 					$info = $infos[ $fps[ $k ] ];
 					$f    = self::finding( $info[0], $info[1], $info[2], $where[ $k ], 'p' );
-					$have = $pool[ $k ] ?? 0;
-					for ( $i = 0; $i < min( $n, self::MAX_FINDINGS ); $i++ ) {
-						if ( $i < $have ) {
-							$legacy[] = $f;
-						} else {
-							$fresh[] = $f;
-						}
+					// 先算多出來的數量再截上限（新 201、舊 200 時要有 1 個新的，不能先截到 200 再比）。
+					$new_n = max( 0, $n - ( $pool[ $k ] ?? 0 ) );
+					for ( $i = 0; $i < min( $n - $new_n, self::MAX_FINDINGS ); $i++ ) {
+						$legacy[] = $f;
+					}
+					for ( $i = 0; $i < min( $new_n, self::MAX_FINDINGS ); $i++ ) {
+						$fresh[] = $f;
 					}
 				}
 				return [

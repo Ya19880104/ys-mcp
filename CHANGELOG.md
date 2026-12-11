@@ -58,6 +58,7 @@
 - JetEngine 相對網址：`added_to_store_url`、Maps Listing 的標記圖片也看補 `/` 再清理後的樣子（`/` 開頭的值會變成 `//` 協定相對網址，帳號密碼段的方括號不編碼）；地圖叢集圖片（`marker_cluster_images[].cluster_image`）一樣解開實體再檢查。HTML 屬性檢查的標籤上限從 5,000 提高到 50,000。
 - `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
 - JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
+- YS CART 寫入停在半路（YS CART 回「商品已儲存，但…還不確定」、子項目沒存好、提交結果待確認，或送出後連線中斷）不再當成被拒絕：先讀回再檢查會讀資料的短代碼，再回 `ys_mcp_yscart_uncertain`，說明哪些已存、請先重讀不要直接重送；批次上架這種列標 `uncertain`。送出後用 SKU 或名稱找到的新商品不一定是這次建立的，再檢查不過時只清空描述與短描述、不整筆刪掉。存完讀回再檢查不過時，還原結果放在錯誤訊息最前面，沒有換回時寫明是哪個欄位。
 
 **站主自己維護全站外觀**
 
