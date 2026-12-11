@@ -479,12 +479,100 @@ $sc_try( '[D13d] 其他欄位加圖片、讀回一致：兩件事都寫', static
 $sc_try( '[D13e] 其他欄位讀回不一致：照順序列出沒存進去的欄位，不說已存', static function () use ( $sc_text, $sc_rb ): bool {
 	return '其他欄位有沒存進去的：seo_title、category_ids[]（讀回跟送出的不一樣）；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'seo_title', 'title', 'category_ids[]' ], [ 'image' ], $sc_rb( [ 'seo_title', 'category_ids[]' ], false ) );
 } );
-$sc_try( '[D13f] 讀回失敗：說不確定有沒有存進去，附上原因', static function () use ( $sc_text, $sc_rb ): bool {
-	return '其他欄位讀回失敗，不確定有沒有存進去（讀回失敗：逾時）；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], $sc_rb( [ '讀回失敗：逾時' ], false ) );
+$sc_next = '請用 yscart-admin-form-get（kind=product、id＝這次的 product_id）讀一次這個商品的後台表單，比對要改的欄位。';
+$sc_try( '[D13f] 讀回失敗：照事實說讀不到、其他欄位還沒讀回，接下一步；不把讀回失敗的原文放進說明（原因留在 readback.differs）', static function () use ( $sc_text, $sc_rb, $sc_next, $sc_say ): bool {
+	$got = YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], $sc_rb( [ '讀回失敗：結果不確定' ], false ) );
+	$ok  = '這次存檔後讀不到商品編輯頁，其他欄位的結果還沒讀回（原因在 readback.differs）。' . $sc_next . $sc_text === $got;
+	if ( ! $ok ) {
+		$sc_say( $got );
+	}
+	return $ok;
 } );
-$sc_try( '[D13g] 沒有不一致、但讀回沒有確認（verified 不是 true）：不說已存', static function () use ( $sc_text, $sc_rb ): bool {
-	return '其他欄位已送出，沒有讀回確認；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], $sc_rb( [], false ) )
-		&& '其他欄位已送出，沒有讀回確認；' . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], [] );
+$sc_try( '[D13g] 沒有不一致、但讀回沒有確認（verified 不是 true）：照事實說沒有讀回結果、接下一步，不說已存', static function () use ( $sc_text, $sc_rb, $sc_next ): bool {
+	return '其他欄位已送出，這次沒有讀回結果。' . $sc_next . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], $sc_rb( [], false ) )
+		&& '其他欄位已送出，這次沒有讀回結果。' . $sc_next . $sc_text === YSCartProductTools::stock_message( $sc_text, [ 'title' ], [], [] );
+} );
+
+/**
+ * 這次新增的對外文字：各種情況的說明與下一步、整合格的回傳、相關函式的原始碼（含註解）、指引段落與 manage_stock 欄位說明。
+ *
+ * @return array{outputs:string[], sources:string[]}
+ */
+$sc_texts = static function () use ( $sc_text, $sc_rb, $sc_a1, $sc_a2, $sc_a3, $sc_a4, $sc_a5, $sc_a6 ): array {
+	$outputs = [];
+	foreach ( [ -1, 0, 10, 99997, 99998, 10000000, 10000001 ] as $req ) {
+		foreach ( [ null, -3, -2, -1, 0, 4, 7 ] as $cur ) {
+			foreach ( [ [ 'ys_ec_stock_conflict' => 'changed' ], [ 'ys_ec_stock_unapplied' => (string) $req ] ] as $q ) {
+				$s = YSCartProductTools::stock_unapplied( [ 'stock_qty' => $req ], $q, '', $cur );
+				if ( is_array( $s ) ) {
+					$outputs[] = $s['message'];
+					$outputs[] = $s['next_step'];
+				}
+			}
+		}
+	}
+	foreach ( [ [ [], [] ], [ [ 'title' ], [] ], [ [], [ 'image' ] ], [ [ 'title' ], [ 'gallery' ] ] ] as $pair ) {
+		foreach ( [ $sc_rb( [], true ), $sc_rb( [], false ), $sc_rb( [ 'title' ], false ), $sc_rb( [ '讀回失敗：結果不確定' ], false ) ] as $rb ) {
+			$outputs[] = YSCartProductTools::stock_message( $sc_text, $pair[0], $pair[1], $rb );
+		}
+	}
+	foreach ( [ $sc_a1, $sc_a2, $sc_a3, $sc_a4, $sc_a5, $sc_a6 ] as $r ) {
+		$outputs[] = is_array( $r ) ? (string) json_encode( [ $r['warnings'] ?? null, $r['stock'] ?? null ], JSON_UNESCAPED_UNICODE ) : '';
+	}
+	$sources = [];
+	foreach ( [ [ YSCartProductTools::class, 'update' ], [ YSCartProductTools::class, 'stock_unapplied' ], [ YSCartProductTools::class, 'stock_message' ], [ YSCartProductTools::class, 'stock_next_step' ], [ YSCartProductTools::class, 'readback_without_stock' ], [ YSCartAdmin::class, 'stock_notes' ] ] as $pair ) {
+		$m         = new \ReflectionMethod( $pair[0], $pair[1] );
+		$lines     = (array) file( (string) $m->getFileName() );
+		$sources[] = (string) $m->getDocComment() . implode( '', array_slice( $lines, $m->getStartLine() - 1, $m->getEndLine() - $m->getStartLine() + 1 ) );
+	}
+	$root = dirname( __DIR__ );
+	foreach ( [ [ 'guides/yscart.md', '用 `manage_stock` 開始或停止管理庫存時' ], [ 'src/Tools/YSCart/YSCartPack.php', "'manage_stock'  => [" ] ] as $pair ) {
+		$hit = '';
+		foreach ( (array) file( $root . '/' . $pair[0] ) as $line ) {
+			if ( false !== strpos( (string) $line, $pair[1] ) ) {
+				$hit = (string) $line;
+			}
+		}
+		$sources[] = $hit;
+	}
+	return [
+		'outputs' => $outputs,
+		'sources' => $sources,
+	];
+};
+$sc_try( '[D15] 這次新增的對外文字與原始碼不出現禁用詞：不確定、無法確認、未知、稍後再試、請聯絡', static function () use ( $sc_texts, $sc_say ): bool {
+	$all  = $sc_texts();
+	$bad  = [];
+	$list = array_merge( $all['outputs'], $all['sources'] );
+	foreach ( $list as $i => $text ) {
+		foreach ( [ '不確定', '無法確認', '未知', '稍後再試', '請聯絡' ] as $word ) {
+			if ( false !== mb_strpos( $text, $word ) ) {
+				$bad[] = $word . ' @' . $i . '：' . mb_substr( $text, max( 0, (int) mb_strpos( $text, $word ) - 30 ), 80 );
+			}
+		}
+	}
+	$ok = [] === $bad && count( $all['outputs'] ) > 100 && ! in_array( '', $all['sources'], true );
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( [ $bad, count( $all['outputs'] ), array_map( 'mb_strlen', $all['sources'] ) ], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[D15b] 說明與下一步裡提到的工具都真的存在（YSCartPack 有這個名字），而且四支都用到', static function () use ( $sc_texts, $sc_say ): bool {
+	$pack  = (string) file_get_contents( dirname( __DIR__ ) . '/src/Tools/YSCart/YSCartPack.php' );
+	$names = [];
+	foreach ( $sc_texts()['outputs'] as $text ) {
+		if ( preg_match_all( '/yscart-([a-z][a-z-]*[a-z])/', $text, $m ) ) {
+			$names = array_merge( $names, $m[1] );
+		}
+	}
+	$names   = array_values( array_unique( $names ) );
+	$missing = array_values( array_filter( $names, static fn( string $n ): bool => 1 !== preg_match( "/(\\\$t\\['" . preg_quote( $n, '/' ) . "'\\]\\s*=|'" . preg_quote( $n, '/' ) . "'\\s*=>\\s*\\[)/", $pack ) ) );
+	sort( $names );
+	$ok = [] === $missing && [ 'admin-form-get', 'product-get', 'product-stock-update', 'product-update' ] === $names;
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( [ $names, $missing ], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
 } );
 $sc_try( '[D14] 下一步用的範圍跟 product-stock-update 的參數範圍是同一組常數（delta ±100000、quantity 0～10000000）', static function (): bool {
 	$pack = (string) file_get_contents( dirname( __DIR__ ) . '/src/Tools/YSCart/YSCartPack.php' );

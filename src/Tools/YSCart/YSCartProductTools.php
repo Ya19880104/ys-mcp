@@ -1513,7 +1513,8 @@ final class YSCartProductTools {
 	 * 庫存沒有套用時的完整說明（純函式）：先照讀回結果講其他欄位，再接庫存那一句。
 	 *
 	 * 扣掉庫存之後沒有送其他欄位、也沒有圖片，就只講庫存。讀回一致才說已存；有不一致時列出沒存進去的欄位；
-	 * 讀回失敗時說不確定。圖片不在讀回比對裡，只說已送出。
+	 * 讀回失敗或沒有讀回結果時，照事實說還沒讀回，接著給下一步（用 yscart-admin-form-get 讀後台表單比對）；
+	 * 讀回失敗的原文留在 readback.differs，不放進這句。圖片不在讀回比對裡，只說已送出。
 	 *
 	 * @param string               $stock_text stock_unapplied() 的 message（只講庫存）。
 	 * @param string[]             $fields     這次送出、扣掉 stock_qty 之後的欄位。
@@ -1524,17 +1525,18 @@ final class YSCartProductTools {
 		if ( [] === $fields && [] === $media ) {
 			return $stock_text;
 		}
+		$next    = '請用 yscart-admin-form-get（kind=product、id＝這次的 product_id）讀一次這個商品的後台表單，比對要改的欄位。';
 		$differs = array_map( 'strval', (array) ( $readback['differs'] ?? [] ) );
 		foreach ( $differs as $d ) {
 			if ( 0 === strpos( $d, '讀回失敗' ) ) {
-				return '其他欄位讀回失敗，不確定有沒有存進去（' . implode( '；', $differs ) . '）；' . $stock_text;
+				return '這次存檔後讀不到商品編輯頁，其他欄位的結果還沒讀回（原因在 readback.differs）。' . $next . $stock_text;
 			}
 		}
 		if ( [] !== $differs ) {
 			return '其他欄位有沒存進去的：' . implode( '、', $differs ) . '（讀回跟送出的不一樣）；' . $stock_text;
 		}
 		if ( true !== ( $readback['verified'] ?? null ) ) {
-			return '其他欄位已送出，沒有讀回確認；' . $stock_text;
+			return '其他欄位已送出，這次沒有讀回結果。' . $next . $stock_text;
 		}
 		$parts = [];
 		if ( [] !== $fields ) {
