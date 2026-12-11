@@ -621,7 +621,7 @@ final class YSJetCctTools {
 		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $after, $plan['before'], $plan['submit'], sprintf( '內容類型「%s」的資料', $plan['slug'] ) );
 		if ( null !== $recheck ) {
 			$undo = self::undo( $plan, $id );
-			return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $undo, $recheck->get_error_data() );
+			return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, $undo );
 		}
 		$recheck = $single ? self::recheck_single( $plan, $after, $single_id, $single_snap ) : null;
 		if ( null !== $recheck ) {
@@ -749,7 +749,7 @@ final class YSJetCctTools {
 		} elseif ( null === $snap ) {
 			$undo .= sprintf( '對應的單篇文章 #%d 已一起刪除。', $post_id );
 		}
-		return new \WP_Error( $error->get_error_code(), $error->get_error_message() . $undo, $error->get_error_data() );
+		return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $error, $undo );
 	}
 
 	/**

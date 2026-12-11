@@ -5026,6 +5026,25 @@ try {
 		}
 	);
 	$e_try(
+		'[25] 還原結果放在錯誤訊息最前面：短代碼說明接近 500 字，回給 AI 時截斷也看得到「沒有換回」／「已換回」',
+		static function () use ( $e_json ) {
+			$out   = [];
+			$long  = new \WP_Error( \YangSheep\MCP\Security\YSShortcodeGuard::CODE, str_repeat( '短代碼說明', 120 ), [ 'k' => 1 ] );
+			$cases = [ '沒有換回：存完之後又被改過。', '已換回寫入前的描述（讀回核對過）。' ];
+			foreach ( $cases as $outcome ) {
+				$err = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $long, $outcome );
+				$msg = \YangSheep\MCP\Security\YSErrorSanitizer::clean( $err->get_error_message() );
+				if ( false === mb_strpos( $msg, rtrim( $outcome, '。' ) ) || $err->get_error_code() !== $long->get_error_code() || [ 'k' => 1 ] !== $err->get_error_data() ) {
+					$out[] = [ $outcome, mb_substr( $msg, 0, 80 ) ];
+				}
+			}
+			if ( \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $long, '  ' ) !== $long ) {
+				$out[] = 'empty outcome changed error';
+			}
+			return [] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
 		'[25] D1 還原的條件寫入與 shutdown：存完之後又被別人改過 → 不換回、訊息照實寫「沒有換回」；寫入後、檢查完之前請求結束（arm 之後直接跑 shutdown）→ 照快照換回；正常跑完的工具不留 arm',
 		static function () use ( $e_json, $e_new_post, $v_keep, $v_row ) {
 			$out  = [];

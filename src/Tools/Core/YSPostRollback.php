@@ -160,7 +160,7 @@ final class YSPostRollback {
 		}
 		$msg = self::undo( $id, $snap, $stored );
 		self::disarm( $id );
-		return new \WP_Error( $error->get_error_code(), $error->get_error_message() . $msg, $error->get_error_data() );
+		return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $error, $msg );
 	}
 
 	/**

@@ -750,10 +750,9 @@ final class YSBlocksyWriteTools {
 			} catch ( \Throwable $e ) {
 				unset( $e );
 			}
-			return new \WP_Error(
-				$recheck->get_error_code(),
-				$recheck->get_error_message() . ( [] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣（讀回核對過），已清整站的頁面快取。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請立刻用 blocksy-restore 還原快照 #' . $backup . '（full=true）。' ),
-				$recheck->get_error_data()
+			return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome(
+				$recheck,
+				[] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣（讀回核對過），已清整站的頁面快取。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請立刻用 blocksy-restore 還原快照 #' . $backup . '（full=true）。'
 			);
 		}
 		$bad = YSChangesetStore::KIND_THEME === $kind ? self::theme_readback( $ctx['manager'], $data ) : YSWidgetTools::readback( $ctx['manager'], $data );

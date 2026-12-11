@@ -390,7 +390,7 @@ final class YSCartImportRunner {
 			$error = YSCartTabTools::recheck_product_tabs( $id, (array) ( $plan['tabs']['state'] ?? [] ), (array) $plan['tabs']['plan'], null !== $prior );
 			if ( null !== $error && null === $prior ) {
 				$row   = \YangSheep\Ecommerce\Models\YSProduct::find( $id );
-				$error = new \WP_Error( $error->get_error_code(), $error->get_error_message() . ( $row ? YSCartWriteTools::drop_new( $id, [ 'description' => '', 'short_description' => '' ], $row ) : '' ), $error->get_error_data() );
+				$error = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $error, $row ? YSCartWriteTools::drop_new( $id, [ 'description' => '', 'short_description' => '' ], $row ) : '' );
 			}
 		}
 		if ( null === $error ) {

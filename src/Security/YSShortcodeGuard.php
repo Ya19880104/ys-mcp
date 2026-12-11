@@ -186,6 +186,22 @@ final class YSShortcodeGuard {
 	}
 
 	/**
+	 * 存完讀回再檢查不過時回給 AI 的錯誤：還原結果放最前面，原因接在後面。
+	 * 回給 AI 的訊息會被截在 500 字（YSErrorSanitizer），短代碼說明本身就接近 500 字，接在後面的還原結果會被截掉；
+	 * 「沒有換回」「換回失敗」是 AI 最需要知道的，所以放前面。
+	 *
+	 * @param \WP_Error $error   recheck_stored() 的錯誤。
+	 * @param string    $outcome 還原結果（空字串時原樣回）。
+	 */
+	public static function with_outcome( \WP_Error $error, string $outcome ): \WP_Error {
+		$outcome = trim( $outcome );
+		if ( '' === $outcome ) {
+			return $error;
+		}
+		return new \WP_Error( $error->get_error_code(), '存完讀回發現新的會讀資料的短代碼，' . $outcome . '原因：' . $error->get_error_message(), $error->get_error_data() );
+	}
+
+	/**
 	 * 1.4.0 複審 D：存完讀回實際存進資料庫的值，再檢查一次（共用）。存檔時第三方會再過濾——綁定帳號沒有 unfiltered_html 時
 	 * Elementor 的 kses_post_deep、文章的 kses、JetEngine 欄位的清理、Blocksy 設定的清理、其他外掛的存檔 filter——過濾後才拼出來的
 	 * 短代碼，寫入前看送出的值不一定看得到（過濾的組合會變，看過濾後樣子的檢查追不完）；這裡看的是實際存的值，以後新的變形也擋得到。

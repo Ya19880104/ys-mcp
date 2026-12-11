@@ -282,7 +282,7 @@ final class YSElementorDocument {
 		if ( null !== $recheck ) {
 			$meta = self::restore_if( $post_id, $snapshot, $stored );
 			$rest = self::undo_post( $post_id, $snap, $text, $stored );
-			return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $meta . $rest, $recheck->get_error_data() );
+			return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, $meta . $rest );
 		}
 		\YangSheep\MCP\Tools\Core\YSPostRollback::disarm( $post_id );
 

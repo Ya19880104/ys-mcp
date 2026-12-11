@@ -387,7 +387,7 @@ final class YSCartWriteTools {
 			return null;
 		}
 		$undo = null === $old ? self::drop_new( $id, $stored, $row ) : self::undo_saved( $id, $old, $stored, $row );
-		return new \WP_Error( $error->get_error_code(), $error->get_error_message() . $undo, $error->get_error_data() );
+		return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $error, $undo );
 	}
 
 	/**
@@ -419,9 +419,19 @@ final class YSCartWriteTools {
 		}
 		$purge = self::purge_product( $after ? $after : $row );
 		if ( is_wp_error( $saved ) || [] !== $bad ) {
-			return '換回寫入前的值沒有成功（' . ( is_wp_error( $saved ) ? $saved->get_error_message() : implode( '、', $bad ) . '讀回跟寫入前不同' ) . '），請立刻到 YS CART 後台把' . implode( '、', array_keys( $before ) ) . '改回去。' . $purge;
+			return '換回寫入前的值沒有成功（' . ( is_wp_error( $saved ) ? $saved->get_error_message() : self::field_labels( $bad ) . '讀回跟寫入前不同' ) . '），請立刻到 YS CART 後台把' . self::field_labels( array_keys( $before ) ) . '改回去。' . $purge;
 		}
-		return '已換回寫入前的' . implode( '、', array_keys( $before ) ) . '（讀回核對過）。' . $purge;
+		return '已換回寫入前的' . self::field_labels( array_keys( $before ) ) . '（讀回核對過）。' . $purge;
+	}
+
+	/**
+	 * 欄位鍵換成給 AI 看的中文名。
+	 *
+	 * @param array<int, string> $fields 欄位鍵。
+	 */
+	private static function field_labels( array $fields ): string {
+		$names = [ 'description' => '描述', 'short_description' => '短描述' ];
+		return implode( '、', array_map( static fn( $f ): string => $names[ $f ] ?? (string) $f, $fields ) );
 	}
 
 	/**
@@ -450,7 +460,7 @@ final class YSCartWriteTools {
 		}
 		$purge = self::purge_product( $after ? $after : $row );
 		return $ok
-			? '剛建立的商品 #' . $id . ' 刪不掉，已清空' . implode( '、', array_keys( $blank ) ) . '（仍是草稿），請到 YS CART 後台刪除。' . $purge
+			? '剛建立的商品 #' . $id . ' 刪不掉，已清空' . self::field_labels( array_keys( $blank ) ) . '（仍是草稿），請到 YS CART 後台刪除。' . $purge
 			: '剛建立的商品 #' . $id . ' 刪不掉、也清不掉內容，請立刻到 YS CART 後台刪除。' . $purge;
 	}
 

@@ -308,7 +308,7 @@ final class YSCartTabTools {
 		if ( ! is_wp_error( $stored ) ) {
 			$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::global_texts( $stored ), self::global_texts( $prior ), self::global_texts( (array) $used['rows'] ), '全站商品頁籤' );
 			if ( null !== $recheck ) {
-				return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . self::undo_global( $prior, $result['after'] ), $recheck->get_error_data() );
+				return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $result['after'] ) );
 			}
 		}
 		YSCartFormOps::log(
@@ -609,7 +609,7 @@ final class YSCartTabTools {
 			return null;
 		}
 		$undo = $restore ? self::undo_product_tabs( $id, $old, (string) $after['state']['baseline'] ) : '';
-		return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $undo, $recheck->get_error_data() );
+		return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, $undo );
 	}
 
 	/**
