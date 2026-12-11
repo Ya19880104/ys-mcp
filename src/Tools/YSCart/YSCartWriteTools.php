@@ -293,7 +293,10 @@ final class YSCartWriteTools {
 			}
 			$clean = sanitize_textarea_field( $text );
 			if ( $clean !== $text ) {
-				$warnings[] = '短描述是純文字（與 YS CART 後台相同），HTML 標籤與多餘空白已移除。';
+				// 1.4.0：sanitize_textarea_field 也會刪掉 %XX 編碼（網址裡的 %5B、%20…），一併告訴 AI，免得以為網址照原樣存。
+				$warnings[] = preg_match( '/%[0-9a-f]{2}/i', $text )
+					? '短描述是純文字（與 YS CART 後台相同），HTML 標籤、多餘空白與 %XX 編碼（例如網址裡的 %5B、%20）已移除；要放網址請寫在描述或改用沒有 %XX 的網址。'
+					: '短描述是純文字（與 YS CART 後台相同），HTML 標籤與多餘空白已移除。';
 			}
 			$data['short_description'] = $clean;
 		}
