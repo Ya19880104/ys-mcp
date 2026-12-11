@@ -120,7 +120,9 @@ final class YSPostRollback {
 		if ( ! self::$registered ) {
 			self::$registered = true;
 			register_shutdown_function( [ self::class, 'on_shutdown' ] );
+			// 1.4.0 複審 D3：媒體（附件）存檔走 wp_insert_attachment_data，不經 wp_insert_post_data：兩個都記。
 			add_filter( 'wp_insert_post_data', [ self::class, 'capture_row' ], PHP_INT_MAX, 2 );
+			add_filter( 'wp_insert_attachment_data', [ self::class, 'capture_row' ], PHP_INT_MAX, 2 );
 			foreach ( [ 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ] as $hook ) {
 				add_action( $hook, [ self::class, 'capture_meta' ], PHP_INT_MAX, 3 );
 			}
@@ -129,6 +131,7 @@ final class YSPostRollback {
 
 	/**
 	 * 1.4.0 複審 D2 S6：wp_insert_post 真正寫進資料庫的標題、內容、摘要（filter 之後、wp_unslash 之前的那份）記在 arm 的文章上。
+	 * 1.4.0 複審 D3：媒體的 wp_insert_attachment_data 也掛這個（參數一樣：要寫的欄位、參數）。
 	 *
 	 * @param array<string, mixed> $data    要寫的欄位（slashed）。
 	 * @param array<string, mixed> $postarr 參數。
@@ -253,7 +256,9 @@ final class YSPostRollback {
 			return null;
 		}
 		// 1.4.0 複審 D2 L7：標題、摘要不會執行短代碼，跟內容（與另外的基準，例：Elementor 元素資料）分開比。
-		return YSShortcodeGuard::recheck_stored( $stored, $before, null === $pool ? $want : [ $want, $pool ], $label, YSShortcodeGuard::run_groups( self::TEXT_ONLY ) );
+		// 1.4.0 複審 D3：實際執行偵測時 global $post 是這一篇。
+		$target = get_post( $id );
+		return YSShortcodeGuard::recheck_stored( $stored, $before, null === $pool ? $want : [ $want, $pool ], $label, YSShortcodeGuard::run_groups( self::TEXT_ONLY ), $target instanceof \WP_Post ? $target : null );
 	}
 
 	/**
@@ -280,6 +285,7 @@ final class YSPostRollback {
 		$changed = [] !== self::mismatched( $id, $snap );
 		if ( $changed ) {
 			// 條件寫入：資料庫裡還是這次存的標題、內容、摘要才換回。
+			// 1.4.0 複審 D3：用 BINARY 比（欄位的定序不分大小寫，別人只改了大小寫的存檔也會被當成同一份蓋掉）。
 			$set  = [];
 			$args = [];
 			foreach ( $snap['row'] as $col => $value ) {
@@ -287,7 +293,7 @@ final class YSPostRollback {
 				$args[] = (string) $value;
 			}
 			$args = array_merge( $args, [ $id, $stored['post_content'], $stored['post_title'], $stored['post_excerpt'] ] );
-			$sql  = "UPDATE {$wpdb->posts} SET " . implode( ', ', $set ) . ' WHERE ID = %d AND post_content = %s AND post_title = %s AND post_excerpt = %s';
+			$sql  = "UPDATE {$wpdb->posts} SET " . implode( ', ', $set ) . ' WHERE ID = %d AND BINARY post_content = BINARY %s AND BINARY post_title = BINARY %s AND BINARY post_excerpt = BINARY %s';
 			$done = $wpdb->query( $wpdb->prepare( $sql, $args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 			clean_post_cache( $id );
 			self::restore_template( $id, $snap['template'] );
@@ -319,10 +325,11 @@ final class YSPostRollback {
 
 	/**
 	 * 1.4.0 複審 D2 S5：文章這些 meta 鍵在資料庫裡的原始列（照 meta_id 排序；不經快取、不解序列化）。沒有的鍵是空陣列。
+	 * 1.4.0 複審 D3：值是 NULL 的列保留 null（以前轉成空字串，換回時 NULL 變成空字串）；鍵用 BINARY 比（定序不分大小寫）。
 	 *
 	 * @param int      $id   文章 ID。
 	 * @param string[] $keys 鍵。
-	 * @return array<string, string[]>
+	 * @return array<string, array<int, string|null>>
 	 */
 	public static function meta_rows( int $id, array $keys ): array {
 		global $wpdb;
@@ -331,9 +338,12 @@ final class YSPostRollback {
 			return [];
 		}
 		$marks = implode( ', ', array_fill( 0, count( $out ), '%s' ) );
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ( {$marks} ) ORDER BY meta_id ASC", array_merge( [ $id ], array_keys( $out ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ( {$marks} ) AND BINARY meta_key IN ( {$marks} ) ORDER BY meta_id ASC", array_merge( [ $id ], array_keys( $out ), array_keys( $out ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		foreach ( is_array( $rows ) ? $rows : [] as $row ) {
-			$out[ (string) $row['meta_key'] ][] = (string) $row['meta_value'];
+			$key = (string) $row['meta_key'];
+			if ( array_key_exists( $key, $out ) ) {
+				$out[ $key ][] = null === $row['meta_value'] ? null : (string) $row['meta_value'];
+			}
 		}
 		return $out;
 	}
@@ -343,20 +353,24 @@ final class YSPostRollback {
 	 * 已經是寫入前的不動；變成別的（別人之後改過，或沒有記到這次寫入）不動並寫進說明。換回後讀回核對，清 meta 快取；
 	 * 有 Elementor 的鍵時清它的元素快取與 CSS。
 	 *
-	 * @param int                     $id      文章 ID。
-	 * @param array<string, string[]> $before  寫入前的列（meta_rows()）。
-	 * @param array<string, string[]> $written 這次寫進去的列（讀回的 meta_rows()；沒記到的鍵不換）。
+	 * 1.4.0 複審 D3：每個鍵在一個交易裡換（SELECT … FOR UPDATE 鎖住讀到的列）；不支援交易時也逐列條件刪除（meta_id 加 BINARY 值，
+	 * 刪不到就是被改過：已經刪的照原值寫回、不換）。NULL 的列照 NULL 寫回。
+	 *
+	 * @param int                                   $id      文章 ID。
+	 * @param array<string, array<int, string|null>> $before  寫入前的列（meta_rows()）。
+	 * @param array<string, array<int, string|null>> $written 這次寫進去的列（讀回的 meta_rows()；沒記到的鍵不換）。
 	 * @return string 給 AI 的說明。
 	 */
 	public static function meta_restore_if( int $id, array $before, array $written ): string {
-		global $wpdb;
 		if ( [] === $before ) {
 			return '';
 		}
 		$now      = self::meta_rows( $id, array_keys( $before ) );
 		$done     = [];
 		$conflict = [];
+		$failed   = [];
 		foreach ( $before as $key => $rows ) {
+			$key = (string) $key;
 			$cur = $now[ $key ] ?? [];
 			if ( $cur === $rows ) {
 				continue;
@@ -365,14 +379,17 @@ final class YSPostRollback {
 				$conflict[] = $key;
 				continue;
 			}
-			$wpdb->delete( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key
-			foreach ( $rows as $value ) {
-				$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key, 'meta_value' => $value ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key, WordPress.DB.SlowDBQuery.slow_query_meta_value
+			$swap = self::meta_swap( $id, $key, $written[ $key ], $rows );
+			if ( true === $swap ) {
+				$done[] = $key;
+			} elseif ( false === $swap ) {
+				$conflict[] = $key;
+			} else {
+				$failed[] = $key;
 			}
-			$done[] = $key;
 		}
 		wp_cache_delete( $id, 'post_meta' );
-		if ( [] === $done && [] === $conflict ) {
+		if ( [] === $done && [] === $conflict && [] === $failed ) {
 			return '';
 		}
 		$after = self::meta_rows( $id, $done );
@@ -404,10 +421,71 @@ final class YSPostRollback {
 		if ( [] !== $conflict ) {
 			$msg .= '這些 meta 沒有換回（存完之後又被改過，或沒有記到這次寫入的值）：' . $list( $conflict ) . '，請立刻重讀確認。';
 		}
+		if ( [] !== $failed ) {
+			$msg .= '這些 meta 換回時資料庫寫入失敗，可能沒有換回：' . $list( $failed ) . '，請立刻到後台確認並改回去。';
+		}
 		return $msg;
 	}
 
 	/* ───────────── 內部 ───────────── */
+
+	/**
+	 * 1.4.0 複審 D3：一個 meta 鍵的條件換回：資料庫裡這個鍵的列還是 $expect（照 meta_id 順序，NULL 算 null）才刪掉、寫回 $rows。
+	 * 支援交易時在交易裡做（讀列時 FOR UPDATE）；每一列都用 meta_id 加 BINARY 值（或 IS NULL）條件刪除，刪不到（被改過）就不換：
+	 * 有交易的整個撤銷，沒有交易的把已經刪的照原值寫回。回 true（換了）、false（被改過，沒換）、null（資料庫出錯）。
+	 *
+	 * @param int                     $id     文章 ID。
+	 * @param string                  $key    鍵。
+	 * @param array<int, string|null> $expect 這次寫進去的列。
+	 * @param array<int, string|null> $rows   要寫回的列（寫入前的）。
+	 */
+	private static function meta_swap( int $id, string $key, array $expect, array $rows ): ?bool {
+		global $wpdb;
+		$tx     = false !== $wpdb->query( 'START TRANSACTION' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ok     = false;
+		$gone   = [];
+		$put    = 0;
+		$result = null;
+		try {
+			$cur = $wpdb->get_results( $wpdb->prepare( "SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND BINARY meta_key = %s ORDER BY meta_id ASC" . ( $tx ? ' FOR UPDATE' : '' ), $id, $key, $key ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+			if ( ! is_array( $cur ) ) {
+				return null;
+			}
+			$vals = array_map( static fn( array $row ): ?string => null === $row['meta_value'] ? null : (string) $row['meta_value'], $cur );
+			if ( $vals !== array_values( $expect ) ) {
+				$result = false;
+				return false;
+			}
+			foreach ( $cur as $row ) {
+				$n = null === $row['meta_value']
+					? $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_id = %d AND post_id = %d AND meta_value IS NULL", (int) $row['meta_id'], $id ) ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					: $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_id = %d AND post_id = %d AND BINARY meta_value = BINARY %s", (int) $row['meta_id'], $id, (string) $row['meta_value'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				if ( 1 !== (int) $n ) {
+					$result = false === $n ? null : false;
+					return $result;
+				}
+				$gone[] = $row['meta_value'];
+			}
+			foreach ( $rows as $value ) {
+				// wpdb::insert 的 null 寫成 SQL NULL。
+				if ( false === $wpdb->insert( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key, 'meta_value' => $value ] ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key, WordPress.DB.SlowDBQuery.slow_query_meta_value
+					return null;
+				}
+				++$put;
+			}
+			$ok = true;
+			return true;
+		} finally {
+			if ( $tx ) {
+				$wpdb->query( $ok ? 'COMMIT' : 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			} elseif ( ! $ok && [] !== $gone && 0 === $put ) {
+				// 沒有交易：沒換成（被改過或出錯）時，已經刪的照原值寫回（meta_id 會變）。
+				foreach ( $gone as $value ) {
+					$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key, 'meta_value' => $value ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key, WordPress.DB.SlowDBQuery.slow_query_meta_value
+				}
+			}
+		}
+	}
 
 	/**
 	 * 1.4.0 複審 D2 L6：換回狀態、日期後重排排程發佈：先清掉這篇的 publish_future_post，還原後是排程（future）就照還原後的日期再排一次

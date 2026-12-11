@@ -856,7 +856,9 @@ final class YSPostLifecycleTools {
 						self::decode_meta( $meta_after ),
 						self::decode_meta( $meta_before ),
 						self::decode_meta( YSPostRollback::meta_rows( $rev->ID, $keys ) ),
-						$label . ' 還原時一起寫回的 meta'
+						$label . ' 還原時一起寫回的 meta',
+						null,
+						get_post( $post->ID ) // 1.4.0 複審 D3：實際執行偵測時 global $post 是這一篇。
 					),
 				]
 			);
@@ -966,7 +968,7 @@ final class YSPostLifecycleTools {
 	/**
 	 * meta 原始列解序列化（短代碼檢查用）。
 	 *
-	 * @param array<string, string[]> $rows YSPostRollback::meta_rows()。
+	 * @param array<string, array<int, string|null>> $rows YSPostRollback::meta_rows()（1.4.0 複審 D3：NULL 的列是 null）。
 	 * @return array<string, array<int, mixed>>
 	 */
 	private static function decode_meta( array $rows ): array {

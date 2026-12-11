@@ -513,8 +513,13 @@ final class YSElementorRules {
 				// 1.4.0：設定裡會讀資料的短代碼（文字編輯器、短代碼元件、按鈕文字…任何字串；YSShortcodeGuard）：頁面上原本就有的照收，新的拒收。
 				// 1.4.0 補審 E：指紋一律綁元素 ID、設定路徑（清單的第幾項不算）與第幾個：以前只看短代碼本身，頁面上任何地方有一個，
 				// 就能把同一個短代碼寫進別的元素、別的設定（洗成舊的）。換到別的元素、同一個位置變多、複製元素都算新的。
+				// 1.4.0 複審 D3：靜態檢查之後，再加實際執行偵測攔到的（sig 是 p: 開頭，跟靜態的分開數；同一套綁元素 ID、路徑與第幾個）。
 				$slots = [];
-				foreach ( \YangSheep\MCP\Security\YSShortcodeGuard::scan_value( $settings ) as $f ) {
+				$found = array_merge(
+					\YangSheep\MCP\Security\YSShortcodeGuard::scan_value( $settings ),
+					\YangSheep\MCP\Security\YSShortcodeGuard::probe_value( $settings )
+				);
+				foreach ( $found as $f ) {
 					$slot           = $id . '|' . $f['path'] . '|' . $f['sig'];
 					$slots[ $slot ] = ( $slots[ $slot ] ?? 0 ) + 1;
 					$fp             = self::SHORTCODE_FP . $slot . '#' . $slots[ $slot ];

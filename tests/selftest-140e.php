@@ -5444,7 +5444,8 @@ try {
 			wp_update_post( [ 'ID' => $pid, 'post_content' => 'ysmcp03 這次存的' ] );
 			clean_post_cache( $pid );
 			$text  = [ 'post_content' => 'ysmcp03 這次存的', 'post_title' => 'ysmcp03-140e 26 SQL', 'post_excerpt' => '' ];
-			$break = static fn( $q ) => is_string( $q ) && 0 === strpos( ltrim( $q ), "UPDATE {$wpdb->posts} SET" ) && false !== strpos( $q, 'WHERE ID = ' . $pid . ' AND post_content' ) ? 'SELECT 1 FROM ysmcp03_140e_no_such_table' : $q;
+			// 條件寫入那一句（1.4.0 複審 D3 起比對加 BINARY）。
+			$break = static fn( $q ) => is_string( $q ) && 0 === strpos( ltrim( $q ), "UPDATE {$wpdb->posts} SET" ) && 1 === preg_match( '/WHERE ID = ' . $pid . ' AND (?:BINARY )?post_content/', $q ) ? 'SELECT 1 FROM ysmcp03_140e_no_such_table' : $q;
 			add_filter( 'query', $break );
 			$quiet = $wpdb->suppress_errors( true );
 			try {
@@ -5615,6 +5616,383 @@ try {
 			wp_delete_term( $tid, 'category' );
 			$gone = null === get_term( $tid, 'category' );
 			return $ok && $gone ? true : $e_json( [ is_wp_error( $c ) ? $c->get_error_code() : 'created', 'seen' => $seen, 'term gone' => $gone ] );
+		}
+	);
+
+	// ─── [27] 1.4.0 複審 D3：實際執行偵測、時間與大小上限、靜態層補強、還原補齊 ───
+	// 三種放行結構（抽象：B-1 雜訊加註解裡的名稱前綴加「實體被包裝切開」；B-2 第一輪留下名稱後面緊接引號的包裝開頭、第二輪才接出名稱；
+	// B-3 名稱被兩種行為不同的包裝切成三段）。WordPress 第一次 do_shortcode 就把被拒名稱接起來（第二次才執行；測具只跑一次確認結構）。
+	$x_junk = 'a\\b &#91;c %41d <b>e</b> [caption]f[/caption] g\\\\h &#93;';
+	$x_b1p  = '&#9[caption]1;jet_engine' . $v_tail . ']';
+	$x_b1   = $x_junk . ' <!-- [jet<zz>_enginex --> ' . $x_b1p . ' ysmcp03';
+	$x_b2   = '<p>[[caption]caption"x [jet[caption]_engine' . $v_tail . '] ysmcp03</p>';
+	$x_b3   = '<p>[jet[gallery ids="999999999"]x[/gallery]_eng[caption]ine[/caption]' . $v_tail . '] ysmcp03</p>';
+	// 第三方包裝的輸出才接出被拒名稱（靜態模型不知道它做什麼：只有實際執行偵測看得到）：包住的內容反過來輸出。
+	$x_rev  = static fn( string $inner ): string => '<p>[ysmcp03_140e_rev]' . strrev( ' ' . $inner ) . '[/ysmcp03_140e_rev] ysmcp03</p>';
+	$x_revs = static function (): void {
+		add_shortcode( 'ysmcp03_140e_rev', static fn( $a, $c = '' ) => strrev( (string) $c ) );
+	};
+	$x_min = static function (): int {
+		$hook = $GLOBALS['wp_filter']['pre_do_shortcode_tag'] ?? null;
+		return $hook instanceof \WP_Hook ? count( $hook->callbacks[ PHP_INT_MIN ] ?? [] ) + count( $hook->callbacks[ PHP_INT_MAX ] ?? [] ) : 0;
+	};
+	$e_try(
+		'[27] D3 B-1、B-2、B-3 三種結構（WordPress 第一次 do_shortcode 就接出被拒名稱）走 YSHtmlGuard::check_document（文章內容寫入點）→ ys_mcp_data_shortcode（5cbd654 放行）',
+		static function () use ( $x_b1, $x_b1p, $x_b2, $x_b3, $e_json ) {
+			$out = [];
+			foreach ( [ 'b1' => [ $x_b1, $x_b1p ], 'b2' => [ $x_b2, $x_b2 ], 'b3' => [ $x_b3, $x_b3 ] ] as $label => [ $text, $piece ] ) {
+				$once = (string) @do_shortcode( $piece ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- 核心 caption 收到 null 內容會有 PHP 8 的 deprecated 提示。
+				if ( false === strpos( $once, '[jet_engine component=meta_field' ) ) {
+					$out[] = [ $label, 'WordPress 第一次 do_shortcode 沒接出名稱', mb_substr( $once, 0, 160 ) ];
+					continue;
+				}
+				$r = YSHtmlGuard::check_document( $text, '', 'content' );
+				if ( ! is_wp_error( $r ) || YSShortcodeGuard::CODE !== $r->get_error_code() ) {
+					$out[] = [ $label, is_wp_error( $r ) ? $r->get_error_code() : 'accepted' ];
+				}
+			}
+			return [] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[27] D3 靜態層也補：B-1 保守檢查數被拿掉的註解時先拿掉標籤（跟樣子那邊同一把尺）；B-2 拆包裝每一輪照當下的文字重找名稱、每輪各算一個樣子；B-3 被拒名稱開頭、實體開頭緊接包裝 → scan_document 有發現（5cbd654 沒有）',
+		static function () use ( $x_b1, $x_b2, $x_b3, $w_norm, $e_json ) {
+			$out  = [];
+			$norm = $w_norm( '<p>ysmcp03 <!-- [jet<zz>_enginex --></p>' );
+			if ( ! is_array( $norm ) || ( $norm['jet_engine'] ?? 0 ) < 1 ) {
+				$out[] = [ 'b1 norm', $norm ];
+			}
+			foreach ( [ 'b1' => $x_b1, 'b2' => $x_b2, 'b3' => $x_b3 ] as $label => $text ) {
+				if ( [] === YSShortcodeGuard::scan_document( $text ) ) {
+					$out[] = [ $label, 'scan_document 沒有發現' ];
+				}
+			}
+			return [] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[27] D3 實際執行偵測：第三方包裝的輸出才接出被拒短代碼（靜態檢查看不到）→ check_document、check_value、recheck_stored 都擋；舊內容一字不差帶著再加一段照收（5cbd654 放行）',
+		static function () use ( $x_rev, $x_revs, $v_tail, $e_json ) {
+			$x_revs();
+			try {
+				$text = $x_rev( '[jet_engine' . $v_tail . ']' );
+				$once = (string) do_shortcode( $text );
+				if ( false === strpos( $once, '[jet_engine component=meta_field' ) ) {
+					return '包裝沒接出名稱：' . mb_substr( $once, 0, 160 );
+				}
+				$static = YSShortcodeGuard::scan_document( $text );
+				$a      = YSShortcodeGuard::check_document( $text, '', 'content' );
+				$b      = YSShortcodeGuard::check_value( [ 'k' => $text ], null, 'v' );
+				$c      = YSShortcodeGuard::recheck_stored( [ 'k' => $text ], [ 'k' => '<p>ysmcp03 原</p>' ], [ 'k' => '<p>ysmcp03 送</p>' ], 'f' );
+				$keep   = YSShortcodeGuard::check_document( $text . '<p>ysmcp03 加</p>', $text, 'content' );
+				$sc     = static fn( $r ): bool => is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code();
+				return [] === $static && $sc( $a ) && $sc( $b ) && $sc( $c ) && ! is_wp_error( $keep )
+					? true : $e_json( [ 'static' => count( $static ), 'doc' => $sc( $a ), 'value' => $sc( $b ), 'recheck' => $sc( $c ), 'keep' => is_wp_error( $keep ) ? $keep->get_error_code() : 'ok' ] );
+			} finally {
+				remove_shortcode( 'ysmcp03_140e_rev' );
+			}
+		}
+	);
+	$e_try(
+		'[27] D3 存完讀回再檢查：實際執行偵測只看會執行短代碼的那一組（內容）；不會執行的（標題、摘要）照舊只有靜態檢查（5cbd654 內容也沒有偵測）',
+		static function () use ( $x_rev, $x_revs, $v_tail, $e_json ) {
+			$x_revs();
+			try {
+				$bad = $x_rev( '[jet_engine' . $v_tail . ']' );
+				$grp = YSShortcodeGuard::run_groups( [ 'post_title', 'post_excerpt' ] );
+				$t   = YSShortcodeGuard::recheck_stored( [ 'post_title' => $bad, 'post_content' => '<p>ysmcp03</p>' ], [ 'post_title' => 'ysmcp03 原', 'post_content' => '<p>ysmcp03</p>' ], [ 'post_title' => 'ysmcp03 送', 'post_content' => '<p>ysmcp03</p>' ], 'f', $grp );
+				$c   = YSShortcodeGuard::recheck_stored( [ 'post_title' => 'ysmcp03 原', 'post_content' => $bad ], [ 'post_title' => 'ysmcp03 原', 'post_content' => '<p>ysmcp03</p>' ], [ 'post_title' => 'ysmcp03 原', 'post_content' => '<p>ysmcp03 送</p>' ], 'f', $grp );
+			} finally {
+				remove_shortcode( 'ysmcp03_140e_rev' );
+			}
+			return null === $t && is_wp_error( $c ) && YSShortcodeGuard::CODE === $c->get_error_code() ? true : $e_json( [ 'title' => null === $t ? 'null' : $t->get_error_code(), 'content' => is_wp_error( $c ) ? $c->get_error_code() : 'null' ] );
+		}
+	);
+	$e_try(
+		'[27] D3 偵測期間是匿名訪客看存的那一篇（帳號 0、global $post＝目標，寫入前檢查是 null），直接輸出的收掉；結束後帳號、$post、output buffer、pre_do_shortcode_tag 都還原（5cbd654 沒有偵測）',
+		static function () use ( $e_new_post, $e_admin, $x_min, $e_json ) {
+			$seen = [];
+			add_shortcode(
+				'ysmcp03_140e_who',
+				static function () use ( &$seen ) {
+					$p      = $GLOBALS['post'] ?? null;
+					$seen[] = [ get_current_user_id(), $p instanceof \WP_Post ? (int) $p->ID : null ];
+					echo 'ysmcp03 echo'; // phpcs:ignore WordPress.Security.EscapeOutput
+					return '';
+				}
+			);
+			$pid   = $e_new_post( [ 'post_title' => 'ysmcp03-140e 27 目標', 'post_content' => '<p>ysmcp03</p>' ] );
+			$other = $e_new_post( [ 'post_title' => 'ysmcp03-140e 27 原本的 post', 'post_content' => '<p>ysmcp03</p>' ] );
+			$had   = array_key_exists( 'post', $GLOBALS );
+			$prev  = $had ? $GLOBALS['post'] : null;
+			$mark  = get_post( $other );
+			$GLOBALS['post'] = $mark; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			$hooks = $x_min();
+			try {
+				ob_start();
+				$level = ob_get_level();
+				$r     = YSShortcodeGuard::recheck_stored( [ 'c' => '<p>[ysmcp03_140e_who] ysmcp03 一</p>' ], [ 'c' => '<p>x</p>' ], [ 'c' => '<p>y</p>' ], 'f', null, get_post( $pid ) );
+				$d     = YSShortcodeGuard::check_document( '<p>[ysmcp03_140e_who] ysmcp03 二</p>', '', 'content' );
+				$after = ob_get_level();
+				$buf   = (string) ob_get_clean();
+				$state = [
+					'user'   => get_current_user_id(),
+					'obj'    => wp_get_current_user()->ID,
+					'post'   => ( $GLOBALS['post'] ?? null ) === $mark,
+					'ob'     => $after === $level,
+					'buf'    => $buf,
+					'hooks'  => $x_min() === $hooks,
+					'seen'   => $seen,
+					'result' => [ null === $r ? 'null' : 'error', is_wp_error( $d ) ? 'error' : 'ok' ],
+				];
+			} finally {
+				remove_shortcode( 'ysmcp03_140e_who' );
+				if ( $had ) {
+					$GLOBALS['post'] = $prev; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+				} else {
+					unset( $GLOBALS['post'] );
+				}
+			}
+			$ok = $e_admin === $state['user'] && $e_admin === $state['obj'] && $state['post'] && $state['ob'] && '' === $state['buf'] && $state['hooks']
+				&& in_array( [ 0, $pid ], $seen, true ) && in_array( [ 0, null ], $seen, true ) && [ 'null', 'ok' ] === $state['result'];
+			return $ok ? true : $e_json( $state );
+		}
+	);
+	$e_try(
+		'[27] D3 偵測攔到被拒的不執行：ys_mcp_data_shortcodes 加的名稱（站上有註冊、沒註冊的都算）被包裝接出 → 拒收、callback 沒跑；沒註冊的名稱偵測完拿掉（5cbd654 放行）',
+		static function () use ( $x_rev, $x_revs, $e_json ) {
+			$ran  = false;
+			$deny = static fn( $list ) => (array) $list + [
+				'ysmcp03_140e_deny'  => 'ysmcp03 測試拒絕',
+				'ysmcp03_140e_ghost' => 'ysmcp03 測試沒註冊',
+			];
+			add_filter( 'ys_mcp_data_shortcodes', $deny );
+			add_shortcode(
+				'ysmcp03_140e_deny',
+				static function () use ( &$ran ) {
+					$ran = true;
+					return 'ysmcp03 秘密';
+				}
+			);
+			$x_revs();
+			try {
+				$a = YSShortcodeGuard::check_document( $x_rev( '[ysmcp03_140e_deny a=1]' ), '', 'content' );
+				$b = YSShortcodeGuard::check_document( $x_rev( '[ysmcp03_140e_ghost a=1]' ), '', 'content' );
+			} finally {
+				remove_filter( 'ys_mcp_data_shortcodes', $deny );
+				remove_shortcode( 'ysmcp03_140e_deny' );
+				remove_shortcode( 'ysmcp03_140e_rev' );
+			}
+			$sc = static fn( $r ): bool => is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code();
+			return $sc( $a ) && $sc( $b ) && false === $ran && ! shortcode_exists( 'ysmcp03_140e_ghost' )
+				? true : $e_json( [ 'deny' => $sc( $a ), 'ghost' => $sc( $b ), 'ran' => $ran, 'ghost left' => shortcode_exists( 'ysmcp03_140e_ghost' ) ] );
+		}
+	);
+	$e_try(
+		'[27] D3 偵測時出錯當有發現：短代碼丟例外、do_shortcode_tag filter 丟例外 → 新的拒收、一字不差的舊內容照收；狀態照樣還原（5cbd654 放行）',
+		static function () use ( $e_admin, $x_min, $e_json ) {
+			add_shortcode(
+				'ysmcp03_140e_boom',
+				static function () {
+					throw new \RuntimeException( 'ysmcp03 boom' );
+				}
+			);
+			add_shortcode( 'ysmcp03_140e_ok', static fn() => 'ysmcp03 ok' );
+			$throw = static function ( $output, $tag ) {
+				if ( 'ysmcp03_140e_ok' === $tag ) {
+					throw new \RuntimeException( 'ysmcp03 filter boom' );
+				}
+				return $output;
+			};
+			add_filter( 'do_shortcode_tag', $throw, 10, 2 );
+			$hooks = $x_min();
+			$level = ob_get_level();
+			$stack = $GLOBALS['wp_current_filter'] ?? [];
+			try {
+				$t1 = '<p>[ysmcp03_140e_boom] ysmcp03</p>';
+				$t2 = '<p>[ysmcp03_140e_ok] ysmcp03</p>';
+				$a  = YSShortcodeGuard::check_document( $t1, '', 'content' );
+				$b  = YSShortcodeGuard::check_document( $t2, '', 'content' );
+				$a2 = YSShortcodeGuard::check_document( $t1, $t1, 'content' );
+				$b2 = YSShortcodeGuard::check_document( $t2, $t2, 'content' );
+			} finally {
+				remove_filter( 'do_shortcode_tag', $throw, 10 );
+				remove_shortcode( 'ysmcp03_140e_boom' );
+				remove_shortcode( 'ysmcp03_140e_ok' );
+			}
+			$sc = static fn( $r ): bool => is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code();
+			$same_stack = ( $GLOBALS['wp_current_filter'] ?? [] ) === $stack;
+			return $sc( $a ) && $sc( $b ) && ! is_wp_error( $a2 ) && ! is_wp_error( $b2 ) && get_current_user_id() === $e_admin && ob_get_level() === $level && $x_min() === $hooks && $same_stack
+				? true : $e_json( [ 'boom' => $sc( $a ), 'filter' => $sc( $b ), 'same1' => ! is_wp_error( $a2 ), 'same2' => ! is_wp_error( $b2 ), 'user' => get_current_user_id(), 'ob' => ob_get_level() === $level, 'current_filter' => $same_stack ] );
+		}
+	);
+	$e_try(
+		'[27] D3 時間上限（ys_mcp_shortcode_check_seconds 壓到極小）與大小上限（ys_mcp_shortcode_probe_bytes 壓到 16）：內容改了 → 寫入前拒收、讀回再檢查當有發現；一字不差的舊內容照收（5cbd654 沒有上限）',
+		static function () use ( $e_json ) {
+			$old  = '<p>ysmcp03 [caption]x[/caption]</p>';
+			$new  = $old . '<p>ysmcp03 改</p>';
+			$out  = [];
+			$tiny = static fn() => 0.000001;
+			add_filter( 'ys_mcp_shortcode_check_seconds', $tiny );
+			try {
+				$a  = YSShortcodeGuard::check_document( $new, $old, 'content' );
+				$a2 = YSShortcodeGuard::check_document( $old, $old, 'content' );
+				$a3 = YSShortcodeGuard::recheck_stored( [ 'c' => $new ], [ 'c' => $old ], [ 'c' => $old . '<p>ysmcp03 送</p>' ], 'f' );
+			} finally {
+				remove_filter( 'ys_mcp_shortcode_check_seconds', $tiny );
+			}
+			if ( ! is_wp_error( $a ) || false === strpos( $a->get_error_message(), '時間上限' ) || is_wp_error( $a2 ) || ! is_wp_error( $a3 ) ) {
+				$out[] = [ 'time', is_wp_error( $a ) ? mb_substr( $a->get_error_message(), 0, 160 ) : 'accepted', is_wp_error( $a2 ) ? 'same rejected' : 'same ok', null === $a3 ? 'recheck null' : 'recheck error' ];
+			}
+			$small = static fn() => 16;
+			add_filter( 'ys_mcp_shortcode_probe_bytes', $small );
+			try {
+				$b  = YSShortcodeGuard::check_document( $new, $old, 'content' );
+				$b2 = YSShortcodeGuard::check_document( $old, $old, 'content' );
+			} finally {
+				remove_filter( 'ys_mcp_shortcode_probe_bytes', $small );
+			}
+			if ( ! is_wp_error( $b ) || false === strpos( $b->get_error_message(), '大小上限' ) || is_wp_error( $b2 ) ) {
+				$out[] = [ 'bytes', is_wp_error( $b ) ? mb_substr( $b->get_error_message(), 0, 160 ) : 'accepted', is_wp_error( $b2 ) ? 'same rejected' : 'same ok' ];
+			}
+			return [] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[27] D3 審查員的最壞構造（約 400 KB，逼保守檢查跑很多趟與組合）：寫入前檢查在時間上限內結束（5 秒加 3 秒餘裕；5cbd654 約 20 秒）',
+		static function () use ( $e_json ) {
+			$nest = str_repeat( '<', 60 ) . 'a' . str_repeat( '>', 60 );
+			$unit = $nest . ' <i title="x>y">t</i> <script>s</script> %5bq%41 a\\b &#91;c [caption]w[/caption] ';
+			$text = str_repeat( $unit, 2000 );
+			$t0   = microtime( true );
+			$r    = YSShortcodeGuard::check_document( $text, '', 'content' );
+			$dt   = microtime( true ) - $t0;
+			echo '      （最壞構造 ' . strlen( $text ) . ' 位元組：' . sprintf( '%.2f', $dt ) . ' 秒，' . ( is_wp_error( $r ) ? '拒收' : '照收' ) . "）\n";
+			return $dt < 8.0 ? true : $e_json( [ 'seconds' => round( $dt, 2 ), is_wp_error( $r ) ? mb_substr( $r->get_error_message(), 0, 160 ) : 'accepted' ] );
+		}
+	);
+	$e_try(
+		'[27] D3 誤擋對照照收：600 組一般內容（段落、gallery、caption、照提示寫的 &#x5B;、embed、audio）新寫與再改、加反斜線路徑與十進位實體、大量自閉合 gallery／audio／video、很多沒有結尾的 caption、含舊的會讀資料短代碼的重內容加一段、用完固定點額度的舊內容加一段',
+		static function () use ( $w_fill, $e_json ) {
+			$para = '<p>這是一段介紹文字，含 <a href="https://example.com/a%20b?x=1&amp;y=2">連結</a>、<strong>粗體</strong> 與&nbsp;空白。</p>' . "\n";
+			$a    = '';
+			for ( $i = 0; $i < 600; $i++ ) {
+				$a .= $para . '[gallery ids="1,2,3" columns="3"]' . "\n";
+				$a .= '[caption id="attachment_' . $i . '" align="aligncenter" width="300"]<img src="https://example.com/i' . $i . '.jpg" alt="" width="300" height="200" /> 圖說 ' . $i . '[/caption]' . "\n";
+				$a .= '<p>照字面寫：&#x5B;jet_engine component="option"] 與 &#x5B;acf field="x"]</p>' . "\n";
+				$a .= '[embed]https://www.youtube.com/watch?v=abc' . $i . '[/embed][audio src="https://example.com/a.mp3" /]' . "\n";
+			}
+			$base = '<p>價格：[jet_engine component="meta_field" field="ysmcp03_140e_price"]</p>' . "\n"
+				. '<p>說明 C:\\path\\file、50%20off、&#91;註&#93;、照字面 &#x5B;acf field="x"]</p>' . "\n"
+				. '[caption id="attachment_1" align="alignnone" width="300"]<img src="https://example.com/a.jpg" width="300" height="200" alt="" /> 圖說[/caption]' . "\n"
+				. '[gallery ids="1,2,3"]<!-- 註解 --><script>var a = "[x]";</script>' . "\n";
+			$old   = str_repeat( $base, 30 );
+			$cases = [
+				'A new'      => [ $a, '' ],
+				'A edit'     => [ $a . '<p>ysmcp03 加</p>', $a ],
+				'A2 slashes' => [ $a . str_repeat( '<p>路徑 C:\\dir\\file 與 &#91;註&#93;</p>', 100 ), '' ],
+				'B self'     => [ str_repeat( '[gallery ids="1" /][audio src="a.mp3" /][video src="b.mp4" /]<br />', 20000 ), '' ],
+				'C open'     => [ '[caption align="x" ' . str_repeat( '[caption id="a"] 文字 ', 30000 ), '' ],
+				'legacy'     => [ $old . '<p>新增一段 <em>強調</em>，&#x5B;jet_engine …] 是照字面。</p>', $old ],
+				'fill'       => [ $w_fill . '<p>ysmcp03 加一段</p>', $w_fill ],
+			];
+			$bad = [];
+			foreach ( $cases as $label => [ $new, $was ] ) {
+				$t0 = microtime( true );
+				$r  = YSShortcodeGuard::check_document( $new, $was, 'content' );
+				$dt = microtime( true ) - $t0;
+				echo '      （' . $label . ' ' . strlen( $new ) . ' 位元組：' . sprintf( '%.2f', $dt ) . ' 秒）' . "\n";
+				if ( is_wp_error( $r ) ) {
+					$bad[] = [ $label, mb_substr( $r->get_error_message(), 0, 200 ) ];
+				}
+			}
+			return [] === $bad ? true : $e_json( $bad );
+		}
+	);
+	$e_try(
+		'[27] D3 Elementor 文字編輯器：B-3 結構、第三方包裝接出的被拒短代碼 → ys_mcp_data_shortcode、頁面沒動（元素指紋加上實際執行偵測；5cbd654 寫進去）',
+		static function () use ( $e_has_el, $e15ins, $e15w, $x_b3, $x_rev, $x_revs, $v_tail, $e_json ) {
+			if ( ! $e_has_el ) {
+				return [ 'skip' => '沒有 Elementor' ];
+			}
+			$x_revs();
+			try {
+				[ $a, $same_a ] = $e15ins( $e15w( 'text-editor', [ 'editor' => $x_b3 ] ) );
+				[ $b, $same_b ] = $e15ins( $e15w( 'text-editor', [ 'editor' => $x_rev( '[jet_engine' . $v_tail . ']' ) ] ) );
+			} finally {
+				remove_shortcode( 'ysmcp03_140e_rev' );
+			}
+			return $a['error'] && YSShortcodeGuard::CODE === $a['code'] && $same_a && $b['error'] && YSShortcodeGuard::CODE === $b['code'] && $same_b
+				? true : $e_json( [ 'b3' => [ $a['code'], $same_a ], 'rev' => [ $b['code'], $same_b, mb_substr( $b['text'], 0, 200 ) ] ] );
+		}
+	);
+	$e_try(
+		'[27] D3 媒體存檔走 wp_insert_attachment_data：arm 後寫入、檢查完之前請求結束 → shutdown 照快照換回（5cbd654 只掛 wp_insert_post_data，沒記到寫入、不換回）',
+		static function () use ( &$e_posts, $wpdb, $e_json ) {
+			$att = wp_insert_attachment(
+				[
+					'post_title'     => 'ysmcp03-140e 27 媒體',
+					'post_content'   => 'ysmcp03 原說明',
+					'post_mime_type' => 'image/png',
+					'post_status'    => 'inherit',
+				],
+				false,
+				0,
+				true
+			);
+			if ( is_wp_error( $att ) || (int) $att <= 0 ) {
+				return '建不出測試附件';
+			}
+			$e_posts[] = (int) $att;
+			\YangSheep\MCP\Tools\Core\YSPostRollback::arm( (int) $att, \YangSheep\MCP\Tools\Core\YSPostRollback::snapshot( (int) $att ), '測試' );
+			wp_update_post( [ 'ID' => (int) $att, 'post_content' => 'ysmcp03 這個請求寫的' ] );
+			\YangSheep\MCP\Tools\Core\YSPostRollback::on_shutdown();
+			$now = (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_content FROM {$wpdb->posts} WHERE ID = %d", (int) $att ) ); // phpcs:ignore WordPress.DB
+			return 'ysmcp03 原說明' === $now ? true : $e_json( [ 'content' => $now ] );
+		}
+	);
+	$e_try(
+		'[27] D3 換回 meta 時值是 NULL 的列照 NULL 寫回（5cbd654 變成空字串）',
+		static function () use ( $e_new_post, $wpdb, $e_json ) {
+			$pid = $e_new_post( [ 'post_title' => 'ysmcp03-140e 27 NULL', 'post_content' => '<p>ysmcp03</p>' ] );
+			$key = 'ysmcp03_140e_null';
+			$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $pid, 'meta_key' => $key, 'meta_value' => null ] ); // phpcs:ignore WordPress.DB
+			$roll   = \YangSheep\MCP\Tools\Core\YSPostRollback::class;
+			$before = $roll::meta_rows( $pid, [ $key ] );
+			$wpdb->update( $wpdb->postmeta, [ 'meta_value' => 'ysmcp03 寫的' ], [ 'post_id' => $pid, 'meta_key' => $key ] ); // phpcs:ignore WordPress.DB
+			$written = $roll::meta_rows( $pid, [ $key ] );
+			$msg     = $roll::meta_restore_if( $pid, $before, $written );
+			$rows    = $wpdb->get_results( $wpdb->prepare( "SELECT meta_value IS NULL AS n, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $pid, $key ), ARRAY_A ); // phpcs:ignore WordPress.DB
+			return 1 === count( (array) $rows ) && '1' === (string) $rows[0]['n'] ? true : $e_json( [ 'rows' => $rows, 'before' => $before, mb_substr( $msg, 0, 160 ) ] );
+		}
+	);
+	$e_try(
+		'[27] D3 條件換回用 BINARY 比對：存完之後別人只改了大小寫 → 文章列（YSPostRollback::undo）與 Elementor 元素資料（restore_if）都不蓋（5cbd654 定序不分大小寫，蓋掉別人的）',
+		static function () use ( $e_new_post, $wpdb, $e_json ) {
+			$out  = [];
+			$roll = \YangSheep\MCP\Tools\Core\YSPostRollback::class;
+			$pid  = $e_new_post( [ 'post_title' => 'ysmcp03-140e 27 大小寫', 'post_content' => 'ysmcp03 原' ] );
+			$snap = $roll::snapshot( $pid );
+			wp_update_post( [ 'ID' => $pid, 'post_content' => 'ysmcp03 存的 Abc' ] );
+			$wpdb->update( $wpdb->posts, [ 'post_content' => 'ysmcp03 存的 abc' ], [ 'ID' => $pid ] ); // phpcs:ignore WordPress.DB
+			clean_post_cache( $pid );
+			$msg = $roll::undo( $pid, $snap, [ 'post_content' => 'ysmcp03 存的 Abc', 'post_title' => 'ysmcp03-140e 27 大小寫', 'post_excerpt' => '' ] );
+			$now = (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_content FROM {$wpdb->posts} WHERE ID = %d", $pid ) ); // phpcs:ignore WordPress.DB
+			if ( 'ysmcp03 存的 abc' !== $now ) {
+				$out[] = [ 'post', $now, mb_substr( $msg, 0, 160 ) ];
+			}
+			if ( class_exists( '\YangSheep\MCP\Tools\Elementor\YSElementorDocument' ) ) {
+				$el = $e_new_post( [ 'post_title' => 'ysmcp03-140e 27 大小寫 el', 'post_content' => '' ] );
+				$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $el, 'meta_key' => '_elementor_data', 'meta_value' => 'ysmcp03 存的 abc' ] ); // phpcs:ignore WordPress.DB
+				wp_cache_delete( $el, 'post_meta' );
+				$restore = new \ReflectionMethod( \YangSheep\MCP\Tools\Elementor\YSElementorDocument::class, 'restore_if' );
+				$m2      = (string) $restore->invoke( null, $el, 'ysmcp03 原 data', 'ysmcp03 存的 Abc' );
+				$meta    = (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = '_elementor_data'", $el ) ); // phpcs:ignore WordPress.DB
+				if ( 'ysmcp03 存的 abc' !== $meta ) {
+					$out[] = [ 'elementor', $meta, mb_substr( $m2, 0, 160 ) ];
+				}
+			}
+			return [] === $out ? true : $e_json( $out );
 		}
 	);
 

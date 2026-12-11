@@ -24,6 +24,9 @@
  * 1.4.0 第四次審查：結尾單獨一個 [、開頭就是名稱（「jet_engine component=option …]」）也算：動態標籤的 before／after、巨集會把 [ 與名稱分兩段接起來。
  * 1.4.0 第五次審查：開頭與 before／after 邊界的檢查也看過濾後的樣子（同 filtered_views()）；JetEngine 的 Gutenberg 區塊（jet-engine/…）新出現的也拒收
  *   （區塊屬性直接決定讀什麼，MCP 不檢查區塊屬性；請用 Elementor 或 JetEngine 工具）。
+ * 1.4.0 複審 D3：靜態檢查（上面這些，照正則模擬 WordPress）之後，最後再加一道實際執行偵測（probe_diff()）：會跑短代碼的文字用 WordPress 真的
+ *   do_shortcode 跑最多三輪（每輪前後另外套 wp_kses_post、stripcslashes、解實體），被拒的短代碼在 pre_do_shortcode_tag 最前面攔下、記下、不執行；
+ *   攔到的跟寫入前的值同樣跑出來的比，多出來的拒收（存完讀回的還原）。一次檢查的總時間與文字大小有上限，超過的保守拒收（內容沒變的照收）。
  *
  * @package YangSheep\MCP\Security
  */
@@ -135,6 +138,53 @@ final class YSShortcodeGuard {
 	/** 1.4.0 複審 D2 S4：WP_Error 另外存還原結果與原因的鍵（combine() 合併用；不是錯誤碼，get_error_data() 拿不到，不會回給 AI）。 */
 	private const OUTCOME_KEY = 'ys_mcp_recheck_outcome';
 
+	/**
+	 * 1.4.0 複審 D3：實際執行偵測一段文字最多跑幾輪 do_shortcode（輸出不變就停）、最多跑幾次（每輪前另外套幾種轉換，組合數有上限；
+	 * 用完當有發現，保守）。
+	 */
+	private const PROBE_ROUNDS   = 3;
+	private const PROBE_MAX_RUNS = 64;
+
+	/** 1.4.0 複審 D3：一次檢查（check_document、check_value、recheck_stored…）靜態檢查加實際執行偵測的總時間上限（秒）。 */
+	private const BUDGET_SECONDS = 5.0;
+
+	/** 調整總時間上限的 filter（秒，大於 0）。 */
+	public const BUDGET_FILTER = 'ys_mcp_shortcode_check_seconds';
+
+	/** 1.4.0 複審 D3：一段文字送進實際執行偵測的大小上限（位元組；超過的當有發現，請拆小）。 */
+	private const PROBE_MAX_BYTES = 2097152;
+
+	/** 調整大小上限的 filter（位元組，大於 0）。 */
+	public const BYTES_FILTER = 'ys_mcp_shortcode_probe_bytes';
+
+	/** 1.4.0 複審 D3：實際執行偵測裡其他短代碼的輸出最多記幾個（同一個短代碼、同樣的屬性與內容不重跑）。 */
+	private const PROBE_CACHE_MAX = 4096;
+
+	/** 1.4.0 複審 D3：這次檢查的截止時間（microtime；null＝不在檢查裡）。 */
+	private static ?float $deadline = null;
+
+	/** 這次檢查的時間上限（秒，訊息用）。 */
+	private static float $budget = self::BUDGET_SECONDS;
+
+	/** 這次檢查已經超過時間上限。 */
+	private static bool $over_budget = false;
+
+	/** 巢狀的檢查層數（最外層開始計時）。 */
+	private static int $entry_depth = 0;
+
+	/**
+	 * 1.4.0 複審 D3：進行中的實際執行偵測：攔到的（指紋 => 次數）、指紋的說明、其他短代碼的輸出、綁定帳號 ID。
+	 *
+	 * @var array{hits: array<string, int>, info: array<string, array{0: string, 1: string, 2: string}>, cache: array<string, array{0: string, 1: array<string, int>}>, user: int}|null
+	 */
+	private static ?array $probe = null;
+
+	/** @var array<string, array> 1.4.0 複審 D3：同一個請求裡字串的實際執行偵測結果（probe_leaf()）。 */
+	private static array $probe_memo = [];
+
+	/** probe_memo 最多記幾筆（滿了清掉重記）。 */
+	private const PROBE_MEMO_MAX = 512;
+
 	/* ───────────── 檢查（YSHtmlGuard 與寫入工具用） ───────────── */
 
 	/**
@@ -146,12 +196,27 @@ final class YSShortcodeGuard {
 	 * @return string[]|\WP_Error 警告。
 	 */
 	public static function check_document( string $content, string $old, string $field ) {
-		$new = self::scan_document( $content );
-		if ( [] === $new ) {
-			return [];
-		}
-		$split = YSHtmlGuard::diff( $new, '' === $old ? [] : self::scan_document( $old ) );
-		return self::decide( $split['fresh'], $split['legacy'], $field );
+		return self::budgeted(
+			static function () use ( $content, $old, $field ) {
+				$new   = self::scan_document( $content );
+				$split = [
+					'fresh'  => [],
+					'legacy' => [],
+				];
+				if ( [] !== $new ) {
+					// 跟舊內容一字不差：全部是舊的（不用再掃一次）。
+					$split = $content === $old ? [
+						'fresh'  => [],
+						'legacy' => $new,
+					] : YSHtmlGuard::diff( $new, '' === $old ? [] : self::scan_document( $old ) );
+				}
+				// 1.4.0 複審 D3：最後一道，實際執行偵測（跟舊內容同樣跑出來的比）。
+				$probe = self::probe_diff( [ [ '', '', $content ] ], '' === $old ? [] : [ [ [ '', '', $old ] ] ], null );
+				$fresh = array_merge( $split['fresh'], $probe['fresh'] );
+				$old_f = array_merge( $split['legacy'], $probe['legacy'] );
+				return [] === $fresh && [] === $old_f ? [] : self::decide( $fresh, $old_f, $field );
+			}
+		);
 	}
 
 	/**
@@ -163,12 +228,24 @@ final class YSShortcodeGuard {
 	 * @return string[]|\WP_Error 警告。
 	 */
 	public static function check_value( $value, $old, string $field ) {
-		$new = self::scan_value( $value );
-		if ( [] === $new ) {
-			return [];
-		}
-		$split = YSHtmlGuard::diff( $new, null === $old ? [] : self::scan_value( $old ) );
-		return self::decide( $split['fresh'], $split['legacy'], $field );
+		return self::budgeted(
+			static function () use ( $value, $old, $field ) {
+				$new   = self::scan_value( $value );
+				$split = [
+					'fresh'  => [],
+					'legacy' => [],
+				];
+				if ( [] !== $new ) {
+					$split = YSHtmlGuard::diff( $new, null === $old ? [] : self::scan_value( $old ) );
+				}
+				// 1.4.0 複審 D3：最後一道，實際執行偵測（每個字串照路徑跟舊值同一個路徑的比）。
+				$keyed = static fn( array $leaves ): array => array_map( static fn( array $leaf ): array => [ $leaf[0], $leaf[0], $leaf[1], $leaf[2] ], $leaves );
+				$probe = self::probe_diff( $keyed( self::leaves( $value ) ), null === $old ? [] : [ $keyed( self::leaves( $old ) ) ], null );
+				$fresh = array_merge( $split['fresh'], $probe['fresh'] );
+				$old_f = array_merge( $split['legacy'], $probe['legacy'] );
+				return [] === $fresh && [] === $old_f ? [] : self::decide( $fresh, $old_f, $field );
+			}
+		);
 	}
 
 	/**
@@ -295,22 +372,51 @@ final class YSShortcodeGuard {
 	 * @param mixed                         $stored   存完讀回的值。
 	 * @param mixed                         $before   寫入前的資料庫值（新建時 null）。
 	 * @param mixed                         $intended 送出、寫入前已經檢查過的值（沒有時 null）。
+	 * 1.4.0 複審 D3：三邊（存下的、寫入前的、送出的）都有、一字不差的字串（同一組）先拿掉不看（三邊數量一樣，比較結果不變）：
+	 * 內容沒變的舊內容不花時間，也不會因為超過時間上限被當成可疑。剩下的靜態檢查之後再跑實際執行偵測（probe_diff()，$target 是
+	 * 偵測時的 global $post），攔到的會讀資料的短代碼比寫入前與送出的多就算新的。
+	 *
 	 * @param string                        $field    訊息裡的欄位名。
 	 * @param (callable(string): string)|null $group  發現的路徑 => 組名（null＝不分組）。
+	 * @param \WP_Post|null                 $target   1.4.0 複審 D3：實際執行偵測時的 global $post（存的是哪一篇；沒有 null）。
 	 */
-	public static function recheck_stored( $stored, $before, $intended, string $field, ?callable $group = null ): ?\WP_Error {
+	public static function recheck_stored( $stored, $before, $intended, string $field, ?callable $group = null, ?\WP_Post $target = null ): ?\WP_Error {
 		if ( $stored === $intended ) {
 			return null;
 		}
-		$found = self::scan_value( $stored );
-		if ( [] === $found ) {
+		return self::budgeted(
+			static function () use ( $stored, $before, $intended, $field, $group, $target ): ?\WP_Error {
+				return self::recheck_body( $stored, $before, $intended, $field, $group, $target );
+			}
+		);
+	}
+
+	/**
+	 * recheck_stored() 的本體（在時間上限裡跑）。
+	 *
+	 * @param mixed                           $stored   存完讀回的值。
+	 * @param mixed                           $before   寫入前的資料庫值。
+	 * @param mixed                           $intended 送出的值。
+	 * @param string                          $field    欄位名。
+	 * @param (callable(string): string)|null $group    分組。
+	 * @param \WP_Post|null                   $target   偵測時的 global $post。
+	 */
+	private static function recheck_body( $stored, $before, $intended, string $field, ?callable $group, ?\WP_Post $target ): ?\WP_Error {
+		$grp              = static fn( string $path ): string => null === $group ? '' : (string) $group( $path );
+		[ $left, $bases ] = self::cancel(
+			self::leaves( $stored ),
+			[ null === $before ? null : self::leaves( $before ), null === $intended ? null : self::leaves( $intended ) ],
+			$grp
+		);
+		if ( [] === $left ) {
 			return null;
 		}
-		$key  = static fn( array $f ): string => ( null === $group ? '' : (string) $group( (string) $f['path'] ) ) . "\n" . $f['sig'];
-		$pool = [];
-		foreach ( [ $before, $intended ] as $side ) {
+		$found = self::scan_leaves( $left );
+		$key   = static fn( array $f ): string => $grp( (string) $f['path'] ) . "\n" . $f['sig'];
+		$pool  = [];
+		foreach ( $bases as $side ) {
 			$count = [];
-			foreach ( null === $side ? [] : self::scan_value( $side ) as $f ) {
+			foreach ( null === $side ? [] : self::scan_leaves( $side ) as $f ) {
 				$count[ $key( $f ) ] = ( $count[ $key( $f ) ] ?? 0 ) + 1;
 			}
 			foreach ( $count as $sig => $n ) {
@@ -325,6 +431,20 @@ final class YSShortcodeGuard {
 			}
 			$fresh[] = $f;
 		}
+		// 1.4.0 複審 D3：最後一道，實際執行偵測（同一組的鍵；寫入前與送出的取多的）。不會執行短代碼的那一組（run_groups() 的 text：
+		// 標題、摘要…）照舊只有靜態檢查。
+		$keyed = static fn( array $leaves ): array => array_values(
+			array_filter(
+				array_map( static fn( array $leaf ): array => [ $grp( $leaf[0] ), $leaf[0], $leaf[1], $leaf[2] ], $leaves ),
+				static fn( array $item ): bool => 'text' !== $item[0]
+			)
+		);
+		$probe = self::probe_diff(
+			$keyed( $left ),
+			array_map( static fn( $side ) => null === $side ? null : $keyed( $side ), $bases ),
+			$target
+		);
+		$fresh = array_merge( $fresh, $probe['fresh'] );
 		if ( [] === $fresh ) {
 			return null;
 		}
@@ -352,10 +472,14 @@ final class YSShortcodeGuard {
 	 * @return array<int, array<string, string>>
 	 */
 	public static function scan_document( string $content ): array {
-		$out = [];
-		self::begin();
-		self::scan_string( $content, '', 0, $out );
-		return self::capped( $out, $content );
+		return self::budgeted(
+			static function () use ( $content ): array {
+				$out = [];
+				self::begin();
+				self::scan_string( $content, '', 0, $out );
+				return self::capped( $out, $content );
+			}
+		);
 	}
 
 	/**
@@ -365,10 +489,190 @@ final class YSShortcodeGuard {
 	 * @return array<int, array<string, string>>
 	 */
 	public static function scan_value( $value ): array {
+		return self::budgeted(
+			static function () use ( $value ): array {
+				$out = [];
+				self::begin();
+				self::scan_tree( $value, '', 0, $out );
+				return self::capped( $out, $value );
+			}
+		);
+	}
+
+	/**
+	 * 1.4.0 複審 D3：在同一個時間上限裡跑（給一次寫入要呼叫好幾次檢查的地方用；已經在檢查裡時沿用外層的上限）。
+	 * 上限照 BUDGET_FILTER（預設 5 秒）；超過時靜態檢查與實際執行偵測都把還沒看完的字串當成有發現（內容沒變才算舊的）。
+	 *
+	 * @param callable $fn 要跑的。
+	 * @return mixed $fn 的回傳值。
+	 */
+	public static function with_budget( callable $fn ) {
+		return self::budgeted( $fn );
+	}
+
+	/* ───────────── 時間上限（1.4.0 複審 D3） ───────────── */
+
+	/**
+	 * 最外層的檢查開始計時，巢狀的沿用；結束時清掉。
+	 *
+	 * @param callable $fn 要跑的。
+	 * @return mixed
+	 */
+	private static function budgeted( callable $fn ) {
+		$outer = 0 === self::$entry_depth;
+		if ( $outer ) {
+			$seconds           = apply_filters( self::BUDGET_FILTER, self::BUDGET_SECONDS );
+			self::$budget      = is_numeric( $seconds ) && (float) $seconds > 0 ? (float) $seconds : self::BUDGET_SECONDS;
+			self::$deadline    = microtime( true ) + self::$budget;
+			self::$over_budget = false;
+		}
+		++self::$entry_depth;
+		try {
+			return $fn();
+		} finally {
+			--self::$entry_depth;
+			if ( $outer ) {
+				self::$deadline = null;
+			}
+		}
+	}
+
+	/** 這次檢查超過時間上限了沒（超過後一直是 true，直到下一次檢查開始）。 */
+	private static function out_of_time(): bool {
+		if ( self::$over_budget ) {
+			return true;
+		}
+		if ( null !== self::$deadline && microtime( true ) > self::$deadline ) {
+			self::$over_budget = true;
+		}
+		return self::$over_budget;
+	}
+
+	/**
+	 * 超過時間上限時，還沒看完的字串的發現（鍵含整段文字：這段沒變才算舊的）。
+	 *
+	 * @param string $text 字串。
+	 * @param string $path 鍵路徑。
+	 * @param string $view 掃法。
+	 * @return array<string, string>
+	 */
+	private static function budget_finding( string $text, string $path, string $view = 'budget' ): array {
+		return self::finding( '?', '檢查超過時間上限（' . self::$budget . ' 秒）：內容太大，或標籤、實體、反斜線、包裝短代碼的組合太多，沒辦法確認；請把內容拆小，分幾次寫入', $text, $path, $view );
+	}
+
+	/* ───────────── 逐字串比（1.4.0 複審 D3） ───────────── */
+
+	/**
+	 * 值裡的每個字串（路徑同 scan_tree：數字索引寫 #）：[ 路徑, 字串, 太深, 深度 ]；太深的那層記成一筆（字串是它的 JSON 的 md5）。
+	 *
+	 * @param mixed $value 值。
+	 * @return array<int, array{0: string, 1: string, 2: bool, 3: int}>
+	 */
+	private static function leaves( $value ): array {
+		$out = [];
+		self::collect_leaves( $value, '', 0, $out );
+		return $out;
+	}
+
+	/**
+	 * leaves() 的遞迴。
+	 *
+	 * @param mixed                                                 $value 值。
+	 * @param string                                                $path  路徑。
+	 * @param int                                                   $depth 深度。
+	 * @param array<int, array{0: string, 1: string, 2: bool, 3: int}> $out   結果。
+	 */
+	private static function collect_leaves( $value, string $path, int $depth, array &$out ): void {
+		if ( $depth > self::MAX_DEPTH ) {
+			$out[] = [ $path, md5( (string) wp_json_encode( $value ) ), true, $depth ];
+			return;
+		}
+		if ( is_string( $value ) ) {
+			$out[] = [ $path, $value, false, $depth ];
+			return;
+		}
+		if ( is_object( $value ) ) {
+			$value = get_object_vars( $value );
+		}
+		if ( ! is_array( $value ) ) {
+			return;
+		}
+		foreach ( $value as $key => $item ) {
+			self::collect_leaves( $item, $path . '/' . ( is_int( $key ) ? '#' : (string) $key ), $depth + 1, $out );
+		}
+	}
+
+	/**
+	 * 一串字串的靜態發現（同 scan_value 對這些字串的結果）。
+	 *
+	 * @param array<int, array{0: string, 1: string, 2: bool, 3: int}> $leaves leaves()。
+	 * @return array<int, array<string, string>>
+	 */
+	private static function scan_leaves( array $leaves ): array {
 		$out = [];
 		self::begin();
-		self::scan_tree( $value, '', 0, $out );
-		return self::capped( $out, $value );
+		foreach ( $leaves as [ $path, $text, $deep, $depth ] ) {
+			if ( count( $out ) >= self::MAX_FINDINGS ) {
+				break;
+			}
+			if ( $deep ) {
+				$out[] = self::finding( '?', '太深，沒辦法逐一檢查', $text, $path, 'd' );
+				continue;
+			}
+			self::scan_string( $text, $path, $depth, $out );
+		}
+		return self::capped( $out, array_column( $leaves, 1 ) );
+	}
+
+	/**
+	 * 新的一邊與每一個基準（null＝沒有這個基準）都有、同一組又一字不差的字串，拿掉同樣的份數（每邊數量一樣多，新的減基準取多的結果不變）。
+	 *
+	 * @param array<int, array>                       $new   leaves()（或 probe_diff 的項目：第一個是鍵、第三個是字串時另外給 $group）。
+	 * @param array<int, array<int, array>|null>      $bases 基準。
+	 * @param callable(string): string                $group 路徑 => 組名。
+	 * @param bool                                    $item  項目是 probe_diff 的格式（[ 鍵, 路徑, 字串, 太深 ]）。
+	 * @return array{0: array<int, array>, 1: array<int, array<int, array>|null>}
+	 */
+	private static function cancel( array $new, array $bases, callable $group, bool $item = false ): array {
+		$live = array_filter( $bases, static fn( $side ): bool => null !== $side );
+		if ( [] === $live || [] === $new ) {
+			return [ $new, $bases ];
+		}
+		$key   = static fn( array $one ): string => $item
+			? $one[0] . "\0" . ( empty( $one[3] ) ? 's' : 'd' ) . md5( $one[2] )
+			: $group( $one[0] ) . "\0" . ( $one[2] ? 'd' : 's' ) . md5( $one[1] );
+		$tally = static function ( array $list ) use ( $key ): array {
+			$count = [];
+			foreach ( $list as $one ) {
+				$count[ $key( $one ) ] = ( $count[ $key( $one ) ] ?? 0 ) + 1;
+			}
+			return $count;
+		};
+		$drop = $tally( $new );
+		foreach ( $live as $side ) {
+			$have = $tally( $side );
+			foreach ( $drop as $k => $n ) {
+				$drop[ $k ] = min( $n, $have[ $k ] ?? 0 );
+			}
+		}
+		$drop = array_filter( $drop );
+		if ( [] === $drop ) {
+			return [ $new, $bases ];
+		}
+		$strip = static function ( array $list ) use ( $drop, $key ): array {
+			$left = $drop;
+			$out  = [];
+			foreach ( $list as $one ) {
+				$k = $key( $one );
+				if ( ( $left[ $k ] ?? 0 ) > 0 ) {
+					--$left[ $k ];
+					continue;
+				}
+				$out[] = $one;
+			}
+			return $out;
+		};
+		return [ $strip( $new ), array_map( static fn( $side ) => null === $side ? null : $strip( $side ), $bases ) ];
 	}
 
 	/**
@@ -481,6 +785,29 @@ final class YSShortcodeGuard {
 	 * @param array<int, array<string, string>> $out   發現。
 	 */
 	private static function scan_string( string $text, string $path, int $depth, array &$out ): void {
+		// 1.4.0 複審 D3：超過時間上限：這段整段當一個發現（這段沒變才算舊的）；看到一半超過的也補一個。
+		if ( self::out_of_time() ) {
+			$out[] = self::budget_finding( $text, $path );
+			return;
+		}
+		try {
+			self::scan_string_body( $text, $path, $depth, $out );
+		} finally {
+			if ( self::out_of_time() ) {
+				$out[] = self::budget_finding( $text, $path );
+			}
+		}
+	}
+
+	/**
+	 * scan_string() 的本體。
+	 *
+	 * @param string                            $text  字串。
+	 * @param string                            $path  鍵路徑。
+	 * @param int                               $depth 深度。
+	 * @param array<int, array<string, string>> $out   發現。
+	 */
+	private static function scan_string_body( string $text, string $path, int $depth, array &$out ): void {
 		$start = count( $out );
 		// 1.4.0 第四次審查 A：開頭就是名稱的（沒有 [）也要看，放在「沒有 [ 就不用看」前面。
 		self::scan_lead( $text, $path, $out );
@@ -505,6 +832,8 @@ final class YSShortcodeGuard {
 		$plain = false === strpos( $text, '[' ) && false === stripos( $text, '\\u005b' ) && false === strpos( $text, '&#' ) && false === strpos( $text, '\\' );
 		if ( ! $plain ) {
 			self::scan_text( $text, $path, 'o', $depth, $out );
+			// 1.4.0 複審 D3 B-3：名稱、方括號或實體被其他已註冊的短代碼（包裝）切開（各個包裝回傳的不一樣，拆包裝的樣子拼不出）。
+			self::scan_wrapper_splits( $text, $path, 'o', $out );
 			// 1.4.0 複審 C：先檢查後過濾——存檔或輸出前被過濾掉的東西可以把名稱拆開（[jet<x></x>_engine …] 過 wp_kses_post 就是
 			// [jet_engine …]）；過濾後的幾種樣子也看。
 			// 1.4.0 複審 D：過濾後的樣子找到的，跟這個字串已經找到的（原文、前面幾種樣子）同一個短代碼就不重複記，
@@ -513,6 +842,7 @@ final class YSShortcodeGuard {
 			foreach ( self::filtered_views( $text ) as $filtered ) {
 				$tmp = [];
 				self::scan_text( $filtered, $path, 'f', $depth, $tmp );
+				self::scan_wrapper_splits( $filtered, $path, 'f', $tmp );
 				$out = array_merge( $out, self::fresh_only( $tmp, array_slice( $out, $start ) ) );
 			}
 		}
@@ -598,6 +928,10 @@ final class YSShortcodeGuard {
 		if ( null !== self::$views_memo && self::$views_memo[0] === $text ) {
 			return self::$views_memo[1];
 		}
+		// 1.4.0 複審 D3：超過時間上限就不再展開（呼叫端 scan_string 補一個整段的發現）；沒展開完的不記住。
+		if ( self::out_of_time() ) {
+			return [ 'o' => $text ];
+		}
 		self::$regex_failed = false;
 		$out  = [ 'o' => $text ];
 		$seen = [ $text => true ];
@@ -623,6 +957,9 @@ final class YSShortcodeGuard {
 					$left[] = $one;
 					continue;
 				}
+				if ( self::out_of_time() ) {
+					break 2;
+				}
 				foreach ( self::view_steps( $one, $chain ) as $step => $result ) {
 					if ( isset( $seen[ $result ] ) ) {
 						continue;
@@ -647,6 +984,9 @@ final class YSShortcodeGuard {
 		$over = self::$regex_failed;
 		if ( ! $over && [] !== $left ) {
 			$over = self::suspicious( $text, self::name_counts( $out ) );
+		}
+		if ( self::out_of_time() ) {
+			return $out;
 		}
 		self::$views_memo = [ $text, $out, $over ];
 		return $out;
@@ -739,6 +1079,31 @@ final class YSShortcodeGuard {
 	 */
 	private static function fragment_forms( string $text ): array {
 		if ( '' === $text ) {
+			return array_fill( 0, 12, '' );
+		}
+		// 1.4.0 複審 D3 B-1：片段先拿掉控制字元、註解的開頭結尾與標籤（kses 的切法、strip_tags 的切法各一種）再洗一次：
+		// 樣子那邊 kses 會把註解裡的標籤拿掉（「<!-- [jet<x>_enginex -->」變成「[jet_enginex」，數到名稱開頭），這邊也要數到，兩邊才同一把尺。
+		$forms = self::fragment_base( $text );
+		$bare  = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $text );
+		foreach ( [ self::KSES_TAG, self::STRIP_TAG ] as $regex ) {
+			$strip = null === $bare ? null : preg_replace( [ '/<!--|-->/', $regex ], '', $bare );
+			if ( null === $strip ) {
+				self::$norm_failed = true;
+				$strip             = $text;
+			}
+			$forms = array_merge( $forms, self::fragment_base( $strip ) );
+		}
+		return $forms;
+	}
+
+	/**
+	 * fragment_forms() 的四種洗法（原樣；換括號、拿掉控制字元、%5b 換括號刪其他 %xx、拿掉反斜線；同上但 stripcslashes；同上但 %xx 全刪）。
+	 *
+	 * @param string $text 片段。
+	 * @return string[]
+	 */
+	private static function fragment_base( string $text ): array {
+		if ( '' === $text ) {
 			return [ '', '', '', '' ];
 		}
 		$base = preg_replace( [ '/&#0*91;|\\\\+(?:x5b|0*133|u005b)/i', '/&#0*93;|\\\\+(?:x5d|0*135|u005d)/i', '/[\x00-\x08\x0B\x0C\x0E-\x1F]/' ], [ '[', ']', '' ], $text );
@@ -780,10 +1145,26 @@ final class YSShortcodeGuard {
 		}
 		$others = self::other_tags( $text );
 		if ( [] !== $others ) {
-			$views['w'] = self::unwrap( $text, $others, true );
-			$views['z'] = self::unwrap( $text, $others, false );
+			$views += self::wrap_views( $text, $others );
 		}
 		return array_filter( $views, static fn( string $one ): bool => $one !== $text );
+	}
+
+	/**
+	 * 1.4.0 複審 D3 B-2：拆包裝的樣子，每一輪各一個（w、w2、w3：換成包住的內容；z、z2、z3：換成空字串）。
+	 *
+	 * @param string   $text   文字。
+	 * @param string[] $others 第一輪的其他已註冊短代碼。
+	 * @return array<string, string>
+	 */
+	private static function wrap_views( string $text, array $others ): array {
+		$out = [];
+		foreach ( [ 'w' => true, 'z' => false ] as $step => $keep ) {
+			foreach ( self::unwrap_rounds( $text, $others, $keep ) as $i => $one ) {
+				$out[ 0 === $i ? $step : $step . ( $i + 1 ) ] = $one;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -844,6 +1225,10 @@ final class YSShortcodeGuard {
 		$todo  = [ [] ];
 		$total = [];
 		while ( [] !== $todo ) {
+			// 1.4.0 複審 D3：超過時間上限算可疑（不記住）。
+			if ( self::out_of_time() ) {
+				return null;
+			}
 			$alt = array_shift( $todo );
 			ksort( $alt );
 			$id = implode( ',', array_keys( $alt ) );
@@ -871,6 +1256,9 @@ final class YSShortcodeGuard {
 				}
 			}
 		}
+		if ( self::out_of_time() ) {
+			return null;
+		}
 		if ( count( self::$norm_memo ) >= self::NORM_MEMO_MAX ) {
 			self::$norm_memo = [];
 		}
@@ -893,6 +1281,9 @@ final class YSShortcodeGuard {
 		$one               = $text;
 		self::$norm_failed = false;
 		for ( $pass = 0; $pass < self::NORM_PASSES; $pass++ ) {
+			if ( self::out_of_time() ) {
+				return null;
+			}
 			$prev = $one;
 			// 拆包裝要不要排在每一趟的最前面（標籤、註解裡的包裝短代碼先拆開，再拿掉標籤；真的過濾可能先 w 後 t）。
 			if ( isset( $alt['wrapfirst'] ) ) {
@@ -1063,16 +1454,20 @@ final class YSShortcodeGuard {
 		if ( false !== strpos( $text, '&#' ) && 'e' !== $last ) {
 			$steps['e'] = static fn( string $s ): string => self::unescape_brackets( $s );
 		}
-		$others = self::other_tags( $text );
-		if ( [] !== $others ) {
-			$steps['w'] = static fn( string $s ): string => self::unwrap( $s, $others, true );
-			$steps['z'] = static fn( string $s ): string => self::unwrap( $s, $others, false );
-		}
 		$out = [];
 		foreach ( $steps as $step => $fn ) {
 			$result = $fn( $text );
 			if ( $result !== $text ) {
 				$out[ $step ] = $result;
+			}
+		}
+		// 1.4.0 複審 D3 B-2：拆包裝每一輪各算一個樣子（每一輪照當下的文字重找名稱）。
+		$others = self::other_tags( $text );
+		if ( [] !== $others ) {
+			foreach ( self::wrap_views( $text, $others ) as $step => $result ) {
+				if ( $result !== $text ) {
+					$out[ $step ] = $result;
+				}
 			}
 		}
 		return $out;
@@ -1148,13 +1543,28 @@ final class YSShortcodeGuard {
 	 * @param bool     $keep 換成包住的內容（false＝空字串）。
 	 */
 	private static function unwrap( string $text, array $tags, bool $keep ): string {
-		$kept = null;
-		$out  = self::wrap( $text, $tags, $keep, $kept );
+		$rounds = self::unwrap_rounds( $text, $tags, $keep );
+		return [] === $rounds ? $text : (string) end( $rounds );
+	}
+
+	/**
+	 * 1.4.0 複審 D3 B-2：拆包裝每一輪的結果（跟前一輪不同的才有；每一輪照當下的文字重找名稱，同 WordPress 每次 do_shortcode）。
+	 * 每一輪的結果各自當一個樣子：中間那一輪拼出的被拒短代碼，在 WordPress 是那一次 do_shortcode 就執行，下一輪拆包裝可能把它吞掉。
+	 *
+	 * @param string   $text 文字。
+	 * @param string[] $tags 第一輪的短代碼名稱。
+	 * @param bool     $keep 換成包住的內容（false＝空字串）。
+	 * @return string[]
+	 */
+	private static function unwrap_rounds( string $text, array $tags, bool $keep ): array {
+		$kept   = null;
+		$rounds = [];
+		$out    = self::wrap( $text, $tags, $keep, $kept, $rounds );
 		if ( null === $out ) {
 			self::$regex_failed = true; // 1.4.0 複審 D2 S2：拆不開（正則出錯）時這個樣子少算了，edge_views 當可疑。
-			return $text;
+			return [];
 		}
-		return $out;
+		return $rounds;
 	}
 
 	/**
@@ -1165,20 +1575,33 @@ final class YSShortcodeGuard {
 	 * - S3：不用一條正則找開頭加結尾（get_shortcode_regex 每個開頭都往後找結尾，沒有結尾的開頭多又長時是開頭數×長度）：
 	 *   開頭用一條正則找（屬性段佔有式），結尾位置事先依名稱列好、照順序往後走，整段是線性的。
 	 * - B1：$kept 不是 null 時，被拿掉的部分（屬性、整段）裡的名稱算進去（保守檢查用）。
+	 * - 1.4.0 複審 D3 B-2：第二輪起照當下的文字重找名稱（other_tags；WordPress 每次 do_shortcode 都重找，第一輪拆完留下的「[包裝"…」
+	 *   下一次 WordPress 不認得是包裝，不能再拆）；每一輪的結果記在 $rounds。
 	 * 正則出錯回 null。
 	 *
-	 * @param string                  $text 文字。
-	 * @param string[]                $tags 短代碼名稱。
-	 * @param bool                    $keep 換成包住的內容（false＝空字串）。
-	 * @param array<string, int>|null $kept 被拿掉的名稱次數（就地加；null＝不數）。
+	 * @param string                  $text   文字。
+	 * @param string[]                $tags   第一輪的短代碼名稱。
+	 * @param bool                    $keep   換成包住的內容（false＝空字串）。
+	 * @param array<string, int>|null $kept   被拿掉的名稱次數（就地加；null＝不數）。
+	 * @param string[]|null           $rounds 每一輪的結果（跟前一輪不同的才記）。
 	 */
-	private static function wrap( string $text, array $tags, bool $keep, ?array &$kept ): ?string {
-		if ( [] === $tags ) {
-			return $text;
-		}
-		$names = implode( '|', array_map( static fn( string $tag ): string => preg_quote( $tag, '/' ), $tags ) );
-		$open  = '/\[(\[?)(' . $names . ')(?![\w-])[^\]\/]*+(?:\/(?!\])[^\]\/]*+)*+(\/?)\]/';
+	private static function wrap( string $text, array $tags, bool $keep, ?array &$kept, ?array &$rounds = null ): ?string {
 		for ( $i = 0; $i < 3; $i++ ) {
+			if ( $i > 0 ) {
+				$failed             = self::$regex_failed;
+				self::$regex_failed = false;
+				$tags               = self::other_tags( $text );
+				$broken             = self::$regex_failed;
+				self::$regex_failed = $failed || $broken;
+				if ( $broken ) {
+					return null;
+				}
+			}
+			if ( [] === $tags ) {
+				break;
+			}
+			$names = implode( '|', array_map( static fn( string $tag ): string => preg_quote( $tag, '/' ), $tags ) );
+			$open  = '/\[(\[?)(' . $names . ')(?![\w-])[^\]\/]*+(?:\/(?!\])[^\]\/]*+)*+(\/?)\]/';
 			$found = preg_match_all( $open, $text, $m, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
 			if ( false === $found ) {
 				return null;
@@ -1239,6 +1662,9 @@ final class YSShortcodeGuard {
 				break;
 			}
 			$text = $next;
+			if ( null !== $rounds ) {
+				$rounds[] = $text;
+			}
 		}
 		return $text;
 	}
@@ -1369,6 +1795,57 @@ final class YSShortcodeGuard {
 		// （動態標籤的 after、巨集換成的標題、下一個欄位）就是完整的短代碼。任何欄位都擋，誤擋可以接受（照字面寫 &#x5B;）。
 		if ( '[' === substr( rtrim( $tail ), -1 ) ) {
 			$out[] = self::finding( '', '結尾單獨一個 [：後面接上以短代碼名稱開頭的文字（例如動態標籤的 after、JetEngine 巨集換成的標題）就是完整的短代碼；照字面顯示 [ 請寫 &#x5B;', '[', $path, $view, true );
+		}
+	}
+
+	/**
+	 * 1.4.0 複審 D3 B-3：被拒的名稱、方括號、實體或反斜線跳脫，被其他已註冊的短代碼（包裝）從中間切開：
+	 * - 「[」加被拒名稱（含 elementor-template）的開頭幾個字，後面緊接包裝短代碼的開頭或結尾（例「[名稱前段[包裝 …]…[/包裝]名稱後段 …]」）；
+	 * - 單獨的「[」後面緊接包裝的結尾（「[包裝][[/包裝]名稱…」：包裝回傳內容「[」，接上後面的名稱）；
+	 * - 「&」「&#」加數字的開頭、反斜線加跳脫的開頭，後面緊接包裝短代碼的開頭或結尾（包裝拿掉後接成 &#91;、\x5b，換回 [）。
+	 * 同一次 do_shortcode 裡各個包裝回傳的不一樣（找不到附件的 gallery、playlist 回空字串，沒有說明的 caption 回包住的內容），
+	 * 拆包裝的樣子（全部留內容或全部丟掉）拼不出這種混合；一般內容不會這樣寫，直接當發現（保守；同一段原樣送回算舊的）。
+	 * 其他切法（例「[」緊接包裝的開頭：跟跳脫寫法 [[包裝]] 分不開，不在這裡擋）由最後的實際執行偵測（probe_diff()）擋。
+	 *
+	 * @param string                            $text 文字。
+	 * @param string                            $path 鍵路徑。
+	 * @param string                            $view 掃法。
+	 * @param array<int, array<string, string>> $out  發現。
+	 */
+	private static function scan_wrapper_splits( string $text, string $path, string $view, array &$out ): void {
+		if ( false === strpos( $text, '[' ) ) {
+			return;
+		}
+		$failed = self::$regex_failed;
+		$others = self::other_tags( $text );
+		self::$regex_failed = $failed;
+		if ( [] === $others ) {
+			return;
+		}
+		$prefix = [];
+		foreach ( self::guard_names() as $name ) {
+			for ( $k = strlen( $name ); $k >= 1; $k-- ) {
+				$prefix[ (string) substr( $name, 0, $k ) ] = $name;
+			}
+		}
+		$heads = array_map( 'strval', array_keys( $prefix ) );
+		usort( $heads, static fn( string $a, string $b ): int => strlen( $b ) <=> strlen( $a ) );
+		$quote = static fn( array $list ): string => implode( '|', array_map( static fn( string $one ): string => preg_quote( $one, '/' ), $list ) );
+		$alts  = '(?:' . $quote( $others ) . ')(?![\w-])';
+		$wraps = '\[\/?' . $alts;
+		$regex = '/\[(' . $quote( $heads ) . ')' . $wraps . '|\[\[\/' . $alts . '|(?:&(?:#[xX]?[0-9a-fA-F]*)?|\\\\(?:[xX][0-9a-fA-F]?|u[0-9a-fA-F]{0,3}|[0-7]{1,2})?)' . $wraps . '/';
+		$found = preg_match_all( $regex, $text, $m, PREG_SET_ORDER );
+		if ( false === $found ) {
+			$out[] = self::finding( '?', '內容太大，沒辦法檢查被包裝短代碼切開的名稱', $text, $path, $view );
+			return;
+		}
+		foreach ( $m as $one ) {
+			$head  = isset( $one[1] ) ? (string) $one[1] : '';
+			$tag   = '' !== $head ? (string) ( $prefix[ $head ] ?? '?' ) : '?';
+			$why   = '' !== $head
+				? '短代碼名稱 ' . $tag . ' 被其他已註冊的短代碼（包裝）從中間切開：各個包裝執行後回傳的不一樣（找不到附件的 gallery 回空字串、caption 回包住的內容），接起來就是完整的 [' . $tag . ']'
+				: '「&」、實體或反斜線跳脫被其他已註冊的短代碼（包裝）從中間切開：包裝執行後接成 &#91;、\x5b，再換回 [，就能拼出會讀資料的短代碼';
+			$out[] = self::finding( $tag, $why, $one[0], $path, $view );
 		}
 	}
 
@@ -1676,6 +2153,22 @@ final class YSShortcodeGuard {
 	 * @param string $after  after。
 	 */
 	public static function edge_problem( string $before, string $after ): ?string {
+		return self::budgeted(
+			static function () use ( $before, $after ): ?string {
+				$why = self::edge_body( $before, $after );
+				// 1.4.0 複審 D3：超過時間上限（樣子沒看完）不收。
+				return null === $why && self::out_of_time() ? 'before／after 太長或組合太多，檢查超過時間上限，沒辦法確認。請改成單純的短文字' : $why;
+			}
+		);
+	}
+
+	/**
+	 * edge_problem() 的本體。
+	 *
+	 * @param string $before before。
+	 * @param string $after  after。
+	 */
+	private static function edge_body( string $before, string $after ): ?string {
 		self::begin();
 		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
 		// 1.4.0 複審 D1：過濾組合多到展開不完、沒展開的樣子又可疑的，不收。
@@ -1714,8 +2207,9 @@ final class YSShortcodeGuard {
 	 * elementor-template：id 要是已發布、沒有密碼的文章，或綁定帳號能編輯它；可以回 null，不行回原因。
 	 *
 	 * @param array<string, string> $atts 屬性。
+	 * @param int|null              $user 1.4.0 複審 D3：看哪個帳號能不能編輯（null＝目前的帳號；實際執行偵測時目前的帳號是訪客，傳綁定帳號）。
 	 */
-	private static function template_problem( array $atts ): ?string {
+	private static function template_problem( array $atts, ?int $user = null ): ?string {
 		$raw = trim( (string) ( $atts['id'] ?? '' ) );
 		if ( '' === $raw ) {
 			return null; // 沒有 id 不輸出任何東西。
@@ -1727,7 +2221,8 @@ final class YSShortcodeGuard {
 		if ( ! $post instanceof \WP_Post ) {
 			return '輸出任意 Elementor 文章；找不到 #' . $raw;
 		}
-		if ( ( 'publish' === $post->post_status && '' === (string) $post->post_password ) || current_user_can( 'edit_post', $post->ID ) ) {
+		$can = null === $user ? current_user_can( 'edit_post', $post->ID ) : ( $user > 0 && user_can( $user, 'edit_post', $post->ID ) );
+		if ( ( 'publish' === $post->post_status && '' === (string) $post->post_password ) || $can ) {
 			return null;
 		}
 		return '輸出任意 Elementor 文章（不看文章狀態）；#' . $post->ID . ' 不是公開的已發布文章（狀態 ' . $post->post_status . ( '' !== (string) $post->post_password ? '、有密碼' : '' ) . '），綁定帳號也不能編輯它';
@@ -1775,6 +2270,568 @@ final class YSShortcodeGuard {
 		}
 		$out   = array_slice( $out, 0, self::MAX_FINDINGS );
 		$out[] = self::finding( '?', '會讀資料的短代碼超過 ' . self::MAX_FINDINGS . ' 個，沒辦法逐一跟舊內容比對', is_string( $whole ) ? $whole : (string) wp_json_encode( $whole ), '', 'cap' );
+		return $out;
+	}
+
+	/* ───────────── 實際執行偵測（1.4.0 複審 D3） ───────────── */
+
+	/**
+	 * 1.4.0 複審 D3：最後一道。靜態檢查用正則模擬 WordPress（拆包裝、過濾、實體…），模擬跟 WordPress 實際的行為總有對不上的地方
+	 * （好幾次 do_shortcode 之間名稱重找、各個包裝回傳的不一樣、輸出裡的 &#91; 換回 […）；這裡直接用 WordPress 的 do_shortcode 跑：
+	 * - 每段會跑短代碼的文字（有 [，或解實體、stripcslashes 之後有 [）最多跑 PROBE_ROUNDS 輪（輸出不變就停）；第一輪之前與每兩輪之間，
+	 *   另外分別套 wp_kses_post、stripcslashes、解實體（十六進位的 &#x5B;、&#x5D; 不解：那是 rule() 教的照字面寫法），組合最多 PROBE_MAX_RUNS 次。
+	 * - 被拒的短代碼（含 ys_mcp_data_shortcodes 加的、jet-engine 連字號寫法，與判斷不過的 elementor-template）在 pre_do_shortcode_tag
+	 *   最前面（PHP_INT_MIN）攔下：記下名稱與屬性、內容的指紋，回傳空字串（不執行）；最後面（PHP_INT_MAX）再擋一次。站上沒註冊的被拒名稱
+	 *   偵測期間暫時註冊成空的（外掛之後啟用也算），結束拿掉。公開的 elementor-template 也不執行（不輸出別篇的內容）。
+	 * - 其他短代碼照常執行（等同匿名訪客看這一頁：目前帳號換成 0、global $post 換成存的那一篇），輸出用 ob 收掉；同樣的短代碼不重跑。
+	 *   執行時丟例外：記成一個發現（名稱與屬性的指紋，舊內容同一個照收）；整段 do_shortcode 出錯、正則出錯：這段當有發現。
+	 * - 每個指紋取各條路徑（輪與轉換的組合）裡最多的次數，同一把尺跑寫入前的值（各基準取多的）；多出來的算新的，其他是舊的。
+	 * 跟舊值同一個鍵、一字不差的字串不跑（數量一樣，比較結果不變）。文字超過大小上限、時間上限、組合上限：新的那一邊算有發現（請拆小）。
+	 *
+	 * @param array<int, array>             $new    [ 鍵, 路徑, 文字, 太深 ]。
+	 * @param array<int, array<int, array>|null> $bases 基準（同格式；null＝沒有）。
+	 * @param \WP_Post|null                 $target 偵測時的 global $post。
+	 * @return array{fresh: array<int, array<string, string>>, legacy: array<int, array<string, string>>}
+	 */
+	private static function probe_diff( array $new, array $bases, ?\WP_Post $target ): array {
+		$none = [
+			'fresh'  => [],
+			'legacy' => [],
+		];
+		$pick = static fn( array $list ): array => array_values( array_filter( $list, static fn( array $one ): bool => empty( $one[3] ) && self::probe_wanted( (string) $one[2] ) ) );
+		$new  = $pick( $new );
+		if ( [] === $new ) {
+			return $none;
+		}
+		$bases            = array_map( static fn( $side ) => null === $side ? null : $pick( $side ), $bases );
+		[ $new, $bases ]  = self::cancel( $new, $bases, static fn( string $key ): string => $key, true );
+		if ( [] === $new ) {
+			return $none;
+		}
+		self::begin();
+		return self::probing(
+			$target,
+			static function () use ( $new, $bases, $target ): array {
+				$counts = [];
+				$where  = [];
+				$fps    = [];
+				$infos  = [];
+				$fresh  = [];
+				foreach ( $new as [ $key, $path, $text ] ) {
+					[ $got, $why, $info ] = self::probe_leaf( $text, $target );
+					if ( null === $got ) {
+						$fresh[] = self::finding( '?', $why, $text, $path, 'p' );
+						continue;
+					}
+					foreach ( $got as $fp => $n ) {
+						$k            = md5( $key ) . '|' . $fp;
+						$counts[ $k ] = ( $counts[ $k ] ?? 0 ) + $n;
+						$where[ $k ]  = $where[ $k ] ?? $path;
+						$fps[ $k ]    = $fp;
+						$infos[ $fp ] = $info[ $fp ] ?? [ '?', '會讀資料', $fp ];
+					}
+				}
+				$pool = [];
+				foreach ( $bases as $side ) {
+					$count = [];
+					foreach ( null === $side ? [] : $side as [ $key, , $text ] ) {
+						// 基準那邊沒辦法完成的算 0（新的那邊照樣比，多出來的算新的）。
+						[ $got ] = self::probe_leaf( $text, $target );
+						foreach ( null === $got ? [] : $got as $fp => $n ) {
+							$k           = md5( $key ) . '|' . $fp;
+							$count[ $k ] = ( $count[ $k ] ?? 0 ) + $n;
+						}
+					}
+					foreach ( $count as $k => $n ) {
+						$pool[ $k ] = max( $pool[ $k ] ?? 0, $n );
+					}
+				}
+				$legacy = [];
+				foreach ( $counts as $k => $n ) {
+					$info = $infos[ $fps[ $k ] ];
+					$f    = self::finding( $info[0], $info[1], $info[2], $where[ $k ], 'p' );
+					$have = $pool[ $k ] ?? 0;
+					for ( $i = 0; $i < min( $n, self::MAX_FINDINGS ); $i++ ) {
+						if ( $i < $have ) {
+							$legacy[] = $f;
+						} else {
+							$fresh[] = $f;
+						}
+					}
+				}
+				return [
+					'fresh'  => $fresh,
+					'legacy' => $legacy,
+				];
+			}
+		);
+	}
+
+	/**
+	 * 1.4.0 複審 D3：值裡每個字串的實際執行偵測結果，一個攔到的（或沒辦法完成的字串）一個發現（路徑同 scan_value；sig 前面加 p:，
+	 * 跟靜態檢查的發現分開數）。給 Elementor 的元素指紋用（YSElementorRules::literal_fingerprints：寫入前頁面上的指紋算舊的、新的拒收）。
+	 * 同一個請求裡同樣的文字不重跑（頁面寫入時同一份設定會算好幾次指紋）。
+	 *
+	 * @param mixed         $value  值。
+	 * @param \WP_Post|null $target 偵測時的 global $post。
+	 * @return array<int, array<string, string>>
+	 */
+	public static function probe_value( $value, ?\WP_Post $target = null ): array {
+		$leaves = array_values( array_filter( self::leaves( $value ), static fn( array $leaf ): bool => ! $leaf[2] && self::probe_wanted( $leaf[1] ) ) );
+		if ( [] === $leaves ) {
+			return [];
+		}
+		return self::budgeted(
+			static function () use ( $leaves, $target ): array {
+				self::begin();
+				return self::probing(
+					$target,
+					static function () use ( $leaves, $target ): array {
+						$out = [];
+						foreach ( $leaves as [ $path, $text ] ) {
+							[ $got, $why, $info ] = self::probe_leaf( $text, $target );
+							$found                = null === $got ? [ self::finding( '?', $why, $text, $path, 'p' ) ] : [];
+							foreach ( null === $got ? [] : $got as $fp => $n ) {
+								$one = $info[ $fp ] ?? [ '?', '會讀資料', $fp ];
+								$f   = self::finding( $one[0], $one[1], $one[2], $path, 'p' );
+								for ( $i = 0; $i < min( $n, self::MAX_FINDINGS ); $i++ ) {
+									$found[] = $f;
+								}
+							}
+							foreach ( $found as $f ) {
+								$f['sig'] = 'p:' . $f['sig'];
+								$out[]    = $f;
+							}
+							if ( count( $out ) >= self::MAX_FINDINGS ) {
+								break;
+							}
+						}
+						return self::capped( $out, array_column( $leaves, 1 ) );
+					}
+				);
+			}
+		);
+	}
+
+	/**
+	 * 一個字串的實際執行偵測（在 probing() 裡呼叫）：[ 指紋 => 次數, '', 指紋的說明 ]；沒辦法完成回 [ null, 原因, [] ]。
+	 * 同一個請求裡同樣的文字、目標文章、被拒名稱、已註冊的短代碼記住結果（頁面寫入時同一份設定會算好幾次）；超過時間上限的不記。
+	 *
+	 * @param string        $text   文字。
+	 * @param \WP_Post|null $target 偵測時的 global $post。
+	 * @return array{0: array<string, int>|null, 1: string, 2: array<string, array{0: string, 1: string, 2: string}>}
+	 */
+	private static function probe_leaf( string $text, ?\WP_Post $target ): array {
+		global $shortcode_tags;
+		$limit = apply_filters( self::BYTES_FILTER, self::PROBE_MAX_BYTES );
+		$limit = is_numeric( $limit ) && (int) $limit > 0 ? (int) $limit : self::PROBE_MAX_BYTES;
+		if ( strlen( $text ) > $limit ) {
+			return [ null, '文字超過實際執行偵測的大小上限（' . $limit . ' 位元組），沒辦法確認；請把內容拆小，分幾次寫入', [] ];
+		}
+		$memo = md5( $text ) . '|' . ( null === $target ? 0 : (int) $target->ID ) . '|' . md5( implode( "\n", self::guard_names() ) )
+			. '|' . md5( implode( "\n", array_keys( is_array( $shortcode_tags ) ? $shortcode_tags : [] ) ) );
+		if ( isset( self::$probe_memo[ $memo ] ) ) {
+			return self::$probe_memo[ $memo ];
+		}
+		[ $got, $fail ] = self::probe_text( $text );
+		$info           = [];
+		foreach ( null === $got ? [] : array_keys( $got ) as $fp ) {
+			$info[ $fp ] = self::$probe['info'][ $fp ] ?? [ '?', '會讀資料', $fp ];
+		}
+		$result = [ $got, null === $got ? self::probe_fail_why( $fail ) : '', $info ];
+		if ( 'budget' !== $fail ) {
+			if ( count( self::$probe_memo ) >= self::PROBE_MEMO_MAX ) {
+				self::$probe_memo = [];
+			}
+			self::$probe_memo[ $memo ] = $result;
+		}
+		return $result;
+	}
+
+	/**
+	 * 這段文字要不要跑實際執行偵測：有 [，或 stripcslashes、解實體之後有 [（do_shortcode 沒有 [ 什麼都不做）。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function probe_wanted( string $text ): bool {
+		if ( false !== strpos( $text, '[' ) ) {
+			return true;
+		}
+		if ( false !== strpos( $text, '\\' ) && false !== strpos( stripcslashes( $text ), '[' ) ) {
+			return true;
+		}
+		return false !== strpos( $text, '&' ) && false !== strpos( self::probe_decode( $text ), '[' );
+	}
+
+	/**
+	 * 偵測沒辦法完成時的原因。
+	 *
+	 * @param string $fail budget、runs、error。
+	 */
+	private static function probe_fail_why( string $fail ): string {
+		if ( 'budget' === $fail ) {
+			return '檢查超過時間上限（' . self::$budget . ' 秒），實際執行偵測沒有跑完，沒辦法確認；請把內容拆小，分幾次寫入';
+		}
+		if ( 'runs' === $fail ) {
+			return '實際執行偵測的輪數與轉換組合超過上限（' . self::PROBE_MAX_RUNS . ' 次），沒辦法確認；請把內容拆小，或少用跳脫、實體與巢狀的短代碼';
+		}
+		return '實際執行偵測時 do_shortcode 出錯（例外或正則錯誤），沒辦法確認這段會執行哪些短代碼';
+	}
+
+	/**
+	 * 偵測期間的環境：目前帳號換成訪客（0）、global $post 換成 $target、ob 收掉直接輸出的、第三方的警告不輸出、
+	 * pre_do_shortcode_tag 前後各掛一個（只在偵測期間有作用）、沒註冊的被拒名稱暫時註冊成空的。try／finally 一定全部還原。
+	 * 已經在偵測裡（第三方短代碼又呼叫到檢查）時直接跑，沿用外層的環境。
+	 *
+	 * @param \WP_Post|null $target 偵測時的 global $post。
+	 * @param callable      $fn     要跑的。
+	 * @return mixed
+	 */
+	private static function probing( ?\WP_Post $target, callable $fn ) {
+		if ( null !== self::$probe ) {
+			return $fn();
+		}
+		$user    = wp_get_current_user();
+		$had     = array_key_exists( 'post', $GLOBALS );
+		$prev    = $had ? $GLOBALS['post'] : null;
+		$level   = ob_get_level();
+		$stack   = $GLOBALS['wp_current_filter'] ?? []; // 例外穿過 apply_filters 時 WordPress 不會把 hook 名稱拿掉，結束時照原樣還原。
+		$added   = [];
+		$handled = false;
+		$first   = static fn( $out, $tag, $attr = '', $m = [] ) => self::probe_pre( $out, (string) $tag, $attr, is_array( $m ) ? $m : [], true );
+		$last    = static fn( $out, $tag, $attr = '', $m = [] ) => self::probe_pre( $out, (string) $tag, $attr, is_array( $m ) ? $m : [], false );
+		self::$probe = [
+			'hits'  => [],
+			'info'  => [],
+			'cache' => [],
+			'user'  => (int) $user->ID,
+		];
+		try {
+			wp_set_current_user( 0 );
+			$GLOBALS['post'] = $target; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 偵測期間模擬看這一篇，finally 還原。
+			set_error_handler( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- 第三方短代碼的警告不進回應；finally 還原。
+				static fn( int $no ): bool => 0 !== ( $no & ( E_WARNING | E_NOTICE | E_USER_WARNING | E_USER_NOTICE | E_DEPRECATED | E_USER_DEPRECATED ) )
+			);
+			$handled = true;
+			ob_start();
+			add_filter( 'pre_do_shortcode_tag', $first, PHP_INT_MIN, 4 );
+			add_filter( 'pre_do_shortcode_tag', $last, PHP_INT_MAX, 4 );
+			foreach ( array_merge( array_keys( self::$names ), [ self::TEMPLATE ] ) as $tag ) {
+				if ( ! shortcode_exists( (string) $tag ) && 1 !== preg_match( '@[<>&/\[\]\x00-\x20=]@', (string) $tag ) ) {
+					add_shortcode( (string) $tag, '__return_empty_string' );
+					$added[] = (string) $tag;
+				}
+			}
+			return $fn();
+		} finally {
+			while ( ob_get_level() > $level && ob_end_clean() ) {
+				continue;
+			}
+			remove_filter( 'pre_do_shortcode_tag', $first, PHP_INT_MIN );
+			remove_filter( 'pre_do_shortcode_tag', $last, PHP_INT_MAX );
+			foreach ( $added as $tag ) {
+				remove_shortcode( $tag );
+			}
+			if ( $handled ) {
+				restore_error_handler();
+			}
+			if ( $had ) {
+				$GLOBALS['post'] = $prev; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 還原。
+			} else {
+				unset( $GLOBALS['post'] );
+			}
+			$GLOBALS['wp_current_filter'] = $stack; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 還原。
+			wp_set_current_user( (int) $user->ID );
+			$GLOBALS['current_user'] = $user; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 還原成原本的物件。
+			self::$probe = null;
+		}
+	}
+
+	/**
+	 * pre_do_shortcode_tag（偵測期間）：被拒的與 elementor-template 一律不執行（$first 時判斷並記下；照 do_shortcode_tag 留下只有一邊多的方括號）；
+	 * 其他短代碼在最後面（$first＝false）由 probe_call() 執行（別的外掛已經給了輸出的照用）。
+	 *
+	 * @param mixed                $out   前面的 filter 給的（false＝照常執行）。
+	 * @param string               $tag   名稱。
+	 * @param mixed                $attr  屬性。
+	 * @param array<int, mixed>    $m     do_shortcode_tag 的比對結果。
+	 * @param bool                 $first 最前面那一個。
+	 * @return mixed
+	 */
+	private static function probe_pre( $out, string $tag, $attr, array $m, bool $first ) {
+		if ( null === self::$probe ) {
+			return $out;
+		}
+		if ( isset( self::$names[ $tag ] ) || self::TEMPLATE === $tag ) {
+			if ( $first ) {
+				$why = isset( self::$names[ $tag ] ) ? self::$names[ $tag ] : self::template_problem( is_array( $attr ) ? $attr : [], (int) self::$probe['user'] );
+				if ( null !== $why ) {
+					self::probe_hit(
+						$tag . '|' . md5( (string) wp_json_encode( [ $attr, $m[5] ?? null ] ) ),
+						$tag,
+						$why . '（實際執行偵測：照 WordPress 執行短代碼時會被執行）',
+						(string) ( $m[0] ?? '[' . $tag . ']' )
+					);
+				}
+			}
+			return (string) ( $m[1] ?? '' ) . (string) ( $m[6] ?? '' );
+		}
+		if ( $first || false !== $out ) {
+			return $out;
+		}
+		return self::probe_call( $tag, $attr, $m );
+	}
+
+	/**
+	 * 偵測期間執行一個其他的短代碼（同 do_shortcode_tag：$m[1]＋輸出＋$m[6]，再套 do_shortcode_tag filter）。同樣的名稱、屬性、內容
+	 * 不重跑（用記下的輸出，裡面攔到的照樣算）；丟例外記成一個發現、輸出當空字串。
+	 *
+	 * @param string            $tag  名稱。
+	 * @param mixed             $attr 屬性。
+	 * @param array<int, mixed> $m    比對結果。
+	 */
+	private static function probe_call( string $tag, $attr, array $m ): string {
+		global $shortcode_tags;
+		$content = isset( $m[5] ) ? (string) $m[5] : null;
+		$key     = $tag . "\0" . (string) ( $m[3] ?? '' ) . "\0" . ( null === $content ? "\1" : $content );
+		if ( isset( self::$probe['cache'][ $key ] ) ) {
+			[ $inner, $delta ]     = self::$probe['cache'][ $key ];
+			self::$probe['hits'] = self::count_add( self::$probe['hits'], $delta );
+		} else {
+			$before = self::$probe['hits'];
+			$stack  = $GLOBALS['wp_current_filter'] ?? [];
+			try {
+				$inner = call_user_func( $shortcode_tags[ $tag ], $attr, $content, $tag );
+			} catch ( \Throwable $e ) {
+				$GLOBALS['wp_current_filter'] = $stack; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 例外穿過裡面的 apply_filters 時留下的 hook 名稱拿掉。
+				$inner = '';
+				self::probe_hit(
+					'!' . $tag . '|' . md5( (string) wp_json_encode( [ $attr, $content ] ) ),
+					'?',
+					'實際執行偵測時短代碼 [' . $tag . '] 出錯（' . get_class( $e ) . '），沒辦法確認它的輸出會接出什麼',
+					(string) ( $m[0] ?? '[' . $tag . ']' )
+				);
+			}
+			$inner = is_scalar( $inner ) ? (string) $inner : '';
+			$delta = self::count_sub( self::$probe['hits'], $before );
+			if ( count( self::$probe['cache'] ) < self::PROBE_CACHE_MAX ) {
+				self::$probe['cache'][ $key ] = [ $inner, $delta ];
+			}
+		}
+		$output = (string) ( $m[1] ?? '' ) . $inner . (string) ( $m[6] ?? '' );
+		return (string) apply_filters( 'do_shortcode_tag', $output, $tag, $attr, $m );
+	}
+
+	/**
+	 * 記下一個攔到的（指紋 => 次數；第一次記說明）。
+	 *
+	 * @param string $fp   指紋。
+	 * @param string $tag  名稱（? ＝出錯）。
+	 * @param string $why  原因。
+	 * @param string $text 短代碼原文。
+	 */
+	private static function probe_hit( string $fp, string $tag, string $why, string $text ): void {
+		self::$probe['hits'][ $fp ] = ( self::$probe['hits'][ $fp ] ?? 0 ) + 1;
+		if ( ! isset( self::$probe['info'][ $fp ] ) ) {
+			self::$probe['info'][ $fp ] = [ $tag, $why, $text ];
+		}
+	}
+
+	/**
+	 * 一段文字的實際執行偵測：每個指紋在各條路徑裡最多攔到幾次。回 [ 指紋 => 次數, '' ]，沒辦法完成回 [ null, 原因 ]（budget、runs、error）。
+	 *
+	 * @param string $text 文字。
+	 * @return array{0: array<string, int>|null, 1: string}
+	 */
+	private static function probe_text( string $text ): array {
+		$frontier = [ [ $text, [] ] ];
+		$best     = [];
+		$runs     = 0;
+		for ( $round = 0; $round < self::PROBE_ROUNDS && [] !== $frontier; $round++ ) {
+			// 這一輪要跑的：上一輪的輸出（第一輪是原文），加上各自套轉換的樣子；一樣的合併（次數取多的）。
+			$states = [];
+			$at     = [];
+			foreach ( $frontier as [ $one, $acc ] ) {
+				foreach ( self::probe_variants( $one ) as $variant ) {
+					$hash = md5( $variant );
+					if ( isset( $at[ $hash ] ) ) {
+						$states[ $at[ $hash ] ][1] = self::count_max( $states[ $at[ $hash ] ][1], $acc );
+						continue;
+					}
+					$at[ $hash ] = count( $states );
+					$states[]    = [ $variant, $acc ];
+				}
+			}
+			$next = [];
+			$at   = [];
+			foreach ( $states as [ $one, $acc ] ) {
+				// 沒有站上註冊的短代碼名稱（含偵測期間暫時註冊的被拒名稱）：do_shortcode 什麼都不做（同它自己開頭的判斷），不用跑。
+				if ( ! self::probe_has_tags( $one ) ) {
+					$best = self::count_max( $best, $acc );
+					continue;
+				}
+				if ( self::out_of_time() ) {
+					return [ null, 'budget' ];
+				}
+				if ( ++$runs > self::PROBE_MAX_RUNS ) {
+					return [ null, 'runs' ];
+				}
+				$ran = self::probe_once( $one );
+				if ( null === $ran ) {
+					return [ null, 'error' ];
+				}
+				$acc = self::count_add( $acc, $ran[1] );
+				if ( $ran[0] === $one ) {
+					$best = self::count_max( $best, $acc );
+					continue;
+				}
+				$hash = md5( $ran[0] );
+				if ( isset( $at[ $hash ] ) ) {
+					$next[ $at[ $hash ] ][1] = self::count_max( $next[ $at[ $hash ] ][1], $acc );
+					continue;
+				}
+				$at[ $hash ] = count( $next );
+				$next[]      = [ $ran[0], $acc ];
+			}
+			$frontier = $next;
+		}
+		foreach ( $frontier as [ , $acc ] ) {
+			$best = self::count_max( $best, $acc );
+		}
+		return [ $best, '' ];
+	}
+
+	/**
+	 * 跑一次 do_shortcode，回 [ 輸出, 這次攔到的 ]；丟例外、正則出錯回 null。
+	 *
+	 * @param string $text 文字。
+	 * @return array{0: string, 1: array<string, int>}|null
+	 */
+	private static function probe_once( string $text ): ?array {
+		$saved               = self::$probe['hits']; // 第三方短代碼又叫到檢查（巢狀）時，外層記到一半的不能被清掉。
+		self::$probe['hits'] = [];
+		preg_match( '/^/', '' ); // 清掉前一個正則的錯誤狀態。
+		$stack = $GLOBALS['wp_current_filter'] ?? [];
+		try {
+			$out = do_shortcode( $text );
+		} catch ( \Throwable $e ) {
+			$GLOBALS['wp_current_filter'] = $stack; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 同上。
+			return null;
+		} finally {
+			$hits                = self::$probe['hits'];
+			self::$probe['hits'] = $saved;
+		}
+		if ( ! is_string( $out ) || PREG_NO_ERROR !== preg_last_error() ) {
+			return null;
+		}
+		return [ $out, $hits ];
+	}
+
+	/**
+	 * 一段文字跑 do_shortcode 之前的幾種樣子：原樣、wp_kses_post（有 [ 和標籤、實體、控制字元時）、stripcslashes（有反斜線時）、
+	 * 解實體（有 & 時；十六進位的 &#x5B;、&#x5D; 不解）。跟原樣一樣或沒有 [ 的不算。
+	 *
+	 * @param string $text 文字。
+	 * @return string[]
+	 */
+	private static function probe_variants( string $text ): array {
+		$out = [ $text ];
+		$add = static function ( string $one ) use ( &$out ): void {
+			if ( false !== strpos( $one, '[' ) && ! in_array( $one, $out, true ) ) {
+				$out[] = $one;
+			}
+		};
+		// wp_kses_post 只會刪字（標籤、控制字元、\0）、不會產生 [（十進位實體補成 &#091;，WordPress 不換回）：只有「[」加名稱的字元後面
+		// 緊接它會刪的東西時，才可能接出新的名稱（大內容每次 kses 約 0.1～0.3 秒）。pre_kses 有其他外掛的 callback 時一律跑。
+		if ( false !== strpos( $text, '[' ) && ( ! self::kses_core_only() || 1 === preg_match( '/\[[^<>&\/\[\]\x00-\x20=]*+[<>\x00-\x08\x0B\x0C\x0E-\x1F\\\\]/', $text ) ) ) {
+			$add( self::kses_view( $text ) );
+		}
+		if ( false !== strpos( $text, '\\' ) ) {
+			$add( stripcslashes( $text ) );
+		}
+		if ( false !== strpos( $text, '&' ) ) {
+			$add( self::probe_decode( $text ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * 文字裡有沒有站上註冊的短代碼名稱（照 do_shortcode 取名稱的寫法；正則出錯算有，讓 do_shortcode 自己出錯）。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function probe_has_tags( string $text ): bool {
+		global $shortcode_tags;
+		if ( false === strpos( $text, '[' ) || ! is_array( $shortcode_tags ) || [] === $shortcode_tags ) {
+			return false;
+		}
+		$found = preg_match_all( '@\[([^<>&/\[\]\x00-\x20=]++)@', $text, $m );
+		if ( false === $found ) {
+			return true;
+		}
+		return $found > 0 && [] !== array_intersect_key( $shortcode_tags, array_flip( $m[1] ) );
+	}
+
+	/**
+	 * 解 HTML 實體（html_entity_decode），十六進位的 &#x5B;、&#x5D;（rule() 教的照字面寫法，WordPress 不會換回）留著。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function probe_decode( string $text ): string {
+		$parts = preg_split( '/(&#[xX]0*5[bBdD];)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE );
+		if ( false === $parts ) {
+			return html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		}
+		foreach ( $parts as $i => $part ) {
+			if ( 0 === $i % 2 && '' !== $part ) {
+				$parts[ $i ] = html_entity_decode( $part, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			}
+		}
+		return implode( '', $parts );
+	}
+
+	/**
+	 * 次數相加。
+	 *
+	 * @param array<string, int> $a 次數。
+	 * @param array<string, int> $b 次數。
+	 * @return array<string, int>
+	 */
+	private static function count_add( array $a, array $b ): array {
+		foreach ( $b as $k => $n ) {
+			$a[ $k ] = ( $a[ $k ] ?? 0 ) + $n;
+		}
+		return $a;
+	}
+
+	/**
+	 * 每個鍵取多的。
+	 *
+	 * @param array<string, int> $a 次數。
+	 * @param array<string, int> $b 次數。
+	 * @return array<string, int>
+	 */
+	private static function count_max( array $a, array $b ): array {
+		foreach ( $b as $k => $n ) {
+			$a[ $k ] = max( $a[ $k ] ?? 0, $n );
+		}
+		return $a;
+	}
+
+	/**
+	 * $a 比 $b 多的部分。
+	 *
+	 * @param array<string, int> $a 次數。
+	 * @param array<string, int> $b 次數。
+	 * @return array<string, int>
+	 */
+	private static function count_sub( array $a, array $b ): array {
+		$out = [];
+		foreach ( $a as $k => $n ) {
+			if ( $n > ( $b[ $k ] ?? 0 ) ) {
+				$out[ $k ] = $n - ( $b[ $k ] ?? 0 );
+			}
+		}
 		return $out;
 	}
 
