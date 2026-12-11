@@ -29,7 +29,7 @@ final class YSCartRecordTools {
 		'coupon'          => [ 'label' => '優惠券', 'page' => 'ys-ec-coupons', 'form' => 'ys-ec-coupon-form', 'new' => 'action=new', 'table' => 'ys_ec_coupons', 'title' => 'code', 'cols' => 'id, code, description, discount_type, discount_value, min_amount, max_discount, max_uses, used_count, valid_from, valid_to, is_active, first_purchase_only, created_at', 'bulk' => [ '_ys_ec_coupon_bulk_nonce', 'coupon_ids[]', 'ys_ec_coupon_bulk_action' ], 'promotion' => true ],
 		'discount'        => [ 'label' => '折扣活動', 'page' => 'ys-ec-discounts', 'form' => 'ys-ec-discount-form', 'new' => 'action=new', 'table' => 'ys_ec_discounts', 'title' => 'title', 'cols' => 'id, title, type, discount_method, discount_value, min_amount, min_qty, max_discount, apply_scope, priority, exclusive, auto_apply, start_at, end_at, max_uses, used_count, is_active, updated_at', 'bulk' => [ '_ys_ec_discount_bulk_nonce', 'discount_ids[]', 'ys_ec_discount_bulk_action' ], 'promotion' => true ],
 		'addon_campaign'  => [ 'label' => '加價購活動', 'page' => 'ys-ec-addon-campaigns', 'form' => 'ys-ec-addon-campaign-form', 'new' => 'action=new', 'table' => 'ys_ec_addon_campaigns', 'title' => 'title', 'cols' => 'id, title, trigger_type, trigger_amount, trigger_qty, max_per_order, start_at, end_at, sort_order, is_active, updated_at', 'bulk' => [ '_ys_ec_addon_campaign_bulk_nonce', 'campaign_ids[]', 'ys_ec_addon_campaign_bulk_action' ], 'promotion' => true ],
-		'credit_campaign' => [ 'label' => '購物金活動', 'page' => 'ys-ec-credit-campaigns', 'form' => 'ys-ec-credit-campaign-form', 'new' => 'action=new', 'table' => 'ys_ec_credit_campaigns', 'title' => 'campaign_name', 'cols' => 'id, campaign_name, campaign_type, multiplier, bonus_amount, min_order_amount, start_at, end_at, is_active, created_at', 'link_delete' => 'ys_ec_delete_campaign_', 'promotion' => true ],
+		'credit_campaign' => [ 'label' => '購物金活動', 'page' => 'ys-ec-credit-campaigns', 'form' => 'ys-ec-credit-campaign-form', 'new' => 'action=new', 'table' => 'ys_ec_credit_campaigns', 'title' => 'campaign_name', 'cols' => 'id, campaign_name, campaign_type, multiplier, bonus_amount, min_order_amount, start_at, end_at, is_active, created_at', 'link_delete' => 'ys_ec_delete_campaign_', 'promotion' => true, 'id_field' => 'campaign_id' ],
 		'credit_rule'     => [ 'label' => '購物金事件規則', 'page' => 'ys-ec-credit-campaigns', 'form' => 'ys-ec-credit-campaign-form', 'new' => 'action=new', 'source' => 'rule', 'table' => 'ys_ec_credit_rules', 'title' => 'rule_name', 'cols' => 'id, rule_name, rule_type, fixed_amount, expire_days, min_order_amount, valid_from, valid_to, priority, is_active, updated_at', 'link_delete' => 'ys_ec_delete_rule_', 'promotion' => true ],
 		'member_tier'     => [ 'label' => '會員等級', 'page' => 'ys-ec-member-tiers', 'form' => 'ysca-tier-form', 'new' => 'action=new', 'table' => 'ys_ec_member_tiers', 'title' => 'name', 'cols' => 'id, name, level, upgrade_type, upgrade_amount, duration_type, default_discount_percent, birthday_credit, order_credit_percent, is_default, is_active, sort_order', 'promotion' => true ],
 		'category'        => [ 'label' => '商品分類', 'page' => 'ys-ec-categories', 'form' => 'ys-ec-category-form', 'new' => 'action=new', 'table' => 'ys_ec_categories', 'title' => 'name', 'cols' => 'id, parent_id, name, slug, sort_order, is_active, is_hidden, hide_products, depth', 'link_delete' => 'ys_ec_delete_category_' ],
@@ -171,7 +171,15 @@ final class YSCartRecordTools {
 			// YS CART 說可能已經寫入（例：品牌「儲存結果尚未確認」）：先找這次建立的那一筆，免得呼叫端重複建立。
 			return 'ys_mcp_yscart_uncertain' === $fail->get_error_code() ? self::create_unconfirmed( $kind, $max_before, $result, $changes ) : $fail;
 		}
+		// 只有 warning 語氣、但說可能已經寫入（例：3.0.2 購物金活動「未能確認儲存，可能已寫入」）：不是存好了，不回成功，同上先找這次建立的那一筆。
+		if ( null === $fail && '' !== self::unsure_warning( $result['notices'] ) ) {
+			return self::create_unconfirmed( $kind, $max_before, $result, $changes );
+		}
 		$id = (int) ( $result['query']['id'] ?? 0 );
+		if ( $id <= 0 && null === $max_before ) {
+			// 送出前讀最大 ID 失敗、YS CART 回的網址上也沒有這次的 ID：不拿最大 ID 猜是哪一筆（送出期間別人建的也會是最大的那筆）。
+			return self::create_without_id( $kind, $result, $fail, $changes );
+		}
 		if ( $id <= $floor ) {
 			$max = self::max_id( $kind );
 			if ( null === $max ) {
@@ -1025,9 +1033,11 @@ final class YSCartRecordTools {
 	}
 
 	/**
-	 * YS CART 說建立的結果要另外核對（例：品牌「儲存結果尚未確認」，資料可能已經寫進去）時回的錯誤。
+	 * YS CART 說建立的結果要另外核對（例：品牌「儲存結果尚未確認」、3.0.2 購物金活動 warning 語氣的「未能確認儲存，可能已寫入」，
+	 * 資料可能已經寫進去）時回的錯誤。
 	 *
-	 * 這次建立的是哪一筆，先看 YS CART 重畫的表單上的 ID 欄位（品牌是 brand_id：YSBrandAdmin 把這次拿到的新 ID 放回表單，沒有寫入時是 0）：
+	 * 這次建立的是哪一筆，先看 YS CART 重畫的表單上的 ID 欄位（品牌是 brand_id：YSBrandAdmin 把這次拿到的新 ID 放回表單，沒有寫入時是 0；
+	 * 購物金活動是 campaign_id）：
 	 * 大於 0 就是這一筆，寫出 ID 與名稱、叫呼叫端先讀它、不要再建立一次，欄位不對用修改工具改這一筆。
 	 * 表單上沒有這次的 ID 才拿最大 ID 當線索：送出前沒讀到最大 ID 就不比（不說「比送出前新的」）；有比送出前新的那一筆時，
 	 * 名稱跟這次送的一樣才說可能是這次的（只叫呼叫端先讀它，不叫呼叫端改它，那一筆可能是別人同時建的），名稱不同照事實說。
@@ -1041,7 +1051,8 @@ final class YSCartRecordTools {
 	private static function create_unconfirmed( string $kind, ?int $max_before, array $result, array $changes ): \WP_Error {
 		$def   = self::KINDS[ $kind ];
 		$label = $def['label'];
-		$head  = 'YS CART 回報這次建立' . $label . '的儲存結果還沒確認（YS CART：' . YSCartAdmin::first_text( (array) ( $result['notices'] ?? [] ), [ 'danger' ] ) . '）。';
+		$said  = YSCartAdmin::first_text( (array) ( $result['notices'] ?? [] ), [ 'danger' ] );
+		$head  = 'YS CART 回報這次建立' . $label . '的儲存結果還沒確認（YS CART：' . ( '' !== $said ? $said : self::unsure_warning( (array) ( $result['notices'] ?? [] ) ) ) . '）。';
 		$id    = self::form_id( $kind, $result );
 		if ( $id > 0 ) {
 			$row = self::row( $kind, $id );
@@ -1103,13 +1114,79 @@ final class YSCartRecordTools {
 	}
 
 	/**
+	 * 送出前讀最大 ID 失敗、YS CART 回的網址上也沒有這次的 ID 時的結果（所有種類的新增都走這裡）。
+	 *
+	 * 沒有送出前的最大 ID，就沒辦法判斷資料表裡哪一筆是這次建立的（送出期間別人建的也會是最大的那筆），所以不拿最大 ID 猜。
+	 * YS CART 說存好了（導到別的頁面、或同一頁出現成功提示，頁面上都沒有錯誤訊息）：照實回已建立、但沒有拿到新紀錄的編號
+	 * （id、record 是 null），下一步請呼叫端用列表找。導到的頁面有錯誤訊息、導回的網址帶的 ID 不是正整數（YS CART 沒有拿到新的 ID）、
+	 * 沒有導頁也沒有成功提示：沒辦法確認有沒有建立，回 ys_mcp_yscart_uncertain。
+	 *
+	 * @param string               $kind    種類。
+	 * @param array<string, mixed> $result  YSCartFormOps::submit_form() 的結果。
+	 * @param \WP_Error|null       $fail    導到的頁面上的錯誤（YSCartFormOps::failure()；沒有是 null）。
+	 * @param array<string, mixed> $changes 這次送出的欄位。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private static function create_without_id( string $kind, array $result, ?\WP_Error $fail, array $changes ) {
+		$def     = self::KINDS[ $kind ];
+		$label   = $def['label'];
+		$notices = (array) ( $result['notices'] ?? [] );
+		$moved   = YSCartFormOps::redirected( $result );
+		$no_max  = '送出前讀' . $label . '的資料表時資料庫沒有正常回覆，沒有送出前的最大 ID';
+		$unsure  = '：這次沒有拿到新紀錄的編號，沒辦法確認有沒有建立。' . self::find_next( $kind );
+		$sent    = '這次建立' . $label . '已經送出，';
+		if ( null !== $fail ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', $sent . '導到的頁面上有錯誤訊息（YS CART：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . '）。' . $no_max . '，YS CART 導回的網址上也沒有這次的 ID' . $unsure );
+		}
+		if ( $moved && array_key_exists( 'id', (array) ( $result['query'] ?? [] ) ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', $sent . 'YS CART 導回的網址上帶的 ID 是 ' . (int) $result['query']['id'] . '，不是新紀錄的編號。' . $no_max . $unsure );
+		}
+		if ( ! $moved && ! YSCartAdmin::has_tone( $notices, 'success' ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', $sent . 'YS CART 沒有導到別的頁面，也沒有出現已儲存的提示' . self::hint( $notices ) . '。' . $no_max . $unsure );
+		}
+		YSCartFormOps::log( "YS MCP 建立{$label}（沒有拿到編號）", [ 'kind' => $kind, 'fields' => array_keys( $changes ) ] );
+		return [
+			'kind'     => $kind,
+			'id'       => null,
+			'created'  => true,
+			'record'   => null,
+			'notices'  => $notices,
+			'note'     => ! empty( $def['promotion'] ) ? '已建立為停用狀態；確認內容後用 yscart-promotion-set-active 啟用。' : '',
+			'warnings' => [ '已建立，但這次沒有拿到新紀錄的編號：YS CART ' . ( $moved ? '存好後導到別的頁面' : '回了已儲存的提示' ) . '，可是' . $no_max . '，YS CART 回的網址上也沒有這次的 ID，沒辦法判斷資料表裡哪一筆是這次建立的。請用 ' . self::list_tool( $kind ) . '找出這次建立的那一筆和它的編號；不要再建立一次。' ],
+		];
+	}
+
+	/**
+	 * warning 語氣、但說可能已經寫入的那句提示（例：3.0.2 購物金活動「未能確認儲存，可能已寫入」；純函式）。沒有回空字串。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 */
+	private static function unsure_warning( array $notices ): string {
+		foreach ( $notices as $n ) {
+			if ( 'warning' === ( $n['tone'] ?? '' ) && YSCartFormOps::is_uncertain_text( (string) ( $n['text'] ?? '' ) ) ) {
+				return (string) $n['text'];
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 找這次建立的那一筆用的列表工具（含參數說明）。
+	 *
+	 * @param string $kind 種類。
+	 */
+	private static function list_tool( string $kind ): string {
+		$list = ! empty( self::KINDS[ $kind ]['promotion'] ) ? 'yscart-promotions-list（kind=' . $kind . '，' : ( 'brand' === $kind ? 'yscart-brands-list（' : 'yscart-categories-list（' );
+		return $list . 'search 帶這次的名稱）';
+	}
+
+	/**
 	 * 建立送出了、找不到新的那一筆時的下一步：先用列表找，免得重複建立。
 	 *
 	 * @param string $kind 種類。
 	 */
 	private static function find_next( string $kind ): string {
-		$list = ! empty( self::KINDS[ $kind ]['promotion'] ) ? 'yscart-promotions-list（kind=' . $kind . '，' : ( 'brand' === $kind ? 'yscart-brands-list（' : 'yscart-categories-list（' );
-		return '請先用 ' . $list . 'search 帶這次的名稱）找一次：已經有這次建立的那一筆就不要再建立一次；沒有再送一次。';
+		return '請先用 ' . self::list_tool( $kind ) . '找一次：已經有這次建立的那一筆就不要再建立一次；沒有再送一次。';
 	}
 
 	/**
