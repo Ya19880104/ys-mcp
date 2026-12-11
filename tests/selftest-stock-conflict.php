@@ -3585,7 +3585,7 @@ $sc_try( '[J14] 核心 3.0.2 的購物金活動新增：導回網址上帶這次
 	return [] === $bad;
 } );
 // J15（接在 J14 後面，核心版本是 3.0.2）：核心 3.0.2 起存好才導回 saved=1。導回網址是 saved=1（不帶 id）、送出前讀得到最大 ID、
-// 比送出前新的剛好一筆時，那一筆只能是這次的，照它回建立成功、帶 id，不比名稱（YS CART 存名稱前會整理）；存的名稱跟送的不同時 warnings 寫出存的名稱。
+// 比送出前新的剛好一筆時，那一筆只能是這次的，照它回建立成功、帶 id，不比名稱（YS CART 存名稱前會整理）；存的名稱跟送的整理後還是不同時 warnings 寫出存的名稱。
 // 任一條件不成立照舊：新的兩筆以上（別人也建了，名稱不同、相同各一）、送出前讀最大 ID 失敗、沒導頁（優惠券同一頁成功提示）、
 // 導回網址沒有 saved=1（購物金活動列表）、網址帶 id=0。saved=1 是 YS CART 確認寫進去，不再用名稱讀資料表擋已建立（送出前讀最大 ID 失敗那格）。
 // 送的名稱有連續空白、前後空白、< 時，YS CART 存整理後的名稱。新舊兩版核心各跑一次。
@@ -3607,7 +3607,7 @@ foreach ( [ 'old', 'v305' ] as $sc_core ) {
 	$sc_x[ 'j15_lt_' . $sc_core ]         = $sc_nonum_go( $sc_core, 'brand', 'clean', false, null, 'A < B' );
 	$sc_x[ 'j15_trim_' . $sc_core ]       = $sc_nonum_go( $sc_core, 'brand', 'clean', false, null, ' 這次的名稱 ' );
 }
-$sc_try( '[J15] 核心 3.0.2 的新增：導回 saved=1、送出前讀得到最大 ID、比送出前新的剛好一筆 → 那一筆就是這次的，回建立成功帶 id，不比名稱、存的名稱不同時寫出來；新的兩筆以上、送出前讀最大 ID 失敗、沒導頁、沒有 saved=1、網址 id=0 時照舊不帶 id，saved=1 時不因讀不到名稱改回待核對（新舊兩版核心）', static function () use ( $sc_x, $sc_text_of, $sc_dump, $sc_say ): bool {
+$sc_try( '[J15] 核心 3.0.2 的新增：導回 saved=1、送出前讀得到最大 ID、比送出前新的剛好一筆 → 那一筆就是這次的，回建立成功帶 id，不比名稱、存的名稱跟送的整理後還是不同時才寫出來；新的兩筆以上、送出前讀最大 ID 失敗、沒導頁、沒有 saved=1、網址 id=0 時照舊不帶 id，saved=1 時不因讀不到名稱改回待核對（新舊兩版核心）', static function () use ( $sc_x, $sc_text_of, $sc_dump, $sc_say ): bool {
 	$bad     = [];
 	$no_id   = static fn( $r ): bool => is_array( $r ) && true === ( $r['created'] ?? null ) && array_key_exists( 'id', $r ) && null === $r['id'] && array_key_exists( 'record', $r ) && null === $r['record'];
 	foreach ( [ 'old', 'v305' ] as $core ) {
@@ -3637,10 +3637,11 @@ $sc_try( '[J15] 核心 3.0.2 的新增：導回 saved=1、送出前讀得到最�
 		if ( ! ( $r instanceof \WP_Error && 'ys_mcp_yscart_uncertain' === $r->get_error_code() && false !== strpos( $sc_text_of( $r ), '網址上帶的 ID 是 0' ) && ! isset( ( (array) $r->get_error_data() )['id'] ) ) ) {
 			$bad[] = $core . ' 網址 id=0＝' . $sc_dump( $r );
 		}
-		// 剛好一筆、存的名稱跟送的不同（含整理後才相同的、只差前後空白的）：照那一筆帶 id，warnings 只有一行，寫出存的名稱。
+		// 剛好一筆、存的名稱跟送的字面不同：照那一筆帶 id。整理後還是不同（別人那一筆）warnings 只有一行，寫出存的名稱；
+		// 整理後就相同（連續空白、< 轉義、前後空白）不寫。
 		foreach ( [ 'lost' => [ 1, '別人建的' ], 'gap' => [ 0, '春節 雙倍' ], 'lt' => [ 0, 'A &lt; B' ], 'trim' => [ 0, '這次的名稱' ] ] as $key => [ $plus, $stored ] ) {
 			[ $r, $new ] = $sc_x[ 'j15_' . $key . '_' . $core ];
-			$says        = is_array( $r ) && [ '核心存的名稱是『' . $stored . '』' ] === ( $r['warnings'] ?? null );
+			$says        = is_array( $r ) && ( 'lost' === $key ? [ 'YS CART 存的名稱是『' . $stored . '』' ] === ( $r['warnings'] ?? null ) : ! isset( $r['warnings'] ) );
 			if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && $new + $plus === ( $r['id'] ?? null ) && $stored === ( $r['record']['name'] ?? null ) && ! isset( $r['candidate'] ) && $says ) ) {
 				$bad[] = $core . ' 剛好一筆、名稱 ' . $key . '＝' . $sc_dump( $r );
 			}

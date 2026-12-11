@@ -222,11 +222,10 @@ final class YSCartRecordTools {
 		];
 		$warnings = null !== $fail ? [ YSCartFormOps::landed_note( $result['notices'] ) ] : [];
 		if ( $counted ) {
-			// 靠「新的剛好一筆」認定的那一筆：YS CART 存的名稱跟這次送的不一樣（整理過）時照實寫出存的名稱。
-			$sent   = $changes[ $def['title_field'] ?? $def['title'] ] ?? null;
+			// 靠「新的剛好一筆」認定的那一筆：YS CART 存的名稱跟這次送的整理後（sent_name()）還是不一樣時，照實寫出存的名稱。
 			$stored = is_array( $out['record'] ) ? ( $out['record'][ $def['title'] ] ?? null ) : null;
-			if ( is_scalar( $sent ) && is_scalar( $stored ) && (string) $sent !== (string) $stored ) {
-				$warnings[] = '核心存的名稱是『' . (string) $stored . '』';
+			if ( is_scalar( $stored ) && self::sent_name( $kind, $changes ) !== (string) $stored ) {
+				$warnings[] = 'YS CART 存的名稱是『' . (string) $stored . '』';
 			}
 		}
 		if ( [] !== $warnings ) {
