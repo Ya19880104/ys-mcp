@@ -278,7 +278,8 @@ final class YSElementorDocument {
 		// 1.4.0 複審 D：實際存下的值再檢查一次會讀資料的短代碼（綁定帳號沒有 unfiltered_html 時 Elementor 存檔跑 kses_post_deep，
 		// 拿掉標籤之後才拼出來的；其他外掛的 elementor/document/before_save 也可能改資料）。基準是寫入前的資料庫值與送出的樹。
 		$before_tree = '' !== $snapshot ? json_decode( $snapshot, true ) : null;
-		$recheck     = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $fresh, is_array( $before_tree ) ? $before_tree : null, $tree, 'Elementor 元素資料' );
+		// 1.4.0 複審 D3：實際執行偵測時 global $post 是這一頁（gallery 這類短代碼照前台的樣子跑）。
+		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $fresh, is_array( $before_tree ) ? $before_tree : null, $tree, 'Elementor 元素資料', null, get_post( $post_id ) );
 		// 1.4.0 複審 D1：Elementor 存檔順手寫進文章內容的純文字（db.php get_plain_text_from_data 會刪 div、span、i 標籤與「 class="…"」，
 		// 可以把名稱的兩段接起來；RSS、搜尋摘要、關掉 Elementor 時輸出、跑短代碼）也再檢查：基準是寫入前的文章內容與存下的元素資料。
 		$text = null;
@@ -343,6 +344,7 @@ final class YSElementorDocument {
 
 	/**
 	 * 1.4.0 複審 D1：元素資料的條件還原：資料庫裡還是這次存的那份才換回寫入前的（免得蓋掉別人之後的存檔），清元素快取與 CSS，讀回核對。
+	 * 1.4.0 複審 D3：比對用 BINARY（meta_value 的定序不分大小寫，別人只改了大小寫的存檔也會被當成同一份蓋掉）。
 	 *
 	 * @param int    $post_id  文章 ID。
 	 * @param string $snapshot 寫前的原始值（空字串＝原本沒有）。
@@ -352,9 +354,9 @@ final class YSElementorDocument {
 	private static function restore_if( int $post_id, string $snapshot, string $stored ): string {
 		global $wpdb;
 		if ( '' === $snapshot ) {
-			$done = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_value = %s", $post_id, self::DATA_KEY, $stored ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$done = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND BINARY meta_value = BINARY %s", $post_id, self::DATA_KEY, $stored ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		} else {
-			$done = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s", $snapshot, $post_id, self::DATA_KEY, $stored ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$done = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND BINARY meta_value = BINARY %s", $snapshot, $post_id, self::DATA_KEY, $stored ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		}
 		wp_cache_delete( $post_id, 'post_meta' );
 		delete_post_meta( $post_id, '_elementor_element_cache' );
