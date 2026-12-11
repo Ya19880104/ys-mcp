@@ -277,7 +277,9 @@ final class YSCartTabTools {
 					return $res;
 				}
 				$after = YSCartAdmin::load_form( $s, self::GLOBAL_PATH, self::GLOBAL_MATCH );
-				$res['after'] = is_wp_error( $after ) ? $after : self::form_global_rows( $after['form'] );
+				// 重開的頁面讀不到設定（read_failed）或不是商品頁籤分頁：當成讀不到，不當成讀回 0 列。
+				$problem      = is_wp_error( $after ) ? $after : self::global_form_problem( $after['form'] );
+				$res['after'] = null !== $problem ? $problem : self::form_global_rows( $after['form'] );
 				return $res;
 			}
 		);
@@ -294,7 +296,7 @@ final class YSCartTabTools {
 			if ( $unconfirmed ) {
 				return self::global_unconfirmed( $result['after'], null );
 			}
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', '送出後讀回失敗：' . $result['after']->get_error_message() . ' 請先用 yscart-global-tabs-get 核對，不要重送。' );
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', '這次的全站頁籤設定已經送出，送出後重開設定頁讀不到：' . $result['after']->get_error_message() . ' 請用 yscart-global-tabs-get 讀一次目前的設定，比對這次要改的頁籤：已經是要的就不用再送；不是的話用新的 hash 再送一次。' );
 		}
 		$check   = self::verify_global( (array) $used['rows'], $result['after'] );
 		$same    = $unconfirmed ? self::global_unconfirmed( $result['after'], $check ) : '';

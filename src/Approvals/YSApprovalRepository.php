@@ -316,7 +316,7 @@ final class YSApprovalRepository {
 		}
 		switch ( (string) $row['status'] ) {
 			case self::STATUS_PENDING:
-				return "核准單 #{$id} 還在等管理員核准，請稍後再試。";
+				return "核准單 #{$id} 還在等管理員核准，這次沒有執行。管理員核准後，用完全相同的參數加上 _ys_approval_id 再送一次。";
 			case self::STATUS_CONSUMED:
 				return "核准單 #{$id} 已經用過了，一張核准單只能執行一次。需要再做一次請重新送出申請。";
 			case self::STATUS_REJECTED:

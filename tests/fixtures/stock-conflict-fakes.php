@@ -13,8 +13,12 @@
  * - legacy：3.0.5 以前（例如 3.0.2.1.x）。表單沒有隱藏欄，庫存照送來的值直接寫。
  * - legacy_keep：3.0.5 以前，但這次沒有寫庫存（舊版因為其他原因沒套用；讀回不一致要照舊回報）。
  * - get500：開編輯頁就回 HTTP 500（沒有送出任何東西）。post500：送出時回 HTTP 502（送出了，回應裡沒有結果）。
+ * - refuse_old｜refuse_v305：YS CART 不收這次修改，同一頁重畫、不轉址；說明是 $refusal。refuse_old 用 3.0.5 以前的提示框，
+ *   refuse_v305 用 3.0.5 起的紅字段落，前面另有每頁都有、不是這次結果的紅字（藏起來的通知面板、<template> 裡的確認視窗）。
+ * - script：照 script() 給的 get、post 回應（列表動作、後台紀錄、設定頁用）。
  * 另有商品模型替身（YSProduct，讀同一份「資料庫」；update() 可以設成丟例外）與系統日誌替身（YSLogger，記下每一筆給測試核對），
- * 以及 YS CART 後台 REST 的替身（rest_do_request 一律丟例外）、YSCatalogMutationUncertain 替身。
+ * 以及 YS CART 後台 REST 的替身（rest_do_request 一律丟例外）、YSCatalogMutationUncertain 替身、$wpdb 替身（YSTestWpdb）、
+ * 商品頁籤的資料與狀態替身（YSProductTabRepository、YSProductTabState、YSGlobalTabsSettingsPage；沒有全域頁籤，baseline 由測試直接改）。
  *
  * @package YangSheep\MCP
  */
@@ -106,6 +110,109 @@ namespace {
 	 */
 	function wp_create_nonce( $action = '' ): string {
 		return 'nonce-' . (string) $action;
+	}
+
+	if ( ! defined( 'ARRAY_A' ) ) {
+		define( 'ARRAY_A', 'ARRAY_A' );
+	}
+
+	/**
+	 * @param string $key 鍵。
+	 */
+	function sanitize_key( $key ): string {
+		return (string) preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+	}
+
+	/**
+	 * @param string $path 路徑。
+	 */
+	function home_url( $path = '' ): string {
+		return 'https://shop.test/' . ltrim( (string) $path, '/' );
+	}
+
+	/**
+	 * @param string $path 路徑。
+	 */
+	function site_url( $path = '' ): string {
+		return 'https://shop.test/' . ltrim( (string) $path, '/' );
+	}
+
+	/** $wpdb 替身：只認工具會用到的幾種唯讀查詢，資料放在 $tables（表名 → id → 列）。 */
+	class YSTestWpdb {
+
+		/** @var string */
+		public $prefix = 'wp_';
+
+		/** @var string */
+		public $last_error = '';
+
+		/** @var array<string, array<int, array<string, mixed>>> */
+		public $tables = [];
+
+		/**
+		 * @param string $query   SQL（%d、%s）。
+		 * @param mixed  ...$args 值（也可以是一個陣列）。
+		 */
+		public function prepare( $query, ...$args ): string {
+			if ( 1 === count( $args ) && is_array( $args[0] ) ) {
+				$args = $args[0];
+			}
+			$i = 0;
+			return (string) preg_replace_callback(
+				'/%[ds]/',
+				static function ( array $m ) use ( &$i, $args ): string {
+					$v = $args[ $i ] ?? '';
+					++$i;
+					return '%d' === $m[0] ? (string) (int) $v : "'" . addslashes( (string) $v ) . "'";
+				},
+				(string) $query
+			);
+		}
+
+		/**
+		 * @param string $sql    SQL。
+		 * @param string $output ARRAY_A 或物件。
+		 * @return array<string, mixed>|object|null
+		 */
+		public function get_row( $sql, $output = 'OBJECT' ) {
+			if ( 1 !== preg_match( '/FROM\s+(\S+)\s+WHERE\s+id\s*=\s*(\d+)/i', (string) $sql, $m ) ) {
+				return null;
+			}
+			$row = $this->tables[ $m[1] ][ (int) $m[2] ] ?? null;
+			if ( null === $row ) {
+				return null;
+			}
+			return 'ARRAY_A' === $output ? $row : (object) $row;
+		}
+
+		/**
+		 * @param string $sql SQL。
+		 * @return string|null
+		 */
+		public function get_var( $sql ) {
+			if ( 1 === preg_match( '/SELECT\s+MAX\(id\)\s+FROM\s+(\S+)/i', (string) $sql, $m ) ) {
+				$ids = array_keys( $this->tables[ $m[1] ] ?? [] );
+				return [] === $ids ? null : (string) max( $ids );
+			}
+			return null;
+		}
+
+		/**
+		 * @param string $sql    SQL。
+		 * @param string $output 格式。
+		 * @return array<int, mixed>
+		 */
+		public function get_results( $sql, $output = 'OBJECT' ): array {
+			unset( $sql, $output );
+			return [];
+		}
+
+		/**
+		 * @param string $text 文字。
+		 */
+		public function esc_like( $text ): string {
+			return addcslashes( (string) $text, '_%\\' );
+		}
 	}
 
 	/** WP_REST_Request 替身（只記下設定的值）。 */
@@ -288,6 +395,65 @@ namespace YangSheep\Ecommerce\Utils {
 	}
 }
 
+namespace YangSheep\Ecommerce\Services\ProductTabs {
+
+	/** 商品頁籤資料表替身：這個站沒有全域頁籤；商品的頁籤狀態只記 baseline（測試直接改）。 */
+	final class YSProductTabRepository {
+
+		/** 商品目前的頁籤 baseline。 */
+		public static string $baseline = 'B0';
+
+		/** @return array<int, array<string, mixed>> */
+		public static function global_rows(): array {
+			return [];
+		}
+
+		/**
+		 * @param int $id 商品 ID。
+		 * @return array<string, string>
+		 */
+		public static function product_rows( $id ): array {
+			unset( $id );
+			return [ 'baseline' => self::$baseline ];
+		}
+	}
+
+	/** 商品頁籤狀態替身：沒有全域頁籤、沒有自己的頁籤、商品描述開著；baseline 照資料表替身（canonical、text 不提供，用 MCP 自己的算法）。 */
+	final class YSProductTabState {
+
+		/**
+		 * @param array<int, array<string, mixed>> $global_rows 全域頁籤列。
+		 * @return array<int, array<string, mixed>>
+		 */
+		public static function positions( $global_rows ): array {
+			unset( $global_rows );
+			return [];
+		}
+
+		/**
+		 * @param array<string, string>            $product_rows 商品的頁籤列。
+		 * @param array<int, array<string, mixed>> $global_rows  全域頁籤列。
+		 * @return array<string, mixed>
+		 */
+		public static function admin_state( $product_rows, $global_rows ): array {
+			unset( $global_rows );
+			return [
+				'custom'   => [],
+				'globals'  => [],
+				'desc'     => 1,
+				'baseline' => (string) ( $product_rows['baseline'] ?? '' ),
+			];
+		}
+	}
+}
+
+namespace YangSheep\Ecommerce\Admin {
+
+	/** 商店設定「商品頁籤」分頁的類別（只用來表示 YS CART 有商品頁籤）。 */
+	final class YSGlobalTabsSettingsPage {
+	}
+}
+
 namespace YangSheep\MCP\Tools\YSCart {
 
 	/** 替身後台（取代真的登入工作階段；見檔頭）。 */
@@ -303,8 +469,51 @@ namespace YangSheep\MCP\Tools\YSCart {
 		 */
 		public static array $row = [];
 
-		/** v305｜v305_note｜v305_code｜v305_titledrop｜legacy｜legacy_keep｜get500｜post500。 */
+		/** v305｜v305_note｜v305_code｜v305_titledrop｜legacy｜legacy_keep｜get500｜post500｜refuse_old｜refuse_v305｜script。 */
 		public static string $mode = 'v305';
+
+		/** refuse_old｜refuse_v305：YS CART 不收這次修改時頁面上的說明。 */
+		public static string $refusal = '';
+
+		/**
+		 * script：照腳本回應（get：function( string $url ): array{code,body,location}；post：function( string $url, array $pairs ): 同上）。
+		 *
+		 * @var array{get: callable, post: callable}|null
+		 */
+		public static ?array $script = null;
+
+		/**
+		 * YS CART 每一頁都有、但不是這次結果的紅字（照核心輸出）：重做頁頁首通知面板的錯誤段落（藏起來，YSAdminApp）、
+		 * 商品編輯頁 <template> 裡「重新產生規格」確認視窗的紅字（YSProductAdmin）。
+		 */
+		public const PAGE_NOISE = '<p class="text-danger-emphasis" role="alert" data-ys-notice-error data-ys-notice-error-unknown="伺服器沒有正常回覆，這則通知在本頁維持未讀。請重新載入頁面看通知現在的狀態。" hidden>通知狀態未儲存，請再試一次。</p>'
+			. '<template id="ys-ec-variant-generation-template"><div class="modal"><p class="mb-0" data-ys-generation-count="">產生規格組合（共 __COMBOS__ 種）請選擇：</p><p class="text-danger mb-0">重新產生＝清空現有規格、全部重建（原有規格資料會遺失）。</p></div></template>';
+
+		/**
+		 * 改用腳本回應。
+		 *
+		 * @param array<string, mixed>                $row      商品列（YSProduct::find 讀這列）。
+		 * @param array{get: callable, post: callable} $handlers 回應。
+		 */
+		public static function script( array $row, array $handlers ): void {
+			self::reset( $row, 'script' );
+			self::$script = $handlers;
+		}
+
+		/**
+		 * YS CART 的錯誤寫法（照核心輸出）。old：3.0.5 以前的提示框（YSAdminNoticePartial）；
+		 * v305：3.0.5 起的紅字段落（YSAdminTextPartial tag=p tone=danger；一般頁 text-danger、重做頁 text-danger-emphasis）。
+		 *
+		 * @param string $core old｜v305｜v305_kh。
+		 * @param string $text 說明。
+		 */
+		public static function error_html( string $core, string $text ): string {
+			$e = htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' );
+			if ( 'old' === $core ) {
+				return '<div class="ysca-notice ysca-notice--danger alert alert-danger mb-0"><span>' . $e . '</span></div>';
+			}
+			return '<p class="' . ( 'v305_kh' === $core ? 'text-danger-emphasis' : 'text-danger' ) . ' mb-0" aria-live="assertive">' . $e . '</p>';
+		}
 
 		/**
 		 * 開表單之後、送出之前執行一次（模擬這段期間有顧客下單或有人改庫存）。
@@ -332,6 +541,7 @@ namespace YangSheep\MCP\Tools\YSCart {
 			self::$between = $between;
 			self::$posts   = 0;
 			self::$note    = '';
+			self::$script  = null;
 		}
 
 		/**
@@ -361,6 +571,9 @@ namespace YangSheep\MCP\Tools\YSCart {
 		 * @return array{code:int, body:string, location:string}
 		 */
 		public function get( string $url ): array {
+			if ( null !== self::$script ) {
+				return ( self::$script['get'] )( $url );
+			}
 			if ( 'get500' === self::$mode ) {
 				return [
 					'code'     => 500,
@@ -403,8 +616,26 @@ namespace YangSheep\MCP\Tools\YSCart {
 		 * @return array{code:int, body:string, location:string}
 		 */
 		public function post( string $url, array $pairs, string $referer ): array {
-			unset( $url, $referer );
+			unset( $referer );
 			++self::$posts;
+			if ( null !== self::$script ) {
+				return ( self::$script['post'] )( $url, $pairs );
+			}
+			if ( 'refuse_old' === self::$mode || 'refuse_v305' === self::$mode ) {
+				$page = self::page(
+					[
+						'page'   => 'ys-ec-products',
+						'action' => 'edit',
+						'id'     => (string) self::$row['id'],
+					]
+				);
+				$err  = 'refuse_old' === self::$mode ? self::error_html( 'old', self::$refusal ) : self::PAGE_NOISE . self::error_html( 'v305', self::$refusal );
+				return [
+					'code'     => 200,
+					'body'     => str_replace( '<div class="wrap">', '<div class="wrap">' . $err, $page ),
+					'location' => '',
+				];
+			}
 			if ( 'post500' === self::$mode ) {
 				return [
 					'code'     => 502,

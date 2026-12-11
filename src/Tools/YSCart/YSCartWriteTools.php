@@ -529,6 +529,8 @@ final class YSCartWriteTools {
 	 *
 	 * YS CART 丟 YSCatalogMutationUncertain 時，這個請求裡 YS CART 已停止處理商品資料（核心後台同樣不在同一個請求裡重讀），
 	 * 所以這裡不讀回，照事實寫送了哪些欄位，請呼叫端下一次用 yscart-product-get 讀。
+	 * 同一個例外也用在寫入前就停下的情況（資料庫連線不在可以寫入商品的狀態；YS CART 各版的訊息都是 Catalog operation unavailable 開頭）：
+	 * 那時還沒有寫，照事實說這次沒有寫入。
 	 *
 	 * @param int                   $id   商品 ID。
 	 * @param array<string, ?string> $data 欄位。
@@ -539,6 +541,9 @@ final class YSCartWriteTools {
 		try {
 			$ok = YSProduct::update( $id, $data );
 		} catch ( \Throwable $e ) {
+			if ( $e instanceof $uncertain && 0 === strpos( $e->getMessage(), 'Catalog operation unavailable' ) ) {
+				return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 這次沒有寫入商品資料：資料庫連線不在可以寫入商品的狀態，寫入前就停下了（這次要寫的欄位：' . implode( '、', array_keys( $data ) ) . '），商品沒有被修改。請網站管理員確認資料庫連線；恢復後用 yscart-product-get 重讀、拿新的 hash 再送一次。' );
+			}
 			if ( $e instanceof $uncertain ) {
 				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 寫入商品資料時資料庫沒有正常回覆，已停止處理（這次送出的欄位：' . implode( '、', array_keys( $data ) ) . '）。請用 yscart-product-get 讀一次這個商品，比對這些欄位：已經是這次送的值就不用再送；不是的話用新的 hash 再送一次。' );
 			}

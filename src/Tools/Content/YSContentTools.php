@@ -1249,7 +1249,7 @@ final class YSContentTools {
 		if ( '0' === (string) $got ) {
 			return new \WP_Error( 'ys_mcp_content_busy', $busy . '（等了 ' . self::LOCK_WAIT . ' 秒還沒寫完），沒有寫入。請稍後重新 content-get，在最新的內容上重做。' );
 		}
-		return new \WP_Error( 'ys_mcp_content_lock_failed', '拿不到這篇的寫入鎖（資料庫的 GET_LOCK 沒有回應），為了不跟別的寫入互相蓋掉，沒有寫入。請稍後再試，持續發生請通知網站管理員。' );
+		return new \WP_Error( 'ys_mcp_content_lock_failed', '拿不到這篇的寫入鎖（資料庫的 GET_LOCK 沒有回應），為了不跟別的寫入互相蓋掉，沒有寫入。等幾秒再送一次；一直拿不到鎖請網站管理員檢查資料庫。' );
 	}
 
 	/**

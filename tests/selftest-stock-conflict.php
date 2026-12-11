@@ -12,9 +12,12 @@
  * B. 沒有衝突：照常寫入，回傳跟以前一樣（沒有 stock）。
  * C. 舊版（3.0.5 以前，例如 3.0.2.1.x，沒有這個機制）：回傳跟以前一樣；庫存讀回不一致照舊回報。
  * D. 純函式：紅字段落解析（不算提示、不算失敗）、判斷條件、下一步的寫法（不超出工具參數的範圍）、說明的開頭。
- *    D15 另外掃整個 src 與 guides 的禁用詞（不確定、無法確認、未知、稍後再試、請聯絡），只放過例外清單上的那幾行。
+ *    D15 另外掃整個 src、guides、assets、templates 的禁用詞（不確定、無法確認、未知、稍後再試、請聯絡），只放過例外清單上的那幾行。
  * E. 送出之後沒有拿到結果時的說明：照事實寫送出了什麼、讀回時看到什麼，再寫怎麼查；全站頁籤與商品頁籤先讀回再寫結果，
  *    認 YS CART 新舊兩版（3.0.5 起「資料庫沒有正常回覆」與紅字段落；以前的提示框）靠代碼、結構與讀回，不靠核心的中文字句。
+ * F. 被拒時的說明：3.0.5 以前的提示框、3.0.5 起的紅字段落（text-danger／text-danger-emphasis 的 p）都認成失敗；
+ *    庫存衝突那幾行、藏起來的、<template> 裡的、每頁都有的紅字不算。商品修改、商品列表動作、後台紀錄（建立、修改、列表動作）、
+ *    設定頁被拒時，舊版與 3.0.5 都回 write_refused 並帶 YS CART 的說明，不報成功。
  * 任何一項失敗：印出 FAIL 並以非 0 結束。
  *
  * @package YangSheep\MCP
@@ -50,6 +53,7 @@ use YangSheep\Ecommerce\Utils\YSLogger;
 use YangSheep\MCP\Tools\YSCart\YSCartAdmin;
 use YangSheep\MCP\Tools\YSCart\YSCartAdminSession;
 use YangSheep\MCP\Tools\YSCart\YSCartEnv;
+use YangSheep\MCP\Tools\YSCart\YSCartForm;
 use YangSheep\MCP\Tools\YSCart\YSCartFormOps;
 use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
 use YangSheep\MCP\Tools\YSCart\YSCartRecordTools;
@@ -630,11 +634,132 @@ $sc_e['ptab_noop']   = $sc_call( YSCartTabTools::class, 'product_unsaved', [], $
 $sc_e['ptab_quiet']  = $sc_call( YSCartTabTools::class, 'product_unsaved', [], [], 'B0', 'B1', [ 'state' => [ 'baseline' => 'B0' ] ] );
 // 3.0.5 以前的中止提示在提示框裡（原句照 YS CART 轉述；不放進 D15 的輸出，因為那是 YS CART 自己的字）。
 $sc_e['ptab_old']    = $sc_call( YSCartTabTools::class, 'product_unsaved', [ [ 'tone' => 'danger', 'text' => '商品已儲存，但頁籤的寫入結果還不確定，已停止後面的處理。' ] ], [], 'B0', 'B1', [ 'state' => [ 'baseline' => 'B1' ] ] );
+// E3c：YS CART 在寫入前就停下（資料庫連線不在可以寫入商品的狀態，核心丟同一個例外、訊息是 Catalog operation unavailable）：這次沒有寫入。
+YSProduct::$update_throws = new YSCatalogMutationUncertain( 'Catalog operation unavailable; stop this request.' );
+$sc_e['save_unavailable'] = $sc_call( YSCartWriteTools::class, 'save', 12, [ 'description' => '<p>新</p>', 'short_description' => '新' ] );
+YSProduct::$update_throws = null;
+
+// G：全站頁籤、商品頁籤的整段流程（替身後台＋替身的商品頁籤資料）。讀回跟送出的不同、讀不到時都不能照成功回。
+$sc_h          = static fn( string $n, string $v ): string => '<input type="hidden" name="' . htmlspecialchars( $n, ENT_QUOTES ) . '" value="' . htmlspecialchars( $v, ENT_QUOTES ) . '">';
+$sc_gt_url     = YSCartAdminSession::BASE . 'admin.php?page=ys-ec-settings&tab=product_tabs';
+/**
+ * 商店設定「商品頁籤」分頁。$desc＝商品描述開關；$read_failed＝YS CART 讀不到全域表（表單只剩 read_failed 標記）。
+ *
+ * @param string $top         頁首的提示。
+ * @param string $desc        商品描述開關（1／0）。
+ * @param bool   $read_failed 讀不到全域表。
+ */
+$sc_gt_page = static function ( string $top, string $desc, bool $read_failed = false ) use ( $sc_h, $sc_gt_url ): string {
+	$rows = $read_failed
+		? '<p class="text-danger mb-0">讀不到全站頁籤設定，這一頁暫時不能編輯。</p>' . $sc_h( 'ys_ec_global_tabs_read_failed', '1' )
+		: $sc_h( 'ys_ec_global_tabs_present', '1' )
+			. $sc_h( 'ys_ec_global_tabs[d][id]', '1' ) . $sc_h( 'ys_ec_global_tabs[d][type]', 'description' ) . $sc_h( 'ys_ec_global_tabs[d][active]', $desc )
+			. $sc_h( 'ys_ec_global_tabs[p][id]', '2' ) . $sc_h( 'ys_ec_global_tabs[p][type]', 'product' ) . $sc_h( 'ys_ec_global_tabs[p][active]', '1' );
+	return '<html><body><div class="wrap">' . $top . '<form id="ys-ec-settings-form" method="post" action="' . $sc_gt_url . '">'
+		. $sc_h( '_ys_ec_settings_nonce', 'n-settings' ) . $sc_h( 'ys_ec_tab', 'product_tabs' ) . $rows . $sc_h( 'ys_ec_form_end', 'ysf1.x' )
+		. '<button type="submit" name="submit" value="1">儲存</button></form></div></body></html>';
+};
+$sc_gt_unknown = "<div id='setting-error-ys_ec_global_tabs_store_unknown' class='notice notice-warning settings-error is-dismissible'> \n<p><strong>儲存頁籤設定時資料庫沒有正常回覆。</strong></p></div>";
+$sc_gt_saved   = "<div id='setting-error-ys_ec_global_tabs_saved' class='notice notice-success settings-error is-dismissible'> \n<p><strong>設定已儲存。</strong></p></div>";
+/**
+ * 全站頁籤：開頁 → 送出（關掉商品描述）→ 重開讀回。
+ *
+ * @param string $answer 送出後的頁首提示。
+ * @param string $reload 重開讀回：same＝還是開著（跟送出的不同）、read_failed＝讀不到。
+ */
+$sc_gt_run = static function ( string $answer, string $reload ) use ( $sc_gt_page, $sc_gt_url ) {
+	$sent = false;
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( &$sent, $sc_gt_page, $reload ): array {
+				unset( $url );
+				return [
+					'code'     => 200,
+					'body'     => $sent && 'read_failed' === $reload ? $sc_gt_page( '', '1', true ) : $sc_gt_page( '', '1' ),
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( &$sent, $sc_gt_page, $answer ): array {
+				unset( $url, $pairs );
+				$sent = true;
+				return [
+					'code'     => 200,
+					'body'     => $sc_gt_page( $answer, '1' ),
+					'location' => '',
+				];
+			},
+		]
+	);
+	$form = YSCartForm::from_html( $sc_gt_page( '', '1' ), $sc_gt_url, YSCartTabTools::GLOBAL_MATCH );
+	$hash = null === $form ? '' : YSCartTabTools::global_hash( YSCartTabTools::form_global_rows( $form ) );
+	try {
+		return YSCartTabTools::global_update(
+			[
+				'expected_hash' => $hash,
+				'tabs'          => [
+					[
+						'key'    => 'd',
+						'active' => false,
+					],
+					[ 'key' => 'p' ],
+				],
+			]
+		);
+	} catch ( \Throwable $e ) {
+		return $e;
+	}
+};
+$sc_e['g_differ']   = $sc_gt_run( $sc_gt_unknown, 'same' );
+$sc_e['g_unknown']  = $sc_gt_run( $sc_gt_unknown, 'read_failed' );
+$sc_e['g_saved']    = $sc_gt_run( $sc_gt_saved, 'read_failed' );
+// 商品頁籤：送出後沒有回到存檔成功頁、讀回是第三種內容（跟送出前、跟要的都不同）。
+$sc_pt_url  = YSCartAdminSession::BASE . 'admin.php?page=ys-ec-products&action=edit&id=12';
+$sc_pt_page = static function ( string $top ) use ( $sc_h, $sc_pt_url ): string {
+	return '<html><body><div class="wrap">' . $top . '<form id="ys-ec-product-form" method="post" action="' . $sc_pt_url . '">'
+		. $sc_h( '_ys_ec_product_nonce', 'n-product' ) . $sc_h( 'product_id', '12' ) . $sc_h( 'ys_ec_tabs_present', '1' ) . $sc_h( 'ys_ec_tabs_baseline', 'B0' )
+		. $sc_h( 'ys_ec_tabs_description_active', '1' ) . $sc_h( 'ys_ec_form_end', 'ysf1.x' )
+		. '<button type="submit" name="save_product" value="1">儲存</button></form></div></body></html>';
+};
+\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
+YSCartAdminSession::script(
+	[
+		'id'     => 12,
+		'status' => 'publish',
+		'title'  => '測試商品',
+	],
+	[
+		'get'  => static fn( string $url ): array => [
+			'code'     => 200,
+			'body'     => $sc_pt_page( '' ),
+			'location' => '',
+		],
+		'post' => static function ( string $url, array $pairs ) use ( $sc_pt_page ): array {
+			unset( $url, $pairs );
+			\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B9';
+			return [
+				'code'     => 200,
+				'body'     => $sc_pt_page( YSCartAdminSession::error_html( 'v305', '商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。' ) ),
+				'location' => '',
+			];
+		},
+	]
+);
+$sc_e['p_third'] = $sc_call(
+	YSCartTabTools::class,
+	'product_update',
+	[
+		'product_id'         => 12,
+		'expected_baseline'  => 'B0',
+		'description_active' => false,
+	]
+);
+\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
 
 /** E 的對外文字（D15 掃禁用詞、E9 核對工具名稱）。 */
 $sc_e_outputs = static function () use ( $sc_e, $sc_text_of ): array {
 	$out = [];
-	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet' ] as $k ) {
+	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'save_unavailable', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet', 'g_differ', 'g_unknown', 'g_saved', 'p_third' ] as $k ) {
 		$out[] = $sc_text_of( $sc_e[ $k ] );
 	}
 	$out[] = is_array( $sc_e['rest_call'] ) ? (string) ( $sc_e['rest_call']['message'] ?? '' ) : '';
@@ -643,8 +768,8 @@ $sc_e_outputs = static function () use ( $sc_e, $sc_text_of ): array {
 
 /**
  * 禁用詞的例外清單：[路徑（或資料夾開頭）, 那一行要有的字, 幾行, 為什麼留]。
- * 這次要清的都清了；清單上是給店家或管理員看的正常用法、程式註解，以及這次範圍外、另外處理的句子。
- * 清單上的每一項都要剛好對到那麼多行（多了、少了、對不到都算失敗），那一行的禁用詞也都要在清單那段字裡，新加的句子不會被放過。
+ * 清單上只剩給店家或管理員看的正常用法與程式註解（OAuth、核准、從網址下載等錯誤說明都已照事實改寫）。
+ * 清單上的每一項都要剛好對到那麼多行（多了、少了、對不到都算失敗）；那一行拿掉清單那段字之後不能再有禁用詞，新加的句子不會被放過。
  */
 $sc_exceptions = [
 	[ 'src/Tools/YSCart/YSCartOrderTools.php', '請聯絡顧客取消後改用預付方式重新下單', 1, '給店家的提醒：請店家去聯絡顧客' ],
@@ -652,26 +777,18 @@ $sc_exceptions = [
 	[ 'guides/wordpress-basics.md', '**不確定就問**', 1, '給呼叫端的做法：要求有兩種解讀時先問使用者' ],
 	[ 'src/Security/YSSecretMasker.php', '太深無法確認', 1, '程式註解' ],
 	[ 'src/Tools/Modules/YSModuleDetector.php', '暫存裡沒有的不列（未知）', 1, '程式註解' ],
-	[ 'src/Tools/Core/YSMediaUploader.php', '無法確認實際連到哪個位址', 1, '範圍外，另外處理：從網址下載時的安全拒絕' ],
-	[ 'src/Tools/Core/YSMediaUploader.php', '無法確認連到的是不是剛檢查過的公開位址', 1, '範圍外，另外處理：從網址下載時的安全拒絕' ],
-	[ 'guides/core.md', '回「無法確認實際連到哪個位址」時', 1, '範圍外，另外處理：指引引用上面那句，要一起改' ],
-	[ 'src/Approvals/YSApprovalRepository.php', '還在等管理員核准，請稍後再試', 1, '範圍外，另外處理' ],
-	[ 'src/Server/YSToolCaller.php', '核准單建立失敗，請稍後再試', 1, '範圍外，另外處理' ],
-	[ 'src/Server/YSToolCaller.php', '未知的工具：', 1, '範圍外，另外處理' ],
-	[ 'src/Tools/Content/YSContentTools.php', '請稍後再試，持續發生請通知網站管理員', 1, '範圍外，另外處理' ],
-	[ 'src/Tools/Multilingual/', '翻譯在執行中，請稍後再試', 1, '範圍外，另外處理' ],
-	[ 'src/OAuth/YSAuthorizeEndpoint.php', '授權碼無法建立，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
-	[ 'src/OAuth/YSRegistrationEndpoint.php', '這個來源註冊太多次，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
-	[ 'src/OAuth/YSRegistrationEndpoint.php', '客戶端註冊失敗，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
-	[ 'src/OAuth/YSTokenEndpoint.php', '權杖無法建立，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
-	[ 'src/OAuth/YSTokenEndpoint.php', '換發失敗，請稍後再試', 4, '範圍外，另外處理：OAuth 錯誤說明' ],
-	[ 'src/OAuth/YSTokenEndpoint.php', '正在換發，請稍後再試', 3, '範圍外，另外處理：OAuth 錯誤說明' ],
 ];
-/** 整個 src 與 guides（測具不掃）：有禁用詞的每一行。 */
-$sc_tree_hits = static function (): array {
+/** 要掃的資料夾（測具不掃）。 */
+$sc_tree_dirs = [ 'src', 'guides', 'assets', 'templates' ];
+/**
+ * 整個 src、guides、assets、templates：有這些字的每一行。
+ *
+ * @param string[] $find 要找的字（預設是禁用詞）。
+ */
+$sc_tree_hits = static function ( array $find = [ '不確定', '無法確認', '未知', '稍後再試', '請聯絡' ] ) use ( $sc_tree_dirs ): array {
 	$root = str_replace( '\\', '/', dirname( __DIR__ ) );
 	$hits = [];
-	foreach ( [ 'src', 'guides' ] as $dir ) {
+	foreach ( $sc_tree_dirs as $dir ) {
 		$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/' . $dir, \FilesystemIterator::SKIP_DOTS ) );
 		foreach ( $it as $file ) {
 			if ( ! $file->isFile() ) {
@@ -680,7 +797,7 @@ $sc_tree_hits = static function (): array {
 			$path = str_replace( '\\', '/', $file->getPathname() );
 			$rel  = substr( $path, strlen( $root ) + 1 );
 			foreach ( (array) file( $path ) as $n => $line ) {
-				$words = array_values( array_filter( [ '不確定', '無法確認', '未知', '稍後再試', '請聯絡' ], static fn( string $w ): bool => false !== strpos( (string) $line, $w ) ) );
+				$words = array_values( array_filter( $find, static fn( string $w ): bool => false !== strpos( (string) $line, $w ) ) );
 				if ( [] !== $words ) {
 					$hits[] = [ 'path' => $rel, 'line' => $n + 1, 'text' => trim( (string) $line ), 'words' => $words ];
 				}
@@ -689,7 +806,56 @@ $sc_tree_hits = static function (): array {
 	}
 	return $hits;
 };
-$sc_try( '[D15] 禁用詞（不確定、無法確認、未知、稍後再試、請聯絡）：這次的對外文字與原始碼沒有；整個 src 與 guides 只剩例外清單上的行，清單每一項都剛好對到', static function () use ( $sc_texts, $sc_e_outputs, $sc_exceptions, $sc_tree_hits, $sc_say ): bool {
+$sc_try( '[D16] 例外清單拿掉的那幾句（OAuth、核准、從網址下載、寫入鎖、翻譯）照事實改寫、接下一步：每一句都在、次數對', static function () use ( $sc_say ): bool {
+	$root = dirname( __DIR__ );
+	$want = [
+		[ 'src/Tools/Core/YSMediaUploader.php', '看不到實際連到的位址，為了安全不從網址下載；請改用 media-upload（base64）上傳。', 1 ],
+		[ 'src/Tools/Core/YSMediaUploader.php', '核對不到連到的是不是剛檢查過的公開位址，為了安全不從網址下載；請改用 media-upload（base64）上傳。', 1 ],
+		[ 'guides/core.md', '回 `ys_mcp_fetch_unverified` 時（伺服器不是 cURL 或走代理，看不到實際連到的位址），改用 `media-upload`。', 1 ],
+		[ 'src/Approvals/YSApprovalRepository.php', '還在等管理員核准，這次沒有執行。管理員核准後，用完全相同的參數加上 _ys_approval_id 再送一次。', 1 ],
+		[ 'src/Server/YSToolCaller.php', '核准單寫入資料庫失敗，這次沒有建單、也沒有執行。再送一次同樣的呼叫會重新建立核准單。', 1 ],
+		[ 'src/Server/YSToolCaller.php', '沒有這個工具：{$tool_name}。請先用 tools/list 取得這個連線可以用的工具。', 1 ],
+		[ 'src/Tools/Content/YSContentTools.php', '沒有寫入。等幾秒再送一次；一直拿不到鎖請網站管理員檢查資料庫。', 1 ],
+		[ 'src/Tools/Multilingual/YSMultilingualAi.php', '這一頁的這個語言已經有一個翻譯在執行中，這次沒有開始新的翻譯。等那一個跑完再送一次。', 1 ],
+		[ 'src/OAuth/YSAuthorizeEndpoint.php', '授權碼寫入資料庫失敗，這次沒有完成授權。請重新開始授權。', 1 ],
+		[ 'src/OAuth/YSRegistrationEndpoint.php', '次（上限），這次沒有註冊。請改用已經註冊好的客戶端，或等一小時後再註冊。', 1 ],
+		[ 'src/OAuth/YSRegistrationEndpoint.php', '客戶端資料寫入資料庫失敗，這次沒有註冊。請再送一次註冊。', 1 ],
+		[ 'src/OAuth/YSTokenEndpoint.php', '權杖寫入資料庫失敗，這次沒有發出權杖；授權碼已經用掉，請重新授權。', 1 ],
+		[ 'src/OAuth/YSTokenEndpoint.php', '換發時寫入資料庫失敗，這次沒有發出新的權杖。請用同一個 refresh token 再換一次；換不到就重新授權。', 4 ],
+		[ 'src/OAuth/YSTokenEndpoint.php', '同一個 refresh token 同時有另一個換發請求，這次沒有發出可用的權杖。請用同一個 refresh token 再換一次。', 3 ],
+	];
+	$bad  = [];
+	foreach ( $want as [ $file, $text, $n ] ) {
+		$got = substr_count( (string) file_get_contents( $root . '/' . $file ), $text );
+		if ( $got !== $n ) {
+			$bad[] = $file . ' 要 ' . $n . ' 次、有 ' . $got . ' 次：' . mb_substr( $text, 0, 30 );
+		}
+	}
+	if ( [] !== $bad ) {
+		$sc_say( implode( "\n", $bad ) );
+	}
+	return [] === $bad;
+} );
+$sc_try( '[D15c] 禁用詞掃描真的走過四個資料夾：src、guides、assets（管理頁的 JS）、templates（管理頁樣板）各找得到一行已知的字', static function () use ( $sc_tree_dirs, $sc_tree_hits, $sc_say ): bool {
+	$want  = [
+		'src/Tools/YSCart/YSCartAdmin.php' => 'final class YSCartAdmin',
+		'guides/yscart.md'                 => '**先讀再決定。**',
+		'assets/js/ys-mcp-admin.js'        => 'function showKeyModal(',
+		'templates/admin/approvals.php'    => 'aria-label="核准單狀態"',
+	];
+	$found = [];
+	foreach ( $sc_tree_hits( array_values( $want ) ) as $hit ) {
+		if ( isset( $want[ $hit['path'] ] ) && in_array( $want[ $hit['path'] ], $hit['words'], true ) ) {
+			$found[ $hit['path'] ] = true;
+		}
+	}
+	$ok = [ 'src', 'guides', 'assets', 'templates' ] === $sc_tree_dirs && count( $want ) === count( $found );
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( array_keys( $found ), JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[D15] 禁用詞（不確定、無法確認、未知、稍後再試、請聯絡）：這次的對外文字與原始碼沒有；整個 src、guides、assets、templates 只剩例外清單上的行，清單每一項都剛好對到', static function () use ( $sc_texts, $sc_e_outputs, $sc_exceptions, $sc_tree_hits, $sc_say ): bool {
 	$all  = $sc_texts();
 	$bad  = [];
 	$list = array_merge( $all['outputs'], $all['sources'], $sc_e_outputs() );
@@ -705,9 +871,13 @@ $sc_try( '[D15] 禁用詞（不確定、無法確認、未知、稍後再試、�
 	foreach ( $sc_tree_hits() as $hit ) {
 		$match = null;
 		foreach ( $sc_exceptions as $k => $ex ) {
-			// 同一行多出清單那段以外的禁用詞，就不算這一項放過的。
-			$covered = [] === array_filter( $hit['words'], static fn( string $w ): bool => false === strpos( $ex[1], $w ) );
-			if ( 0 === strpos( $hit['path'], $ex[0] ) && false !== strpos( $hit['text'], $ex[1] ) && $covered ) {
+			// 從這一行拿掉清單那段字（一次）之後，剩下的部分不能再有任何禁用詞（同一個詞多出一次也不放過）。
+			$at = strpos( $hit['text'], $ex[1] );
+			if ( 0 !== strpos( $hit['path'], $ex[0] ) || false === $at ) {
+				continue;
+			}
+			$rest = substr_replace( $hit['text'], '', $at, strlen( $ex[1] ) );
+			if ( [] === array_filter( [ '不確定', '無法確認', '未知', '稍後再試', '請聯絡' ], static fn( string $w ): bool => false !== strpos( $rest, $w ) ) ) {
 				$match = $k;
 				break;
 			}
@@ -959,6 +1129,462 @@ $sc_try( '[E8] 說明裡提到的工具：整段取名、全小寫、剛好是 Y
 	}
 	return $ok;
 } );
+
+$sc_try( '[E1e] 送出後 5xx（後台表單、後台 REST、指引）：新增或複製的下一步是先用列表找剛建立的那一筆、找到就不要再送；改既有資料維持先讀再比', static function () use ( $sc_e, $sc_has, $sc_text_of, $sc_say ): bool {
+	$root  = dirname( __DIR__ );
+	$guide = (string) file_get_contents( $root . '/guides/yscart.md' );
+	$row   = '';
+	foreach ( explode( "\n", $guide ) as $line ) {
+		if ( 0 === strpos( $line, '| 送出了、還沒讀回結果（`uncertain`） |' ) ) {
+			$row = $line;
+		}
+	}
+	$create = [ '新增或複製', '列表', '剛建立的那一筆', '找到就不要再送' ];
+	$ok     = $sc_has( $sc_e['admin_sent'], array_merge( $create, [ '已經是要的值就不用再送' ] ) )
+		&& $sc_has( $sc_e['update_post500'], $create )
+		&& $sc_has( $sc_e['rest_error'], array_merge( $create, [ '已經改到就不用再送', '只是讀取的話，直接再讀一次' ] ) )
+		&& $sc_has( $sc_e['rest_502'], $create )
+		&& $sc_has( $row, array_merge( $create, [ '**先讀再決定。**' ] ) );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $sc_e['admin_sent'] ) . ' ／ ' . $sc_text_of( $sc_e['rest_502'] ) . ' ／ ' . $row );
+	}
+	return $ok;
+} );
+$sc_try( '[E3c] YS CART 在寫入前就停下（資料庫連線不在可以寫入商品的狀態）：照事實說這次沒有寫入、商品沒有被修改，接下一步', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$r  = $sc_e['save_unavailable'];
+	$ok = $sc_is_err( $r, 'ys_mcp_yscart_write_refused' )
+		&& $sc_has( $r, [ '這次沒有寫入', '商品沒有被修改', '（這次要寫的欄位：description、short_description）', 'yscart-product-get' ] )
+		&& false === strpos( $sc_text_of( $r ), '沒有正常回覆' );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $r ) );
+	}
+	return $ok;
+} );
+$sc_try( '[G1] 全站頁籤（整段流程）：YS CART 回「資料庫沒有正常回覆」、重開讀回跟送出的不同 → 回 uncertain、列出不同的地方，不照成功回', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_dump, $sc_say ): bool {
+	$r  = $sc_e['g_differ'];
+	$ok = $sc_is_err( $r, 'ys_mcp_yscart_uncertain' ) && $sc_has( $r, [ '跟這次送出的不同：商品描述的開關', 'yscart-global-tabs-get' ] );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $r ) );
+	}
+	return $ok;
+} );
+$sc_try( '[G2] 全站頁籤（整段流程）：YS CART 回「資料庫沒有正常回覆」、重開設定頁讀不到（read_failed）→ 寫「讀不到」，不寫成讀回不同', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_dump, $sc_say ): bool {
+	$r  = $sc_e['g_unknown'];
+	$ok = $sc_is_err( $r, 'ys_mcp_yscart_uncertain' ) && $sc_has( $r, [ '送出後重開設定頁也讀不到', 'YS CART 暫時讀不到頁籤設定', 'yscart-global-tabs-get' ] )
+		&& false === strpos( $sc_text_of( $r ), '跟這次送出的不同' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $r ) );
+	}
+	return $ok;
+} );
+$sc_try( '[G3] 全站頁籤（整段流程）：送出後重開設定頁讀不到（read_failed）→ 回 uncertain、寫讀不到與下一步（先讀再比），不照成功回、不寫「不要重送」', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_dump, $sc_say ): bool {
+	$r  = $sc_e['g_saved'];
+	$ok = $sc_is_err( $r, 'ys_mcp_yscart_uncertain' )
+		&& $sc_has( $r, [ '送出後重開設定頁讀不到', 'YS CART 暫時讀不到頁籤設定', 'yscart-global-tabs-get', '已經是要的就不用再送' ] )
+		&& false === strpos( $sc_text_of( $r ), '不要重送' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $r ) );
+	}
+	return $ok;
+} );
+$sc_try( '[G4] 商品頁籤（整段流程）：沒有回到存檔成功頁、讀回跟送出前與這次要的都不同 → 回 uncertain、帶 YS CART 的說明，不照成功回', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_dump, $sc_say ): bool {
+	$r  = $sc_e['p_third'];
+	$ok = $sc_is_err( $r, 'ys_mcp_yscart_uncertain' ) && $sc_has( $r, [ '（YS CART：商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。）', '跟送出前、跟這次要的都不同', 'yscart-product-tabs-get' ] );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $r ) );
+	}
+	return $ok;
+} );
+
+// ═══════════════ F. 被拒時的說明：3.0.5 以前的提示框、3.0.5 起的紅字段落都認成失敗 ═══════════════
+
+// 核心輸出（YS CART 3.0.5 線）：錯誤改成 YSAdminTextPartial tag=p tone=danger 的段落，一般頁 class 是「text-danger mb-0」、
+// 重做頁是「text-danger-emphasis mb-0」，有的另帶 aria-live="assertive"；庫存衝突的那幾行另帶 data-ys-ec-stock-conflict。
+// 每一頁都有、但不是這次結果的紅字：重做頁通知面板的錯誤段落（hidden）、商品編輯頁 <template> 裡的確認視窗。
+$sc_f_mixed = '<div class="wrap">'
+	. '<div class="ysca-notice ysca-notice--warning alert alert-warning mb-0"><span>先提醒一句。</span></div>'
+	. '<p class="text-danger mb-0">這個優惠券代碼已經有其他優惠券使用，未儲存任何變更</p>'
+	. '<p class="text-danger-emphasis mb-0" aria-live="assertive">購物金設定這次沒有儲存成功。</p>'
+	. '<div class="ysca-notice ysca-notice--danger alert alert-danger mb-0"><span>舊版的錯誤提示框。</span></div>'
+	. '<div class="notice notice-error settings-error"><p>WordPress 的錯誤提示。</p></div>'
+	. '</div>';
+$sc_f_only  = '<div class="wrap"><p class="text-danger mb-0">只有紅字段落、頁面上沒有提示框。</p></div>';
+$sc_f_noise = '<div class="wrap">' . YSCartAdminSession::PAGE_NOISE
+	. '<p class="text-danger mb-0" data-ys-ec-stock-conflict="">庫存在你編輯期間已變成 4，這次沒有套用你填的庫存，請確認後再存。</p>'
+	. '<div hidden><p class="text-danger mb-0">藏在 hidden 外層裡。</p></div>'
+	. '<div class="d-none"><p class="text-danger mb-0">藏在 d-none 外層裡。</p></div>'
+	. '<p class="text-danger d-none mb-0">自己 d-none。</p>'
+	. '<p class="text-danger hidden mb-0">自己 hidden 類別。</p>'
+	. '<p class="text-danger visually-hidden">讀屏用。</p>'
+	. '<p class="text-danger mb-0">   </p>'
+	. '<label>名稱<span class="text-danger ms-1" aria-hidden="true">*</span></label>'
+	. '<small class="text-danger">錯誤：發票平台回覆格式不對</small>'
+	. '<a class="btn-soft text-danger-emphasis" href="#">刪除</a><button type="button" class="btn-soft text-danger-emphasis">刪除</button>'
+	. '<span class="ysca-badge--danger bg-danger-subtle text-danger">缺貨</span>'
+	. '<dl><dt>折扣</dt><dd class="text-danger-emphasis">-$100</dd></dl>'
+	. '<p class="text-dangerous mb-0">不是紅字類別</p>'
+	. '<template data-ys-credit-batch-notice="danger"><div class="ysca-notice ysca-notice--danger alert alert-danger mb-0" role="status" data-ys-credit-batch-message=""><span>操作完成</span></div></template>'
+	. '<template id="ys-ec-row-template"><div class="modal"><div class="ysca-notice ysca-notice--danger"><span>樣板裡再包一層的提示框。</span></div></div></template>'
+	. '</div>';
+$sc_f = [
+	'mixed'      => $sc_call( YSCartAdmin::class, 'notices', $sc_f_mixed ),
+	'only'       => $sc_call( YSCartAdmin::class, 'notices', $sc_f_only ),
+	'noise'      => $sc_call( YSCartAdmin::class, 'notices', $sc_f_noise ),
+	'noise_line' => $sc_call( YSCartAdmin::class, 'danger_lines', $sc_f_noise . '<p class="text-danger mb-0">這次的中止說明。</p>' ),
+];
+$sc_try( '[F1] notices()：3.0.5 起的紅字段落（text-danger／text-danger-emphasis 的 p）算 danger，跟提示框照頁面順序一起收；頁面上只有紅字段落也收', static function () use ( $sc_f, $sc_say ): bool {
+	$want = [
+		[ 'tone' => 'warning', 'text' => '先提醒一句。' ],
+		[ 'tone' => 'danger', 'text' => '這個優惠券代碼已經有其他優惠券使用，未儲存任何變更' ],
+		[ 'tone' => 'danger', 'text' => '購物金設定這次沒有儲存成功。' ],
+		[ 'tone' => 'danger', 'text' => '舊版的錯誤提示框。' ],
+		[ 'tone' => 'danger', 'text' => 'WordPress 的錯誤提示。' ],
+	];
+	$ok   = $want === $sc_f['mixed'] && [ [ 'tone' => 'danger', 'text' => '只有紅字段落、頁面上沒有提示框。' ] ] === $sc_f['only'];
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( [ $sc_f['mixed'], $sc_f['only'] ], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F2] notices() 不收：庫存衝突那幾行、藏起來的（自己或外層 hidden、d-none，自己 visually-hidden）、<template> 裡的、空的、不是段落的紅字（必填星號、small、按鈕、徽章、dd）、不是紅字類別的', static function () use ( $sc_f, $sc_say ): bool {
+	$ok = [] === $sc_f['noise'] && null === YSCartFormOps::failure( is_array( $sc_f['noise'] ) ? $sc_f['noise'] : [ [ 'tone' => 'danger', 'text' => 'x' ] ], '修改商品' );
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( $sc_f['noise'] instanceof \Throwable ? get_class( $sc_f['noise'] ) : $sc_f['noise'], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F3] failure()：紅字段落與提示框一樣算被拒、帶 YS CART 的說明；danger_lines() 也不收 <template> 與外層藏起來的', static function () use ( $sc_f, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$new = YSCartFormOps::failure( is_array( $sc_f['only'] ) ? $sc_f['only'] : [], '修改優惠券' );
+	$old = YSCartFormOps::failure( YSCartAdmin::notices( '<div class="wrap">' . YSCartAdminSession::error_html( 'old', '舊版說明。' ) . '</div>' ), '修改優惠券' );
+	$ok  = $sc_is_err( $new, 'ys_mcp_yscart_write_refused' ) && $sc_has( $new, [ '拒絕了這次修改優惠券：只有紅字段落、頁面上沒有提示框。' ] )
+		&& $sc_is_err( $old, 'ys_mcp_yscart_write_refused' ) && $sc_has( $old, [ '拒絕了這次修改優惠券：舊版說明。' ] )
+		&& [ '這次的中止說明。' ] === $sc_f['noise_line'];
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $new ) . ' ／ ' . $sc_text_of( $old ) . ' ／ ' . (string) json_encode( $sc_f['noise_line'] instanceof \Throwable ? get_class( $sc_f['noise_line'] ) : $sc_f['noise_line'], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+
+/**
+ * 被拒的結果要是：錯誤碼 write_refused、帶 YS CART 的說明、不帶每頁都有的紅字、不是成功的回傳。
+ *
+ * @param mixed  $r    工具回傳。
+ * @param string $text YS CART 的說明。
+ */
+$sc_refused = static function ( $r, string $text ) use ( $sc_is_err, $sc_has, $sc_text_of ): bool {
+	return $sc_is_err( $r, 'ys_mcp_yscart_write_refused' ) && $sc_has( $r, [ $text ] )
+		&& false === strpos( $sc_text_of( $r ), '重新產生' ) && false === strpos( $sc_text_of( $r ), '通知狀態' );
+};
+
+// F4：商品修改（yscart-product-update）。YS CART 不收時同一頁重畫、不轉址。
+YSCartAdminSession::$refusal = 'SKU「T-12」已經有其他商品使用，這次沒有儲存。';
+$sc_f['update_old']        = $sc_run( 'refuse_old', 5, [ 'title' => '新名稱' ] );
+$sc_f['update_old_posts']  = YSCartAdminSession::$posts;
+$sc_f['update_v305']       = $sc_run( 'refuse_v305', 5, [ 'title' => '新名稱' ] );
+$sc_f['update_v305_posts'] = YSCartAdminSession::$posts;
+$sc_try( '[F4a] 商品修改被拒（3.0.5 以前，提示框）：回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['update_old'], 'SKU「T-12」已經有其他商品使用，這次沒有儲存。' ) && 1 === $sc_f['update_old_posts'];
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['update_old'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F4b] 商品修改被拒（3.0.5，紅字段落）：回 write_refused、帶 YS CART 的說明，不拿每頁都有的紅字當說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['update_v305'], 'SKU「T-12」已經有其他商品使用，這次沒有儲存。' ) && 1 === $sc_f['update_v305_posts'];
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['update_v305'] ) );
+	}
+	return $ok;
+} );
+
+// F5：商品列表動作（yscart-product-restore）：垃圾桶列表的「還原」連結；YS CART 還原失敗時在這一頁出說明，商品還在垃圾桶。
+$sc_restore = static function ( string $core ) {
+	$row = [
+		'id'     => 12,
+		'type'   => 'simple',
+		'status' => 'trash',
+		'title'  => '測試商品',
+		'sku'    => 'T-12',
+	];
+	YSCartAdminSession::script(
+		$row,
+		[
+			'get'  => static function ( string $url ) use ( $core ): array {
+				$q = [];
+				parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
+				if ( 'restore' === ( $q['action'] ?? '' ) ) {
+					return [
+						'code'     => 200,
+						'body'     => '<html><body><div class="wrap">' . ( 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( $core, '還原失敗，資料未變更。' ) . '</div></body></html>',
+						'location' => '',
+					];
+				}
+				$link = YSCartAdminSession::BASE . 'admin.php?page=ys-ec-products&amp;status=trash&amp;action=restore&amp;id=12&amp;_wpnonce=n-restore';
+				return [
+					'code'     => 200,
+					'body'     => '<html><body><div class="wrap"><table><tr><td>測試商品</td><td><a href="' . $link . '">還原</a></td></tr></table></div></body></html>',
+					'location' => '',
+				];
+			},
+			'post' => static fn( string $url, array $pairs ): array => [
+				'code'     => 405,
+				'body'     => '',
+				'location' => '',
+			],
+		]
+	);
+	return YSCartProductTools::restore( [ 'product_id' => 12 ] );
+};
+$sc_f['restore_old']  = $sc_restore( 'old' );
+$sc_f['restore_v305'] = $sc_restore( 'v305' );
+$sc_try( '[F5a] 商品列表動作被拒（3.0.5 以前，提示框）：還原失敗回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['restore_old'], '還原失敗，資料未變更。' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['restore_old'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F5b] 商品列表動作被拒（3.0.5，紅字段落）：還原失敗回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['restore_v305'], '還原失敗，資料未變更。' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['restore_v305'] ) );
+	}
+	return $ok;
+} );
+
+// F6～F8：後台紀錄（yscart-record-create／update／delete）。資料表用 $wpdb 替身。
+$GLOBALS['wpdb']                          = new \YSTestWpdb();
+$GLOBALS['wpdb']->tables['wp_ys_ec_coupons']   = [
+	5 => [
+		'id'             => 5,
+		'code'           => 'OLD5',
+		'discount_type'  => 'fixed',
+		'discount_value' => '10',
+		'is_active'      => 0,
+	],
+];
+$GLOBALS['wpdb']->tables['wp_ys_ec_discounts'] = [
+	7 => [
+		'id'        => 7,
+		'title'     => '滿千折百',
+		'is_active' => 1,
+	],
+];
+/**
+ * 優惠券表單頁（YS CART 不收時同一頁重畫、值維持原樣）。
+ *
+ * @param string $code  代碼。
+ * @param string $value 折扣值。
+ * @param string $err   頁面上的說明。
+ */
+$sc_coupon_page = static function ( string $code, string $value, string $err = '' ): string {
+	return '<html><body><div class="wrap">' . $err . '<form method="post" id="ys-ec-coupon-form" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-coupons">'
+		. '<input type="hidden" name="_wpnonce" value="n-coupon">'
+		. '<input type="text" name="code" value="' . $code . '">'
+		. '<input type="number" name="discount_value" value="' . $value . '">'
+		. '<input type="checkbox" name="is_active" value="1">'
+		. '<button type="submit" name="save_coupon" value="1">儲存</button></form></div></body></html>';
+};
+/**
+ * 優惠券頁的腳本：開頁回表單；送出回同一頁加上說明。$other＝送出的同時，別人在後台建了另一張優惠券（#6）。
+ *
+ * @param string $core  old｜v305。
+ * @param string $code  表單上的代碼。
+ * @param string $value 表單上的折扣值。
+ * @param string $text  YS CART 的說明。
+ * @param bool   $other 同時有別人建了一張。
+ */
+$sc_coupon_script = static function ( string $core, string $code, string $value, string $text, bool $other = false ) use ( $sc_coupon_page ): void {
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static fn( string $url ): array => [
+				'code'     => 200,
+				'body'     => $sc_coupon_page( $code, $value ),
+				'location' => '',
+			],
+			'post' => static function ( string $url, array $pairs ) use ( $sc_coupon_page, $core, $code, $value, $text, $other ): array {
+				unset( $url, $pairs );
+				if ( $other ) {
+					$GLOBALS['wpdb']->tables['wp_ys_ec_coupons'][6] = [
+						'id'   => 6,
+						'code' => 'OTHER6',
+					];
+				}
+				return [
+					'code'     => 200,
+					'body'     => $sc_coupon_page( $code, $value, ( 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( $core, $text ) ),
+					'location' => '',
+				];
+			},
+		]
+	);
+};
+$sc_dup = '這個優惠券代碼已經有其他優惠券使用，未儲存任何變更';
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	// 被拒的同時別人建了 #6：不能把別人的那張當成這次建立的。
+	$sc_coupon_script( $sc_core, '', '', $sc_dup, true );
+	$sc_f[ 'create_' . $sc_core ] = $sc_call(
+		YSCartRecordTools::class,
+		'create',
+		[
+			'kind'   => 'coupon',
+			'fields' => [
+				'code'           => 'OLD5',
+				'discount_value' => '10',
+			],
+		]
+	);
+	unset( $GLOBALS['wpdb']->tables['wp_ys_ec_coupons'][6] );
+	$sc_coupon_script( $sc_core, 'OLD5', '10', '折扣值超過上限，未儲存任何變更' );
+	$sc_f[ 'rupdate_' . $sc_core ] = $sc_call(
+		YSCartRecordTools::class,
+		'update',
+		[
+			'kind'     => 'coupon',
+			'id'       => 5,
+			'changes'  => [ 'discount_value' => '20' ],
+			'expected' => [ 'discount_value' => '10' ],
+		]
+	);
+}
+$sc_try( '[F6a] 後台紀錄建立被拒（3.0.5 以前，提示框）：回 write_refused、帶 YS CART 的說明；同時別人建的那一張不算這次建立的',static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say, $sc_dup ): bool {
+	$ok = $sc_refused( $sc_f['create_old'], $sc_dup );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['create_old'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F6b] 後台紀錄建立被拒（3.0.5，紅字段落）：回 write_refused、帶 YS CART 的說明；同時別人建的那一張不算這次建立的',static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say, $sc_dup ): bool {
+	$ok = $sc_refused( $sc_f['create_v305'], $sc_dup );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['create_v305'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F7a] 後台紀錄修改被拒（3.0.5 以前，提示框）：回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['rupdate_old'], '折扣值超過上限，未儲存任何變更' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['rupdate_old'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F7b] 後台紀錄修改被拒（3.0.5，紅字段落）：不回 updated、回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['rupdate_v305'], '折扣值超過上限，未儲存任何變更' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['rupdate_v305'] ) );
+	}
+	return $ok;
+} );
+
+// F8：後台紀錄的列表動作（yscart-record-delete，折扣活動走列表批次表單）：YS CART 刪除失敗時轉回列表、列表出說明。
+$sc_discount_list = static function ( string $err = '' ): string {
+	return '<html><body><div class="wrap">' . $err . '<form method="post" id="ys-ec-discounts-bulk" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-discounts">'
+		. '<input type="hidden" name="_ys_ec_discount_bulk_nonce" value="n-bulk">'
+		. '<select name="ys_ec_discount_bulk_action"><option value="">批次動作</option><option value="activate">啟用</option><option value="deactivate">停用</option><option value="delete">刪除</option></select>'
+		. '<input type="checkbox" name="discount_ids[]" value="7">'
+		. '<button type="submit" name="bulk_apply" value="1">套用</button></form></div></body></html>';
+};
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_core, $sc_discount_list ): array {
+				$failed = false !== strpos( $url, 'bulk_failed=1' );
+				$err    = $failed ? ( 'old' === $sc_core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( $sc_core, '刪除失敗：折扣活動 #7 沒有刪除，資料維持原樣。' ) : '';
+				return [
+					'code'     => 200,
+					'body'     => $sc_discount_list( $err ),
+					'location' => '',
+				];
+			},
+			'post' => static fn( string $url, array $pairs ): array => [
+				'code'     => 302,
+				'body'     => '',
+				'location' => YSCartAdminSession::BASE . 'admin.php?page=ys-ec-discounts&bulk_action_status=delete_partial&bulk_count=0&bulk_failed=1',
+			],
+		]
+	);
+	$sc_f[ 'rdelete_' . $sc_core ] = $sc_call(
+		YSCartRecordTools::class,
+		'delete',
+		[
+			'kind' => 'discount',
+			'ids'  => [ 7 ],
+		]
+	);
+}
+$sc_try( '[F8a] 後台紀錄列表動作被拒（3.0.5 以前，提示框）：刪除失敗回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['rdelete_old'], '刪除失敗：折扣活動 #7 沒有刪除，資料維持原樣。' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['rdelete_old'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F8b] 後台紀錄列表動作被拒（3.0.5，紅字段落）：刪除失敗回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say ): bool {
+	$ok = $sc_refused( $sc_f['rdelete_v305'], '刪除失敗：折扣活動 #7 沒有刪除，資料維持原樣。' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['rdelete_v305'] ) );
+	}
+	return $ok;
+} );
+
+// F9：設定頁（yscart-settings-update，購物金設定）：YS CART 沒存時同一頁重畫、值維持原樣；送的兩欄有一欄本來就是要的值。
+$sc_credit_page = static function ( string $err = '' ): string {
+	return '<html><body><div class="wrap">' . $err . '<form method="post" id="ys-ec-credit-settings-form" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-settings">'
+		. '<input type="hidden" name="_ys_ec_credit_settings_nonce" value="n-credit">'
+		. '<input type="number" name="credit_expire_days" value="180">'
+		. '<input type="number" name="credit_expiry_reminder_days" value="7">'
+		. '<button type="submit" name="save_credit_settings" value="1">儲存設定</button></form></div></body></html>';
+};
+$sc_credit_text = '購物金設定這次沒有儲存成功。請重新整理頁面看目前存著的設定；跟你要的不一樣，改好再儲存一次。';
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static fn( string $url ): array => [
+				'code'     => 200,
+				'body'     => $sc_credit_page(),
+				'location' => '',
+			],
+			'post' => static fn( string $url, array $pairs ): array => [
+				'code'     => 200,
+				'body'     => $sc_credit_page( ( 'old' === $sc_core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( 'old' === $sc_core ? 'old' : 'v305_kh', $sc_credit_text ) ),
+				'location' => '',
+			],
+		]
+	);
+	$sc_f[ 'settings_' . $sc_core ] = $sc_call(
+		\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
+		'update',
+		[
+			'section'  => 'credit_settings',
+			'changes'  => [
+				'credit_expire_days'          => '365',
+				'credit_expiry_reminder_days' => '7',
+			],
+			'expected' => [
+				'credit_expire_days'          => '180',
+				'credit_expiry_reminder_days' => '7',
+			],
+		]
+	);
+}
+$sc_try( '[F9a] 設定頁沒存（3.0.5 以前，提示框）：回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say, $sc_credit_text ): bool {
+	$ok = $sc_refused( $sc_f['settings_old'], $sc_credit_text );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['settings_old'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[F9b] 設定頁沒存（3.0.5，重做頁的紅字段落）：不回 updated、回 write_refused、帶 YS CART 的說明', static function () use ( $sc_f, $sc_refused, $sc_dump, $sc_say, $sc_credit_text ): bool {
+	$ok = $sc_refused( $sc_f['settings_v305'], $sc_credit_text );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $sc_f['settings_v305'] ) );
+	}
+	return $ok;
+} );
+unset( $GLOBALS['wpdb'] );
 
 if ( is_file( $sc_errlog ) ) {
 	unlink( $sc_errlog );

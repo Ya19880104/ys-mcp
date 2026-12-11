@@ -636,7 +636,7 @@ final class YSToolCaller {
 			$ttl
 		);
 		if ( $new_id <= 0 ) {
-			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', '核准單建立失敗，請稍後再試。' );
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', '核准單寫入資料庫失敗，這次沒有建單、也沒有執行。再送一次同樣的呼叫會重新建立核准單。' );
 		}
 		$row  = YSApprovalRepository::find( $new_id );
 		$text = "這個操作需要核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
@@ -818,7 +818,7 @@ final class YSToolCaller {
 			'error_code' => 'unknown_tool',
 			'message'    => '工具不存在',
 		] );
-		return YSProtocol::error( $id, YSProtocol::INVALID_PARAMS, "未知的工具：{$tool_name}。請先用 tools/list 取得這個連線可以用的工具。" );
+		return YSProtocol::error( $id, YSProtocol::INVALID_PARAMS, "沒有這個工具：{$tool_name}。請先用 tools/list 取得這個連線可以用的工具。" );
 	}
 
 	/**
