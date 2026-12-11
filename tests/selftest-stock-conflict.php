@@ -2117,17 +2117,32 @@ $sc_landed_ok = static function ( $r, string $text ) use ( $sc_warn, $sc_landed,
 	return is_array( $r ) && false !== strpos( $sc_warn( $r ), $sc_landed ) && false !== strpos( $sc_warn( $r ), $text ) && $sc_clean( $sc_warn( $r ) )
 		&& false === strpos( $sc_warn( $r ), '通知狀態未儲存' );
 };
-$sc_try( '[H1a] 購物金活動建立：存好後導回列表、列表讀不到事件規則（3.0.5 以前，提示框）→ 找得到新的那一筆，照建立成功回、那句放進 warnings，不回 write_refused', static function () use ( $sc_land, $sc_landed_ok, $sc_cc_read, $sc_dump, $sc_say ): bool {
+/**
+ * 購物金活動建立、導回列表（網址沒帶 id）、列表有紅字，比送出前新的 #4 名稱跟這次送的一樣：不回被拒、也不當成這次的那一筆；
+ * 回 uncertain，說 #4 可能是這次建立的（也可能是別人同時建的）、叫呼叫端先讀它，不給修改提示，data 只帶 candidate。
+ *
+ * @param mixed  $r    結果。
+ * @param string $text 導到的那一頁上的錯誤。
+ */
+$sc_landed_maybe = static function ( $r, string $text ) use ( $sc_is_err, $sc_has, $sc_text_of, $sc_clean ): bool {
+	$t = $sc_text_of( $r );
+	$d = $r instanceof \WP_Error ? (array) $r->get_error_data() : [];
+	return $sc_is_err( $r, 'ys_mcp_yscart_uncertain' ) && $sc_clean( $t )
+		&& $sc_has( $r, [ '（YS CART：' . $text . '）', '購物金活動 #4「新會員加碼」', '可能是這次建立的（也可能是別人同時建的）', 'yscart-admin-form-get（kind=credit_campaign，id=4）' ] )
+		&& false === strpos( $t, 'yscart-promotion-update' ) && false === strpos( $t, '通知狀態' ) && false === strpos( $t, '拒絕' )
+		&& 4 === ( $d['candidate'] ?? null ) && ! isset( $d['id'] );
+};
+$sc_try( '[H1a] 購物金活動建立：存好後導回列表（網址沒帶 id）、列表讀不到事件規則（3.0.5 以前，提示框），比送出前新的那一筆名稱相符 → 不回 write_refused；網址和頁面上都沒有這次的 ID，只說可能是那一筆、叫呼叫端先讀它，回 uncertain', static function () use ( $sc_land, $sc_landed_maybe, $sc_cc_read, $sc_dump, $sc_say ): bool {
 	$r  = $sc_land['cc_create_old'];
-	$ok = $sc_landed_ok( $r, $sc_cc_read ) && true === ( $r['created'] ?? null ) && 4 === ( $r['id'] ?? null );
+	$ok = $sc_landed_maybe( $r, $sc_cc_read );
 	if ( ! $ok ) {
 		$sc_say( $sc_dump( $r ) );
 	}
 	return $ok;
 } );
-$sc_try( '[H1b] 購物金活動建立：同上，列表那句是紅字段落（3.0.5）→ 一樣照建立成功回，不拿每頁都有的紅字', static function () use ( $sc_land, $sc_landed_ok, $sc_cc_read, $sc_dump, $sc_say ): bool {
+$sc_try( '[H1b] 購物金活動建立：同上，列表那句是紅字段落（3.0.5）→ 一樣，不拿每頁都有的紅字', static function () use ( $sc_land, $sc_landed_maybe, $sc_cc_read, $sc_dump, $sc_say ): bool {
 	$r  = $sc_land['cc_create_v305'];
-	$ok = $sc_landed_ok( $r, $sc_cc_read ) && true === ( $r['created'] ?? null ) && 4 === ( $r['id'] ?? null );
+	$ok = $sc_landed_maybe( $r, $sc_cc_read );
 	if ( ! $ok ) {
 		$sc_say( $sc_dump( $r ) );
 	}
@@ -2683,7 +2698,9 @@ $sc_nonum = [
 		'title' => 'name',
 		'keep'  => [ 5 => $sc_brand_row( 5, '既有品牌' ) ],
 		'tool'  => 'yscart-brands-list（search 帶這次的名稱）',
+		'edit'  => 'yscart-brand-save',
 		'tests' => [ 'clean', 'red', 'same', 'url' ],
+		'ided'  => static fn( int $id ): string => $sc_brand_form( $id, '這次的名稱' ),
 	],
 	'credit_campaign' => [
 		'table' => 'wp_ys_ec_credit_campaigns',
@@ -2693,7 +2710,9 @@ $sc_nonum = [
 		'title' => 'campaign_name',
 		'keep'  => $GLOBALS['wpdb']->tables['wp_ys_ec_credit_campaigns'],
 		'tool'  => 'yscart-promotions-list（kind=credit_campaign，search 帶這次的名稱）',
+		'edit'  => 'yscart-promotion-update',
 		'tests' => [ 'clean', 'red', 'same', 'url', 'zero' ],
+		'ided'  => static fn( int $id ): string => (string) preg_replace( '#^<html><body><div class="wrap">|</div></body></html>$#', '', str_replace( '<input type="hidden" name="_ys_ec_credit_campaign_nonce" value="n-cc">', '<input type="hidden" name="_ys_ec_credit_campaign_nonce" value="n-cc"><input type="hidden" name="campaign_id" value="' . $id . '">', $sc_cc_form( '這次的名稱', '' ) ) ),
 	],
 	// 優惠券：存好後不導頁，同一頁出現成功提示。
 	'coupon'          => [
@@ -2704,21 +2723,26 @@ $sc_nonum = [
 		'title' => 'code',
 		'keep'  => $GLOBALS['wpdb']->tables['wp_ys_ec_coupons'],
 		'tool'  => 'yscart-promotions-list（kind=coupon，search 帶這次的名稱）',
+		'edit'  => 'yscart-promotion-update',
 		'tests' => [ 'clean', 'same' ],
+		'ided'  => null,
 	],
 ];
 $sc_nonum_red = '讀不到列表的統計資料，請重新整理後再確認。';
 /**
- * 新增一筆：送出前讀最大 ID 失敗（開新增頁時恢復）；送出時這次的那一筆跟別人的一筆一起寫進資料表（zero 只有別人的那一筆）。
- * 跑完把資料表放回原樣、資料庫不再讀失敗。
+ * 新增一筆：送出時這次的那一筆跟別人的一筆一起寫進資料表（別人的 ID 最大；zero 只有別人的那一筆）。
+ * $pre_bad：送出前讀最大 ID 失敗（開新增頁時恢復）。跑完把資料表放回原樣、資料庫不再讀失敗。
  *
  * @param string $core    old｜v305。
  * @param string $kind    種類（$sc_nonum 的鍵）。
  * @param string $landing clean＝存好了（導到別的頁面、網址沒帶 id，或沒有 land 時同一頁出現成功提示），沒有紅字｜red＝導到的頁面有紅字｜
- *                        same＝不導頁、同一頁沒有提示｜url＝導回的網址帶這次的 id｜zero＝導回編輯頁、網址帶的 id 是 0（YS CART 沒有拿到新的 ID）。
+ *                        same＝不導頁、同一頁沒有提示｜url＝導回的網址帶這次的 id｜zero＝導回編輯頁、網址帶的 id 是 0（YS CART 沒有拿到新的 ID）｜
+ *                        ided＝不導頁、同一頁出現成功提示，重畫的編輯表單上帶這次的 ID｜stale＝同上，但表單上帶的是送出前就有的那一筆的 ID。
+ * @param bool   $pre_bad 送出前讀最大 ID 失敗。
+ * @param string $other   別人那一筆的名稱（跟這次送的「這次的名稱」一樣＝名稱相符）。
  * @return array{0:mixed, 1:int} 工具回傳、這次的那一筆的 ID（別人的是下一個）。
  */
-$sc_nonum_go = static function ( string $core, string $kind, string $landing ) use ( $sc_nonum, $sc_nonum_red, $sc_call ): array {
+$sc_nonum_go = static function ( string $core, string $kind, string $landing, bool $pre_bad = true, string $other = '別人建的' ) use ( $sc_nonum, $sc_nonum_red, $sc_call ): array {
 	$k     = $sc_nonum[ $kind ];
 	$noise = 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE;
 	$new   = max( array_keys( $k['keep'] ) ) + 1;
@@ -2737,7 +2761,7 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing ) u
 					'location' => '',
 				];
 			},
-			'post' => static function ( string $url, array $pairs ) use ( $k, $new, $sent, $page, $form, $landing ): array {
+			'post' => static function ( string $url, array $pairs ) use ( $k, $new, $sent, $page, $form, $landing, $other ): array {
 				unset( $url );
 				$name = '';
 				foreach ( $pairs as [ $n, $v ] ) {
@@ -2754,8 +2778,15 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing ) u
 				}
 				$GLOBALS['wpdb']->tables[ $k['table'] ][ $new + 1 ] = [
 					'id'        => $new + 1,
-					$k['title'] => '別人建的',
+					$k['title'] => $other,
 				];
+				if ( 'ided' === $landing || 'stale' === $landing ) {
+					return [
+						'code'     => 200,
+						'body'     => $page( '<div class="ysca-notice ysca-notice--success"><p>已儲存</p></div>' . ( $k['ided'] )( 'ided' === $landing ? $new : $new - 1 ) ),
+						'location' => '',
+					];
+				}
 				if ( 'same' === $landing || '' === $k['land'] ) {
 					return [
 						'code'     => 200,
@@ -2772,7 +2803,7 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing ) u
 			},
 		]
 	);
-	$GLOBALS['wpdb']->fail_tables = [ $k['table'] ];
+	$GLOBALS['wpdb']->fail_tables = $pre_bad ? [ $k['table'] ] : [];
 	$r                            = $sc_call( YSCartRecordTools::class, 'create', [ 'kind' => $kind, 'fields' => [ $k['name'] => '這次的名稱' ] ] );
 	$GLOBALS['wpdb']->fail_tables = [];
 	$GLOBALS['wpdb']->tables[ $k['table'] ] = $k['keep'];
@@ -2794,7 +2825,9 @@ $sc_try( '[J9] 後台紀錄新增（品牌、購物金活動、優惠券；新�
 				[ $r, $new ] = $sc_x[ 'j9_' . $landing . '_' . $kind . '_' . $core ];
 				$t           = $sc_text_of( $r );
 				$d           = $sc_dump( $r );
-				$other       = false === strpos( $d, '#' . ( $new + 1 ) ) && false === strpos( $d, '別人建的' ) && false === strpos( $d, '"id":' . ( $new + 1 ) );
+				// 沒有送出前的最大 ID：照實說，不說「比送出前新的」。
+				$other       = false === strpos( $d, '#' . ( $new + 1 ) ) && false === strpos( $d, '別人建的' ) && false === strpos( $d, '"id":' . ( $new + 1 ) )
+					&& ( 'url' === $landing || ( false !== strpos( $d, '沒有送出前的最大 ID' ) && false === strpos( $d, '比送出前新的' ) ) );
 				switch ( $landing ) {
 					case 'clean':
 						$w    = is_array( $r ) ? implode( ' ', array_map( 'strval', (array) ( $r['warnings'] ?? [] ) ) ) : '';
@@ -2816,6 +2849,88 @@ $sc_try( '[J9] 後台紀錄新增（品牌、購物金活動、優惠券；新�
 				}
 				if ( ! $good ) {
 					$bad[] = $landing . '＝' . $d;
+				}
+			}
+			if ( [] !== $bad ) {
+				$ok = false;
+				$sc_say( $core . ' ' . $kind . '：' . implode( ' ／ ', $bad ) );
+			}
+		}
+	}
+	return $ok;
+} );
+
+// J12：後台紀錄新增（品牌、購物金活動、優惠券；新舊兩版核心），送出前讀得到最大 ID，送出期間別人也建了一筆（ID 最大）。
+// 網址和頁面上都沒有這次的 ID 時，最大的那一筆只當線索：名稱不同（d）不提它、照「已建立，但這次沒有拿到新紀錄的編號」；
+// 名稱剛好一樣（s）只說可能是這次建立的（也可能是別人同時建的）、叫呼叫端先讀它，不給修改提示、不帶 id。
+// 有紅字、網址帶的 id 是 0、沒有導頁也沒有成功提示時回 uncertain。對照：網址帶這次的 id、重畫的編輯表單上帶這次的 ID 時照它。
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	foreach ( $sc_nonum as $sc_kind => $sc_k ) {
+		foreach ( $sc_k['tests'] as $sc_landing ) {
+			$sc_x[ 'j12_' . $sc_landing . '_d_' . $sc_kind . '_' . $sc_core ] = $sc_nonum_go( $sc_core, $sc_kind, $sc_landing, false );
+			if ( 'url' !== $sc_landing ) {
+				$sc_x[ 'j12_' . $sc_landing . '_s_' . $sc_kind . '_' . $sc_core ] = $sc_nonum_go( $sc_core, $sc_kind, $sc_landing, false, '這次的名稱' );
+			}
+		}
+		if ( null !== $sc_k['ided'] ) {
+			$sc_x[ 'j12_ided_d_' . $sc_kind . '_' . $sc_core ]  = $sc_nonum_go( $sc_core, $sc_kind, 'ided', false );
+			$sc_x[ 'j12_stale_d_' . $sc_kind . '_' . $sc_core ] = $sc_nonum_go( $sc_core, $sc_kind, 'stale', false );
+		}
+	}
+}
+$sc_try( '[J12] 後台紀錄新增（品牌、購物金活動、優惠券；新舊兩版核心）送出前讀得到最大 ID、送出期間別人也建了一筆、網址和頁面上都沒有這次的 ID：不把最大的那一筆當成這次的（不帶 id、不給修改提示）；名稱相符只說可能是、叫呼叫端先讀它（candidate），名稱不同不提它；有紅字、id=0、沒導頁沒提示回 uncertain；網址或重畫表單上帶這次的 ID 時照它，表單上是送出前就有的 ID 時不採用', static function () use ( $sc_x, $sc_nonum, $sc_nonum_red, $sc_unconfirmed, $sc_text_of, $sc_edata, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		foreach ( $sc_nonum as $kind => $k ) {
+			$bad   = [];
+			$cases = [];
+			foreach ( $k['tests'] as $landing ) {
+				$cases[] = [ $landing, 'd' ];
+				if ( 'url' !== $landing ) {
+					$cases[] = [ $landing, 's' ];
+				}
+			}
+			if ( null !== $k['ided'] ) {
+				$cases[] = [ 'ided', 'd' ];
+				$cases[] = [ 'stale', 'd' ];
+			}
+			foreach ( $cases as [ $landing, $nm ] ) {
+				[ $r, $new ] = $sc_x[ 'j12_' . $landing . '_' . $nm . '_' . $kind . '_' . $core ];
+				$t           = $sc_text_of( $r );
+				$d           = $sc_dump( $r );
+				$w           = is_array( $r ) ? implode( ' ', array_map( 'strval', (array) ( $r['warnings'] ?? [] ) ) ) : '';
+				$o           = '#' . ( $new + 1 );
+				// 名稱相符：說可能是 #別人那筆、叫呼叫端先讀它，不給修改提示；名稱不同：完全不提那一筆。兩種都不提 #這次那筆、不帶 id。
+				$maybe = [ $o . '「這次的名稱」', '可能是這次建立的（也可能是別人同時建的）', 'yscart-admin-form-get（kind=' . $kind . '，id=' . ( $new + 1 ) . '）' ];
+				$clue  = 's' === $nm
+					? false === strpos( $d, $k['edit'] ) && false === strpos( $d, '"id":' . ( $new + 1 ) ) && false === strpos( $d, '#' . $new . '「' )
+					: false === strpos( $d, $o ) && false === strpos( $d, '別人建的' ) && false === strpos( $d, '#' . $new ) && false === strpos( $d, 'candidate' );
+				switch ( $landing ) {
+					case 'clean':
+					case 'stale':
+						// stale：表單上的 ID 不比送出前的最大 ID 大（送出前就有的那一筆），不當成這次的，跟 clean 一樣走最大 ID 線索。
+						$has  = 's' === $nm ? $maybe : [ '名稱跟這次送的不同' ];
+						$good = is_array( $r ) && true === ( $r['created'] ?? null ) && array_key_exists( 'id', $r ) && null === $r['id'] && array_key_exists( 'record', $r ) && null === $r['record']
+							&& false !== strpos( $w, '已建立，但這次沒有拿到新紀錄的編號' ) && false !== strpos( $w, $k['tool'] ) && false !== strpos( $w, '不要再建立一次' )
+							&& [] === array_filter( $has, static fn( string $s ): bool => false === strpos( $w, $s ) ) && $clue
+							&& ( 's' === $nm ? $new + 1 === ( $r['candidate'] ?? null ) : true );
+						break;
+					case 'red':
+					case 'same':
+					case 'zero':
+						$why  = [
+							'red'  => '（YS CART：' . $sc_nonum_red . '）',
+							'same' => '沒有導到別的頁面',
+							'zero' => '網址上帶的 ID 是 0',
+						][ $landing ];
+						$good = $sc_unconfirmed( $r, array_merge( [ $why, $k['tool'] ], 's' === $nm ? $maybe : [ '這次沒有拿到新紀錄的編號', '沒辦法確認有沒有建立' ] ) ) && $clue
+							&& false === strpos( $t, '已建立，' ) && ! isset( $sc_edata( $r )['id'] ) && ( 's' === $nm ? $new + 1 === ( $sc_edata( $r )['candidate'] ?? null ) : [] === $sc_edata( $r ) );
+						break;
+					default:
+						$good = is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && '這次的名稱' === ( $r['record'][ $k['title'] ] ?? null ) && ! isset( $r['warnings'] ) && ! isset( $r['candidate'] );
+				}
+				if ( ! $good ) {
+					$bad[] = $landing . '/' . $nm . '＝' . $d;
 				}
 			}
 			if ( [] !== $bad ) {
@@ -3182,10 +3297,13 @@ foreach ( [ true, false ] as $sc_writes ) {
 	);
 	$sc_x[ 'j5_' . ( $sc_writes ? 'saved' : 'none' ) ] = $sc_call( YSCartRecordTools::class, 'save_brand', [ 'fields' => [ 'brand_name' => '第一個品牌' ] ] );
 }
-$sc_try( '[J5] 空表時建立品牌（MAX(id) 是 NULL、資料庫沒有回錯誤）：照 0 算，建好了回 created #1；沒建回 write_refused，不當成讀資料表失敗', static function () use ( $sc_x, $sc_is_err, $sc_dump, $sc_say ): bool {
+$sc_try( '[J5] 空表時建立品牌（MAX(id) 是 NULL、資料庫沒有回錯誤）：照 0 算，不當成讀資料表失敗。建好了（導回列表、網址沒帶 id）回已建立、沒拿到編號，#1 名稱相符只當可能是這次的（candidate，不帶 id）；沒建回 write_refused', static function () use ( $sc_x, $sc_is_err, $sc_dump, $sc_say ): bool {
 	$r  = $sc_x['j5_saved'];
 	$n  = $sc_x['j5_none'];
-	$ok = is_array( $r ) && true === ( $r['created'] ?? null ) && 1 === ( $r['id'] ?? null ) && $sc_is_err( $n, 'ys_mcp_yscart_write_refused' );
+	$w  = is_array( $r ) ? implode( ' ', array_map( 'strval', (array) ( $r['warnings'] ?? [] ) ) ) : '';
+	$ok = is_array( $r ) && true === ( $r['created'] ?? null ) && array_key_exists( 'id', $r ) && null === $r['id'] && 1 === ( $r['candidate'] ?? null )
+		&& false !== strpos( $w, '可能是這次建立的' ) && false !== strpos( $w, 'yscart-admin-form-get（kind=brand，id=1）' ) && false === strpos( $w, 'yscart-brand-save' )
+		&& $sc_is_err( $n, 'ys_mcp_yscart_write_refused' );
 	if ( ! $ok ) {
 		$sc_say( $sc_dump( $r ) . ' ／ ' . $sc_dump( $n ) );
 	}

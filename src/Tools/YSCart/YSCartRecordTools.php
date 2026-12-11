@@ -175,21 +175,26 @@ final class YSCartRecordTools {
 		if ( null === $fail && '' !== self::unsure_warning( $result['notices'] ) ) {
 			return self::create_unconfirmed( $kind, $max_before, $result, $changes );
 		}
+		// 這次建立的是哪一筆：先用導回網址帶的 id，再看回應頁表單上這次的 ID（品牌 brand_id、購物金活動 campaign_id），都要比送出前的最大 ID 大。
 		$id = (int) ( $result['query']['id'] ?? 0 );
-		if ( $id <= 0 && null === $max_before ) {
-			// 送出前讀最大 ID 失敗、YS CART 回的網址上也沒有這次的 ID：不拿最大 ID 猜是哪一筆（送出期間別人建的也會是最大的那筆）。
-			return self::create_without_id( $kind, $result, $fail, $changes );
+		if ( $id <= $floor ) {
+			$id = self::form_id( $kind, $result );
 		}
 		if ( $id <= $floor ) {
+			if ( null === $max_before ) {
+				// 送出前讀最大 ID 失敗、網址和頁面上也沒有這次的 ID：不拿最大 ID 猜是哪一筆（送出期間別人建的也會是最大的那筆）。
+				return self::create_without_id( $kind, $result, $fail, $changes, null );
+			}
 			$max = self::max_id( $kind );
 			if ( null === $max ) {
 				// 讀回本身失敗（讀資料表找新的那一筆時資料庫沒有正常回覆）：不是被拒的證據，回 uncertain。
 				return YSCartFormOps::unread_error( '建立' . $def['label'], $result['notices'], '讀' . $def['label'] . '的資料表找新的那一筆時，資料庫沒有正常回覆。', self::find_next( $kind ) );
 			}
-			$id = $max;
-		}
-		if ( $id <= $floor ) {
-			return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立' . $def['label'] . self::hint( $result['notices'] ) . '。' );
+			if ( $max <= $max_before ) {
+				return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立' . $def['label'] . self::hint( $result['notices'] ) . '。' );
+			}
+			// 有比送出前新的，但網址和頁面上都沒有這次的 ID：最大的那一筆可能是別人同時建的，只當線索（名稱要相符），不當成這次的。
+			return self::create_without_id( $kind, $result, $fail, $changes, $max );
 		}
 		YSCartFormOps::log( "YS MCP 建立{$def['label']} #{$id}", [ 'kind' => $kind, 'fields' => array_keys( $changes ) ] );
 		$out = [
@@ -1114,9 +1119,13 @@ final class YSCartRecordTools {
 	}
 
 	/**
-	 * 送出前讀最大 ID 失敗、YS CART 回的網址上也沒有這次的 ID 時的結果（所有種類的新增都走這裡）。
+	 * 新增送出了、但導回網址和回應頁表單上都沒有這次的 ID 時的結果（所有種類的新增都走這裡）。
 	 *
-	 * 沒有送出前的最大 ID，就沒辦法判斷資料表裡哪一筆是這次建立的（送出期間別人建的也會是最大的那筆），所以不拿最大 ID 猜。
+	 * 送出前讀最大 ID 失敗（$max 是 null）：沒辦法判斷資料表裡哪一筆是這次建立的，不拿最大 ID 猜。
+	 * 送出前讀得到、資料表有比送出前新的（$max 是最大的那一筆）：那一筆可能是別人同時建的，只當線索。
+	 * 名稱跟這次送的一樣才說「可能是這次建立的（也可能是別人同時建的）」、叫呼叫端先讀它（candidate），不給修改提示、不帶 id；
+	 * 名稱不同或這次沒送名稱就不提那一筆。
+	 *
 	 * YS CART 說存好了（導到別的頁面、或同一頁出現成功提示，頁面上都沒有錯誤訊息）：照實回已建立、但沒有拿到新紀錄的編號
 	 * （id、record 是 null），下一步請呼叫端用列表找。導到的頁面有錯誤訊息、導回的網址帶的 ID 不是正整數（YS CART 沒有拿到新的 ID）、
 	 * 沒有導頁也沒有成功提示：沒辦法確認有沒有建立，回 ys_mcp_yscart_uncertain。
@@ -1125,35 +1134,70 @@ final class YSCartRecordTools {
 	 * @param array<string, mixed> $result  YSCartFormOps::submit_form() 的結果。
 	 * @param \WP_Error|null       $fail    導到的頁面上的錯誤（YSCartFormOps::failure()；沒有是 null）。
 	 * @param array<string, mixed> $changes 這次送出的欄位。
+	 * @param int|null             $max     送出後比送出前新的最大 ID（送出前讀最大 ID 失敗：null）。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function create_without_id( string $kind, array $result, ?\WP_Error $fail, array $changes ) {
+	private static function create_without_id( string $kind, array $result, ?\WP_Error $fail, array $changes, ?int $max ) {
 		$def     = self::KINDS[ $kind ];
 		$label   = $def['label'];
 		$notices = (array) ( $result['notices'] ?? [] );
 		$moved   = YSCartFormOps::redirected( $result );
-		$no_max  = '送出前讀' . $label . '的資料表時資料庫沒有正常回覆，沒有送出前的最大 ID';
-		$unsure  = '：這次沒有拿到新紀錄的編號，沒辦法確認有沒有建立。' . self::find_next( $kind );
-		$sent    = '這次建立' . $label . '已經送出，';
+		$where   = 'YS CART 回的網址和頁面上都沒有這次的 ID';
+		$row     = null;
+		$match   = false;
+		if ( null === $max ) {
+			$base = '送出前讀' . $label . '的資料表時資料庫沒有正常回覆，沒有送出前的最大 ID，' . $where;
+		} else {
+			$row   = self::row( $kind, $max );
+			$title = trim( (string) ( $row[ $def['title'] ] ?? '' ) );
+			$name  = $changes[ $def['title_field'] ?? $def['title'] ] ?? '';
+			$name  = is_scalar( $name ) ? trim( (string) $name ) : '';
+			$match = '' !== $name && $name === $title;
+			if ( $match ) {
+				$base = $where . '。送出後資料表裡比送出前新的最大一筆是' . $label . ' #' . $max . '「' . $title . '」，名稱跟這次送的一樣，可能是這次建立的（也可能是別人同時建的）';
+			} else {
+				$base = $where . ( '' === $name ? '，這次送出的欄位裡也沒有名稱，沒辦法拿送出後資料表裡比送出前新的那一筆來比對' : '，送出後資料表裡比送出前新的最大一筆名稱跟這次送的不同（可能是別人同時建的）' );
+			}
+		}
+		$read = $match ? '：請先用 yscart-admin-form-get（kind=' . $kind . '，id=' . $max . '）讀它，確認是不是這次的，是的話不要再建立一次；不是的話' : '';
+		$sent = '這次建立' . $label . '已經送出，';
 		if ( null !== $fail ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', $sent . '導到的頁面上有錯誤訊息（YS CART：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . '）。' . $no_max . '，YS CART 導回的網址上也沒有這次的 ID' . $unsure );
+			$why = $sent . '導到的頁面上有錯誤訊息（YS CART：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . '）。';
+		} elseif ( $moved && array_key_exists( 'id', (array) ( $result['query'] ?? [] ) ) ) {
+			$why = $sent . 'YS CART 導回的網址上帶的 ID 是 ' . (int) $result['query']['id'] . '，不是新紀錄的編號。';
+		} elseif ( ! $moved && ! YSCartAdmin::has_tone( $notices, 'success' ) ) {
+			$why = $sent . 'YS CART 沒有導到別的頁面，也沒有出現已儲存的提示' . self::hint( $notices ) . '。';
+		} else {
+			$why = '';
 		}
-		if ( $moved && array_key_exists( 'id', (array) ( $result['query'] ?? [] ) ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', $sent . 'YS CART 導回的網址上帶的 ID 是 ' . (int) $result['query']['id'] . '，不是新紀錄的編號。' . $no_max . $unsure );
+		if ( '' !== $why ) {
+			return new \WP_Error(
+				'ys_mcp_yscart_uncertain',
+				$why . $base . ( $match ? $read : '：這次沒有拿到新紀錄的編號，沒辦法確認有沒有建立。' ) . self::find_next( $kind ),
+				$match ? [
+					'kind'      => $kind,
+					'candidate' => $max,
+					'record'    => $row,
+				] : ''
+			);
 		}
-		if ( ! $moved && ! YSCartAdmin::has_tone( $notices, 'success' ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', $sent . 'YS CART 沒有導到別的頁面，也沒有出現已儲存的提示' . self::hint( $notices ) . '。' . $no_max . $unsure );
-		}
-		YSCartFormOps::log( "YS MCP 建立{$label}（沒有拿到編號）", [ 'kind' => $kind, 'fields' => array_keys( $changes ) ] );
-		return [
+		YSCartFormOps::log( "YS MCP 建立{$label}（沒有拿到編號）", [ 'kind' => $kind, 'fields' => array_keys( $changes ), 'candidate' => $match ? $max : null ] );
+		$out = [
 			'kind'     => $kind,
 			'id'       => null,
 			'created'  => true,
 			'record'   => null,
 			'notices'  => $notices,
 			'note'     => ! empty( $def['promotion'] ) ? '已建立為停用狀態；確認內容後用 yscart-promotion-set-active 啟用。' : '',
-			'warnings' => [ '已建立，但這次沒有拿到新紀錄的編號：YS CART ' . ( $moved ? '存好後導到別的頁面' : '回了已儲存的提示' ) . '，可是' . $no_max . '，YS CART 回的網址上也沒有這次的 ID，沒辦法判斷資料表裡哪一筆是這次建立的。請用 ' . self::list_tool( $kind ) . '找出這次建立的那一筆和它的編號；不要再建立一次。' ],
+			'warnings' => [
+				'已建立，但這次沒有拿到新紀錄的編號（YS CART ' . ( $moved ? '存好後導到別的頁面' : '回了已儲存的提示' ) . '）：' . $base
+					. ( $match ? $read . '，' : '，沒辦法判斷資料表裡哪一筆是這次建立的。' ) . '請用 ' . self::list_tool( $kind ) . '找出這次建立的那一筆和它的編號；不要再建立一次。',
+			],
 		];
+		if ( $match ) {
+			$out['candidate'] = $max;
+		}
+		return $out;
 	}
 
 	/**
