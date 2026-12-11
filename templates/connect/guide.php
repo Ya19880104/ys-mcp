@@ -4,11 +4,12 @@
  *
  * @package YangSheep\MCP
  *
- * @var array<string, mixed> $ys_mcp guide（YSAdminMenu::guide_data()）。
+ * @var array<string, mixed> $ys_mcp guide（YSAdminMenu::guide_data()）、approval_rule（1.4.0）。
  */
 
 use YangSheep\MCP\Admin\YSAdminMenu;
 use YangSheep\MCP\Admin\YSConnectPage;
+use YangSheep\MCP\Policy\YSApprovalRules;
 
 defined( 'ABSPATH' ) || exit;
 ?>
@@ -42,7 +43,11 @@ defined( 'ABSPATH' ) || exit;
 	<div class="ysca-card__body">
 		<ul class="ys-mcp-notes">
 			<li>只能用你在連線勾選的工具，而且不會超過網站管理員給你的權限上限、也不會超過你帳號本身的權限。</li>
-			<li>標「要核准」的工具，AI 會先送核准單，到「我的核准單」看內容再決定；核准後 AI 重送才會執行。</li>
+			<?php if ( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
+				<li>依核准規則：<?php echo esc_html( YSApprovalRules::LABELS[ YSApprovalRules::NONE ] ); ?>。標「要核准」的工具也直接執行；「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。</li>
+			<?php else : ?>
+				<li>標「要核准」的工具，AI 會先送核准單，到「我的核准單」看內容再決定；核准後 AI 重送才會執行。</li>
+			<?php endif; ?>
 			<li>AI 做過的每件事都記在「我的使用紀錄」。連上的 OAuth 用戶端列在連線頁的「OAuth 連線」，可以隨時撤銷；停用連線也會讓 OAuth 連線失效。</li>
 		</ul>
 	</div>

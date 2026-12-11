@@ -14,6 +14,7 @@ use YangSheep\MCP\Admin\YSAdminMenu;
 use YangSheep\MCP\Admin\YSConsolePage;
 use YangSheep\MCP\Agents\YSAgentRepository;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Policy\YSConsoleAccess;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 
@@ -93,7 +94,7 @@ $ys_mcp_keys  = [
 				<?php endforeach; ?>
 			</ul>
 		<?php endif; ?>
-		<p>核准：<?php echo esc_html( $ys_mcp['self_approve'] ? '綁定帳號可以核准自己的單（「永遠要核准」的工具除外）。' : '破壞性工具的單要由網站管理員核准。' ); ?></p>
+		<p>核准：<?php echo esc_html( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ? '依核准規則：' . YSApprovalRules::LABELS[ YSApprovalRules::NONE ] . '（「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准）。' : ( $ys_mcp['self_approve'] ? '綁定帳號可以核准自己的單（「永遠要核准」的工具除外）。' : '破壞性工具的單要由網站管理員核准。' ) ); ?></p>
 	</div>
 </section>
 

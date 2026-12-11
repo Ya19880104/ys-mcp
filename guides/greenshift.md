@@ -14,7 +14,7 @@
 
 | 要改的東西 | 改哪裡 | 工具 |
 |---|---|---|
-| 全站共用的元件樣子（標題、卡片、hero） | 全域類別 | `greenshift-class-upsert`（每次都要管理員核准） |
+| 全站共用的元件樣子（標題、卡片、hero） | 全域類別 | `greenshift-class-upsert`（破壞性，預設要核准，管理員可以改自動） |
 | 只有這一頁的微調 | 本頁 local 類別 | `greenshift-local-css-set` |
 | 全站換色 | Blocksy 調色盤 | 不開放，請使用者到「外觀 › 自訂」改 |
 | 模組自帶的設計類別（例 `acme-*`） | 模組自己的 CSS 檔 | 不開放改；直接用，樣子不對請使用者找模組開發者 |
@@ -88,7 +88,7 @@ GreenShift 的編輯器與前台只讀 `gspb_global_settings` 的 `global_classe
 1. 先確認現有類別真的不夠（`classes-list` 用 `search` 找相近的）。
 2. 只有這頁要 → `greenshift-local-css-set`；類別名用頁面前綴（例 `pg-about-hero`），不要跟全域類別、模組類別同名，也不要用模組的保留前綴（`reserved_prefixes`）開頭。要先在區塊的 `className` 加上它才會生效。
 3. 全站要 → `greenshift-class-upsert`，類別名 `ys-` 開頭；先用 `class-get` 看會影響幾頁，在給使用者的說明裡講清楚。新增時 `expected_class_hash` 填 `"new"`，修改時填 `class-get` 的 `hash`；`expected_option_hash` 填 `classes-list` 的 `hash`。
-4. 第一次呼叫 `class-upsert` 會回核准單號；管理員核准後，用**完全相同的參數**加上 `_ys_approval_id` 再呼叫一次。
+4. `class-upsert` 是破壞性工具，新授權預設要核准（管理員可以改成自動）：要核准時第一次呼叫會回核准單號，核准後（誰能核准照網站的核准規則，本人可能在「我的核准單」就能核准）用**完全相同的參數**加上 `_ys_approval_id` 再呼叫一次。授權是自動時直接寫入，寫入前先跟使用者確認；它沒有快照可以還原，改錯了要照 `class-get` 讀到的舊 CSS 再改回去。
 
 ## 區塊語法（greenshift-blocks/element）
 
@@ -164,4 +164,4 @@ GreenShift 的編輯器與前台只讀 `gspb_global_settings` 的 `global_classe
 | `class_unused`（警告） | local 類別存了但沒有區塊用 | 在區塊 `className` 加上它 |
 | `shrink_blocked` | 整頁替換會刪掉大半區塊 | 確認真的要刪，再加 `allow_shrink: true` |
 | `kses_stripped` | WordPress 存檔時改掉了部分內容（常見 svg），工具已還原 | 換成圖片或請管理員處理 |
-| 核准單號 | 這個工具要管理員核准 | 告訴使用者單號，請管理員到後台核准後，用相同參數加 `_ys_approval_id` 重送 |
+| 核准單號 | 這次呼叫要核准（授權設要核准，或破壞性工具） | 告訴使用者單號和回傳訊息寫的核准地方（「我的核准單」或管理員的核准佇列），核准後用相同參數加 `_ys_approval_id` 重送 |

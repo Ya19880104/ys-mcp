@@ -44,9 +44,9 @@ final class YSAbilityPolicy {
 		'ys-mcp/terms-bulk-delete',
 		'ys-mcp/media-bulk-delete',
 		'ys-mcp/comments-bulk-delete',
-		'ys-mcp/blocksy-changeset-publish',
+		// 1.4.0：blocksy-changeset-publish（寫入，預設自動）與 greenshift-class-upsert（破壞性，預設要核准）不在清單：
+		// 站主自己維護全站外觀，管理員可以在授權裡設自動或要核准。還原快照會整份換回設定，照樣永遠要核准。
 		'ys-mcp/blocksy-restore',
-		'ys-mcp/greenshift-class-upsert', // 全站生效。
 		'ys-mcp/multilingual-ai-translate-post', // 花 API 費用
 		'ys-mcp/option-update', // 改全站設定（sec1）。
 		'ys-mcp/woocommerce-order-refund-create',

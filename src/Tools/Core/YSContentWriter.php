@@ -79,6 +79,11 @@ final class YSContentWriter {
 		}
 		$before = wp_revisions_enabled( $post ) ? wp_save_post_revision( $id ) : 0;
 		$before = is_int( $before ) ? $before : self::latest_revision( $id );
+		// 1.4.0 複審 D1：寫入前的整列快照（存完讀回再檢查不過時換回）；寫入後、檢查完之前請求中斷也照快照還原。
+		$snap = YSPostRollback::snapshot( $id );
+		if ( null !== $snap ) {
+			YSPostRollback::arm( $id, $snap, '文章' );
+		}
 
 		$updated = wp_update_post(
 			wp_slash(
@@ -94,11 +99,20 @@ final class YSContentWriter {
 			// 還原：直接寫回原文（避免還原時又被 kses 改掉）。
 			$wpdb->update( $wpdb->posts, [ 'post_content' => $old_content ], [ 'ID' => $id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			clean_post_cache( $id );
+			YSPostRollback::disarm( $id );
 			if ( is_wp_error( $updated ) ) {
 				return new \WP_Error( 'ys_mcp_write_failed', '寫入失敗，已還原：' . $updated->get_error_message() );
 			}
 			return self::kses_error( $new_content, $stored );
 		}
+		// 1.4.0 複審 D：只差在序列化、讀回算相符時，實際存的再檢查一次會讀資料的短代碼（D1：不過就換回整列快照，見 YSPostRollback）。
+		if ( $stored !== $new_content && null !== $snap ) {
+			$recheck = YSPostRollback::recheck( $id, $snap, [ 'post_content' => $new_content ], '文章 #' . $id );
+			if ( null !== $recheck ) {
+				return $recheck;
+			}
+		}
+		YSPostRollback::disarm( $id );
 		return [
 			'content_hash'       => md5( $stored ),
 			'revision_id'        => self::latest_revision( $id ),

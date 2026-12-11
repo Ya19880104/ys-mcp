@@ -10,7 +10,9 @@
 
 namespace YangSheep\MCP\Server;
 
+use YangSheep\MCP\Approvals\YSPreBackup;
 use YangSheep\MCP\Auth\YSRequestContext;
+use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSPackRegistry;
 
@@ -99,7 +101,20 @@ final class YSToolCatalog {
 		$resend      = '核准後用完全相同的參數再呼叫一次並加上 ' . self::APPROVAL_ARG . '。）';
 		// 授權存「自動」的破壞性工具：先請 AI 向使用者確認（要核准的工具由核准把關，不另外提醒）。
 		$confirm = YSAbilityPolicy::RISK_DESTRUCTIVE === $risk && YSAbilityPolicy::MODE_APPROVAL !== $mode ? '破壞性操作，執行前請先向使用者確認。' : '';
-		if ( YSAbilityPolicy::is_dynamic( $ability ) ) {
+		// 1.4.0：綁定帳號的核准規則是「不用核准（直接執行）」：永遠要核准以外的工具照實寫（直接執行；依輸入算破壞性時照樣要網站管理員核准）。
+		$rule_none = ! YSAbilityPolicy::is_always_approval( $ability ) && YSApprovalRules::skips_approval( YSRequestContext::user_id() );
+		if ( $rule_none ) {
+			$confirm      = YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ? '破壞性操作，執行前請先向使用者確認。' : '';
+			$description .= "\n\n（" . $confirm . '依網站的核准規則，這個帳號的呼叫不用核准、直接執行（不會建立核准單）。';
+			if ( null !== YSAbilityPolicy::risk_when( $ability ) ) {
+				$known        = YSAbilityPolicy::known_risk_applies( $ability ) ? YSAbilityPolicy::known_risk_note( $ability->get_name() ) : '';
+				$description .= '例外：' . ( '' !== $known ? $known : '依這次呼叫的內容算破壞性操作時，一定要網站管理員在核准佇列核准。' ) . '需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
+			} elseif ( YSPreBackup::plan( $ability, $risk )['required'] ) {
+				$description .= '執行前網站會先用 UpdraftPlus 備份資料庫：備份還在跑時回 approval_backup_running 與核准單號（系統已代為核准），稍等用完全相同的參數加上 ' . self::APPROVAL_ARG . ' 重送。）';
+			} else {
+				$description .= '）';
+			}
+		} elseif ( YSAbilityPolicy::is_dynamic( $ability ) ) {
 			$description .= "\n\n（每一次呼叫是否需要核准由網站管理員對該路由的授權決定：需要時第一次呼叫會建立核准單並回傳單號；" . $resend;
 		} elseif ( YSAbilityPolicy::is_always_approval( $ability ) ) {
 			// 0.4.0-beta.1：先判「永遠要核准」。它的生效模式一律是 approval（effective_mode），排在 MODE_APPROVAL 後面這句永遠到不了。
@@ -125,7 +140,7 @@ final class YSToolCatalog {
 			$description .= "\n\n（" . $override . '）';
 		}
 		// 1.2.0 審查 S2：授權設要核准的工具也可能依輸入只限網站管理員核准（例：update-page-settings 改頁首）。永遠要核准的本來就只限管理員。
-		if ( YSAbilityPolicy::MODE_APPROVAL === $mode && ! YSAbilityPolicy::is_dynamic( $ability ) && ! YSAbilityPolicy::is_always_approval( $ability ) && YSAbilityPolicy::known_risk_applies( $ability ) ) {
+		if ( ! $rule_none && YSAbilityPolicy::MODE_APPROVAL === $mode && ! YSAbilityPolicy::is_dynamic( $ability ) && ! YSAbilityPolicy::is_always_approval( $ability ) && YSAbilityPolicy::known_risk_applies( $ability ) ) {
 			$description .= "\n\n（" . YSAbilityPolicy::known_risk_note( $ability->get_name() ) . '）';
 		}
 		if ( self::has_combinators( $ability->get_input_schema() ) ) {

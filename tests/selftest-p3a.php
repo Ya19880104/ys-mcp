@@ -162,8 +162,11 @@ $ys_p3a_check( '文件路徑：.php 拒絕', is_wp_error( YSComponentRegistry::s
 $ys_p3a_check( '文件路徑：檔名含 secret 的 .json 拒絕', is_wp_error( YSComponentRegistry::safe_doc_path( $ys_p3a_dir, 'client-secret.json' ) ) );
 
 // ── 永遠要核准 ────────────────────────────────────────
-$ys_p3a_check( 'greenshift-class-upsert 在永遠要核准清單', YSAbilityPolicy::is_always_approval_name( 'ys-mcp/greenshift-class-upsert' ) );
-$ys_p3a_check( '永遠要核准的工具不能被改成自動', YSAbilityPolicy::MODE_APPROVAL === YSAbilityPolicy::sanitize_mode( 'ys-mcp/greenshift-class-upsert', YSAbilityPolicy::MODE_AUTO ) );
+// 1.4.0：greenshift-class-upsert 不在永遠要核准清單（站主自己維護全站外觀；維持破壞性、預設要核准，可以改自動）。
+$ys_p3a_check( 'option-update 在永遠要核准清單', YSAbilityPolicy::is_always_approval_name( 'ys-mcp/option-update' ) );
+$ys_p3a_check( '永遠要核准的工具不能被改成自動', YSAbilityPolicy::MODE_APPROVAL === YSAbilityPolicy::sanitize_mode( 'ys-mcp/option-update', YSAbilityPolicy::MODE_AUTO ) );
+$ys_p3a_check( 'greenshift-class-upsert 不在永遠要核准清單（1.4.0）', ! YSAbilityPolicy::is_always_approval_name( 'ys-mcp/greenshift-class-upsert' ) );
+$ys_p3a_check( 'greenshift-class-upsert 可以設成自動（1.4.0）', YSAbilityPolicy::MODE_AUTO === YSAbilityPolicy::sanitize_mode( 'ys-mcp/greenshift-class-upsert', YSAbilityPolicy::MODE_AUTO ) );
 
 echo "\n結果：PASS {$ys_p3a_pass}　FAIL {$ys_p3a_fail}\n";
 if ( $ys_p3a_fail > 0 ) {

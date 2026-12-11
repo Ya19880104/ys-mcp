@@ -112,6 +112,10 @@ final class YSUpdraftTools {
 		$input   = is_array( $input ) ? $input : [];
 		$nocloud = ! empty( $input['nocloud'] );
 		$label   = isset( $input['label'] ) && is_string( $input['label'] ) ? sanitize_text_field( $input['label'] ) : '';
+		$sc      = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $label, null, 'label' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc; // 1.4.0 第五次審查 F1：備份標籤也不收會讀資料的短代碼。
+		}
 		$running = YSUpdraftEnv::running_jobs();
 		foreach ( $running as $job ) {
 			if ( 'files' !== $job['type'] ) {

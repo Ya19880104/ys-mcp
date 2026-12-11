@@ -102,6 +102,25 @@ final class YSPostMetaTools {
 	}
 
 	/**
+	 * 1.4.0：頁面編輯器自己的資料（Elementor 的 _elementor_data、_elementor_page_settings、_elementor_conditions… 都以 _elementor_ 開頭；
+	 * Elementor 4 把幾個註冊成 show_in_rest）不能用 post-meta-update（或 rest-request 的 meta）直接寫：直接寫會跳過 Elementor 工具的
+	 * 元件、資料來源、動態標籤與短代碼規則（例：JetEngine listing 範本的 listing_link_custom_url 會跑短代碼與巨集）。不是的回 null。
+	 *
+	 * @param string $key meta 鍵。
+	 */
+	public static function builder_meta_error( string $key ): ?\WP_Error {
+		// 不分大小寫、忽略前後空白（資料庫比對 meta_key 不分大小寫）。
+		if ( 0 !== stripos( trim( $key ), '_elementor_' ) ) {
+			return null;
+		}
+		return new \WP_Error(
+			'ys_mcp_meta_builder_owned',
+			'欄位 ' . mb_substr( $key, 0, 60 ) . ' 是 Elementor 自己的資料（元素、頁面設定、顯示條件），不能直接寫：直接寫會跳過 Elementor 工具的元件、資料來源與短代碼檢查。'
+			. '元素請用 elementor-* 寫入工具；頁面設定請用 Elementor 官方的 update-page-settings（有授權時）或請使用者在 Elementor 編輯器修改。沒有寫入。'
+		);
+	}
+
+	/**
 	 * 已註冊且 show_in_rest 的欄位（類型專屬＋所有類型共用）。
 	 *
 	 * @param string $post_type 類型。
@@ -252,6 +271,10 @@ final class YSPostMetaTools {
 		// 先全部驗證，有一個不過就整批不寫。
 		foreach ( $meta as $key => $value ) {
 			$key = (string) $key;
+			$own = self::builder_meta_error( $key );
+			if ( null !== $own ) {
+				return $own;
+			}
 			if ( ! isset( $reg[ $key ] ) ) {
 				return new \WP_Error( 'ys_mcp_meta_not_registered', '欄位 ' . mb_substr( $key, 0, 60 ) . ' 沒有註冊（show_in_rest），不能用 YS MCP 寫入。可寫的：' . ( [] === $reg ? '（無）' : implode( '、', array_slice( array_keys( $reg ), 0, 30 ) ) ) . '。' );
 			}

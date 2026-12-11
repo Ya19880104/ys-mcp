@@ -20,8 +20,10 @@
 | `post-delete` | 永久刪除 | 只收垃圾桶裡的；預設要核准。附加的媒體不會刪。 |
 | `post-featured-image-set` | 設定或移除精選圖片 | `media_id=0`＝移除。 |
 | `post-meta-get`／`post-meta-update` | 自訂欄位 | 只能寫「已註冊、show_in_rest」的 key，依 schema 驗證；沒註冊的只能讀（秘密遮蔽）。`null`＝刪除。 |
+| `fields-schema`／`fields-get`／`fields-update` | 自訂欄位（欄位層） | 已註冊 meta、ACF、模組宣告的欄位一起讀寫，文章、分類項目、使用者、ACF 選項頁都可以；要帶 `fields-get` 的 hash。用法見指引 `fields`。 |
 | `revisions-list`／`revision-compare`／`revision-restore` | 修訂版本 | compare 可用 `current` 和目前內容比；restore 前會先存目前內容。 |
 | `preview-link-create`／`preview-link-revoke` | 免登入預覽網址 | 草稿、待審、排程才需要；1～168 小時（預設 48），每篇最多 5 條，搜尋引擎不收錄。 |
+| `posts-import-preview`／`posts-import` | 批次匯入文章（取代 WP All Import） | 一次最多 20 列：分類路徑、主圖與內文圖片下載、自訂欄位、Rank Math 一起寫；用 import_key 比對，重送安全。先讀指引 `posts-import`。 |
 
 文章工具不開放交易資料：WooCommerce 的訂單、退款、優惠券、商品、變體、訂閱，以及 YS CART 的資料類型。商品、訂單請用 woocommerce 或 yscart 工具包。
 
@@ -40,6 +42,13 @@
 - 區塊註解要成對（`<!-- wp:名稱 -->…<!-- /wp:名稱 -->` 或 `<!-- wp:名稱 /-->`），沒關的會整筆拒收（`ys_mcp_markup_invalid`）。前面沒有開頭的結尾註解、超大的區塊註解、區塊註解裡的 `\x0B` 會讓 WordPress 從那裡起原樣輸出，拒收（`ys_mcp_unsafe_html`，`details` 的 `kind` 是 `blockparse`）。區塊外的一般文字照收。
 - 同一套檢查也用在 `media-update`、`media-upload`、`media-sideload` 的 `description`、WooCommerce `product-update` 的 `description`／`short_description`、`rest-request` 寫入文章類路由的 `content`（附件是 `description`），以及 GreenShift 的 `page-create`、`page-write`、`block-update`。
 - 不安全 HTML 的檢查範圍更大：文章的標題與摘要、媒體的標題與說明、選單項目、Navigation、留言回覆、分類項目的名稱與描述、`option-update`、`module-option-patch`、網站設定、文章 meta、`content-update`、Rank Math schema、`rest-request` 的所有寫入參數。
+- **會讀資料的短代碼一律拒收**（`ys_mcp_data_shortcode`）：這些短代碼照參數讀任意文章的 meta、網站選項或使用者資料，或輸出任意範本，放進內容等於把那些資料印在頁面上。
+  - 擋的有：`[jet_engine]`（也擋 `[jet-engine]` 寫法）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；Elementor Pro 的 `[elementor-template id="…"]` 只收已發布、沒有密碼的範本（或綁定帳號能編輯的）；`[elementor-tag]` 會解開裡面的設定再看。外掛可以用 filter `ys_mcp_data_shortcodes` 再加（只能加，不能拿掉內建的）。
+  - 範圍跟不安全 HTML 一樣：文章、頁面、區塊屬性、GreenShift、Elementor 元件設定（例 text-editor、shortcode 元件）、WooCommerce 與 YS CART 的商品描述、選項、meta、JetEngine 選項頁與 CCT 的欄位、`rest-request` 的參數，以及第三方工具的輸入；Rank Math 的標題、描述、關鍵字、麵包屑標題、社群分享、全站設定的文字，posts-import／products-import 的 SKU、屬性名稱與選項、要新建的分類名稱、圖片替代文字與標題、`rank_math`，退款原因、優惠券代碼、新使用者姓名、選單名稱、Blocksy 設定的字串與網址、YS CART 的修改原因、訂單改狀態附帶的備註也一樣。網址：存檔前會清理的（選單自訂網址、navigation-link-add 的網址、商品匯入的 external_url、canonical）看清理後要存的值；照原字串存、輸出時才 `esc_url` 的（`core/navigation-link`、`core/navigation-submenu`、`core/social-link` 等區塊的 `url` 屬性，Elementor 連結，Blocksy 網址設定，區塊綁定讀的 meta）另外照輸出的樣子再看一次：`esc_url` 會刪掉 `"`、`<>`、`\`、`^`、反引號、`{}`、換行，刪 `%0d`、`%0a`，`;//` 換成 `://`，用這些字元拆開名稱或 `https://` 的也不收；`core/navigation-link` 輸出前可能整串 `rawurldecode`，解碼後的也看。帳號密碼段或主機有 `[`、`]`、`%5B`、`%5D` 的網址一律不收（例 `https://[…]@example.com/`、`https://%5B…%5D@example.com/`：`esc_url` 只把路徑之後的方括號換成 `%5B`、`%5D`，前面的原樣留著，放進頁面就會被當短代碼執行；IPv6 位址、路徑與查詢字串裡的 `%5B` 照收）。區塊註解裡的屬性 JSON、字串裡的 JSON 也查。
+  - JetEngine 的 Gutenberg 區塊（`<!-- wp:jet-engine/dynamic-field … -->`、`jet-engine/listing-grid` 等所有 `jet-engine/` 開頭的區塊）也不收新的（同一個錯誤碼）：區塊屬性直接決定讀哪個欄位、哪個 listing 範本、哪個使用者，MCP 不檢查區塊屬性。要顯示動態資料請用 Elementor 工具（`elementor-dynamic` 指引的資料來源規則）或 JetEngine 工具。頁面上原本就有、屬性沒改的照收並警告。
+  - 錯誤的 `details` 寫哪個短代碼、為什麼、在哪個位置。要顯示欄位值，請用各編輯器的動態欄位功能（例如 Elementor 的動態標籤、JetEngine 的 Dynamic Field 元件），不要寫短代碼。要顯示短代碼的字面，開頭的 `[` 寫成十六進位實體 `&#x5B;`（例：`&#x5B;jet_engine]`；只限文字，HTML 屬性的值會先解開實體再檢查，屬性裡寫實體一樣擋）。不要寫 Interactivity API 的 `data-wp-context` 屬性（核心區塊輸出時會自己加），新的不收。十進位 `&#91;` 與兩層括號 `[[jet_engine]]` 都不算跳脫，一樣擋：短代碼輸出裡的 `&#91;` 會被 WordPress 換回 `[`、`[[jet_engine]]` 會變成 `[jet_engine]`，Elementor 文字編輯器執行一次、頁面輸出又執行一次就生效。用 HTML 標籤、`%xx`、反斜線跳脫（例 `[jet<x></x>_engine]`、`\x5bjet_engine`）把名稱拆開也擋：檢查看的是存檔過濾、解析後的樣子。沒有閉合的開頭（例：標題寫「新品 [jet_engine」、「前綴 [acf」，或結尾只寫名稱開頭幾個字的「[jet_e」）、結尾單獨一個 `[`（例「價格 [」）、開頭就是名稱加屬性（例「jet_engine component=option …]」「acf field=…]」；`acf/testimonial`、「acf 教學」這種沒有 `=` 的不算）也擋，純文字的標題、摘要、meta、選項都一樣：JetEngine 會把巨集（例 `%title%`）換成這段文字、Elementor 動態標籤會把 before／欄位值／after 接起來，`[` 與名稱分兩段寫，接上就是完整的短代碼。這些開頭、結尾也看拿掉反斜線、拿掉標籤、實體換回之後的樣子（例「\jet_engine component=…]」）。整串只有名稱（例文章類型 `jet-engine`）照收；字串中間單獨的 `[`（例「價格 [ 元」）照收。
+  - 原本就有、這次沒動到的照收，只回警告「既有內容含會讀資料的短代碼」；新寫或改動的才擋。
+- Elementor 自己的資料（`_elementor_` 開頭的 meta，例 `_elementor_data`、`_elementor_page_settings`）不能用 `post-meta-update` 或 `rest-request` 的 `meta`／`meta_data` 直接寫（`ys_mcp_meta_builder_owned`）：直接寫會跳過 Elementor 工具的元件、資料來源與短代碼檢查。元素請用 elementor 工具，頁面設定請用 Elementor 官方的 update-page-settings，或請使用者在 Elementor 編輯器修改。
 ## 區塊（任何區塊，逐塊編輯）
 
 改一個區塊不要整篇重寫：
@@ -82,7 +91,7 @@
 - `widgets-list`（讀取）：每個小工具區（含停用區 `wp_inactive_widgets`）裡的小工具，依顯示順序。區塊小工具（`block-編號`）附完整的區塊內容；回 `revision`。`sidebar` 只看一個區，`widget_ids` 只讀指定的小工具。
 - `widgets-changeset-draft`（寫入）：用 WordPress 自訂器草稿改小工具（前台不變）。`ops` 依序執行 `add`、`update`、`move`、`delete`；`based_on_revision` 帶 `widgets-list` 的 `revision`。回傳預覽網址與逐鍵差異。
 - 區塊內容跑跟 `block-update` 一樣的檢查，而且更嚴：只收區塊標記、區塊外不能有文字；新增或改動的區塊不能用沒註冊的區塊、沒宣告的屬性、行內樣式。
-- 發布：有 Blocksy 的站用 `blocksy-changeset-publish`（一定要核准、發布前存快照、可以用 `blocksy-restore` 還原）；這時自訂器裡不能發布或存 YS MCP 的草稿，打開 `preview_url` 只能看。沒有 Blocksy 的站沒有發布工具，請使用者打開 `preview_url`（外觀 → 自訂）確認後按「發布」。
+- 發布：有 Blocksy 的站用 `blocksy-changeset-publish`（依授權設定，預設自動；發布前存快照、可以用 `blocksy-restore` 還原；發布前先請使用者看過預覽）；這時自訂器裡不能發布或存 YS MCP 的草稿，打開 `preview_url` 只能看。沒有 Blocksy 的站沒有發布工具，請使用者打開 `preview_url`（外觀 → 自訂）確認後按「發布」。
 - 草稿從建立起放超過 7 天會被每日清理自動丟棄。「外觀 → 自訂」沒帶草稿網址時不會自動載入 YS MCP 的草稿。
 - `rest-request` 不能寫 `/wp/v2/widgets`、`/wp/v2/sidebars`（讀可以）。
 - 要 `edit_theme_options`；授權頁分在「改全站外觀」組，預設不授權。有 Blocksy 的站，完整流程與範例見 `guide-get`（`blocksy`）。

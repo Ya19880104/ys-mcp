@@ -259,6 +259,7 @@ final class YSCartTabTools {
 	public static function global_update( $input = null ) {
 		$input  = is_array( $input ) ? $input : [];
 		$used   = null;
+		$prior  = self::store_rows(); // 1.4.0 複審 D1：存完讀回再檢查的基準（資料表裡寫入前的列）。
 		$result = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $input, &$used ) {
 				$res = YSCartFormOps::submit_form(
@@ -297,9 +298,16 @@ final class YSCartTabTools {
 		if ( null !== $fail ) {
 			return $fail;
 		}
+		// 1.4.0 複審 D2 L5：可能已經寫入（YS CART 回報資料庫沒有正常回覆、或送出後讀不回表單）時，也先讀資料表再檢查一次，
+		// 有新的就換回再回錯誤；沒有再照讀回寫結果。
+		$prior = is_wp_error( $prior ) ? (array) ( $used['current'] ?? [] ) : $prior;
 		// YS CART 回「儲存時資料庫沒有正常回覆」（store_unknown）：送出後已經重開設定頁，先比讀回再寫結果。
 		$unconfirmed = self::has_unconfirmed( (string) ( $result['html'] ?? '' ), $result['notices'] );
 		if ( is_wp_error( $result['after'] ) ) {
+			$recheck = self::global_recheck( $prior, $used, $result['after'] );
+			if ( null !== $recheck ) {
+				return $recheck;
+			}
 			if ( $unconfirmed ) {
 				return self::global_unconfirmed( $result['after'], null );
 			}
@@ -308,12 +316,18 @@ final class YSCartTabTools {
 		$check   = self::verify_global( (array) $used['rows'], $result['after'] );
 		$same    = $unconfirmed ? self::global_unconfirmed( $result['after'], $check ) : '';
 		if ( is_wp_error( $same ) ) {
-			return $same;
+			return self::global_recheck( $prior, $used, $result['after'] ) ?? $same;
 		}
 		$success = YSCartAdmin::has_tone( $result['notices'], 'success' );
 		if ( ! $check['verified'] && ! $success && ( $check['structural'] || $unreadable ) ) {
 			$hint = YSCartAdmin::first_text( $result['notices'], $unreadable ? [ 'danger', 'warning', 'info', 'neutral' ] : [ 'warning', 'info', 'neutral' ] );
 			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改（讀回的頁籤和送出的不同）' . ( '' !== $hint ? '（YS CART：' . $hint . '）' : '' ) . '。請用 yscart-global-tabs-get 重讀。' );
+		}
+		// 1.4.0 複審 D1：實際存下的頁籤標題、內容再檢查一次會讀資料的短代碼（YS CART 存檔依綁定帳號權限過濾之後才拼出來的）。
+		// 基準：寫入前資料表裡的列與送出的列。有新的就換回寫入前的列（讀回核對）並清整站的頁面快取（全站頁籤出現在每個商品頁）。
+		$recheck = self::global_recheck( $prior, $used, $result['after'] );
+		if ( null !== $recheck ) {
+			return $recheck;
 		}
 		YSCartFormOps::log(
 			'YS MCP 修改全站商品頁籤',
@@ -433,6 +447,25 @@ final class YSCartTabTools {
 		if ( is_wp_error( $prep ) ) {
 			return $prep;
 		}
+		$parts = self::product_preview_parts( $prep );
+		return [
+			'summary'  => '修改商品 #' . $prep['product_id'] . ' 的頁籤',
+			'rows'     => self::preview_rows( $parts['source'], $parts['rows'] ),
+			'warnings' => array_merge(
+				$parts['warnings'],
+				[ '用 YS CART 後台的商品編輯表單送出（商品其他欄位原樣送回）；執行時表單上的頁籤基準值和 expected_baseline 不同就不送出。' ]
+			),
+		];
+	}
+
+	/**
+	 * 單件商品頁籤的預覽內容（只讀；product-tabs-update 與 1.4.0 批次上架共用）：
+	 * source＝新的或改過內容的頁籤的 HTML 原文與去向列（每段內容一組，key＝內容），rows＝其他變動列，warnings＝計畫的警告。
+	 *
+	 * @param array<string, mixed> $prep product_plan_input() 或 plan_new_product() 的結果。
+	 * @return array{source: array<int, array<string, string>>, rows: array<int, array<string, string>>, warnings: string[], contents: array<int, array{label: string, html: string}>}
+	 */
+	public static function product_preview_parts( array $prep ): array {
 		$state  = $prep['state'];
 		$plan   = $prep['plan'];
 		$titles = [];
@@ -441,6 +474,7 @@ final class YSCartTabTools {
 		}
 		$rows   = [];
 		$src    = [];
+		$html   = [];
 		$old    = implode( '、', array_map( [ self::class, 'custom_text' ], $state['custom'] ) );
 		$new    = implode( '、', array_map( [ self::class, 'custom_text' ], $plan['custom'] ) );
 		$same_c = self::custom_list( $state['custom'] ) === self::custom_list( $plan['custom'] );
@@ -451,7 +485,11 @@ final class YSCartTabTools {
 		];
 		// 新的或內容改過的自訂頁籤，列出會存進去的 HTML 原文與連結去向（排在預覽最前面）。
 		foreach ( self::product_new_custom( $state, $plan ) as $tab ) {
-			$src = array_merge( $src, self::source_rows( '自訂頁籤「' . (string) $tab['title'] . '」', (string) $tab['content'] ) );
+			$src    = array_merge( $src, self::source_rows( '自訂頁籤「' . (string) $tab['title'] . '」', (string) $tab['content'] ) );
+			$html[] = [
+				'label' => '自訂頁籤「' . (string) $tab['title'] . '」',
+				'html'  => (string) $tab['content'],
+			];
 		}
 		$gids = array_unique( array_merge( array_keys( $state['globals'] ), array_keys( $plan['globals'] ) ) );
 		sort( $gids, SORT_NUMERIC );
@@ -467,7 +505,11 @@ final class YSCartTabTools {
 				'tone'  => 'warning',
 			];
 			if ( in_array( (int) $gid, self::product_changed_overrides( $state, $plan ), true ) ) {
-				$src = array_merge( $src, self::source_rows( '全域頁籤 #' . $gid . ' 這件商品的覆寫內容', (string) $plan['globals'][ $gid ]['content'] ) );
+				$src    = array_merge( $src, self::source_rows( '全域頁籤 #' . $gid . ' 這件商品的覆寫內容', (string) $plan['globals'][ $gid ]['content'] ) );
+				$html[] = [
+					'label' => '全域頁籤 #' . $gid . ' 這件商品的覆寫內容',
+					'html'  => (string) $plan['globals'][ $gid ]['content'],
+				];
 			}
 		}
 		if ( (int) $state['desc'] !== (int) $plan['desc'] ) {
@@ -478,12 +520,10 @@ final class YSCartTabTools {
 			];
 		}
 		return [
-			'summary'  => '修改商品 #' . $prep['product_id'] . ' 的頁籤',
-			'rows'     => self::preview_rows( $src, $rows ),
-			'warnings' => array_merge(
-				$plan['warnings'],
-				[ '用 YS CART 後台的商品編輯表單送出（商品其他欄位原樣送回）；執行時表單上的頁籤基準值和 expected_baseline 不同就不送出。' ]
-			),
+			'source'   => $src,
+			'rows'     => $rows,
+			'warnings' => (array) $plan['warnings'],
+			'contents' => $html,
 		];
 	}
 
@@ -528,19 +568,28 @@ final class YSCartTabTools {
 			return $result;
 		}
 		$query = $result['query'];
-		if ( '' !== (string) ( $query['ys_ec_children_failed'] ?? '' ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 回報商品已存，但這部分沒有存好：' . sanitize_key( (string) $query['ys_ec_children_failed'] ) . '（tabs＝頁籤）。請用 yscart-product-tabs-get 核對。' );
-		}
-		$after = self::product_read( $id );
-		$want  = self::state_baseline( $plan );
-		$same  = '';
+		$same = '';
 		if ( '1' !== (string) ( $query['updated'] ?? '' ) || $id !== (int) ( $query['id'] ?? 0 ) ) {
-			// 沒有回到存檔成功頁：先讀回再寫結果。YS CART 3.0.5 起中止處理的說明是紅字段落（不在提示框裡），一起給。
-			$same = self::product_unsaved( $result['notices'], YSCartAdmin::danger_lines( (string) ( $result['html'] ?? '' ) ), $baseline, $want, $after );
+			// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（頁籤有未儲存的部分〔導回帶 ys_ec_children_failed〕、「商品已儲存，但…還不確定」、
+			// 「提交結果待確認」）：頁籤可能已經寫了一部分。先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定，不當成拒絕。
+			$halt = YSCartProductTools::form_halt( $result );
+			if ( null !== $halt ) {
+				return self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get' );
+			}
+			// 其他沒有回到存檔成功頁的情況：先讀回再寫結果。YS CART 3.0.5 起中止處理的說明是紅字段落（不在提示框裡），一起給。
+			// 讀回還是送出前的內容就是沒存（不用再檢查）；其他情況頁籤可能已經寫了，先照上面再檢查一次再回。
+			$same = self::product_unsaved( $result['notices'], YSCartAdmin::danger_lines( (string) ( $result['html'] ?? '' ) ), $baseline, self::state_baseline( $plan ), self::product_read( $id ) );
 			if ( is_wp_error( $same ) ) {
-				return $same;
+				return 'ys_mcp_yscart_write_refused' === $same->get_error_code() ? $same : ( self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? $same );
 			}
 		}
+		// 1.4.0 複審 D1：實際存下的頁籤再檢查一次會讀資料的短代碼，有就換回寫入前的頁籤。
+		$recheck = self::recheck_product_tabs( $id, $prep['state'], $plan );
+		if ( null !== $recheck ) {
+			return $recheck;
+		}
+		$after    = self::product_read( $id );
+		$want     = self::state_baseline( $plan );
 		$verified = ! is_wp_error( $after ) && hash_equals( $want, (string) $after['state']['baseline'] );
 		YSCartFormOps::log(
 			'YS MCP 修改商品 #' . $id . ' 的頁籤',
@@ -568,6 +617,252 @@ final class YSCartTabTools {
 				: '已儲存，但讀回的頁籤和送出的不同（YS CART 可能依綁定帳號的權限過濾了內容），請用 yscart-product-tabs-get 核對。';
 		}
 		return $out;
+	}
+
+	/* ═══════════════ 1.4.0 複審 D1：存完讀回再檢查與還原 ═══════════════ */
+
+	/**
+	 * 1.4.0 複審 D1：一件商品的頁籤存完讀回實際存的標題、內容，再檢查一次會讀資料的短代碼（YS CART 存檔依綁定帳號權限過濾之後
+	 * 才拼出來的）。基準：寫入前的頁籤與送出的計畫。有新的：$restore 時用後台表單換回寫入前的頁籤（表單上的基準值要還是這次存完的，
+	 * 讀回核對）並清商品頁的頁面快取；不換回（新建的商品由呼叫端整筆刪掉）就只回錯誤。product-tabs-update 與批次上架共用。
+	 *
+	 * @param int                  $id      商品 ID。
+	 * @param array<string, mixed> $old     寫入前的 admin_state()（新建的商品是空的）。
+	 * @param array<string, mixed> $plan    送出的計畫（custom、globals、desc）。
+	 * @param bool                 $restore 有新的時要不要換回。
+	 */
+	public static function recheck_product_tabs( int $id, array $old, array $plan, bool $restore = true ): ?\WP_Error {
+		$after = self::product_read( $id );
+		if ( is_wp_error( $after ) ) {
+			return null;
+		}
+		// 1.4.0 複審 D2 L7：頁籤標題跟內容分開比（舊短代碼從標題搬到內容不算照收過）。
+		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::product_texts( $after['state'] ), self::product_texts( $old ), self::product_texts( $plan ), '商品 #' . $id . ' 的頁籤', \YangSheep\MCP\Security\YSShortcodeGuard::run_groups( [ 'title' ] ) );
+		if ( null === $recheck ) {
+			return null;
+		}
+		$undo = $restore ? self::undo_product_tabs( $id, $old, (string) $after['state']['baseline'] ) : '';
+		return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, $undo );
+	}
+
+	/**
+	 * 1.4.0 複審 D2：全站頁籤存完讀回再檢查（資料表裡的列；也用在 YS CART 回報結果不確定、送出後讀不回表單的時候）。
+	 * 有新的會讀資料的短代碼就換回寫入前的列，回錯誤；沒有、或讀不到資料表回 null。
+	 *
+	 * @param array<int, array<string, mixed>>           $prior 寫入前的列。
+	 * @param array<string, mixed>|null                  $used  送出的計畫（rows）。
+	 * @param array<int, array<string, mixed>>|\WP_Error $after 送出後從表單讀回的列。
+	 */
+	private static function global_recheck( array $prior, ?array $used, $after ): ?\WP_Error {
+		$stored = self::store_rows();
+		if ( is_wp_error( $stored ) ) {
+			return null;
+		}
+		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::global_texts( $stored ), self::global_texts( $prior ), self::global_texts( (array) ( $used['rows'] ?? [] ) ), '全站商品頁籤', \YangSheep\MCP\Security\YSShortcodeGuard::run_groups( [ 'title' ] ) );
+		if ( null === $recheck ) {
+			return null;
+		}
+		$unread = false;
+		$error  = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $after, $stored, $unread ) );
+		// 1.4.0 複審 D2 低項：表單讀不回、沒有寫回時，寫進去的內容可能還在：回結果不確定（訊息一樣把沒有換回放在最前面）。
+		return $unread ? new \WP_Error( 'ys_mcp_yscart_uncertain', $error->get_error_message(), $error->get_error_data() ) : $error;
+	}
+
+	/**
+	 * 單件商品頁籤會輸出到前台的文字（自訂頁籤、覆寫全域頁籤的標題與內容；純函式）。
+	 * 1.4.0 複審 D2 L7：標題、內容用鍵分開（title、content），再檢查時分組比。
+	 *
+	 * @param array<string, mixed> $state admin_state() 或計畫（custom、globals）。
+	 * @return array<string, array{title: string, content: string}>
+	 */
+	public static function product_texts( array $state ): array {
+		$out = [];
+		foreach ( array_values( (array) ( $state['custom'] ?? [] ) ) as $i => $tab ) {
+			$out[ 'c' . ( $i + 1 ) ] = [
+				'title'   => (string) ( $tab['title'] ?? '' ),
+				'content' => (string) ( $tab['content'] ?? '' ),
+			];
+		}
+		foreach ( (array) ( $state['globals'] ?? [] ) as $gid => $g ) {
+			if ( 'override' === ( $g['mode'] ?? '' ) ) {
+				$out[ 'g' . (int) $gid ] = [
+					'title'   => (string) ( $g['title'] ?? '' ),
+					'content' => (string) ( $g['content'] ?? '' ),
+				];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 全站頁籤會輸出到前台的文字（一般全域頁籤的標題與內容；純函式）。
+	 *
+	 * @param array<int, array<string, mixed>> $rows 列。
+	 * @return array<string, array{title: string, content: string}>
+	 */
+	public static function global_texts( array $rows ): array {
+		$out = [];
+		foreach ( array_values( $rows ) as $i => $row ) {
+			if ( 'tab' === ( $row['type'] ?? '' ) ) {
+				$out[ (string) ( $row['key'] ?? $i ) ] = [
+					'title'   => (string) ( $row['title'] ?? '' ),
+					'content' => (string) ( $row['content'] ?? '' ),
+				];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 用後台表單把一件商品的頁籤換回寫入前的狀態（條件：表單上的基準值還是這次存完的），讀回核對，清商品頁快取。
+	 *
+	 * @param int                  $id       商品 ID。
+	 * @param array<string, mixed> $old      寫入前的 admin_state()。
+	 * @param string               $baseline 這次存完讀回的基準值。
+	 * @return string 給 AI 的說明。
+	 */
+	private static function undo_product_tabs( int $id, array $old, string $baseline ): string {
+		$plan = [
+			'custom'  => array_values( (array) ( $old['custom'] ?? [] ) ),
+			'globals' => (array) ( $old['globals'] ?? [] ),
+			'desc'    => (int) ( $old['desc'] ?? 1 ),
+		];
+		$res  = YSCartAdminSession::with(
+			static function ( YSCartAdminSession $s ) use ( $id, $plan, $baseline ) {
+				return YSCartFormOps::submit_form(
+					$s,
+					YSCartProductTools::edit_path( $id ),
+					YSCartProductTools::MATCH,
+					static function ( YSCartForm $form ) use ( $id, $plan, $baseline ) {
+						if ( (string) $id !== (string) $form->value( 'product_id' ) || ! $form->has( 'ys_ec_tabs_present' ) ) {
+							return new \WP_Error( 'ys_mcp_yscart_form_missing', '後台編輯頁上找不到這件商品的頁籤區塊' );
+						}
+						if ( ! hash_equals( $baseline, (string) $form->value( 'ys_ec_tabs_baseline' ) ) ) {
+							return new \WP_Error( 'ys_mcp_conflict', '存完之後頁籤又被改過' );
+						}
+						self::apply_product( $form, $plan );
+						return true;
+					},
+					null
+				);
+			}
+		);
+		$now   = self::product_read( $id );
+		$ok    = ! is_wp_error( $now ) && hash_equals( (string) ( $old['baseline'] ?? '' ), (string) $now['state']['baseline'] );
+		$row   = class_exists( '\YangSheep\Ecommerce\Models\YSProduct' ) ? \YangSheep\Ecommerce\Models\YSProduct::find( $id ) : null;
+		$purge = is_object( $row ) ? YSCartWriteTools::purge_product( $row ) : '';
+		if ( $ok ) {
+			return '已換回寫入前的頁籤（讀回核對過）。' . $purge;
+		}
+		if ( is_wp_error( $res ) && 'ys_mcp_conflict' === $res->get_error_code() ) {
+			return '沒有換回頁籤：存完之後這件商品的頁籤又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-product-tabs-get 重讀確認，必要時到 YS CART 後台處理。' . $purge;
+		}
+		return '換回寫入前的頁籤沒有成功' . ( is_wp_error( $res ) ? '（' . $res->get_error_message() . '）' : '（讀回跟寫入前不同）' ) . '，請立刻用 yscart-product-tabs-get 核對，到 YS CART 後台改回去。' . $purge;
+	}
+
+	/**
+	 * 用後台表單把全站頁籤換回寫入前的列（條件：表單上的列還是這次存完讀回的）：寫入前就有、還在的列照寫入前的標題、內容、範圍、
+	 * 開關、順序；這次新增的列刪掉；這次刪掉的列沒辦法復原（id 已經沒了）。讀回核對，清整站的頁面快取。
+	 *
+	 * 1.4.0 複審 D2 低項：送出後讀不回表單（$after 是錯誤）時現在再讀一次，表單上的列跟存完從資料表讀到的一致，才當成這次存完的列
+	 * 寫回寫入前的快照；不一致不動（可能有人同時在改）；再讀也讀不回就不寫，$unread 設 true（呼叫端回結果不確定）。
+	 *
+	 * @param array<int, array<string, mixed>>           $prior  寫入前的列。
+	 * @param array<int, array<string, mixed>>|\WP_Error $after  這次存完從表單讀回的列。
+	 * @param array<int, array<string, mixed>>           $stored 這次存完從資料表讀回的列（store_rows()）。
+	 * @param bool                                       $unread 回傳：表單讀不回、沒有寫回。
+	 * @return string 給 AI 的說明。
+	 */
+	private static function undo_global( array $prior, $after, array $stored, bool &$unread = false ): string {
+		$unread = false;
+		if ( is_wp_error( $after ) ) {
+			$page = YSCartAdminSession::with(
+				static function ( YSCartAdminSession $s ) {
+					return YSCartAdmin::load_form( $s, self::GLOBAL_PATH, self::GLOBAL_MATCH );
+				}
+			);
+			if ( is_wp_error( $page ) ) {
+				$unread = true;
+				return '沒有換回全站頁籤：存完讀不回後台表單（' . $page->get_error_message() . '），確認不了表單上的列是不是這次存的，為了不蓋掉別人的修改沒有寫回；這次寫進去的內容可能還在。請立刻用 yscart-global-tabs-get 核對，到 YS CART 後台改回去。';
+			}
+			$rows = self::form_global_rows( $page['form'] );
+			if ( ! hash_equals( self::global_hash( $stored ), self::global_hash( $rows ) ) ) {
+				return '沒有換回全站頁籤：存完之後後台表單上的列跟資料表讀到的不同（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-global-tabs-get 重讀確認，必要時到 YS CART 後台處理。';
+			}
+			$after = $rows;
+		}
+		$by_id = [];
+		$kinds = [];
+		foreach ( $after as $row ) {
+			if ( 'tab' === $row['type'] ) {
+				$by_id[ (int) $row['id'] ] = $row;
+			} else {
+				$kinds[ (string) $row['type'] ] = $row;
+			}
+		}
+		$rows = [];
+		$lost = [];
+		$keep = [];
+		foreach ( $prior as $row ) {
+			if ( 'tab' !== $row['type'] ) {
+				if ( isset( $kinds[ (string) $row['type'] ] ) ) {
+					$rows[] = [ 'active' => (int) $row['active'] ] + $kinds[ (string) $row['type'] ];
+				}
+				continue;
+			}
+			$gid = (int) $row['id'];
+			if ( ! isset( $by_id[ $gid ] ) ) {
+				$lost[] = '「' . (string) $row['title'] . '」';
+				continue;
+			}
+			$keep[ $gid ] = true;
+			$rows[]       = [ 'key' => (string) $by_id[ $gid ]['key'] ] + $row;
+		}
+		$drop = array_values( array_diff( array_keys( $by_id ), array_keys( $keep ) ) );
+		$want = self::global_hash( $after );
+		$res  = YSCartAdminSession::with(
+			static function ( YSCartAdminSession $s ) use ( $rows, $drop, $want ) {
+				return YSCartFormOps::submit_form(
+					$s,
+					self::GLOBAL_PATH,
+					self::GLOBAL_MATCH,
+					static function ( YSCartForm $form ) use ( $rows, $drop, $want ) {
+						$problem = self::global_form_problem( $form );
+						if ( null !== $problem ) {
+							return $problem;
+						}
+						if ( ! hash_equals( $want, self::global_hash( self::form_global_rows( $form ) ) ) ) {
+							return new \WP_Error( 'ys_mcp_conflict', '存完之後全站頁籤又被改過' );
+						}
+						self::apply_global(
+							$form,
+							[
+								'rows'    => $rows,
+								'deleted' => $drop,
+							]
+						);
+						return true;
+					},
+					null
+				);
+			}
+		);
+		$now = self::store_rows();
+		$ok  = ! is_wp_error( $now ) && self::global_texts( $now ) === self::global_texts( $rows ) && count( $now ) === count( $rows );
+		try {
+			\YangSheep\MCP\Tools\YSCachePurger::report( [], true );
+			$purge = '已清整站的頁面快取。';
+		} catch ( \Throwable $e ) {
+			$purge = '清頁面快取時出錯，請手動清整站的快取。';
+		}
+		$note = [] === $lost ? '' : '這次刪掉的' . implode( '、', $lost ) . '沒辦法復原（YS CART 刪掉的列不能用原來的 id 加回去），要的話請到 YS CART 後台重建。';
+		if ( $ok ) {
+			return '已換回寫入前的全站頁籤（這次新增的列已刪掉，讀回核對過）。' . $note . $purge;
+		}
+		if ( is_wp_error( $res ) && 'ys_mcp_conflict' === $res->get_error_code() ) {
+			return '沒有換回全站頁籤：存完之後全站頁籤又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-global-tabs-get 重讀確認，必要時到 YS CART 後台處理。' . $purge;
+		}
+		return '換回寫入前的全站頁籤沒有成功' . ( is_wp_error( $res ) ? '（' . $res->get_error_message() . '）' : '（讀回跟寫入前不同）' ) . '，請立刻用 yscart-global-tabs-get 核對，到 YS CART 後台改回去。' . $note . $purge;
 	}
 
 	/* ═══════════════ 純函式（公開給自我測試） ═══════════════ */
@@ -1253,7 +1548,7 @@ final class YSCartTabTools {
 	 * @param YSCartForm           $form 表單。
 	 * @param array<string, mixed> $plan 計畫。
 	 */
-	private static function apply_product( YSCartForm $form, array $plan ): void {
+	public static function apply_product( YSCartForm $form, array $plan ): void {
 		$form->remove( 'ys_ec_tabs[', true );
 		$form->remove( 'ys_ec_tabs_globals[', true );
 		$form->remove( 'ys_ec_tabs_description_active' );
@@ -1449,17 +1744,39 @@ final class YSCartTabTools {
 		if ( 'trash' === (string) ( $product->status ?? '' ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_trashed', '這個商品在垃圾桶裡，不能修改；先用 yscart-product-restore 還原。' );
 		}
+		$repo = self::REPOSITORY;
+		$ctx  = self::global_context();
+		try {
+			$product_rows = null === $ctx ? null : $repo::product_rows( $id );
+		} catch ( \Throwable $e ) {
+			$product_rows = null;
+		}
+		if ( null === $ctx || null === $product_rows ) {
+			return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 暫時讀不到這件商品的頁籤資料（後台編輯頁也不能編輯頁籤）。請網站管理員重新整理頁面；一直出現時檢查資料庫。' );
+		}
+		$state = self::STATE;
+		return [
+			'state'      => $state::admin_state( $product_rows, $ctx['global_rows'] ),
+			'globals'    => $ctx['globals'],
+			'global_ids' => $ctx['global_ids'],
+		];
+	}
+
+	/**
+	 * 全域頁籤表（讀不到回 null）：全部列、一般全域頁籤列（含未知 apply_to）與它們的 id，照位置順序。
+	 *
+	 * @return array{global_rows: array<int, array<string, mixed>>, globals: array<int, array<string, mixed>>, global_ids: int[]}|null
+	 */
+	private static function global_context(): ?array {
 		$repo  = self::REPOSITORY;
 		$state = self::STATE;
 		try {
-			$global_rows  = $repo::global_rows();
-			$product_rows = null === $global_rows ? null : $repo::product_rows( $id );
+			$global_rows = $repo::global_rows();
 		} catch ( \Throwable $e ) {
-			$global_rows  = null;
-			$product_rows = null;
+			$global_rows = null;
 		}
-		if ( null === $global_rows || null === $product_rows ) {
-			return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 暫時讀不到這件商品的頁籤資料（後台編輯頁也不能編輯頁籤）。請網站管理員重新整理頁面；一直出現時檢查資料庫。' );
+		if ( null === $global_rows ) {
+			return null;
 		}
 		$globals = [];
 		$ids     = [];
@@ -1475,19 +1792,68 @@ final class YSCartTabTools {
 			$globals[] = $position['row'];
 		}
 		return [
-			'state'      => $state::admin_state( $product_rows, $global_rows ),
-			'globals'    => $globals,
-			'global_ids' => $ids,
+			'global_rows' => $global_rows,
+			'globals'     => $globals,
+			'global_ids'  => $ids,
 		];
 	}
 
 	/**
-	 * 單件商品：讀狀態、核 expected_baseline、算計畫。
+	 * 1.4.0：新商品的頁籤狀態（還沒有自己的頁籤、全域頁籤照全站設定、顯示描述），和 YS CART 新增商品頁上的 baseline 相同。
+	 * 批次上架建立新商品時，頁籤和商品欄位在新增頁同一次送出。
+	 *
+	 * @return array{state: array<string, mixed>, globals: array<int, array<string, mixed>>, global_ids: int[]}|\WP_Error
+	 */
+	public static function new_product_context() {
+		if ( ! self::available() ) {
+			return new \WP_Error( 'ys_mcp_yscart_unavailable', '這個站的 YS CART 沒有商品頁籤（3.0.2 起才有）。' );
+		}
+		$ctx = self::global_context();
+		if ( null === $ctx ) {
+			return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 暫時讀不到全域頁籤資料（後台新增商品頁也不能編輯頁籤）。請網站管理員重新整理頁面；一直出現時檢查資料庫。' );
+		}
+		$state = self::STATE;
+		return [
+			'state'      => $state::admin_state( [], $ctx['global_rows'] ),
+			'globals'    => $ctx['globals'],
+			'global_ids' => $ctx['global_ids'],
+		];
+	}
+
+	/**
+	 * 1.4.0：新商品的頁籤計畫（只讀；規則和 product_plan_input() 相同，舊值是新商品的空狀態）。
+	 *
+	 * @param array<string, mixed> $input custom、globals、description_active。
+	 * @return array{product_id: int, state: array<string, mixed>, globals: array<int, array<string, mixed>>, plan: array<string, mixed>}|\WP_Error
+	 */
+	public static function plan_new_product( array $input ) {
+		$ctx = self::new_product_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$plan = self::plan_product( $ctx['state'], $input, $ctx['global_ids'] );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$many = self::content_changes_error( count( self::product_new_custom( $ctx['state'], $plan ) ) + count( self::product_changed_overrides( $ctx['state'], $plan ) ) );
+		if ( null !== $many ) {
+			return $many;
+		}
+		return [
+			'product_id' => 0,
+			'state'      => $ctx['state'],
+			'globals'    => $ctx['globals'],
+			'plan'       => $plan,
+		];
+	}
+
+	/**
+	 * 單件商品：讀狀態、核 expected_baseline、算計畫（1.4.0 起公開給批次上架）。
 	 *
 	 * @param array<string, mixed> $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function product_plan_input( array $input ) {
+	public static function product_plan_input( array $input ) {
 		$id   = YSPermission::int_arg( $input, 'product_id' );
 		$read = self::product_read( $id );
 		if ( is_wp_error( $read ) ) {
@@ -1588,7 +1954,7 @@ final class YSCartTabTools {
 		$clean = (string) wp_kses_post( $value );
 		return [
 			'html'     => $clean,
-			'adjusted' => $clean !== $value,
+			'adjusted' => ! \YangSheep\MCP\Security\YSHtmlEquivalence::same( $value, $clean ), // 只差寫法（屬性順序、自閉合斜線…）不算調整。
 		];
 	}
 

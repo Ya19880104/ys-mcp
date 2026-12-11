@@ -87,6 +87,7 @@ final class YSModuleRegistrations {
 		'table_docs',
 		'style_classes',
 		'class_prefixes',
+		'fields', // 1.4.0：欄位層（YangSheep\MCP\Fields\YSModuleFieldDecl）。
 	];
 
 	/** 說明類的鍵（跟 ys_mcp_module_profile 同格式）。 */
@@ -1071,9 +1072,28 @@ final class YSModuleRegistrations {
 			$result['style_classes'] = self::check_style_classes( self::style_prefixes( $prefix ), $args['style_classes'], $own, self::style_names_before( $slug ), $reject, $cut, array_keys( $result['class_prefixes'] ) );
 			$result['style_css']     = self::style_css( $call, $result['style_classes'] );
 		}
+		if ( array_key_exists( 'fields', $args ) ) {
+			$result['fields'] = \YangSheep\MCP\Fields\YSModuleFieldDecl::check( $slug, $id, $args['fields'], self::other_fields( $slug ), $reject );
+		}
 		$result['extra']          = self::check_docs( $args, $reject, $slug, $source );
 		$result['rejected']       = $rejected;
 		return $result;
+	}
+
+	/**
+	 * 其他模組的原始 fields 宣告（1.4.0；同一個 meta 鍵兩個模組宣告時兩邊都拒收）。
+	 *
+	 * @param string $slug 自己的代稱。
+	 * @return array<string, mixed> 代稱 => 原始宣告。
+	 */
+	private static function other_fields( string $slug ): array {
+		$out = [];
+		foreach ( self::$calls as $other => $call ) {
+			if ( (string) $other !== $slug && is_array( $call['args']['fields'] ?? null ) ) {
+				$out[ (string) $other ] = $call['args']['fields'];
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -1106,6 +1126,7 @@ final class YSModuleRegistrations {
 				'files'   => 0,
 				'partial' => false,
 			],
+			'fields'         => [],
 			'extra'          => [],
 			'rejected'       => [],
 		];
@@ -2901,7 +2922,7 @@ final class YSModuleRegistrations {
 	 *
 	 * @param mixed $callback callback。
 	 */
-	private static function callback_file( $callback ): string {
+	public static function callback_file( $callback ): string {
 		try {
 			if ( is_string( $callback ) && false !== strpos( $callback, '::' ) ) {
 				$callback = explode( '::', $callback, 2 );

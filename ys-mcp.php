@@ -3,7 +3,7 @@
  * Plugin Name: YS MCP
  * Plugin URI:  https://yangsheep.com.tw
  * Description: 站內 MCP 伺服器 — 讓 Claude、ChatGPT、Codex、Cursor 等 AI 客戶端透過代理金鑰或 OAuth 操作網站；預設什麼都不開，逐一授權工具、破壞性操作進核准佇列、每次呼叫寫稽核紀錄。
- * Version:     1.3.0
+ * Version:     1.4.0
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 /* ──────────────────────────────────────────────
  * 常數定義
  * ────────────────────────────────────────────── */
-define( 'YS_MCP_VERSION', '1.3.0' );
+define( 'YS_MCP_VERSION', '1.4.0' );
 define( 'YS_MCP_PLUGIN_FILE', __FILE__ );
 define( 'YS_MCP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_MCP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -153,6 +153,10 @@ add_action( 'wp_abilities_api_categories_init', [ \YangSheep\MCP\Tools\YSPackReg
 add_action( 'wp_abilities_api_init', [ \YangSheep\MCP\Tools\YSPackRegistry::class, 'register_abilities' ] );
 // 核准單的人看得懂的預覽：本外掛工具包的 preview 回呼（第三方可在 priority 10 用同一個 filter 補自己的）。
 add_filter( \YangSheep\MCP\Approvals\YSApprovalPreview::FILTER, [ \YangSheep\MCP\Tools\YSPackRegistry::class, 'approval_preview' ], 5, 4 );
+// 1.4.0：JetEngine meta box 欄位提供者（JetEngine 有載入才掛上欄位層；不依賴工具包建構）。
+add_action( 'plugins_loaded', [ \YangSheep\MCP\Tools\JetEngine\YSJetEnginePack::class, 'boot' ], 20 );
+// 1.4.0：Elementor 官方 update-page-settings 的頁面設定也走資料來源規則（JetEngine listing 範本的連結與來源、頁面設定的動態標籤）。
+add_filter( 'wp_register_ability_args', [ \YangSheep\MCP\Tools\Elementor\YSElementorListingSettings::class, 'ability_args' ], 10, 2 );
 
 /* ──────────────────────────────────────────────
  * 自建模組註冊點 ys_mcp_register（0.3.0-beta.1）：wp_loaded 之後第一次需要模組資訊時收集（YSModuleRegistrations::collect）。
@@ -182,7 +186,7 @@ add_action(
 \YangSheep\MCP\Tools\Core\YSPreviewLinks::register();
 
 /* ──────────────────────────────────────────────
- * 自訂器防護（1.1.0）：YS MCP 的外觀草稿只能用 MCP 核准發布——自訂器不自動接上 YS 草稿、
+ * 自訂器防護（1.1.0）：YS MCP 的外觀草稿只能用 MCP 發布——自訂器不自動接上 YS 草稿、
  * 從預覽網址打開時不能發布或存檔（伺服器端拒收＋畫面提示）。
  * ────────────────────────────────────────────── */
 \YangSheep\MCP\Tools\Customizer\YSCustomizerGuard::register();
@@ -197,6 +201,11 @@ add_action( \YangSheep\MCP\Audit\YSAuditCleanup::CRON_HOOK, [ \YangSheep\MCP\Aud
  * ────────────────────────────────────────────── */
 add_action( \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftJobs::CRON_HOOK, [ \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftJobs::class, 'run' ], 10, 1 );
 add_action( \YangSheep\MCP\Approvals\YSApprovalRepository::APPROVED_ACTION, [ \YangSheep\MCP\Approvals\YSPreBackup::class, 'on_approved' ], 10, 1 );
+
+/* ──────────────────────────────────────────────
+ * 1.4.0 匯入背景工作（Action Scheduler 群組 ys-mcp-import）：檔案分段匯入、圖片下載、看門狗、每日清理
+ * ────────────────────────────────────────────── */
+\YangSheep\MCP\Import\YSImportJobs::boot();
 
 /* ──────────────────────────────────────────────
  * 後台（YS 工具箱 → MCP 系統設定、YS 工具箱 → MCP 主控台、頂層「連線 AI 助理」、中央樣式、AJAX）

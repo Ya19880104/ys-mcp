@@ -640,7 +640,7 @@ final class YSGsWriteTools {
 	}
 
 	/**
-	 * greenshift-class-upsert：新增或修改全域類別（全站生效；永遠要核准）。
+	 * greenshift-class-upsert：新增或修改全域類別（全站生效；破壞性，新授權預設要核准）。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array<string, mixed>|\WP_Error

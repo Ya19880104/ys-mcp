@@ -8,7 +8,8 @@
  * - blocksy-post-options-get：單篇的 Blocksy 版面設定（post meta blocksy_post_meta_options）；附 revision。
  * 1.1.0 寫入（授權分組「改全站外觀」，預設不授權）：只走 WordPress 核心的自訂器草稿（customize_changeset），見 YSBlocksyWriteTools：
  * - blocksy-changeset-draft（寫入）、blocksy-changeset-get（唯讀）、blocksy-changeset-discard（寫入）；
- * - blocksy-changeset-publish、blocksy-restore（破壞性，永遠要核准）；
+ * - blocksy-changeset-publish（1.4.0 起是寫入，依授權設定，新授權預設自動；發布前存快照、發布後逐鍵讀回）；
+ * - blocksy-restore（破壞性，永遠要核准）；
  * - blocksy-post-options-update（寫入，單篇設定的白名單鍵）。
  * 小工具的草稿工具在 core（widgets-list、widgets-changeset-draft），發布、查看、丟棄、還原共用這裡的工具。
  * Blocksy Pro：只偵測（blocksy-changeset-get 的 pro、guide 的動態段落）；沒有 Pro 專屬工具。
@@ -35,7 +36,7 @@ final class YSBlocksyPack extends YSAbstractPack {
 	}
 
 	public function description(): string {
-		return 'Blocksy 主題：讀頁首選單與下拉設定、調色盤、容器寬度、內容樣式與單篇的 Blocksy 版面設定；用自訂器草稿改頁首、頁尾、調色盤、字型、容器寬度與各頁型版面（先讀再改、給人預覽、核准後發布、可從快照還原）。';
+		return 'Blocksy 主題：讀頁首選單與下拉設定、調色盤、容器寬度、內容樣式與單篇的 Blocksy 版面設定；用自訂器草稿改頁首、頁尾、調色盤、字型、容器寬度與各頁型版面（先讀再改、給人預覽、確認後發布、可從快照還原）。';
 	}
 
 	/** Blocksy 或它的子主題啟用中。 */
@@ -49,7 +50,7 @@ final class YSBlocksyPack extends YSAbstractPack {
 
 	public function guide_meta(): array {
 		return [
-			'blocksy' => [ 'Blocksy 主題設定與小工具怎麼讀、怎麼安全地改', '先讀、看懂頁首頁尾建構器的結構、小步修改、給人預覽、核准發布、從快照還原；頁首、頁尾、調色盤、小工具的範例。' ],
+			'blocksy' => [ 'Blocksy 主題設定與小工具怎麼讀、怎麼安全地改', '先讀、看懂頁首頁尾建構器的結構、小步修改、給人預覽、確認後發布、從快照還原；頁首、頁尾、調色盤、小工具的範例。' ],
 		];
 	}
 

@@ -836,6 +836,11 @@ final class YSWooOrderTools {
 			return new \WP_Error( 'ys_mcp_nothing_to_update', '訂單已經是「' . $current . '」。' );
 		}
 		$note_raw = is_array( $input ) && isset( $input['note'] ) && is_string( $input['note'] ) ? $input['note'] : '';
+		// 1.4.0 第六次審查 S1：附帶的備註也不收會讀資料的短代碼（跟退款原因一致）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( YSWooHelper::plain_text( $note_raw, self::MAX_NOTE ), null, 'note' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
 		return [
 			'order' => $order,
 			'from'  => $current,
@@ -862,6 +867,11 @@ final class YSWooOrderTools {
 		$reason = YSWooHelper::plain_text( is_array( $input ) && is_string( $input['reason'] ?? null ) ? $input['reason'] : '', self::MAX_REASON );
 		if ( '' === trim( $reason ) ) {
 			return new \WP_Error( 'ys_mcp_reason_required', 'reason（退款原因）必填。' );
+		}
+		// 1.4.0 第五次審查 F1：退款原因也不收會讀資料的短代碼（會進訂單備註、退款紀錄、通知信）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $reason, null, 'reason' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
 		}
 
 		// 鎖：狀態與已退金額都要跟 AI 讀到的一樣（防重送造成重複退款紀錄）。

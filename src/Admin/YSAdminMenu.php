@@ -590,6 +590,8 @@ final class YSAdminMenu {
 			'ceiling'       => YSAccessPolicy::ceiling( $user_id ),
 			'effective'     => count( YSAccessPolicy::filter_grants( $user_id, $grants ) ),
 			'lock'          => $lock,
+			// 1.4.0：綁定帳號的核准規則（self、admin、none）；none 時授權頁寫「依核准規則：不用核准（直接執行）」。
+			'approval_rule' => YSApprovalRules::rule_for_user( $user_id ),
 			'route_groups'  => 'admin' === $ctx ? \YangSheep\MCP\Tools\Core\YSRestRoutes::admin_groups( YSGrantRepository::routes_for_agent( $id ) ) : [],
 			'users'         => 'admin' === $ctx ? self::user_choices() : [],
 			'endpoint'      => YSMcpController::endpoint_url(),

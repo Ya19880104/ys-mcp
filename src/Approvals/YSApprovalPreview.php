@@ -57,6 +57,21 @@ final class YSApprovalPreview {
 	public const REASON_KEY     = 'ys_escalation';
 
 	/**
+	 * 1.4.0：工具預覽回的伺服器端紀錄（例：商品匯入每列預覽時的比對結果），鍵 ys_state、值是陣列。
+	 * 不經 normalize()、不顯示（decode() 會丟掉），原樣存進核准單；執行時工具用 tool_state() 讀回比對。
+	 */
+	public const STATE_KEY = 'ys_state';
+
+	/**
+	 * 1.4.0：系統依核准規則「不用核准」代為核准的單（YSToolCaller::rule_ticket）：存檔 JSON 標 ys_by_rule＝true。
+	 * 只由 YS MCP 加（工具包的預覽經 normalize() 重建，帶不進這個鍵）；執行時綁定帳號的規則已經不是 none 就失效（by_rule() 讀回）。
+	 */
+	public const BY_RULE_KEY = 'ys_by_rule';
+
+	/** 1.4.0：系統代核單沒有預覽時補的說明（with_by_rule()；without_by_rule() 拿掉）。 */
+	public const BY_RULE_NOTE = '依核准規則不用核准，由系統代為核准。';
+
+	/**
 	 * 產生預覽（不會丟例外）。
 	 *
 	 * @param \WP_Ability $ability     ability。
@@ -96,6 +111,10 @@ final class YSApprovalPreview {
 		$keys = YSHtmlGuard::pending_keys();
 		if ( [] !== $keys ) {
 			$preview['raw_html_keys'] = $keys;
+		}
+		// 1.4.0：工具的伺服器端紀錄（STATE_KEY）原樣存，執行時 tool_state() 讀回。
+		if ( is_array( $raw ) && is_array( $raw[ self::STATE_KEY ] ?? null ) ) {
+			$preview[ self::STATE_KEY ] = $raw[ self::STATE_KEY ];
 		}
 		if ( $blocked > 0 ) {
 			$preview['notes'][] = '產生預覽時有 ' . $blocked . ' 個寫入被擋下（預覽只准讀，資料沒有變動）。';
@@ -239,6 +258,80 @@ final class YSApprovalPreview {
 	}
 
 	/**
+	 * 1.4.0：存檔 JSON 加上「系統依核准規則代為核准」的標記（BY_RULE_KEY）；沒有預覽（空字串、解不開）時補一份只有標記與說明的。純函式。
+	 *
+	 * @param string $json build() 的 json。
+	 */
+	public static function with_by_rule( string $json ): string {
+		$data = '' !== $json ? json_decode( $json, true ) : null;
+		if ( ! is_array( $data ) ) {
+			$data = [
+				'summary'  => '',
+				'rows'     => [],
+				'warnings' => [],
+				'error'    => '',
+				'notes'    => [ self::BY_RULE_NOTE ],
+			];
+		}
+		$data[ self::BY_RULE_KEY ] = true;
+		$out                       = wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		// 編不成 JSON 時只存標記與說明（標記不能跟著不見：沒有標記的代核單會被當成人親自核准的）。
+		return is_string( $out ) ? $out : (string) wp_json_encode(
+			[
+				'summary'         => '',
+				'rows'            => [],
+				'warnings'        => [],
+				'error'           => '',
+				'notes'           => [ self::BY_RULE_NOTE ],
+				self::BY_RULE_KEY => true,
+			],
+			JSON_UNESCAPED_UNICODE
+		);
+	}
+
+	/**
+	 * 1.4.0：拿掉「系統依核准規則代為核准」的標記（系統代核失敗、單還在待核准時用：之後由人親自核准的照一般單處理）。
+	 * 預覽裡的代核說明一起改掉：備份列改回「核准後會先備份」、拿掉 with_by_rule() 補的說明。純函式；解不開回原字串。
+	 *
+	 * @param string $json 存檔的 human_preview。
+	 */
+	public static function without_by_rule( string $json ): string {
+		$data = '' !== $json ? json_decode( $json, true ) : null;
+		if ( ! is_array( $data ) ) {
+			return $json;
+		}
+		unset( $data[ self::BY_RULE_KEY ] );
+		if ( isset( $data['rows'] ) && is_array( $data['rows'] ) ) {
+			foreach ( $data['rows'] as $i => $row ) {
+				if ( is_array( $row ) && YSPreBackup::NOTE_BY_RULE === ( $row['value'] ?? null ) ) {
+					$data['rows'][ $i ]['value'] = YSPreBackup::NOTE_WILL_BACKUP;
+				}
+			}
+		}
+		if ( isset( $data['notes'] ) && is_array( $data['notes'] ) ) {
+			$data['notes'] = array_values( array_filter( $data['notes'], static fn( $note ): bool => self::BY_RULE_NOTE !== $note ) );
+		}
+		$out = wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		return is_string( $out ) ? $out : $json;
+	}
+
+	/**
+	 * 1.4.0：這張單是不是系統依核准規則「不用核准」代為核准的（human_preview 有 BY_RULE_KEY＝true）。
+	 * 列表的列沒有 human_preview 時用單號重讀整列。
+	 *
+	 * @param array<string, mixed> $row 核准單。
+	 */
+	public static function by_rule( array $row ): bool {
+		if ( ! array_key_exists( 'human_preview', $row ) && (int) ( $row['id'] ?? 0 ) > 0 ) {
+			$full = YSApprovalRepository::find( (int) $row['id'] );
+			$row  = is_array( $full ) ? $full : $row;
+		}
+		$json = (string) ( $row['human_preview'] ?? '' );
+		$data = '' !== $json ? json_decode( $json, true ) : null;
+		return is_array( $data ) && true === ( $data[ self::BY_RULE_KEY ] ?? null );
+	}
+
+	/**
 	 * filter 的結果 → 存檔格式（純函式，方便測試）。null＝沒有預覽。
 	 *
 	 * @param mixed $raw filter 回傳值。
@@ -345,6 +438,17 @@ final class YSApprovalPreview {
 		$data = null === $json || '' === $json ? null : json_decode( $json, true );
 		$keys = is_array( $data ) && isset( $data['raw_html_keys'] ) && is_array( $data['raw_html_keys'] ) ? $data['raw_html_keys'] : [];
 		return array_values( array_map( 'strval', array_filter( $keys, 'is_string' ) ) );
+	}
+
+	/**
+	 * 1.4.0：核准單記的工具伺服器端紀錄（build() 存的 STATE_KEY；沒有或壞掉回 null）。
+	 *
+	 * @param string|null $json human_preview。
+	 * @return array<mixed>|null
+	 */
+	public static function tool_state( ?string $json ): ?array {
+		$data = null === $json || '' === $json ? null : json_decode( $json, true );
+		return is_array( $data ) && is_array( $data[ self::STATE_KEY ] ?? null ) ? $data[ self::STATE_KEY ] : null;
 	}
 
 	/**

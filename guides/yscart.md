@@ -41,12 +41,13 @@
 | `yscart-product-price-update` | 單一規格商品的原價、特價與期間 | 預設 |
 | `yscart-product-variants-update` | 多規格商品：改既有規格（價格、特價、SKU…，可帶 `expected_price`）、新增規格、刪除規格 | 永遠 |
 | `yscart-product-stock-update` | `mode: adjust` 加減、`mode: set`＋`expected_stock` 設成某數量；多規格要給 `variant_id`。不夠減就拒絕 | — |
-| `yscart-product-status-update` | 上架（publish）或改回草稿（draft） | — |
+| `yscart-product-status-update` | 上架（publish）或改回草稿（draft） | 上架永遠 |
 | `yscart-product-duplicate` | 複製（新商品是草稿） | — |
 | `yscart-product-trash`、`yscart-product-restore`、`yscart-product-delete` | 移到垃圾桶（永遠核准）、還原、永久刪除（只能刪垃圾桶裡的，永遠核准） | 見左 |
 | `yscart-categories-list`、`yscart-category-save`、`yscart-category-delete` | 分類列表、新增或修改（修改要帶 `expected`）、刪除（永遠核准）。YS CART 的分類刪除是**停用保留**：分類改成停用、商品移出這個分類（商品不刪）、子分類改掛上一層，工具回 `deactivated` | 見左 |
 | `yscart-brands-list`、`yscart-brand-save`、`yscart-brand-delete` | 品牌，同上；YS CART 的品牌刪除是**停用保留**（回 `deactivated`）。網站沒開品牌功能時沒有這三個 | 見左 |
 | `yscart-product-tabs-get`、`yscart-product-tabs-update` | 一件商品的頁籤（YS CART 3.0.2 起）：這件商品自己的頁籤、每個全域頁籤在這件商品顯示、隱藏或覆寫、要不要顯示「商品描述」。見下方「商品頁籤」 | — |
+| `yscart-products-import-preview`、`yscart-products-import` | 一次新增或更新最多 20 件商品（每列可帶頁籤、上架）。見下方「批次上架」 | 見下方 |
 
 圖片（`image`、`gallery`）：給媒體庫附件 ID，或 http(s) 圖片網址。網址會先下載進媒體庫，規則和 `media-sideload` 相同：只收圖片（依檔案內容判斷，SVG 要設定頁打開才收）、大小上限看 YS MCP 設定與伺服器上限，內網、本機與保留位址一律拒絕，轉址最多 3 次且每一跳重新檢查。
 
@@ -71,6 +72,48 @@
 - 新增或改了內容的頁籤，核准畫面最前面會列出 HTML 原文（前 600 字）、連結與表單指向的網域、開頁就會自動載入的網址（圖片、影音、樣式的 url()），管理員核准前看得到實際會存什麼。網址照瀏覽器的認法判斷（`\` 當 `/`，帶帳號的網址另外標示）。去向列會寫「共 N 個網域」；超過 20 個，或有名稱特別長的網域，那一列會標成紅色（核准單標「要注意」），只列前 20 個。
 - 一次新增或改內容的頁籤最多 15 個（全站頁籤與單件商品都一樣），超過會被拒絕，請分批送。
 - 範本、標題空白的壞資料不在工具裡，YS CART 存檔時會保留。
+
+### 批次上架
+
+使用者給一份商品清單（例如試算表）要一次上架或更新時用。一列＝一件商品，一次最多 20 列；更多就分批，每批都先預覽。
+
+| 工具 | 做什麼 | 核准 |
+|------|--------|------|
+| `yscart-products-import-preview` | 不寫入：每一列會新增、更新或略過，會改什麼（改前→改後）、哪一列不合格與原因，以及執行要帶的 `hash`、`tabs_baseline`，這批要不要核准（`needs_approval`）、是不是只限網站管理員核准（`admin_only`） | — |
+| `yscart-products-import` | 照同樣的參數執行，逐列寫入 | 見下面 |
+
+流程：
+
+1. 把清單整理成 `rows` 送 `yscart-products-import-preview`。`match_by` 決定怎麼對既有商品：`sku`（預設，用每列的 `sku`）或 `id`（用每列的 `product_id`）；對不到就是新增。`on_existing` 決定對到時怎麼辦：`skip`（預設，略過不寫）或 `update`（更新）。
+2. 看預覽的 `errors`、`batch_errors` 與 `changes`，跟使用者確認。更新的列要把預覽回的 `hash` 放進 `expected_hash`；有 `tabs` 的更新列再把 `tabs_baseline` 放進 `tabs.expected_baseline`。新增的列不用帶。
+3. 用同樣的 `rows`（加上那兩個值）送 `yscart-products-import`。要核准時照上面「核准」的方式拿單號重送。
+
+每一列能帶的東西和單件工具相同，規則也相同：
+
+- 新增：`title`（必填）、`type`（`simple`、`variable`）、價格、特價與期間、`stock_qty`、`attributes`＋`variants`（多規格）、分類、圖片、SEO、`fields`（同一份白名單）。新增的商品先存成草稿；`status: "publish"` 會在建立後上架。
+- 更新：欄位同 `product-update`（`fields` 白名單、`manage_stock`＋`initial_stock`），價格同 `product-price-update`（只限單一規格商品），規格放 `variant_changes`（`update`、`add`、`delete`，同 `product-variants-update`），庫存放 `stock`（`[{variant_id, mode, delta, quantity, expected_stock}]`，同 `product-stock-update`），`status` 上架或改回草稿。只有新增能用的（`type`、`attributes`、`variants`、`stock_qty`）和只有更新能用的（`expected_hash`、`manage_stock`、`initial_stock`、`variant_changes`、`stock`、`tabs.expected_baseline`）放錯會被拒絕。
+- `tabs`：`custom`、`globals`、`description_active`，和 `yscart-product-tabs-update` 一樣（`custom` 整組取代）。新增的商品頁籤跟商品在 YS CART 新增頁同一次送出；更新時跟其他欄位在編輯頁同一次送出。頁籤 HTML 照上面「商品頁籤」的規則檢查；整批新的或改過內容的頁籤，不同的內容最多 12 段（同樣內容套在很多件商品只算一段），超過請分批。
+- 同一批裡 SKU 或商品不能重複。`match_by: "id"` 的新增列，SKU 已經是別的商品的就不建（要更新那件請帶 `product_id`）。
+- 新增的列盡量給 SKU：有 SKU 的列重送時會對到已建立的商品（`on_existing` 決定略過或更新），不會多建一件。沒有 SKU 的列重送時對不到，會再建立一件；YS CART 的商品沒有地方存匯入用的鍵，所以這種列逾時或結果不明時，**先用 `yscart-products-import-preview` 確認**（沒有 SKU 的列會在 `notes` 列出站上同名的商品）再決定要不要重送。
+
+核准：
+
+- 有任何一列會上架（新增後上架、或把商品改成上架），或更新到的商品不是草稿（已上架、隱藏等，顧客可能正在看），這批就要核准。只新增草稿、只改草稿照授權設定。
+- 改既有商品的價格或規格，這批只限網站管理員核准（跟單件工具一樣影響顧客付的錢）。
+- 核准畫面最前面列出頁籤的 HTML 原文與連結去向（同樣內容只列一次），再逐列列出改前→改後。
+
+結果：
+
+- 有任何一列不合格，整批不執行、不開核准單；錯誤訊息寫是第幾列。
+- 同一個網站同時只跑一批：另一批還在執行時，等幾秒後回 `ys_mcp_yscart_import_busy`、這批沒有寫入。等一下，先用預覽確認前一批寫了什麼再重送。
+- 執行時逐列寫入，**一列失敗不影響其他列**，已寫好的列不會因為後面失敗而還原。每列的 `result`：`created`、`updated`、`skipped`、`partial`（前面的步驟寫好了、後面某一步失敗）、`uncertain`（YS CART 停在半路，`failed_step` 那一步可能已經寫入、結果不確定）、`failed`（這一列沒有寫入）、`not_run`（時間預算用完，這一列沒有寫入）。`written` 是已寫入的步驟（`create`、`update`、`price`、`stock`、`status`），`failed_step` 是失敗的那一步；`partially_written` 有值表示那一步本身寫了一部分（例：商品存了、規格沒存好；`stock` 裡前幾項已調）。
+- 時間預算最多 60 秒（主機的 PHP 執行時間比較短時更短）：用完就不開始下一列，也不再下載這一列剩下的圖片；那一列與之後的列標 `not_run`。已經下載進媒體庫的圖片列在那一列的 `media`，重送時改用其中的 `attachment_id`，不用再下載。圖片多的商品分小批送。
+- 每列回 `hash`、`status`，有頁籤的回 `tabs_baseline` 與 `tabs_verified`（讀回和送出的一致）；有 `retry` 的列照它說的處理。`partial`、`failed`、`not_run` 的列，重新預覽後只送那幾列，不要整批重送。`uncertain` 的列**不要直接重送**：先用 `yscart-product-get`（有頁籤再用 `yscart-product-tabs-get`）重讀，把實際結果告訴使用者，確認後再決定要不要補送。
+- 重送前注意：
+  - 已經 `created` 的列不要再送。有 SKU 的列重送會對到那件商品（`on_existing: "skip"` 略過、`"update"` 要帶新的 `expected_hash`）；沒有 SKU 的列（`match_by: "id"` 又沒帶 `product_id` 也一樣）重送會再建立一件。
+  - `stock` 用 `mode: "adjust"`（加減）的列，結果的 `stock_applied` 是已經套用的項目（規格、加減多少、前後數量）。後面的項目失敗時，重送前把 `stock_applied` 裡的項目拿掉，不然會再加減一次；`mode: "set"` 有 `expected_stock` 擋著，不會重複。
+  - 新增那一步沒有正常完成、但送出之後站上出現了同 SKU（沒有 SKU 時同名稱）的商品，結果會標 `uncertain`、`partially_written: "create"` 並帶 `product_id`：先用 `yscart-product-get` 核對，不要直接重送。
+- 全部列都沒寫入時工具回錯誤，逐列的 `result`、`error`、`media_ids`（已下載進媒體庫的圖片）放在錯誤的 `details`。沒有寫好的列、但有 `uncertain` 的列時，錯誤是結果不確定（`uncertain`），開頭寫有幾列可能已寫入：先重讀核對，不要整批重送。
 
 ### 訂單、出貨、發票
 
@@ -189,7 +232,7 @@ Email 範本內文、Webhook、社群登入、AI 設定、頁面對應、門市�
 |------|------|--------|
 | 內容被改過（`content_changed`）、現值不同 | 讀取之後資料變了 | 重讀，把新內容給使用者看，確認後再送。 |
 | 讀取之後被改過（`conflict`） | 頁籤、自訂物流的 `hash` 或 `baseline` 不同 | 重讀，把新內容給使用者看，確認後再送。 |
-| 送出了、還沒讀回結果（`uncertain`） | 已經送到 YS CART，但沒有拿到存檔結果，或讀回沒有完成；訊息會寫送出了什麼、讀回時看到什麼 | **先讀再決定。** 改既有資料：用訊息裡寫的讀取工具讀一次，比對要改的欄位，已經是要的值就不用再送，不是再送一次。新增或複製：沒有既有的那一筆可以讀，先用對應的列表工具找有沒有剛建立的那一筆（同名或編號最新的），找到就不要再送，找不到再送一次。把讀到的實際結果告訴使用者。 |
+| 送出了、還沒讀回結果（`uncertain`） | 已經送到 YS CART，但沒有拿到存檔結果、讀回沒有完成，或停在半路（例：商品名稱、描述等主欄位已存，頁籤或規格沒存好）；訊息會寫送出了什麼、讀回時看到什麼 | **先讀再決定。** 改既有資料：用訊息裡寫的讀取工具讀一次，比對要改的欄位，已經是要的值就不用再送，不是再送一次。新增或複製：沒有既有的那一筆可以讀，先用對應的列表工具找有沒有剛建立的那一筆（同名或編號最新的），找到就不要再送，找不到再送一次。把讀到的實際結果告訴使用者。 |
 | 被 YS CART 拒絕（`write_refused`） | YS CART 的規則不准這次修改 | 把訊息轉告使用者，不要換個方式硬改。 |
 | 不安全的 HTML（`ys_mcp_unsafe_html`）、YS CART 不收的 HTML（`ys_mcp_yscart_html_rejected`） | 頁籤內容或標題、自訂物流名稱或說明、白標 Logo 或頁尾文字有不安全的寫法 | 照 `details` 拿掉那段，不要換寫法繞過。頁籤與自訂物流原本就有、沒動到的只會出現在 `warnings`；白標每次都整筆檢查。 |
 | 秘密或憑證欄位 | 想改的是金鑰、密碼或商店代號 | 告訴使用者這些只能在後台改。 |

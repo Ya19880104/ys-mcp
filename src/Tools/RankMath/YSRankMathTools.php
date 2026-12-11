@@ -181,7 +181,10 @@ final class YSRankMathTools {
 		if ( strtolower( (string) ( $parts['host'] ?? '' ) ) !== strtolower( (string) ( $home['host'] ?? '' ) ) ) {
 			return new \WP_Error( 'ys_mcp_rm_canonical_offsite', 'canonical 只能指向本站（' . (string) ( $home['host'] ?? '' ) . '）；指向別站會把排名轉給別人。' );
 		}
-		return esc_url_raw( $url );
+		// 1.4.0 第六次審查 B1：清理後的網址也過 check_url（wp_http_validate_url 已經不收帳號密碼段、主機只能是本站，這裡是同一套檢查）。
+		$clean = esc_url_raw( $url );
+		$sc    = \YangSheep\MCP\Security\YSShortcodeGuard::check_url( $clean, '', 'canonical_url' );
+		return is_wp_error( $sc ) ? $sc : $clean;
 	}
 
 	/* ───────────── 工具 ───────────── */
@@ -507,6 +510,12 @@ final class YSRankMathTools {
 		if ( [] === $set && [] === $reset && null === $primary ) {
 			return new \WP_Error( 'ys_mcp_rm_nothing', '沒有要改的欄位（title、description、focus_keywords、breadcrumb_title、pillar_content、primary_terms 或 reset）。' );
 		}
+		// 1.4.0 第五次審查 F1：標題、描述、關鍵字、麵包屑標題也不收會讀資料的短代碼（跟目前存的值比）。
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_fields( $set, static fn( string $f ) => metadata_exists( 'post', $post->ID, self::SEO_META[ $f ] ) ? get_post_meta( $post->ID, self::SEO_META[ $f ], true ) : null, 'rank_math' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
+		$warn = array_merge( $warn, $sc );
 
 		foreach ( $reset as $field ) {
 			delete_post_meta( $post->ID, self::SEO_META[ $field ] );

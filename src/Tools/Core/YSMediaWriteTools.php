@@ -340,10 +340,22 @@ final class YSMediaWriteTools {
 			return new \WP_Error( 'ys_mcp_nothing_to_update', '沒有要修改的欄位（title、alt、caption、description）。' );
 		}
 		if ( [] !== $postarr ) {
+			// 1.4.0 複審 D1：標題、說明、描述存完讀回再檢查會讀資料的短代碼（kses、其他外掛的 filter），不過就換回寫入前（YSPostRollback）。
+			$snap = YSPostRollback::snapshot( $post->ID );
+			if ( null !== $snap ) {
+				YSPostRollback::arm( $post->ID, $snap, '媒體' );
+			}
 			$postarr['ID'] = $post->ID;
 			$done          = wp_update_post( wp_slash( $postarr ), true );
 			if ( is_wp_error( $done ) ) {
+				YSPostRollback::disarm( $post->ID );
 				return $done;
+			}
+			if ( null !== $snap ) {
+				$recheck = YSPostRollback::recheck( $post->ID, $snap, $postarr, '媒體 #' . $post->ID );
+				if ( null !== $recheck ) {
+					return $recheck;
+				}
 			}
 		}
 		if ( array_key_exists( 'alt', $input ) ) {

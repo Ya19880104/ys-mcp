@@ -78,6 +78,13 @@ $ys_p3b_expect = [
 			'order-status-update'   => 'destructive',
 			'order-refund-create'   => 'destructive',
 			'coupon-upsert'         => 'destructive',
+			// 1.4.0：批次上架與匯入。
+			'products-import-preview' => 'read',
+			'products-import'       => 'write',
+			'products-import-file'  => 'write',
+			'import-job-get'        => 'read',
+			'import-job-cancel'     => 'write',
+			'products-bulk-status'  => 'destructive',
 		],
 	],
 	'elementor'   => [
@@ -88,6 +95,7 @@ $ys_p3b_expect = [
 			'widgets-list'        => 'read',
 			'widget-schema'       => 'read',
 			'kit-get'             => 'read',
+			'dynamic-tags-list'   => 'read', // 1.4.0。
 			'element-set-content' => 'write',
 			'element-set-style'   => 'write',
 			'element-insert'      => 'write',

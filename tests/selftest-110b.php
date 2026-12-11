@@ -163,11 +163,11 @@ try {
 
 	/* ───── 2 資料表 ───── */
 	$u_try(
-		'[2] 資料表版本 9，approvals 有 backup_state、backup_job、backup_note、backup_at',
+		'[2] 資料表版本 9 以上（1.4.0 加 jobs 表升到 10），approvals 有 backup_state、backup_job、backup_note、backup_at',
 		static function () use ( $wpdb ) {
 			$cols = $wpdb->get_col( 'SHOW COLUMNS FROM ' . YSTableMaker::table( 'approvals' ) ); // phpcs:ignore WordPress.DB
 			$miss = array_diff( [ 'backup_state', 'backup_job', 'backup_note', 'backup_at' ], (array) $cols );
-			return '9' === YSTableMaker::DB_VERSION && YSTableMaker::DB_VERSION === YSTableMaker::stored_version() && [] === $miss ? true : 'version=' . YSTableMaker::DB_VERSION . '/' . YSTableMaker::stored_version() . ' miss=' . implode( ',', $miss );
+			return (int) YSTableMaker::DB_VERSION >= 9 && YSTableMaker::DB_VERSION === YSTableMaker::stored_version() && [] === $miss ? true : 'version=' . YSTableMaker::DB_VERSION . '/' . YSTableMaker::stored_version() . ' miss=' . implode( ',', $miss );
 		}
 	);
 

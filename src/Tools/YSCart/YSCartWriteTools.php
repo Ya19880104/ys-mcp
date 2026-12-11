@@ -269,8 +269,14 @@ final class YSCartWriteTools {
 			if ( [] !== $bad ) {
 				return new \WP_Error( 'ys_mcp_yscart_html_rejected', '描述含有不收的 HTML（' . implode( '、', $bad ) . '）：不能有 script、style 標籤、iframe 等嵌入、事件屬性（onclick…）或 javascript: 網址。排版用一般標籤與 style 屬性即可。' );
 			}
+			// 1.4.0：會讀資料的短代碼（jet_engine、acf…）：新出現的拒收，原本描述裡就有的照收並警告。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( $html, (string) ( $product->description ?? '' ), 'description' );
+			if ( is_wp_error( $sc ) ) {
+				return $sc;
+			}
+			$warnings = array_merge( $warnings, $sc );
 			$clean = wp_kses_post( $html );
-			if ( $clean !== $html ) {
+			if ( ! \YangSheep\MCP\Security\YSHtmlEquivalence::same( $html, $clean ) ) { // 只差寫法（屬性順序、自閉合斜線…）不警告。
 				$warnings[] = '描述裡有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同），請用 yscart-product-get 確認結果。';
 			}
 			$data['description'] = $clean;
@@ -287,7 +293,10 @@ final class YSCartWriteTools {
 			}
 			$clean = sanitize_textarea_field( $text );
 			if ( $clean !== $text ) {
-				$warnings[] = '短描述是純文字（與 YS CART 後台相同），HTML 標籤與多餘空白已移除。';
+				// 1.4.0：sanitize_textarea_field 也會刪掉 %XX 編碼（網址裡的 %5B、%20…），一併告訴 AI，免得以為網址照原樣存。
+				$warnings[] = preg_match( '/%[0-9a-f]{2}/i', $text )
+					? '短描述是純文字（與 YS CART 後台相同），HTML 標籤、多餘空白與 %XX 編碼（例如網址裡的 %5B、%20）已移除；要放網址請寫在描述或改用沒有 %XX 的網址。'
+					: '短描述是純文字（與 YS CART 後台相同），HTML 標籤與多餘空白已移除。';
 			}
 			$data['short_description'] = $clean;
 		}
@@ -309,6 +318,13 @@ final class YSCartWriteTools {
 		$saved = self::save( (int) $product->id, $data );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
+		}
+		// 1.4.0 複審 D1：實際存下的描述、短描述再檢查一次會讀資料的短代碼（YS CART 存檔與其他外掛的過濾之後才拼出來的；
+		// 以前讀回不符只警告）。基準：寫入前的值與送出的原文；有新的就換回寫入前的值（讀回核對）並清商品頁的頁面快取。
+		$intended = array_intersect_key( $input, $data );
+		$recheck  = self::recheck_saved( (int) $product->id, $before, $intended, '商品 #' . (int) $product->id );
+		if ( null !== $recheck ) {
+			return $recheck;
 		}
 		$after = YSProduct::find( (int) $product->id );
 		if ( ! $after ) {
@@ -334,6 +350,166 @@ final class YSCartWriteTools {
 			'warnings'   => $warnings,
 			'note'       => '修改前的內容記在 YS CART 系統日誌（mcp）與 YS MCP 稽核紀錄；YS CART 的商品修訂紀錄目前不會出現這次修改。',
 		];
+	}
+
+	/* ───────────── 1.4.0 複審 D1：存完讀回再檢查 ───────────── */
+
+	/** 存完讀回再檢查的欄位（會輸出到前台、可能跑短代碼的文字欄位）。 */
+	public const RECHECK_FIELDS = [ 'description', 'short_description' ];
+
+	/**
+	 * 1.4.0 複審 D1：商品的描述、短描述存完讀回實際存的值，再檢查一次會讀資料的短代碼（YSShortcodeGuard::recheck_stored）。
+	 * 基準是寫入前的值與送出的原文（原本就有的、送出時已經檢查過的不算）。有新的：修改的換回寫入前的值（存完之後又被別人改過就不動，
+	 * 如實回報），讀回核對，清商品頁的頁面快取；新建的（草稿）整筆刪掉，刪不掉就清空描述、短描述。
+	 * product-content-update、product-create、product-update 共用。
+	 *
+	 * @param int                        $id       商品 ID。
+	 * @param array<string, string>|null $before   寫入前的值（欄位 => 值；新建 null）。
+	 * @param array<string, mixed>       $intended 送出的原文（欄位 => 值；只看 RECHECK_FIELDS）。
+	 * @param string                     $label    訊息用的名稱。
+	 */
+	public static function recheck_saved( int $id, ?array $before, array $intended, string $label, bool $may_delete = true ): ?\WP_Error {
+		$intended = array_intersect_key( $intended, array_flip( self::RECHECK_FIELDS ) );
+		if ( [] === $intended ) {
+			return null;
+		}
+		$row = YSProduct::find( $id );
+		if ( ! $row ) {
+			return null;
+		}
+		$stored = [];
+		foreach ( array_keys( $intended ) as $field ) {
+			$stored[ $field ] = (string) ( $row->{$field} ?? '' );
+		}
+		$old   = null === $before ? null : array_map( 'strval', array_intersect_key( $before, $stored ) );
+		// 1.4.0 複審 D2 L7：短描述跟描述分開比（舊短代碼從短描述搬到描述不算照收過）。
+		$error = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $stored, $old, array_map( static fn( $v ) => is_scalar( $v ) ? (string) $v : '', $intended ), $label, \YangSheep\MCP\Security\YSShortcodeGuard::run_groups( [ 'short_description' ] ) );
+		if ( null === $error ) {
+			return null;
+		}
+		$undo = null === $old ? ( $may_delete ? self::drop_new( $id, $stored, $row ) : self::blank_found( $id, $stored, $row ) ) : self::undo_saved( $id, $old, $stored, $row );
+		return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $error, $undo );
+	}
+
+	/**
+	 * 換回寫入前的值（條件：資料庫裡還是這次存的值），讀回核對，清商品頁快取。
+	 *
+	 * @param int                   $id     商品 ID。
+	 * @param array<string, string> $before 寫入前的值。
+	 * @param array<string, string> $stored 這次存完讀回的值。
+	 * @param object                $row    這次存完讀回的商品列。
+	 * @return string 給 AI 的說明。
+	 */
+	private static function undo_saved( int $id, array $before, array $stored, object $row ): string {
+		// 1.4.0 複審 D2 A-3：沒有換回的說明也帶欄位名（描述、短描述），放在最前面（訊息截斷時也看得到）。
+		$labels = self::field_labels( array_keys( $before ) );
+		$now    = YSProduct::find( $id );
+		if ( ! $now ) {
+			return '沒有換回' . $labels . '：讀不回這個商品，請立刻到 YS CART 後台確認' . $labels . '。';
+		}
+		foreach ( $stored as $field => $value ) {
+			if ( (string) ( $now->{$field} ?? '' ) !== $value ) {
+				return '沒有換回' . $labels . '：存完之後這個商品又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-product-get 重讀確認' . $labels . '，必要時到 YS CART 後台處理。';
+			}
+		}
+		$saved = self::save( $id, $before );
+		$after = YSProduct::find( $id );
+		$bad   = [];
+		foreach ( $before as $field => $value ) {
+			if ( ! $after || (string) ( $after->{$field} ?? '' ) !== $value ) {
+				$bad[] = $field;
+			}
+		}
+		$purge = self::purge_product( $after ? $after : $row );
+		if ( is_wp_error( $saved ) || [] !== $bad ) {
+			return '換回寫入前的值沒有成功（' . ( is_wp_error( $saved ) ? $saved->get_error_message() : self::field_labels( $bad ) . '讀回跟寫入前不同' ) . '），請立刻到 YS CART 後台把' . self::field_labels( array_keys( $before ) ) . '改回去。' . $purge;
+		}
+		return '已換回寫入前的' . self::field_labels( array_keys( $before ) ) . '（讀回核對過）。' . $purge;
+	}
+
+	/**
+	 * 欄位鍵換成給 AI 看的中文名。
+	 *
+	 * @param array<int, string> $fields 欄位鍵。
+	 */
+	private static function field_labels( array $fields ): string {
+		$names = [ 'description' => '描述', 'short_description' => '短描述' ];
+		return implode( '、', array_map( static fn( $f ): string => $names[ $f ] ?? (string) $f, $fields ) );
+	}
+
+	/**
+	 * 新建的商品（草稿）整筆刪掉；刪不掉就清空描述、短描述。讀回核對。批次上架的頁籤再檢查不過時也用。
+	 *
+	 * @param int                   $id     商品 ID。
+	 * @param array<string, string> $stored 這次存完讀回的值（刪不掉時清空這些欄位）。
+	 * @param object                $row    這次存完讀回的商品列。
+	 * @return string 給 AI 的說明。
+	 */
+	public static function drop_new( int $id, array $stored, object $row ): string {
+		try {
+			YSProduct::force_delete( $id );
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：刪除剛建立的 YS CART 商品失敗 ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		}
+		if ( ! YSProduct::find( $id ) ) {
+			return '剛建立的商品 #' . $id . ' 已刪除。';
+		}
+		[ $ok, $purge ] = self::blank_fields( $id, $stored, $row );
+		return $ok
+			? '剛建立的商品 #' . $id . ' 刪不掉，已清空' . self::field_labels( array_keys( $stored ) ) . '（仍是草稿），請到 YS CART 後台刪除。' . $purge
+			: '剛建立的商品 #' . $id . ' 刪不掉、也清不掉內容，請立刻到 YS CART 後台刪除。' . $purge;
+	}
+
+	/**
+	 * 1.4.0 審查：送出沒有正常完成、事後用 SKU／名稱找到的商品（不一定是這次建立的：同一時間別人可能建了同 SKU、同名稱的商品），
+	 * 再檢查不過時不整筆刪掉，只清空描述、短描述（保持草稿），讀回核對，訊息照實說明。
+	 *
+	 * @param int                   $id     找到的商品 ID。
+	 * @param array<string, string> $stored 存完讀回的值（清空這些欄位）。
+	 * @param object                $row    讀回的商品列。
+	 * @return string 給 AI 的說明。
+	 */
+	public static function blank_found( int $id, array $stored, object $row ): string {
+		[ $ok, $purge ] = self::blank_fields( $id, $stored, $row );
+		return '商品 #' . $id . ' 是送出後用 SKU／名稱找到的，不一定是這次建立的，所以沒有刪除；'
+			. ( $ok ? '已清空' . self::field_labels( array_keys( $stored ) ) . '（狀態沒動），' : '清不掉' . self::field_labels( array_keys( $stored ) ) . '，' )
+			. '請立刻到 YS CART 後台核對這件商品：是這次建立的就刪掉；不是的話，它原本的內容已被清空，請建立的人補回。' . $purge;
+	}
+
+	/**
+	 * 清空商品的指定欄位，讀回核對，清商品頁快取。
+	 *
+	 * @param int                   $id     商品 ID。
+	 * @param array<string, string> $stored 要清空的欄位。
+	 * @param object                $row    讀回的商品列。
+	 * @return array{0: bool, 1: string} 是否清空、清快取的說明。
+	 */
+	private static function blank_fields( int $id, array $stored, object $row ): array {
+		$blank = array_map( static fn(): string => '', $stored );
+		$saved = self::save( $id, $blank );
+		$after = YSProduct::find( $id );
+		$ok    = ! is_wp_error( $saved ) && $after;
+		foreach ( array_keys( $blank ) as $field ) {
+			$ok = $ok && '' === (string) ( $after->{$field} ?? '' );
+		}
+		return [ (bool) $ok, self::purge_product( $after ? $after : $row ) ];
+	}
+
+	/**
+	 * 清商品頁的頁面快取（還原後；工具回錯誤時呼叫端不會自動清）。找不到商品網址就清整站。
+	 *
+	 * @param object $row 商品列。
+	 * @return string 給 AI 的說明。
+	 */
+	public static function purge_product( object $row ): string {
+		$resolver = '\YangSheep\Ecommerce\Services\Setup\YSPageResolver';
+		try {
+			$url = class_exists( $resolver ) && method_exists( $resolver, 'product_url' ) ? (string) $resolver::product_url( (string) ( $row->slug ?? '' ) ) : '';
+			\YangSheep\MCP\Tools\YSCachePurger::report( [], '' === $url, '' === $url ? [] : [ $url ] );
+		} catch ( \Throwable $e ) {
+			return '清頁面快取時出錯，請手動清商品頁的快取。';
+		}
+		return '已清' . ( '' === $url ? '整站' : '商品頁' ) . '的頁面快取。';
 	}
 
 	/* ───────────── 14. product-price-update ───────────── */

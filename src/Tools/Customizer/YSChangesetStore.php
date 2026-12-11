@@ -7,7 +7,7 @@
  * 新建照核心用 manager 的 preserve_insert_changeset_post_content 保住內容（kses 等 content_save_pre 過濾會弄壞 JSON）；
  * 更新是條件式寫入（UPDATE … WHERE SHA2(post_content)＝讀到的 changeset_revision），讀取之後被改過就拒收，不會蓋掉別人的內容。
  * 草稿是 draft；發布時先用同樣的條件把狀態改成 pending 鎖住（claim），發布中別的請求改不到、也發布不了。
- * 自訂器不會自動接上 YS 草稿，從預覽網址打開時也不能在自訂器發布或存檔（YSCustomizerGuard），只能用 MCP 核准發布。
+ * 自訂器不會自動接上 YS 草稿，從預覽網址打開時也不能在自訂器發布或存檔（YSCustomizerGuard），只能用 MCP 發布（blocksy-changeset-publish）。
  * 本外掛另外記一個 post meta（_ys_mcp_changeset）：種類（theme／widgets）、主題、每個鍵建立草稿時的舊值雜湊、
  * 建立者（created_agent、created_user）與最後更新的代理、帳號（agent_id、user_id）。
  * 這些工具只處理有這個標記的草稿；別人在自訂器存的草稿不碰。

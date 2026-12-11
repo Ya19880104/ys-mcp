@@ -632,6 +632,18 @@ final class YSRankMathSettingsTools {
 		if ( [] === $changes ) {
 			return new \WP_Error( 'ys_mcp_rm_set_nothing', '給的值跟目前一樣，沒有要改的鍵。' );
 		}
+		// 1.4.0 第五次審查 F1：範本、名稱、地址、麵包屑、llms、RSS 這些文字也不收會讀資料的短代碼（跟目前存的值比，舊的照收並警告）。
+		$sc_new = [];
+		foreach ( $changes as $change ) {
+			foreach ( (array) $change['raw'] as $rk => $v ) {
+				$sc_new[ (string) $rk ] = $v;
+			}
+		}
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_fields( $sc_new, static fn( string $rk ) => array_key_exists( $rk, $raw ) ? $raw[ $rk ] : null, 'settings' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
+		$warn = array_merge( $warn, $sc );
 		foreach ( $changes as $key => &$change ) {
 			$change['after'] = YSRankMathSettingsSchema::display( $key, $keys[ $key ], $next );
 			$change['tone']  = self::tone( $key, $keys[ $key ], $change['after'], $warn );

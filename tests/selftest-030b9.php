@@ -1206,7 +1206,9 @@ try {
 			}
 			$a = YSHtmlGuard::check_value( $deep, null, 'value' );
 			$b = YSBlockTools::check_content( '<!-- wp:ysmcp03b9/none ' . wp_json_encode( [ 'x' => $deep ] ) . ' /-->', [ 'field' => 'content' ] );
-			return $b9_err( $a, $b9_unsafe ) && $b9_err( $b, $b9_unsafe ) ? true : $b9_json( [ $a, $b ] );
+			// 1.4.0：太深的值會先被短代碼檢查以「太深」拒收（ys_mcp_data_shortcode），兩種錯誤碼都算拒收。
+			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::CODE;
+			return ( $b9_err( $a, $b9_unsafe ) || $b9_err( $a, $sc ) ) && ( $b9_err( $b, $b9_unsafe ) || $b9_err( $b, $sc ) ) ? true : $b9_json( [ $a, $b ] );
 		}
 	);
 	$b9_try(
@@ -1222,12 +1224,16 @@ try {
 		}
 	);
 	$b9_try(
-		'[12] JSON 裡的網址：Interactivity API 的 data-wp-context 帶 javascript:、設定值是 JSON 字串帶 javascript: 都拒收；一般的 data-wp-context 照收',
+		'[12] JSON 裡的網址：Interactivity API 的 data-wp-context 帶 javascript:、設定值是 JSON 字串帶 javascript: 都拒收；一般的 data-wp-context 新寫的也不收（1.4.0 補審 B，ys_mcp_data_shortcode），原本就有、沒改的照收並警告',
 		static function () use ( $b9_doc, $b9_unsafe, $b9_json ) {
-			$a = $b9_doc( '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"url":"javascript:alert(1)"}' . "'" . '><a data-wp-bind--href="context.url">x</a></div>', '' );
-			$b = YSHtmlGuard::check_value( [ 'cfg' => '{"link":"javascript:alert(1)"}' ], null, 'value' );
-			$c = $b9_doc( '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"open":false,"url":"https://example.com/"}' . "'" . '>x</div>', '' );
-			return is_wp_error( $a ) && is_wp_error( $b ) && $b9_unsafe === $b->get_error_code() && [] === $c ? true : $b9_json( [ $a, $b, $c ] );
+			$a   = $b9_doc( '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"url":"javascript:alert(1)"}' . "'" . '><a data-wp-bind--href="context.url">x</a></div>', '' );
+			$b   = YSHtmlGuard::check_value( [ 'cfg' => '{"link":"javascript:alert(1)"}' ], null, 'value' );
+			$ctx = '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"open":false,"url":"https://example.com/"}' . "'" . '>x</div>';
+			$c   = $b9_doc( $ctx, '' );
+			$d   = $b9_doc( $ctx, $ctx );
+			$ok  = is_wp_error( $a ) && is_wp_error( $b ) && $b9_unsafe === $b->get_error_code()
+				&& is_wp_error( $c ) && \YangSheep\MCP\Security\YSShortcodeGuard::CODE === $c->get_error_code() && is_array( $d ) && [] !== $d;
+			return $ok ? true : $b9_json( [ $a, $b, $c, $d ] );
 		}
 	);
 	$b9_try(

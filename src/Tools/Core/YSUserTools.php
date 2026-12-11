@@ -441,6 +441,15 @@ final class YSUserTools {
 		if ( email_exists( $email ) ) {
 			return new \WP_Error( 'ys_mcp_email_exists', '這個 email 已經有帳號了。' );
 		}
+		// 1.4.0 第五次審查 F1：姓名與顯示名稱也不收會讀資料的短代碼（作者名會被巨集、動態標籤接進會執行短代碼的地方）。
+		$names = [];
+		foreach ( [ 'first_name', 'last_name', 'display_name' ] as $key ) {
+			$names[ $key ] = sanitize_text_field( trim( YSPostTools::str_arg( $input, $key ) ) );
+		}
+		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $names, null, 'user' );
+		if ( is_wp_error( $sc ) ) {
+			return $sc;
+		}
 		return self::can_assign_role( YSPostTools::str_arg( $input, 'role', 'subscriber' ) );
 	}
 

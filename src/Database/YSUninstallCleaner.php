@@ -36,7 +36,7 @@ final class YSUninstallCleaner {
 	public const PREFIX = 'ys_mcp_';
 
 	/** 要刪的資料表短名（和 YSTableMaker::TABLES 同一組；設定表放最後：中途失敗時下次還讀得到「要不要刪」）。 */
-	public const TABLES = [ 'cache', 'backups', 'tokens', 'codes', 'clients', 'audit', 'approvals', 'grants', 'agents', 'settings' ];
+	public const TABLES = [ 'jobs', 'cache', 'backups', 'tokens', 'codes', 'clients', 'audit', 'approvals', 'grants', 'agents', 'settings' ];
 
 	/** 快取表前面那層 wp_cache 的群組（同 YSCacheStore::GROUP；這支不能用自動載入）。 */
 	public const CACHE_GROUP = 'ys_mcp';

@@ -25,7 +25,8 @@
 | `ys-mcp__elementor-widgets-list` | 可用元件與版面元素 | 讀 |
 | `ys-mcp__elementor-widget-schema` | 元件的控制項 | 讀 |
 | `ys-mcp__elementor-kit-get` | 全站顏色與字型 | 讀 |
-| `ys-mcp__elementor-element-set-content` | 改文字、連結、圖片、選項 | 寫 |
+| `ys-mcp__elementor-dynamic-tags-list` | 可以綁的動態標籤、標籤設定與可選欄位 | 讀 |
+| `ys-mcp__elementor-element-set-content` | 改文字、連結、圖片、選項；綁或移除動態標籤 | 寫 |
 | `ys-mcp__elementor-element-set-style` | 改顏色、字型（只能用 Kit）、間距 | 寫 |
 | `ys-mcp__elementor-element-insert` | 插入新元素 | 寫 |
 | `ys-mcp__elementor-element-move` | 同一頁內移動元素 | 寫 |
@@ -43,7 +44,7 @@
   - `typography`：`{ "typography": "secondary" }`。鍵是字型群組前綴（`widget-schema` 裡群組名稱去掉 `_typography`）。套用 Kit 字型時會一併拿掉這個群組原本寫死的字型設定。
   - `spacing`：`{ "_padding": { "unit": "px", "top": "20", "right": "20", "bottom": "20", "left": "20", "isLinked": true } }`。單位只能是 px、em、rem、%、vw、vh。
   - `device`：`tablet`、`mobile` 會改對應裝置的控制項（自動加 `_tablet`、`_mobile`）；Kit 字型不分裝置。
-- 寫死的色碼、字型預設拒收（`literal_color_rejected`、`literal_font_rejected`）。需要新顏色或字型，請使用者到 Elementor「網站設定 → 全站顏色／全站字型」新增，再用 `kit-get` 拿 id。
+- 寫死的色碼、字型預設拒收（`literal_color_rejected`、`literal_font_rejected`）。需要新顏色或字型，請使用者到 Elementor「網站設定 → 全站顏色／全站字型」新增，再用 `kit-get` 拿 id。管理員允許寫死色碼時（`allow_literal`），也只收 `#hex`、`rgb()`、`rgba()`、`hsl()`、`hsla()` 的數值寫法。
 - 用 `element-insert` 或 `page-write` 寫新元素時，顏色字型也要寫成 Kit 參照：在 `settings.__globals__` 放 `"title_color": "globals/colors?id=primary"`、`"typography_typography": "globals/typography?id=secondary"`。
 - Elementor 4 的原子元件（`widgets-list` 的 `is_atomic: true`）樣式存在 styles／classes，這個工具包不改它的樣式。
 
@@ -53,6 +54,7 @@
 - 改顏色、字型、間距：`element-set-style`。
 - 加一個區塊：`element-insert`。
 - 整頁重做才用 `page-write`（要核准）。新樹比原本少一半以上會被拒，確認使用者真的要大幅刪減後才加 `allow_shrink=true`。
+- 文字、連結、圖片要跟著文章欄位、ACF 或 JetEngine 欄位變：用動態標籤，詳見指引 `elementor-dynamic`（`element-set-content` 的 `dynamic` 參數；不要自己寫 `__dynamic__`）。
 
 ## 元素結構
 
@@ -82,6 +84,10 @@
 | `[widget_at_root]`、`[bad_parent]` | 元素放錯位置 | 照「元素結構」調整上層 |
 | `[unsafe_html]`、`[forbidden_setting]` | 有 script、style、事件屬性，或自訂 CSS、自訂屬性 | 拿掉；這些不開放 |
 | `[masked_value]` | 把讀到的遮蔽字串寫回 | 不要送那個欄位（沒送就不會改） |
+| `[ys_mcp_data_shortcode]` | 設定裡有會讀資料的短代碼（`[jet_engine]`、`[acf]`…）；頁面上原本就有的，搬到別的元素或設定也算新的 | 拿掉；要顯示欄位用動態標籤。原本就有的留在原元素、原設定照收（`element-duplicate` 整個複製照收並警告） |
+| `[dynamic_tag_rejected]` | 直接寫了新的 `__dynamic__` 字串 | 改用 `dynamic`（`element-set-content` 參數，或 insert／page-write 元素物件上的 `dynamic` 鍵）；原本就有的 `__dynamic__` 原樣帶回會保留 |
+| `dynamic_*` 開頭的錯誤 | 動態標籤沒過檢查（標籤不開放、控制項不支援、欄位不存在…） | 看指引 `elementor-dynamic` 的錯誤表 |
+| `datasource_*` 開頭的錯誤 | JetEngine Dynamic Field／Image／Link、Listing Grid 這類自己取資料的元件，資料來源設定沒過檢查（來源、callback、巨集、查詢不開放，欄位不存在…） | 看指引 `elementor-dynamic` 的「會自己取資料的元件」；原本就有的設定原樣帶回會保留 |
 | 「新的樹只有…少了一半以上」 | 整頁替換會刪掉一半以上的元素 | 跟使用者確認後才加 `allow_shrink=true` |
 | 「已還原」 | 存檔後讀回不對，已自動還原 | 重新 `page-read` 確認，必要時請使用者在編輯器處理 |
 | 「這頁有比正式版新的待發布內容」 | 有官方工具或編輯器留下、還沒發布的改動，現在改正式版會被之後的發布蓋掉 | 要保留就用 `elementor__publish-document` 發布（要核准），不要的話請使用者在 Elementor 編輯器捨棄未發布的變更；處理完再 `page-read` |

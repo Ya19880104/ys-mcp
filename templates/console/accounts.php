@@ -9,6 +9,7 @@
 
 use YangSheep\MCP\Admin\YSAdminMenu;
 use YangSheep\MCP\Admin\YSConsolePage;
+use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Policy\YSConsoleAccess;
 
 defined( 'ABSPATH' ) || exit;
@@ -50,7 +51,7 @@ defined( 'ABSPATH' ) || exit;
 									<br><small><?php echo esc_html( (string) $ys_mcp_src ); ?></small>
 								<?php endforeach; ?>
 							</td>
-							<td><?php echo esc_html( $ys_mcp_row['self_approve'] ? '可以核准自己的單' : '只有管理員能核准' ); ?></td>
+							<td><?php echo esc_html( YSApprovalRules::NONE === ( $ys_mcp_row['approval_rule'] ?? '' ) ? YSApprovalRules::LABELS[ YSApprovalRules::NONE ] : ( $ys_mcp_row['self_approve'] ? '可以核准自己的單' : '只有管理員能核准' ) ); ?></td>
 							<td><?php echo esc_html( YSAdminMenu::local_time( '' !== (string) $ys_mcp_row['last_used'] ? (string) $ys_mcp_row['last_used'] : null ) ); ?></td>
 							<td><?php echo esc_html( YSConsoleAccess::LEVEL_LABELS[ (string) $ys_mcp_row['console'] ] ?? '—' ); ?></td>
 						</tr>

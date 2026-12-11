@@ -619,6 +619,7 @@ final class YSConsolePage {
 			'ceiling'       => null === $ceiling ? '' : YSToolScope::summary( $ceiling ),
 			'sources'       => self::ceiling_sources( $uid ),
 			'self_approve'  => YSApprovalRules::can_self_approve( $uid ),
+			'approval_rule' => YSApprovalRules::rule_for_user( $uid ),
 			'granted'       => $granted,
 			'gone'          => $counts['gone'],
 			'effective'     => $counts['effective'],
@@ -684,6 +685,7 @@ final class YSConsolePage {
 				'ceiling'      => null === $ceiling ? '' : YSToolScope::summary( $ceiling ),
 				'sources'      => self::ceiling_sources( $uid ),
 				'self_approve' => YSApprovalRules::can_self_approve( $uid ),
+				'approval_rule' => YSApprovalRules::rule_for_user( $uid ),
 				'console'      => YSConsoleAccess::level( $uid ),
 			];
 		}

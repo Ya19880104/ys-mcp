@@ -2,7 +2,8 @@
 /**
  * woocommerce 工具包（規格 §3）
  *
- * 16 個工具：讀 8、寫 3、破壞性 5。退款與改訂單狀態「永遠要核准」。
+ * 22 個工具：讀 10、寫 6、破壞性 6。退款與改訂單狀態「永遠要核准」。
+ * 1.4.0 加 6 個批次上架與匯入工具（Import\：products-import-preview、products-import、products-import-file、import-job-get、import-job-cancel、products-bulk-status）。
  * capability：本核心的格式是 capability（列 tools/list 前的一般能力）＋permission（逐物件，回 true 或 WP_Error）；
  * 規格 §0.3 的 meta.ys_cap（cap／object／also／custom）以核心實作為準，對應寫在各工具的 permission。
  *
@@ -35,7 +36,7 @@ final class YSWooCommercePack extends YSAbstractPack {
 	}
 
 	public function guides(): array {
-		return [ 'woocommerce', 'woocommerce-basics' ];
+		return [ 'woocommerce', 'woocommerce-basics', 'woocommerce-import' ];
 	}
 
 	public function guide_meta(): array {
@@ -43,6 +44,8 @@ final class YSWooCommercePack extends YSAbstractPack {
 			'woocommerce'        => [ 'WooCommerce', 'YS MCP 工具包「WooCommerce」的指引。' ],
 			// 0.4.0-beta.1：給 AI 的 WooCommerce 入門（initialize 在有 WooCommerce、沒有 YS CART 時提示先讀）。
 			'woocommerce-basics' => [ 'WooCommerce 入門', '動商品、訂單、優惠券之前先讀：商品類型、規格與變體、價格與庫存、訂單狀態、退款、優惠券、運送與稅、常見陷阱，附 YS MCP 工具與 WooCommerce 官方 abilities。' ],
+			// 1.4.0：批次上架與匯入（取代 CSV 匯入）。
+			'woocommerce-import' => [ 'WooCommerce 批次上架與匯入', '一次建立或更新很多商品、從 CSV 檔匯入（WooCommerce／WebToffee／自訂對應）、匯出改價再匯回、背景工作怎麼查，以及跟 WebToffee、WP All Import 的欄位對照。' ],
 		];
 	}
 
@@ -67,7 +70,8 @@ final class YSWooCommercePack extends YSAbstractPack {
 			static fn( $v ): bool => [] !== $v
 		) + [ 'additionalProperties' => false ];
 
-		return [
+		return array_merge(
+			[
 			/* ───────────── 讀取 ───────────── */
 			'products-list'           => [
 				'label'        => '列出商品',
@@ -381,6 +385,11 @@ final class YSWooCommercePack extends YSAbstractPack {
 				'permission'   => [ YSWooPermission::class, 'coupon_upsert' ],
 				'validate'     => [ YSWooCouponTools::class, 'validate_upsert' ],
 			],
-		];
+			],
+			// 1.4.0：批次上架與匯入（列匯入、CSV 檔匯入、背景工作、批次改狀態）。
+			Import\YSWooImportTools::definitions(),
+			Import\YSWooImportFileTools::definitions(),
+			Import\YSWooBulkStatusTools::definitions()
+		);
 	}
 }

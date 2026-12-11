@@ -1,5 +1,93 @@
 # Changelog
 
+## 1.4.0（2026-12-11）
+
+### 批次上架與匯入、自訂欄位、JetEngine、ACF、Elementor 動態標籤
+
+升級影響：新增資料表 `ys_mcp_jobs`（資料表版本 10，放商品匯入的背景工作）；既有連線的 Blocksy 發布授權改成自動（見下）。降回 1.3.0 不會刪這張表，可以直接降（Blocksy 發布在 1.3.0 照舊一律要核准）。
+
+**WooCommerce 批次上架（取代匯入外掛）**
+
+- 新工具 `woocommerce-products-import-preview`、`woocommerce-products-import`：一次最多 50 列，簡單、可變、外部商品；規格與屬性、分類路徑（「父 > 子」，可自動建）、品牌、標籤、相關商品、圖片網址（背景下載）、庫存、運送、Rank Math、自訂欄位一起寫。用 ID、SKU、GTIN 或匯入鍵比對既有商品，`on_existing` 決定更新或略過，`update_fields` 只改指定的欄位群組（取代「匯出→改價→匯回」）。只建草稿自動執行；會上架或改到已上架商品要網站管理員核准。
+- 新工具 `woocommerce-products-import-file`：WooCommerce 匯出格式、`meta:`／`tax:` 欄的 CSV、或自訂欄位對應；先 `dry_run` 看前幾列解析結果與總列數，正式執行一律核准，背景分段跑；中斷的工作會接續，新建到一半的商品核對標記後移到垃圾桶（不永久刪除）。資料庫要 MySQL 5.7.5／MariaDB 10.0.2 以上。`woocommerce-import-job-get`、`woocommerce-import-job-cancel` 查進度、取消。
+- 新工具 `woocommerce-products-bulk-status`：最多 200 個商品改狀態（上架、草稿、待審、私人、垃圾桶）；會上架或動到已上架的商品時要網站管理員核准。
+
+**文章批次匯入**
+
+- 新工具 `posts-import-preview`、`posts-import`：任何可寫的文章類型，一次最多 20 篇；分類與標籤、主圖網址、內文外部圖片下載進媒體庫並換網址、Rank Math、自訂欄位。用 ID、網址代稱或匯入鍵比對，可安全重送；圖片下載有時間預算，沒做完的列下次再送。全是草稿自動執行；發佈、排程或改到已上線文章要核准；清空自訂欄位或項目變少只限網站管理員核准。核准後比對結果變了（例如同代稱的文章被建立）整批不執行、請重新預覽。中斷時新建到一半的文章，下一次匯入移到垃圾桶。
+
+**YS CART 批次上架**
+
+- 新工具 `yscart-products-import-preview`、`yscart-products-import`：一次最多 20 件，含規格、庫存、圖片與商品頁籤（新增商品可直接帶頁籤）；用 ID 或 SKU 比對。上架、改已上架商品要核准；改價格或規格只限網站管理員核准。
+
+**自訂欄位（欄位層）**
+
+- 新工具 `fields-schema`、`fields-get`、`fields-update`：文章、商品、分類、使用者、選項頁的自訂欄位，來源包含已註冊的 meta、ACF、JetEngine meta box，以及外掛用 `ys_mcp_register` 的 `fields` 宣告的欄位（可宣告計算規則，例如由輸入算出售價）。草稿自動執行；已上線的物件要核准；清空欄位或項目變少只限網站管理員核准。模組契約更新到 0.6。
+
+**JetEngine**
+
+- 新的 JetEngine 工具包（JetEngine 啟用時才有）：自訂內容類型（CCT）的列表、讀、存、刪；選項頁讀寫；關聯的查詢與連結；Query Builder 與 listing 範本列表。寫入預設要核准，刪除永遠要核准。
+
+**Elementor 動態標籤**
+
+- `element-set-content`、`element-insert`、`page-write` 可以用 `dynamic` 綁定動態標籤（文章欄位、ACF、JetEngine）；伺服器檢查標籤、控制項、設定與欄位後才寫入，原始 `__dynamic__` 字串仍不接受。會執行程式、讀網址參數或使用者資料的標籤與設定不開放。
+- 新工具 `elementor-dynamic-tags-list`：列出可用標籤、設定與可選欄位。
+- JetEngine 的 listing 範本可以用 Elementor 工具編輯；Dynamic Field 等會自己取資料的元件，資料來源照同一套規則檢查。
+
+**安全性**
+
+- 寫入內容不再收會讀資料的短代碼（`ys_mcp_data_shortcode`）：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]`；`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。適用文章、區塊、GreenShift、Elementor 元件設定、WooCommerce 與 YS CART 商品描述、選項、meta、`rest-request` 與第三方工具的輸入。舊內容本來就有的照收並警告（Elementor 元件裡沒有閉合的開頭照元素與數量比，變多就擋）；照字面顯示請寫十六進位 `&#x5B;`（十進位 `&#91;` 在短代碼輸出裡會被 WordPress 換回 `[`，兩層括號 `[[…]]` 也不算跳脫，Elementor 文字編輯器會再執行一次）；用 HTML 標籤、`%xx`、反斜線（`\x5b`、`\133`）把名稱拆開的也擋（看存檔過濾、解析後的樣子）；包在 `[elementor-tag …]`、`[elementor-template …]` 屬性裡的也擋；JetEngine 會跑短代碼的欄位，`[` 後面名稱夾了標籤、`%`、反斜線的也擋，巨集或 `%s` 的值補上 `[` 與名稱一部分拼得成的也擋（例 `%%title%%jet_engine …]%s`、`%title%ngine …]`）；沒有閉合的開頭（例：標題「新品 [jet_engine」、結尾「[jet_e」）也擋，純文字標題、meta、選項都一樣；已知限制：JetEngine 巨集換成的是站上既有資料，不是透過 MCP 寫入的資料不在檢查範圍；會跑兩次短代碼的地方，第一輪由其他短代碼或 oEmbed 產生的內容檢查不到；外掛可用 `ys_mcp_data_shortcodes` 再加。
+- 短代碼檢查補上分兩段寫的拼接：結尾單獨一個 `[`、開頭就是名稱加屬性（例：標題「jet_engine component=option …]」）都擋，純文字標題、meta、選項一樣；Elementor 動態標籤的 `before`、`after`、`fallback` 照同一套檢查，`before` 以 `[` 或 `[` 加名稱開頭結尾、`after` 以名稱或名稱結尾幾個字加屬性開頭的拒收（`ys_mcp_data_shortcode`）。舊內容本來就有、沒有變動的照收並警告。
+- JetEngine 會跑巨集的欄位：兩個巨集（或巨集與 `%s`）緊接或中間只有空白的拒收；Dynamic Field 欄位格式、Maps Listing 標記自訂輸出這類 sprintf 格式的 `%` 只收 `%s`、`%n$s`、`%%`（巨集要寫成 `%%title%%`，原文 `%title%` 會被 sprintf 當成轉換），`%c`、`%d`、`%'[11s` 這類轉換拒收（`datasource_denied`）。
+- Listing Grid 的 Listing Injections（`injection_items`）納入資料來源規則：插入的範本跟 `lisitng_id` 同一套、依 meta 值的鍵跟自填 meta 鍵同一套、比對值跟會跑巨集與短代碼的文字同一套、靜態項目情境跟 `object_context` 同一套、分類法要公開。
+- `ys_mcp_data_shortcodes` filter 加的名稱照實際字元比對（可以有 `.`、`:` 這類字元）。
+- JetEngine 選項頁、CCT 的文字欄位（text、textarea 與所有字串型欄位，含 repeater 子欄位）也檢查會讀資料的短代碼（`ys_mcp_data_shortcode`），本來就有的照收並警告。
+- 開頭就是短代碼名稱、before／after 接成短代碼的檢查，也看拿掉標籤、反斜線、實體之後的樣子。
+- JetEngine 的 Gutenberg 區塊（`jet-engine/` 開頭）經文章、區塊工具寫入時一律不收新的，請改用 Elementor 或 JetEngine 工具；本來就有、屬性沒改的照收並警告。
+- Rank Math 的 SEO 欄位與全站設定、文章與商品匯入的文字欄位（SKU、屬性、新分類名稱、圖片替代文字、`rank_math`）、退款原因、優惠券代碼、新使用者姓名、選單名稱、Blocksy 設定字串、YS CART 修改原因、UpdraftPlus 備份標籤、訂單改狀態附帶的備註，也檢查會讀資料的短代碼。存檔前會清理的網址（選單自訂網址、`navigation-link-add` 的網址、商品匯入的 `external_url`、canonical）看清理後要存的值；照原字串存、輸出時才 `esc_url` 的網址（區塊的 `url` 屬性、Elementor 連結、Blocksy 網址設定、區塊綁定讀的 meta）另外照 `esc_url` 輸出的樣子（刪掉 `"`、`<>`、`\`、`^`、反引號、`{}`、換行與控制字元，刪 `%0d`、`%0a`，`;//` 換成 `://`）與 `rawurldecode` 後的樣子（`core/navigation-link` 輸出前會解碼）再看一次。帳號密碼段或主機有 `[`、`]`、`%5B`、`%5D` 的網址一律擋（`esc_url` 只把路徑之後的方括號換成 `%5B`、`%5D`，帳號密碼段與主機原樣保留；IPv6 位址照收）。
+- 短代碼檢查再補：`esc_url` 顯示用的 `&` → `&#038;`、`'` → `&#039;` 轉換後的網址也看（前段在網址後面又出現一次時方括號不會被編碼）；HTML 屬性的值解開實體（十六進位、HTML5 具名實體、JSON 的 `\u005b`）後再檢查，Interactivity API 的 `data-wp-context` 不收新的（原本就有的照收並警告）；JetEngine Dynamic Link 的 `added_to_store_url`、Maps Listing 的標記圖片網址解開實體後再檢查；核心 `[caption]` 這類會原樣回傳包住內容的短代碼拆開名稱的寫法也擋；`blocksy-restore` 的快照值也檢查（目前沒有、只在快照裡的拒收）。
+- Elementor：`element-set-style` 在管理員允許寫死色碼時也照樣檢查短代碼與資料來源設定，寫死的顏色只收合法的 CSS 顏色（`#hex`、`rgb()`、`rgba()`、`hsl()`、`hsla()` 的數值寫法）；頁面上原本就有的短代碼綁元素與設定位置，搬到別的元素或設定都算新的（`ys_mcp_data_shortcode`）；`element-duplicate` 同一頁一字不改的複本照收並警告。
+- 寫入點補查會讀資料的短代碼：優惠券代碼看 `set_code` 再解一次實體後實際存的值（`&amp;#x5B;` 兩次解開就是 `[`）；`revision-restore` 一起寫回的修訂版 meta（ACF、Elementor 存在修訂版的欄位）有、目前沒有的拒收；`block-pattern-insert` 主題或外掛提供的 pattern 不看不安全 HTML，但新的會讀資料的短代碼拒收；`post-duplicate` 複製的自訂欄位以原文為準，原文就有的照收並警告。
+- 短代碼檢查改成有上限的固定點：每一種過濾後的樣子（kses、拿掉標籤、拿掉反斜線、實體換回括號）都再套一次每一種過濾，並重新找裡面已註冊的包裝短代碼拆開，直到不再出現新的樣子（最多 3 輪、40 種）；名稱中間同時插 kses 會刪的標籤與無屬性的 `[caption]`、或包裝短代碼自己的名稱也用標籤拆開的寫法都擋（`ys_mcp_data_shortcode`）。過濾後的樣子找到、原文就有的同一個短代碼不重複記，舊內容多了一種樣子也不會被當成新的。
+- 存完讀回再檢查：Elementor 元素資料、文章的內容標題摘要（`post-create`、`post-update`、區塊工具）、JetEngine CCT 資料、Blocksy 自訂器發布，存完讀回實際存進資料庫的值再檢查一次會讀資料的短代碼（跟寫入前的值與送出的值比），存檔時被過濾（例如綁定帳號沒有 `unfiltered_html`）後才拼出來的就還原並回 `ys_mcp_data_shortcode`；新建的文章整篇刪掉，Elementor 存檔順手寫進文章內容的純文字也換回、這次存檔產生的修訂版本刪掉。
+- 短代碼檢查的固定點：以前固定算的那幾種樣子（kses、拿掉標籤、`sanitize_textarea_field`、拿掉反斜線、`stripcslashes`、實體換回括號、它們的兩步與三步組合，以及拆包裝）一定先算，不佔固定點的額度（以前額度被前面的樣子用完時，三步組合的寫法會放行）。額度（40 種）或輪數（3 輪）用完、或算樣子時正則出錯，改用保守檢查：對原文把過濾會拿掉的東西（兩種切法的標籤、註解、`script`／`style`、`%xx`、反斜線、控制字元、十進位實體、其他已註冊的短代碼）反覆拿到不再變，有分歧的步驟兩種都算；兩邊用同一把尺數名稱（`[` 加名稱與開頭就是名稱，含 `elementor-template`），拿掉的片段裡的名稱照樣算（片段也先拿掉反斜線、控制字元、`%xx`、換實體再數一次），控制字元排在標籤之前（kses 的順序），包裝短代碼在標籤、註解裡時先拆與後拆兩種都算，數到的比已經展開的樣子多、64 趟拿不完或正則出錯就整段拒收（`ys_mcp_data_shortcode`，名稱顯示為「?」）。十六進位實體 `&#x5B;` 不當括號（照字面顯示的寫法照收）。拆包裝改成線性掃描（開頭一條正則、結尾位置事先列好），大內容有很多沒有結尾的開頭時不會每個開頭都掃到底；只有一邊多一個方括號時照 WordPress 把那個括號留在輸出裡（以前拆掉，`[[包裝]名稱…]` 拆完少了開頭的 `[`）。
+- 存完讀回再檢查補齊：`revision-restore`、`media-update`（標題、說明、描述）、JetEngine CCT 對應的單篇文章、YS CART 的描述與短描述（`yscart-product-content-update`、`yscart-product-create`、`yscart-product-update`、`yscart-products-import`）、商品頁籤與全站頁籤（`yscart-product-tabs-update`、`yscart-global-tabs-update`）。Elementor 存檔寫進文章內容的純文字（Elementor 會刪 `class="…"`、`div`、`span` 標籤）也檢查。Blocksy 發布讀回跟草稿對不上時，也先檢查會讀資料的短代碼並還原。
+- 存完讀回再檢查不過時的還原：修改的文章照寫入前的整列換回（標題、內容、摘要、狀態、網址代稱、日期、上層、排序、密碼、範本）。換回的條件是資料庫裡還是這次存的值，存完之後又被改過就不動，訊息寫明。換回後讀回核對，對不上的欄位列在訊息裡。新建的整篇刪掉，刪不掉就改成草稿並清空。只刪這次存檔產生的修訂版本：比寫入前最新的新、作者是綁定帳號、不是自動儲存、內容是這次存的；Elementor 另外要元素資料是這次存的。還原後主動清頁面快取：文章清那一篇，Blocksy 清整站，YS CART 清商品頁。`post-create` 要發佈、排程或設成私人的，先存草稿，檢查通過才改成要求的狀態。寫入後、檢查完之前請求中途結束時，文章、媒體與 Elementor 頁面在 shutdown 照快照還原，條件是資料庫裡還是這個請求寫進去的值（寫入時記下的標題、內容、摘要與元素資料），之後又被改過或沒有記到寫入就不動。換回 SQL 失敗與「存完之後又被改過」分開寫；換回狀態或日期後重排排程發佈。`revision-restore` 一起寫回的 meta 跟文章列一起檢查、一起條件換回。批次上架修改時描述與頁籤兩個都檢查、都換回；YS CART 回報結果不確定時也先讀回再檢查。存完讀回再檢查分「會執行短代碼」與「不會執行」兩組比，舊短代碼從標題、摘要搬到內容算新的。JetEngine CCT 改回原值前先讀，存完之後又被改過就不蓋。`post-create` 的分類、標籤、精選圖片在改成公開之前就設好。
+- 短代碼檢查最後加一道實際執行偵測：靜態檢查之後，會跑短代碼的文字用 WordPress 的 `do_shortcode` 實際跑最多 3 輪（每輪之前另外套 `wp_kses_post`、`stripcslashes`、解 HTML 實體），被拒的短代碼在 `pre_do_shortcode_tag` 最前面攔下、不執行；攔到的比寫入前的值同樣跑出來的多就拒收（`ys_mcp_data_shortcode`），存完讀回再檢查時還原。寫入前檢查、存完讀回再檢查（不會執行短代碼的標題、摘要那一組除外）、Elementor 元素指紋都有。偵測期間目前帳號是訪客、`global $post` 是存的那一篇，直接輸出的收掉，結束一定還原；短代碼丟例外、`do_shortcode` 或正則出錯時那一段當有發現。一次檢查最多 5 秒（`ys_mcp_shortcode_check_seconds`）、一段文字最多 2 MB 送進偵測（`ys_mcp_shortcode_probe_bytes`），超過時寫入前拒收、存完讀回的還原；跟舊內容一字不差的照收。靜態檢查也補：拆包裝每一輪照當下的文字重找名稱，每一輪的結果各算一個樣子（以前三輪共用第一輪的名稱，第二次 `do_shortcode` 才接出的會被吞掉）；保守檢查數被拿掉的片段時也先拿掉註解記號與標籤再數（以前註解裡被 kses 接起來的名稱只在樣子那邊算到）；被拒名稱的開頭幾個字、單獨的 `[`、`&#`、反斜線跳脫，後面緊接其他已註冊的短代碼（包裝）的開頭或結尾的，直接擋。
+- 存完讀回再檢查的還原補齊：媒體存檔（`wp_insert_attachment_data`）也記下這個請求寫進去的值，shutdown 照條件還原；文章列與 Elementor 元素資料的條件寫入用 `BINARY` 比對（定序不分大小寫時別人只改大小寫會被蓋掉）；`revision-restore` 換回 meta 改成逐鍵交易、逐列條件刪除，`NULL` 的值照 `NULL` 寫回（以前變成空字串）。
+- JetEngine 相對網址：`added_to_store_url`、Maps Listing 的標記圖片也看補 `/` 再清理後的樣子（`/` 開頭的值會變成 `//` 協定相對網址，帳號密碼段的方括號不編碼）；地圖叢集圖片（`marker_cluster_images[].cluster_image`）一樣解開實體再檢查。HTML 屬性檢查的標籤上限從 5,000 提高到 50,000。
+- `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
+- JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
+- YS CART 寫入停在半路（YS CART 回「商品已儲存，但…還不確定」、子項目沒存好、提交結果待確認，或送出後連線中斷）不再當成被拒絕：先讀回再檢查會讀資料的短代碼，再回 `ys_mcp_yscart_uncertain`，說明哪些已存、請先重讀不要直接重送；批次上架這種列標 `uncertain`。送出後用 SKU 或名稱找到的新商品不一定是這次建立的，再檢查不過時只清空描述與短描述、不整筆刪掉。存完讀回再檢查不過時，還原結果放在錯誤訊息最前面，沒有換回時寫明是哪個欄位。
+
+**站主自己維護全站外觀**
+
+- `blocksy-changeset-publish` 不再是「永遠要核准」，風險改成寫入：新授權預設自動，可以在授權表改成要核准。發布前照樣存整份主題設定與受影響小工具的快照，發布後逐鍵讀回，站上已被改過的鍵拒收；要復原用 `blocksy-restore`（仍然一律要核准）。
+- 升級時，已經在用的連線裡 `blocksy-changeset-publish` 的授權由「要核准」改成「自動」（只改這一支，只在從 1.4.0 以前的版本升上來時跑一次）；稽核紀錄寫一筆系統紀錄。要核准的話可以在授權表改回。改回之後，降回 1.3.0 再升回 1.4.0 也不會再被改成自動（新裝 1.4.0 的站同樣）。
+- `greenshift-class-upsert` 不再是「永遠要核准」，維持破壞性：新授權預設要核准，管理員可以改成自動；核准規則是「自己核准」的帳號可以核准自己的單。
+
+**核准規則加「不用核准（直接執行）」**
+
+- 「核准規則」每個角色多一個選項「不用核准（直接執行）」。帳號有多個角色時取最寬的一個（不用核准 > 自己核准 > 只有管理員）。預設規則不變。
+- 規則是「不用核准」的帳號，AI 的呼叫不建核准單、直接執行，包含授權設成要核准的工具、破壞性工具與條件核准；稽核紀錄標「依核准規則不用核准」。
+- 例外照樣建核准單：「永遠要核准」的工具與依輸入判成破壞性的呼叫（可能動到金額或清掉資料），只有網站管理員能核准；寫入原始 HTML 仍要核准，本人可以核准。
+- 開了執行前備份（UpdraftPlus）時，要先備份的呼叫由系統代為核准，備份完成才執行。
+- 工具判斷這一次要不要核准時出錯，一律開核准單、當成破壞性操作，只限網站管理員核准（任何核准規則都一樣）。
+- 系統依「不用核准」代為核准的單，在核准規則改掉後失效、不會執行。
+- 系統代為核准的單不能拿來執行依輸入升級成破壞性的呼叫，一律要網站管理員在核准佇列親自核准；系統代為核准失敗時，核准單恢復成一般的待核准單，管理員親自核准後照常可用；代核標記沒有寫進去的單，系統不會代為核准。
+- 核准規則頁：角色選「不用核准」時提醒「帳號有多個角色時取最寬」。
+
+**修正（1.0.0 起就有）**
+
+- YS CART：用後台商品編輯表單送出的工具（改商品、改價、庫存、上下架、商品頁籤…）會把這次沒改的多行欄位（描述、短描述等）讀成純文字再送回，原本的 HTML 標籤被拿掉。現在照瀏覽器的規則讀原始內容。描述的讀回改跟資料庫比，只差寫法或 `<p>` 包裝不算不同。
+
+**其他**
+
+- 新增操作指引：自訂欄位、文章匯入、WooCommerce 匯入、JetEngine、Elementor 動態標籤。
+- 解除安裝時把寫到一半的匯入商品移到垃圾桶、清掉背景工作與排程；有開清除資料時一併清掉匯入鍵與圖片來源的 meta。
+- ACF repeater／flexible：每列沒送的子欄位保留原值；ACF 雙向關聯要能編輯對方物件，失敗時對方一起還原。
+- YS CART 描述與商品頁籤：HTML 只差寫法（屬性順序、自閉合斜線、引號、實體寫法）時，不再警告「被安全過濾調整過」。
+
 ## 1.3.0（2026-12-08）
 
 ### Rank Math：補齊 SEO 功能

@@ -23,7 +23,25 @@ final class YSErrorSanitizer {
 	 * @param string $message 原始訊息。
 	 */
 	public static function clean( string $message ): string {
+		// 1.4.0：短代碼錯誤教 AI 照字面寫 &#x5B;（十進位 &#91; 不算），方括號的數字實體照原文回，不換回 [ ]，
+		// 不然 AI 照提示重送又會被擋。其他實體照舊先換回再清。
+		$keep    = [];
+		$message = (string) preg_replace_callback(
+			'/&#(?:[xX]0*5[bBdD]|0*9[13]);/',
+			static function ( array $m ) use ( &$keep ): string {
+				$keep[] = $m[0];
+				return "\u{E000}" . ( count( $keep ) - 1 ) . "\u{E001}";
+			},
+			$message
+		);
 		$message = wp_strip_all_tags( html_entity_decode( $message, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		$message = (string) preg_replace_callback(
+			'/\x{E000}(\d+)\x{E001}/u',
+			static function ( array $m ) use ( $keep ): string {
+				return $keep[ (int) $m[1] ] ?? '';
+			},
+			$message
+		);
 
 		if ( preg_match( '/(SQL syntax|database error|SQLSTATE|mysqli|PDOException|wpdb|Duplicate entry|Unknown column|Table \S+ doesn\'t exist|SELECT\s.+\sFROM\s|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM)/i', $message ) ) {
 			return self::DB_MESSAGE;

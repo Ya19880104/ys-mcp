@@ -194,6 +194,8 @@ final class YSConnectPage {
 			'ctx'          => 'connect',
 			'ceiling'      => YSAccessPolicy::ceiling( $me ),
 			'self_approve' => YSApprovalRules::can_self_approve( $me ),
+			// 1.4.0：核准規則（self、admin、none）；none 時頁面改寫「不用核准（直接執行）」。
+			'approval_rule' => YSApprovalRules::rule_for_user( $me ),
 			'me'           => $me,
 		];
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- 唯讀參數

@@ -18,6 +18,10 @@
  * → 核准鎖（approval_locked）：綁定帳號依核准規則不能自己核准、工具是破壞性、這筆自動授權不是管理員設的 → 一律要核准
  * → 原始 HTML（0.3.0-beta.9，YSHtmlGuard）：整個呼叫先進「核准前」階段；核准前驗證記下了待核准的不安全 HTML
  *   （設定 allow_raw_html 打開、帳號有 unfiltered_html）→ 一律要核准，預覽最上面加紅色列；消耗核准單之後才在執行階段放行
+ * → 1.4.0 核准規則「不用核准（直接執行）」（YSApprovalRules::rule_outcome）：綁定帳號的規則是 none 時，上面決定要核准的直接執行
+ *   （稽核標「依核准規則不用核准」）；永遠要核准、依輸入判成破壞性、原始 HTML 照常開單；要先備份資料庫的由系統代為核准，備份完成才執行。
+ *   條件核准的判斷出錯（回呼拋例外）一律 fail closed：照依輸入升級處理（算破壞性、只限網站管理員核准）。
+ *   系統代為核准的單（YSApprovalPreview::BY_RULE_KEY）執行時重查規則，已經不是 none 就失效（rule_ticket_stale）
  * → 要核准的：沒帶 _ys_approval_id 就開單（或沿用同一張還有效的單）並回 isError 說明；
  *            開新單時附上工具包給的人看得懂的預覽（filter ys_mcp_approval_preview，失敗也照樣開單）；
  *            有帶就用條件式 UPDATE 一次性消耗，失敗就拒絕；
@@ -57,8 +61,27 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSToolCaller {
 
+	/** 1.4.0：條件核准的判斷結果（conditional_check()）：照授權、要核准、判斷出錯。 */
+	public const COND_NONE     = 'none';
+	public const COND_APPROVAL = 'approval';
+	public const COND_ERROR    = 'error';
+
+	/** 1.4.0：條件核准判斷出錯時記在核准單的原因（照依輸入升級處理：算破壞性、只限網站管理員核准）。 */
+	public const COND_ERROR_REASON = '工具判斷這一次要不要核准時出錯，無法確認會動到什麼，當成破壞性處理';
+
 	/** @var string 1.1.0：這次消耗的核准單的執行前備份說明（稽核用）。 */
 	private static string $backup_note = '';
+
+	/** @var int 1.4.0：正在執行的工具消耗的核准單號（沒有核准＝0；只在 execute 期間有值）。 */
+	private static int $executing_approval = 0;
+
+	/**
+	 * 1.4.0：正在執行的工具是用哪張核准單放行的（工具讀回核准單預覽時記的伺服器端紀錄，YSApprovalPreview::tool_state）。
+	 * 不是經核准執行、或不在執行期間回 0。
+	 */
+	public static function executing_approval(): int {
+		return self::$executing_approval;
+	}
 
 	/**
 	 * 處理 tools/call。
@@ -202,7 +225,17 @@ final class YSToolCaller {
 		}
 
 		// 條件核准：工具說這一次一定要核准（例：商品上架、已付款訂單改收件資料），授權設自動也一樣開單。
-		if ( YSAbilityPolicy::MODE_APPROVAL !== $mode && self::conditional_approval( $ability, $input ) ) {
+		// 1.4.0：判斷本身出錯（回呼拋例外）一律 fail closed：開單，而且照依輸入升級處理（算破壞性、只限網站管理員核准），
+		// 核准規則「不用核准」也一樣；所以授權已經是要核准的也照跑判斷（出錯才不會被規則改成直接執行）。
+		$none_rule = YSApprovalRules::skips_approval( YSRequestContext::user_id() );
+		$cond      = self::conditional_check( $ability, $input );
+		if ( self::COND_ERROR === $cond ) {
+			$mode = YSAbilityPolicy::MODE_APPROVAL;
+			$risk = YSAbilityPolicy::RISK_DESTRUCTIVE;
+			if ( '' === $escalation ) {
+				$escalation = self::COND_ERROR_REASON;
+			}
+		} elseif ( self::COND_APPROVAL === $cond ) {
 			$mode = YSAbilityPolicy::MODE_APPROVAL;
 		}
 
@@ -218,10 +251,32 @@ final class YSToolCaller {
 			$mode = YSAbilityPolicy::MODE_APPROVAL;
 		}
 
+		// 1.4.0：核准規則「不用核准（直接執行）」：上面決定要核准的（授權設要核准、破壞性、條件核准、動態政策、核准鎖）直接執行，
+		// 稽核標 NONE_NOTE。永遠要核准、依輸入判成破壞性、寫入原始 HTML 照常開單；要先備份資料庫的由系統代為核准、備份完成才執行。
+		$rule_note = '';
+		$by_rule   = false;
+		if ( YSAbilityPolicy::MODE_APPROVAL === $mode && $none_rule ) {
+			$always  = YSAbilityPolicy::is_always_approval( $ability );
+			$outcome = YSApprovalRules::rule_outcome(
+				true,
+				$always,
+				'' !== $escalation,
+				[] !== YSHtmlGuard::pending(),
+				! $always && YSPreBackup::plan( $ability, $risk )['required']
+			);
+			if ( YSApprovalRules::OUTCOME_DIRECT === $outcome ) {
+				$mode      = YSAbilityPolicy::MODE_AUTO;
+				$rule_note = YSApprovalRules::NONE_NOTE;
+			} elseif ( YSApprovalRules::OUTCOME_BACKUP === $outcome ) {
+				$by_rule   = true;
+				$rule_note = YSApprovalRules::NONE_NOTE;
+			}
+		}
+
 		// 核准。
 		$approval_id = 0;
 		if ( YSAbilityPolicy::MODE_APPROVAL === $mode ) {
-			$gate = self::approval_gate( $id, $ability, $risk, $input, $arguments, $escalation );
+			$gate = self::approval_gate( $id, $ability, $risk, $input, $arguments, $escalation, $by_rule );
 			if ( is_array( $gate ) ) {
 				return $gate; // 開單或拒絕，已寫稽核
 			}
@@ -239,12 +294,15 @@ final class YSToolCaller {
 		if ( $writes ) {
 			YSCachePurger::begin();
 		}
-		$start = microtime( true );
+		$start                    = microtime( true );
+		self::$executing_approval = $approval_id;
 		try {
 			$result = $ability->execute( $input );
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $name . ' 拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			$result = new \WP_Error( 'tool_exception', '工具執行時發生未預期的錯誤。' );
+		} finally {
+			self::$executing_approval = 0;
 		}
 		$duration = (int) round( ( microtime( true ) - $start ) * 1000 );
 		// 1.2.0：工具回「成功」但結果頂層 status=error（Elementor 把整批失敗包在成功的結果裡）：當成失敗。
@@ -259,13 +317,15 @@ final class YSToolCaller {
 		// 1.1.0：執行前備份的說明（工作 ID）寫進稽核。
 		$backup_note       = $approval_id > 0 ? self::$backup_note : '';
 		self::$backup_note = '';
+		// 1.4.0：依核准規則直接執行（或系統代為核准）的，稽核訊息開頭標出來。
+		$rule_prefix = '' !== $rule_note ? $rule_note . '；' : '';
 
 		if ( is_wp_error( $result ) ) {
 			$message = YSErrorSanitizer::clean( $result->get_error_message() );
 			YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 				'result'      => YSAuditRepository::RESULT_ERROR,
 				'error_code'  => (string) $result->get_error_code(),
-				'message'     => '' !== $backup_note ? $message . '（' . $backup_note . '）' : $message,
+				'message'     => $rule_prefix . ( '' !== $backup_note ? $message . '（' . $backup_note . '）' : $message ),
 				'duration_ms' => $duration,
 				'approval_id' => $approval_id,
 			] );
@@ -281,6 +341,9 @@ final class YSToolCaller {
 		// 1.2.0：部分失敗（status=partial_error：有些已經存了）照舊算成功，稽核註明。
 		if ( 'partial_error' === ( self::as_array( $result )['status'] ?? null ) && self::status_error_applies( $name ) ) {
 			$success = '工具回報部分失敗（status: partial_error，其餘已套用）' . ( '' !== $success ? '；' . $success : '' );
+		}
+		if ( '' !== $rule_note ) {
+			$success = $rule_note . ( '' !== $success ? '；' . $success : '' );
 		}
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 			'result'      => YSAuditRepository::RESULT_SUCCESS,
@@ -361,6 +424,12 @@ final class YSToolCaller {
 			|| (int) ( $row['agent_id'] ?? 0 ) !== $agent_id || (int) ( $row['user_id'] ?? 0 ) !== $user_id
 			|| (string) ( $row['ability'] ?? '' ) !== $name || ! hash_equals( (string) ( $row['input_hash'] ?? '' ), $hash ) ) {
 			return '';
+		}
+		// 1.4.0 第四次審查 C：系統依「不用核准」代為核准的單（核准者記成綁定帳號本人）不能拿來執行升級成破壞性的呼叫，
+		// 不管綁定帳號是不是網站管理員：升級的呼叫一定要有人在核准佇列親自核准。
+		if ( YSApprovalPreview::by_rule( $row ) ) {
+			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次的輸入算破壞性操作（{$escalation}），要網站管理員在核准佇列親自核准，所以沒有執行、核准單也沒有消耗。"
+				. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准。';
 		}
 		if ( YSApprovalRules::admin_only_row( $row ) ) {
 			return '';
@@ -516,16 +585,27 @@ final class YSToolCaller {
 	 * @param mixed       $input   已驗證的輸入。
 	 */
 	public static function conditional_approval( \WP_Ability $ability, $input ): bool {
+		return self::COND_NONE !== self::conditional_check( $ability, $input );
+	}
+
+	/**
+	 * 1.4.0：條件核准的判斷結果分三種：COND_NONE（沒宣告或回 false：照授權）、COND_APPROVAL（回 false 以外：要核准）、
+	 * COND_ERROR（回呼拋例外：判斷不出來，呼叫端 fail closed，照依輸入升級處理）。唯讀防護下跑。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已驗證的輸入。
+	 */
+	public static function conditional_check( \WP_Ability $ability, $input ): string {
 		$callback = YSAbilityPolicy::approval_when( $ability );
 		if ( null === $callback ) {
-			return false;
+			return self::COND_NONE;
 		}
 		try {
 			$run = YSReadOnlyGuard::run( $callback, $input );
-			return false !== $run['result'];
+			return false !== $run['result'] ? self::COND_APPROVAL : self::COND_NONE;
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的核准條件判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			return true;
+			return self::COND_ERROR;
 		}
 	}
 
@@ -538,9 +618,11 @@ final class YSToolCaller {
 	 * @param mixed                $input      已正規化的輸入。
 	 * @param array<string, mixed> $arguments  原始 arguments（稽核用）。
 	 * @param string               $escalation 1.2.0：依輸入判成破壞性的原因（input_escalation()；空字串＝沒有）。有的話這張單只限網站管理員核准。
+	 * @param bool                 $by_rule    1.4.0：核准規則「不用核准」而這一次要先備份：沒帶核准單號時由系統代為核准（rule_ticket()），
+	 *                                         接著照帶了單號的流程（等備份、消耗）。
 	 * @return int|array<string, mixed>
 	 */
-	private static function approval_gate( $id, \WP_Ability $ability, string $risk, $input, array $arguments, string $escalation = '' ) {
+	private static function approval_gate( $id, \WP_Ability $ability, string $risk, $input, array $arguments, string $escalation = '', bool $by_rule = false ) {
 		$name     = $ability->get_name();
 		$agent_id = YSRequestContext::agent_id();
 		$user_id  = YSRequestContext::user_id();
@@ -550,9 +632,24 @@ final class YSToolCaller {
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'input_too_deep', self::too_deep_message() );
 		}
 		$raw_id = $arguments[ YSToolCatalog::APPROVAL_ARG ] ?? null;
+		// 1.4.0：依核准規則「不用核准」走系統代為核准的這一路，開單失敗、備份還在跑或失敗的稽核也標出來。
+		$rule_prefix = $by_rule ? YSApprovalRules::NONE_NOTE . '；' : '';
+
+		if ( $by_rule && ( null === $raw_id || '' === $raw_id ) ) {
+			$ticket = self::rule_ticket( $ability, $risk, $input, $hash, $agent_id, $user_id );
+			if ( is_wp_error( $ticket ) ) {
+				return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, (string) $ticket->get_error_code(), $ticket->get_error_message(), 0, null, $rule_prefix );
+			}
+			$raw_id = $ticket;
+		}
 
 		if ( null !== $raw_id && '' !== $raw_id ) {
 			$approval_id = ( is_int( $raw_id ) || ( is_string( $raw_id ) && ctype_digit( $raw_id ) ) ) ? (int) $raw_id : 0;
+			// 1.4.0：系統代為核准的單（核准規則「不用核准」時開的），核准規則已經不是 none：這張單失效（拒絕掉），不消耗、不執行。
+			$stale = $approval_id > 0 ? self::rule_ticket_stale( $approval_id, $agent_id, $user_id ) : '';
+			if ( '' !== $stale ) {
+				return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_invalid', $stale, $approval_id );
+			}
 			// 1.2.0 審查 S4：這次的輸入算破壞性，但核准單開的時候不是（例：開單後目標變成全站區塊），又不是網站管理員核准的：不消耗、不執行。
 			$unlocked = $approval_id > 0 && '' !== $escalation ? self::escalation_unapproved( $approval_id, $agent_id, $user_id, $name, $hash, $escalation ) : '';
 			if ( '' !== $unlocked ) {
@@ -564,7 +661,7 @@ final class YSToolCaller {
 				$backup = YSPreBackup::gate( $approval_id, $agent_id, $user_id, $name, $hash );
 				if ( is_wp_error( $backup ) ) {
 					$running = 'approval_backup_running' === $backup->get_error_code();
-					return self::fail( $id, $name, $arguments, $running ? YSAuditRepository::RESULT_PENDING : YSAuditRepository::RESULT_ERROR, (string) $backup->get_error_code(), $backup->get_error_message(), $approval_id );
+					return self::fail( $id, $name, $arguments, $running ? YSAuditRepository::RESULT_PENDING : YSAuditRepository::RESULT_ERROR, (string) $backup->get_error_code(), $backup->get_error_message(), $approval_id, null, $rule_prefix );
 				}
 				self::$backup_note = $backup;
 			}
@@ -580,17 +677,21 @@ final class YSToolCaller {
 			$blocked = $approval_id > 0 ? YSPreBackup::blocked( $approval_id, $agent_id, $user_id, $name, $hash ) : null;
 			if ( null !== $blocked ) {
 				$running = 'approval_backup_running' === $blocked->get_error_code();
-				return self::fail( $id, $name, $arguments, $running ? YSAuditRepository::RESULT_PENDING : YSAuditRepository::RESULT_ERROR, (string) $blocked->get_error_code(), $blocked->get_error_message(), $approval_id );
+				return self::fail( $id, $name, $arguments, $running ? YSAuditRepository::RESULT_PENDING : YSAuditRepository::RESULT_ERROR, (string) $blocked->get_error_code(), $blocked->get_error_message(), $approval_id, null, $rule_prefix );
 			}
 			$why = $approval_id > 0
 				? YSApprovalRepository::explain_failure( $approval_id, $agent_id, $user_id, $name, $hash )
 				: YSToolCatalog::APPROVAL_ARG . ' 必須是核准單號（正整數）。';
-			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_invalid', $why, $approval_id );
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_invalid', $why, $approval_id, null, $rule_prefix );
 		}
 
 		// 同一個請求還有效的單就沿用，不重複開。1.2.0：這次的輸入算破壞性、那張單開的時候不是（只限網站管理員的標記不在）就不沿用，開新的。
 		$open = YSApprovalRepository::find_open( $agent_id, $user_id, $name, $hash );
 		if ( $open && '' !== $escalation && ! YSApprovalRules::admin_only_row( $open ) ) {
+			$open = null;
+		}
+		// 1.4.0：系統代為核准的單，核准規則已經不是 none：拒絕掉、不沿用，照現在的規則開新的。
+		if ( $open && '' !== self::rule_ticket_stale( (int) $open['id'], $agent_id, $user_id ) ) {
 			$open = null;
 		}
 		if ( $open ) {
@@ -653,6 +754,101 @@ final class YSToolCaller {
 			'approval_id' => $new_id,
 		] );
 		return YSProtocol::result( $id, YSProtocol::tool_error( $text, 'approval_required', [], [ 'approval_id' => $new_id ] ) );
+	}
+
+	/**
+	 * 1.4.0：核准規則「不用核准（直接執行）」、這一次又要先備份資料庫：由系統代為核准一張單（decided_by＝綁定帳號），
+	 * 核准會觸發 ys_mcp_approval_approved 開始備份（YSPreBackup::on_approved）。回核准單號，呼叫端接著等備份、消耗。
+	 * 同一個請求已經有核准過的單就沿用；有待核准、要備份的單（例如規則改成不用核准之前開的）就代為核准它；其他情況開新的。
+	 * 只限網站管理員的單（永遠要核准、依輸入判成破壞性）不會走到這裡（rule_outcome() 已經排除），這裡再擋一次。
+	 *
+	 * @param \WP_Ability $ability  ability。
+	 * @param string      $risk     這一次的風險。
+	 * @param mixed       $input    已正規化的輸入。
+	 * @param string      $hash     輸入雜湊。
+	 * @param int         $agent_id 代理。
+	 * @param int         $user_id  綁定帳號。
+	 * @return int|\WP_Error
+	 */
+	private static function rule_ticket( \WP_Ability $ability, string $risk, $input, string $hash, int $agent_id, int $user_id ) {
+		$name = $ability->get_name();
+		$ttl  = (int) YSSettings::get( 'approval_ttl_hours' );
+		$open = YSApprovalRepository::find_open( $agent_id, $user_id, $name, $hash );
+		if ( $open && ! YSApprovalRules::admin_only_row( $open ) ) {
+			$open_id = (int) $open['id'];
+			if ( YSApprovalRepository::STATUS_APPROVED === (string) $open['status'] ) {
+				return $open_id;
+			}
+			// 待核准、要備份的單（規則改成不用核准之前開的）：先標成系統代為核准（規則改掉就失效，rule_ticket_stale()），再核准。
+			// 記號寫不進去就不核准（代核單在記號寫進去之前絕不核准，也就不會執行）；核准失敗就把記號拿掉（之後由人親自核准的照一般單處理）。
+			if ( YSApprovalRepository::BACKUP_REQUIRED === (string) ( $open['backup_state'] ?? '' ) ) {
+				if ( ! YSApprovalRepository::mark_by_rule( $open_id ) ) {
+					return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但核准單 #{$open_id} 標不上「系統依核准規則代為核准」，沒有核准、也沒有執行。請稍後再試。" );
+				}
+				if ( YSApprovalRepository::approve( $open_id, $user_id, $ttl ) ) {
+					return $open_id;
+				}
+				YSApprovalRepository::unmark_by_rule( $open_id );
+				return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但系統代為核准核准單 #{$open_id} 失敗，沒有執行。請稍後再試。" );
+			}
+		}
+		if ( YSApprovalRepository::count_pending_for_agent( $agent_id ) >= YSApprovalRepository::MAX_PENDING_PER_AGENT ) {
+			return new \WP_Error( 'approval_queue_full', '這個代理待核准的單太多了（上限 ' . YSApprovalRepository::MAX_PENDING_PER_AGENT . ' 張），請先處理核准單。' );
+		}
+		$preview = self::approval_preview( $input );
+		if ( '' === $preview['text'] ) {
+			return new \WP_Error( 'approval_preview_failed', '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有先備份、也沒有執行。' );
+		}
+		$human  = YSApprovalPreview::build( $ability, $input, YSPreBackup::NOTE_BY_RULE );
+		$new_id = YSApprovalRepository::create(
+			[
+				'agent_id'        => $agent_id,
+				'user_id'         => $user_id,
+				'ability'         => $name,
+				'risk'            => $risk,
+				'input_hash'      => $hash,
+				'input_preview'   => $preview['text'],
+				'preview_summary' => $human['summary'],
+				'preview_alert'   => $human['alert'],
+				'human_preview'   => YSApprovalPreview::with_by_rule( $human['json'] ),
+				'backup_state'    => YSApprovalRepository::BACKUP_REQUIRED,
+			],
+			$ttl
+		);
+		if ( $new_id <= 0 ) {
+			return new \WP_Error( 'approval_create_failed', '要先備份資料庫，但核准單建立失敗，沒有執行。請稍後再試。' );
+		}
+		// 讀回確認記號在才核准（代核單在記號寫進去之前絕不核准）；核准失敗就把記號拿掉，單留著待核准（由人親自核准的照一般單處理）。
+		$created = YSApprovalRepository::find( $new_id );
+		if ( ! is_array( $created ) || ! YSApprovalPreview::by_rule( $created ) ) {
+			return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但核准單 #{$new_id} 標不上「系統依核准規則代為核准」，沒有核准、也沒有執行。請稍後再試。" );
+		}
+		if ( ! YSApprovalRepository::approve( $new_id, $user_id, $ttl ) ) {
+			YSApprovalRepository::unmark_by_rule( $new_id );
+			return new \WP_Error( 'approval_create_failed', '要先備份資料庫，但核准單建立失敗，沒有執行。請稍後再試。' );
+		}
+		return $new_id;
+	}
+
+	/**
+	 * 1.4.0：系統代為核准的單（rule_ticket() 開的、標了 YSApprovalPreview::BY_RULE_KEY）只在綁定帳號的核准規則仍是 none 時有效。
+	 * 規則改掉了：還沒用的這張單拒絕掉（失效、之後不會被沿用），回給 AI 的說明；其他情況（不是系統代核的、規則仍是 none、
+	 * 不是這個代理的單、已經用過或過期）回空字串，照原本的流程處理。
+	 *
+	 * @param int $approval_id 核准單號。
+	 * @param int $agent_id    這次呼叫的代理。
+	 * @param int $user_id     這次呼叫的綁定帳號。
+	 */
+	private static function rule_ticket_stale( int $approval_id, int $agent_id, int $user_id ): string {
+		$row = YSApprovalRepository::find( $approval_id );
+		if ( ! is_array( $row ) || (int) $row['agent_id'] !== $agent_id || ! YSApprovalPreview::by_rule( $row ) ) {
+			return '';
+		}
+		if ( YSApprovalRepository::STATUS_APPROVED !== (string) $row['status'] || YSApprovalRules::skips_approval( $user_id ) ) {
+			return '';
+		}
+		YSApprovalRepository::reject( $approval_id, 0, '核准規則已經不是「不用核准」，系統代為核准的單失效' );
+		return "核准單 #{$approval_id} 是依核准規則「不用核准」由系統代為核准的；這個帳號的核准規則已經改了，這張單失效、沒有執行。請用同樣的參數重新呼叫（照現在的規則處理，需要核准時會開新的核准單）。";
 	}
 
 	/**
@@ -831,14 +1027,16 @@ final class YSToolCaller {
 	 * @param string               $code        錯誤代碼。
 	 * @param string               $message     給 AI 的訊息。
 	 * @param int                  $approval_id 相關核准單。
+	 * @param mixed                $details      WP_Error 或 details 來源（error_details()）。
+	 * @param string               $audit_prefix 1.4.0：只加在稽核訊息前面的說明（例：依核准規則不用核准；給 AI 的訊息不變）。
 	 * @return array<string, mixed>
 	 */
-	private static function fail( $id, string $ability, array $arguments, string $result, string $code, string $message, int $approval_id = 0, $details = null ): array {
+	private static function fail( $id, string $ability, array $arguments, string $result, string $code, string $message, int $approval_id = 0, $details = null, string $audit_prefix = '' ): array {
 		$message = YSErrorSanitizer::clean( $message );
 		YSAuditRepository::record( self::audit_base( $ability, $arguments ) + [
 			'result'      => $result,
 			'error_code'  => $code,
-			'message'     => $message,
+			'message'     => $audit_prefix . $message,
 			'approval_id' => $approval_id,
 		] );
 		return YSProtocol::result( $id, YSProtocol::tool_error( $message, $code, self::error_details( $details ), [ 'approval_id' => $approval_id ] ) );

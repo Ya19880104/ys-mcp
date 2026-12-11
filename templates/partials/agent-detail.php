@@ -14,6 +14,7 @@ use YangSheep\MCP\Admin\YSAdminMenu;
 use YangSheep\MCP\Admin\YSConnectPage;
 use YangSheep\MCP\Agents\YSAgentRepository;
 use YangSheep\MCP\Agents\YSAssistantAccount;
+use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Policy\YSToolScope;
 
 defined( 'ABSPATH' ) || exit;
@@ -50,6 +51,9 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 		</p>
 		<?php if ( ! empty( $ys_mcp['lock'] ) ) : ?>
 			<p>你的角色設定為「只有管理員能核准」：破壞性工具一律要核准，核准單由網站管理員在「MCP 系統設定 → 核准佇列」處理。</p>
+		<?php endif; ?>
+		<?php if ( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
+			<p><?php echo esc_html( ( $ys_mcp_is_admin ? '綁定帳號' : '你' ) . '的核准規則是「' . YSApprovalRules::LABELS[ YSApprovalRules::NONE ] . '」：工具設「要核准」也直接執行、不開核准單（每一筆記在稽核紀錄）；「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。' ); ?></p>
 		<?php endif; ?>
 	</div>
 <?php endif; ?>
@@ -207,6 +211,9 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 			沒勾的工具這個代理看不到也叫不到。「自動」＝直接執行；「要核准」＝先建核准單，核准後 AI 重送才執行。破壞性工具預設要核准；鎖住的工具永遠要核准。勾了但超出綁定帳號的權限上限、或帳號沒有對應權限的工具一樣會被拒絕。
 		<?php else : ?>
 			你可以勾權限上限內、你的帳號也有權限的工具；其他工具列出來但不能勾，並寫原因。「自動」＝直接執行；「要核准」＝先建核准單，到「我的核准單」核准後 AI 重送才執行。破壞性工具預設要核准。
+		<?php endif; ?>
+		<?php if ( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
+			<?php echo esc_html( '依核准規則：' . YSApprovalRules::LABELS[ YSApprovalRules::NONE ] . '，「要核准」目前也直接執行（鎖住的工具除外）。' ); ?>
 		<?php endif; ?>
 	</p></div></div>
 	<div class="ysca-card__body">

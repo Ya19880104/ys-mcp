@@ -2,8 +2,8 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.3.0（變更見 `CHANGELOG.md`）
-- 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 或 MariaDB（InnoDB、utf8mb4）
+- 版本：1.4.0（變更見 `CHANGELOG.md`）
+- 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
 ## 安裝
@@ -78,11 +78,13 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 
 - **代理**：一個 AI 客戶端的身分（個人頁叫「連線」）。綁定一個 WordPress 帳號，AI 能做的事＝代理勾選的工具 ∩ 綁定帳號的權限上限 ∩ 綁定帳號本身的權限。
 - **存取政策**：哪些角色、哪些使用者可以用 MCP，各自的權限上限（預設組合：唯讀、內容編輯、SEO、商店管理、全部，或逐一勾工具；一個人符合多筆時取聯集）。不在政策裡的人看不到「連線 AI 助理」選單、直接開網址回 403、不能 OAuth 授權，綁給他的代理一個工具都不能用（tools/list 看不到、tools/call 回拒絕，稽核記 `policy_user_denied`）；工具超出上限時稽核記 `policy_tool_denied`。拿掉政策立即生效，代理與授權保留。`ys_mcp_connect` 能力由 `user_has_cap` 動態給，不寫進角色資料。
-- **核准規則**：每個角色「本人可以核准自己的 AI 送來的單」或「只有管理員能核准」；預設管理員自己核准、其他角色只有管理員能核准。只有管理員能核准的人，個人頁的破壞性工具鎖在要核准。
+- **核准規則**：每個角色「本人可以核准自己的 AI 送來的單」「只有管理員能核准」或「不用核准（直接執行）」（1.4.0）；預設管理員自己核准、其他角色只有管理員能核准（升級不改既有設定）。一個人有多個角色時取最寬的：不用核准 ＞ 自己核准 ＞ 只有管理員能核准。只有管理員能核准的人，個人頁的破壞性工具鎖在要核准。
+  - 不用核准（直接執行）：這個帳號的 AI 呼叫直接執行、不開核准單，授權設「要核准」的、破壞性工具、條件核准、`rest-request` 的路由核准都一樣；稽核紀錄照寫，訊息開頭標「依核准規則不用核准」。例外照樣開單：「永遠要核准」的工具（含 filter、meta `ys_always_approval`、模組宣告的）與依輸入判成破壞性的呼叫（`ys_risk_when`），只限網站管理員核准，因為這些可能動到金額或清掉資料、做了還原不了；寫入原始 HTML 的呼叫照樣開單（本人可以核准）。破壞性操作要先備份資料庫時（見「破壞性操作前先備份」），系統代為核准一張單（核准者記本人）、備份完成才執行。
+  - 後台儲存核准規則時值只收 `self`、`admin`、`none`，不認得的整批不存；設定表裡讀到不認得的值一律當 `admin`。
 - **專用帳號**：「快速建立 → 專用帳號精靈」替 AI 建帳號：角色 `ys_mcp_assistant`（只有 read），依權限範圍把最小能力加在帳號本身；`manage_options`、`edit_users`、`promote_users`、`unfiltered_html`、`install_plugins`、`edit_plugins`、`edit_files` 等一律不給。帳號不能登入、不能重設密碼、沒有應用程式密碼，信箱是不能收信的 `@ys-mcp-assistant.invalid`。快速建立與精靈可以在「OAuth 與進階設定」關掉。
 - **綁定規則**：操作者要能 `edit_user` 對方、對方是超級管理員時操作者也要是、對方有的能力操作者都要有，才能把代理綁給他；管理既有代理（改設定、改授權、停用、撤銷、刪除、撤銷 OAuth、核准或拒絕它的核准單）也是同一套規則。WP-CLI 帶 `--user` 時照那個帳號檢查，沒帶視為主機管理者。
 - **授權**：預設為空，逐一勾選。每個工具有風險等級（讀取、寫入、破壞性），模式是「自動」或「要核准」；破壞性預設要核准。
-- **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號。管理員在核准佇列看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
+- **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號（核准規則是「不用核准」的帳號例外，見上面）。管理員在核准佇列看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
 - **REST 路由授權**：給 `rest-request` 工具用（呼叫沒有專屬工具的外掛 REST API）。授權單位是「方法類別＋路由前綴」：GET＝讀、POST＝寫（含 PUT、PATCH）、DELETE＝刪除；授權 `/wp/v2/posts` 也涵蓋 `/wp/v2/posts/{id}`，最長的前綴優先。預設全部不授權；DELETE 預設要核准。在代理頁的「REST 路由授權」卡片依 namespace 分組、可搜尋，或用 `wp ys-mcp route-grant`。YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、oEmbed、`/wp/v2/settings`、JWT、應用程式密碼、自動儲存永遠不能授權；YS CART 的 API 金鑰、站台鎖、後台再驗證身分、匯出與下載（匯出入、背景匯出、會員／訂單／訂閱匯出、報表 CSV 匯出、多溫層支援匯出）、主機資訊、Webhook 外送紀錄、選單權限、顧客與訂閱的卡片路由也永遠不能授權（連 GET）；`/wp/v2/users`、`plugins`、`themes`、`font-collections`、`widgets`、`sidebars` 只能 GET（小工具的寫入改用 `widgets-changeset-draft`，1.1.0 起）；路徑含 install、activate、refund、payment、checkout、password、token、secret 等字的路由不能用寫入方法。filter `ys_mcp_rest_route_blocked` 只能再加封鎖。
 - **稽核**：每次工具呼叫寫一筆（秘密先遮蔽），OAuth 授權與權杖事件也寫；代理的建立、改設定、授權、重新產生金鑰、停用／啟用、撤銷、刪除（後台、連線 AI 助理、WP-CLI、MCP 主控台）各寫一筆，記操作者、不記金鑰（`agent_*`）；在 MCP 主控台核准、拒絕核准單也各寫一筆（`agent_approval_approved`、`agent_approval_rejected`，帶核准單號）；保留天數可設。
 - **全站連線**（「MCP 系統設定 → 全站連線」）：全站的代理可依狀態、搜尋、綁定帳號篩選，每頁 30 筆；勾選後可批次停用、啟用、撤銷、刪除（每個照單一操作的規則與綁定規則逐一處理、各寫稽核紀錄，一次最多 200 個），另有「刪除全部已撤銷」。
@@ -101,7 +103,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 這些工具不能改成自動（filter `ys_mcp_always_approval_abilities` 只能再加）：
 
 - `ys-mcp/option-update`、`ys-mcp/module-option-patch`
-- `ys-mcp/greenshift-class-upsert`
+- `ys-mcp/blocksy-restore`（從快照整份或部分換回主題設定與小工具）
 - `ys-mcp/multilingual-ai-translate-post`
 - `ys-mcp/woocommerce-order-status-update`
 - `ys-mcp/woocommerce-order-refund-create`
@@ -111,9 +113,12 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - 外掛與主題：`ys-mcp/plugin-activate`、`ys-mcp/plugin-deactivate`、`ys-mcp/plugin-update`、`ys-mcp/theme-activate`、`ys-mcp/theme-update`
 - 排程事件：`ys-mcp/cron-event-run`
 - YS CART：`ys-mcp/yscart-order-status-update`、`ys-mcp/yscart-product-delete`、`ys-mcp/yscart-settings-update`、`ys-mcp/yscart-addon-write`、`ys-mcp/yscart-promotion-set-active`、`ys-mcp/yscart-global-tabs-update`、`ys-mcp/yscart-custom-shipping-update`（另外 12 個 yscart 工具在定義裡標 `always_approval`，合計 19 個：商品垃圾桶與規格、分類與品牌刪除、活動修改與刪除、會員生日與等級、建物流單、訂單垃圾桶與刪除、補開發票）
+- JetEngine（1.4.0）：`ys-mcp/jetengine-cct-item-delete`（定義裡標 `always_approval`）。另外依輸入一定要核准、而且只限網站管理員核准的（`ys_risk_when` 升成破壞性）：WooCommerce 檔案匯入正式執行、商品匯入或批次改狀態會上架或改到已上架商品、YS CART 批次上架改既有商品的價格或規格、欄位清空或項目變少
 - 預留給之後的工具：`users-delete`、`user-delete`、`users-set-role`、`site-url-update`、`posts-bulk-delete`、`posts-bulk-trash`、`terms-bulk-delete`、`media-bulk-delete`、`comments-bulk-delete`（都在 `ys-mcp/` 底下）
 
 ability 的 meta 帶 `ys_always_approval: true` 也算。
+
+1.4.0 起 `ys-mcp/blocksy-changeset-publish` 與 `ys-mcp/greenshift-class-upsert` 不在這個清單（站主自己維護全站外觀）：`blocksy-changeset-publish` 改成寫入、新授權預設自動（發布前存快照、發布後逐鍵讀回、可以用 `blocksy-restore` 還原）；`greenshift-class-upsert` 沒有快照與還原工具，維持破壞性、新授權預設要核准，管理員可以改自動，本人依核准規則可以核准自己的單。管理員要的話兩支都可以在授權裡設成要核准，或用 filter 加回這個清單。
 
 ### 破壞性操作前先備份（UpdraftPlus，1.1.0）
 
@@ -126,6 +131,7 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 - 執行時再看一次備份還算不算數：引用來的備份要在引用時間內（從執行當下往回算；0＝一律重新備份），為這張單新做的備份在引用時間或 60 分鐘（取長的）內。超過就重新備份一次。設定在等待中被關掉時不再等，稽核記「設定已關閉」。
 - UpdraftPlus 在資料庫備好之前被停用，這次備份算失敗並寫原因；已經備好的照樣算數。
 - 授權設成自動、不用核准的破壞性工具不會先備份。升級到 1.1.0 之前就建立、升級後才核准的破壞性核准單，也不會先備份。
+- 1.4.0：核准規則是「不用核准（直接執行）」的帳號，本來要核准的破壞性操作照樣先備份：第一次呼叫由系統代為核准一張單（核准者記本人，預覽寫「依核准規則不用核准：系統已代為核准，先備份資料庫（UpdraftPlus），完成後才執行。」），接著照上面的流程等備份；20 秒內好就直接執行，還沒好回 `approval_backup_running` 與核准單號，AI 用相同參數加 `_ys_approval_id` 重送。
 - 執行前備份會算進 UpdraftPlus 的資料庫保留份數（預設 2 份），會把較舊的好備份輪替掉；設定卡顯示目前的份數，少於 3 份時警告。不使用 UpdraftPlus 的「只能手動刪除」（`always_keep`）：那樣的備份在還沒到保留份數前照樣算進份數，擋不住輪替，而且永遠不會自動刪，會一直累積。
 
 工具包 `updraftplus`（UpdraftPlus 啟用時才註冊，三個工具都要 `manage_options`）：`updraftplus-status`（唯讀）、`updraftplus-backup-db`（寫入，預設要核准，可以改成自動）、`updraftplus-job-status`（唯讀）。不提供還原、刪除備份、改 UpdraftPlus 設定。回傳不含備份檔名、目錄路徑與遠端儲存的帳號金鑰；每個備份用 `ud-` 開頭的工作 ID（UpdraftPlus nonce 的 HMAC，推不回檔名）。
@@ -149,8 +155,10 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），誘導它把腳本寫進網站。所以 MCP 寫進前台會輸出的內容時，不安全的 HTML 一律拒收、不偷偷清掉，**不看綁定帳號有沒有 `unfiltered_html`**（管理員帳號也一樣）。錯誤碼 `ys_mcp_unsafe_html`，訊息寫欄位、區塊路徑與名稱、標籤或屬性。
 
 - **拒收**：任何 `on` 開頭的屬性（`onclick`、`onerror`…）；`<script>`、`<iframe>`（嵌入影片請用 `core/embed` 區塊）、`<frame>`、`<frameset>`、`<object>`、`<embed>`、`<applet>`、`<base>`、`<noscript>`、`<portal>`、`<fencedframe>`；`<meta http-equiv>`；`<form action>`、`formaction` 送到外站（本站、相對網址、mailto 照收）；任何屬性值是 `javascript:`、`vbscript:`、`data:text/html`、`data:application/xhtml+xml`（大小寫、空白、換行、實體編碼 `&#x6A;` 都先還原再比，`srcset` 這類清單逐段看）；`srcdoc`；SVG 的 `<set>`／`<animate>` 改 `href`；沒關好的標籤；`<style>`、`<textarea>`、`<title>` 這類元素裡藏的標籤。
-- **區塊屬性與 JSON**：區塊註解裡的 JSON 屬性逐個字串看：值是上面那些網址、含 HTML 的照 HTML 規則掃、字串本身是 JSON 的解開再看、原樣放進屬性會逃出引號的；`{ "name": "onclick", "value": … }` 這種成對寫法與鍵名是事件名的也擋。HTML 屬性值是 JSON 的（例如 Interactivity API 的 `data-wp-context`）一樣解開看。`core/html` 區塊一樣檢查。太深（超過 24 層）或超過 300 處沒辦法逐一檢查時，內容有變就整份拒收。
+- **區塊屬性與 JSON**：區塊註解裡的 JSON 屬性逐個字串看：值是上面那些網址、含 HTML 的照 HTML 規則掃、字串本身是 JSON 的解開再看、原樣放進屬性會逃出引號的；`{ "name": "onclick", "value": … }` 這種成對寫法與鍵名是事件名的也擋。HTML 屬性值是 JSON 的（例如 Interactivity API 的 `data-wp-context`）一樣解開看。`core/html` 區塊一樣檢查。太深（超過 24 層）或超過 300 處沒辦法逐一檢查時，內容有變就整份拒收；會讀資料的短代碼的 HTML 屬性檢查一份內容最多看 50,000 個標籤，超過的內容有變就整份拒收（`ys_mcp_data_shortcode`，寧可多擋）。
 - **照收**：一般排版標籤、`style` 屬性、`<style>`（GreenShift 的 CSS 另有規則）、`<link>`（網址照樣核 scheme）、`data:image/…`、`<template>`（內容照樣掃）。
+- **會讀資料的短代碼（1.4.0）**：`[jet_engine]`（含 `[jet-engine]`）、`[jet_engine_data]`、`[jet_engine_condition]`、ACF 的 `[acf]`、Elementor 的 `[elementor-element]` 不能透過 MCP 寫進任何內容（錯誤碼 `ys_mcp_data_shortcode`）：它們在前台執行時會依參數直接讀任意文章的 meta、網站選項或使用者資料，繞過動態欄位的開放規則。要顯示欄位請用 Elementor 動態標籤或 JetEngine 元件。`[elementor-template]` 只收已發布、沒有密碼的範本，或綁定帳號能編輯的。照字面顯示請寫十六進位 `&#x5B;`（十進位 `&#91;`、兩層括號 `[[…]]` 都不算跳脫，一樣擋；例外：HTML 屬性的值會先解開實體再檢查，屬性裡的 `&#x5B;`、`&lsqb;` 不算跳脫，JetEngine Dynamic Link 的 `added_to_store_url`、Maps Listing 的標記圖片與叢集圖片網址也先解開實體再清理，這幾個設定裡用實體寫的方括號一樣擋；沒有 scheme 的相對網址 JetEngine 先補 `/` 再清理，`/` 開頭的值補完變成 `//` 開頭的協定相對網址，帳號密碼段的方括號不會被編碼，補完的樣子也看）；Interactivity API 的 `data-wp-context` 屬性不收新的（輸出時會解開實體與 JSON、經 `data-wp-text`／`data-wp-bind` 寫進頁面再執行短代碼；核心區塊都是輸出時才加，不用寫進內容；原本就有、沒改的照收並警告；第三方區塊把 `data-wp-context` 存在內容裡的，改到那個屬性的值會被擋，要改請在編輯器裡改）；用 HTML 標籤、`%xx`、反斜線（例 `\x5b`）拆開名稱的也擋；包在 `[elementor-tag …]`、`[elementor-template …]` 屬性裡的也擋；沒有閉合的開頭（例：標題「新品 [jet_engine」，或結尾只寫名稱開頭幾個字的「[jet_e」）也擋，純文字標題、meta、選項都一樣；結尾單獨一個 `[`（例：標題「價格 [」）、開頭就是名稱加屬性（例：標題「jet_engine component=option …]」）也擋：JetEngine 巨集、Elementor 動態標籤的 before／欄位值／after 會把兩段文字接起來，`[` 與名稱分兩段寫，接上就是完整的短代碼（字串中間單獨的 `[`、只有名稱沒有 `=` 的寫法，例 `acf/testimonial`，照收）；Elementor 動態標籤的 `before` 不能以 `[` 或 `[` 加名稱開頭結尾，`after` 不能以名稱或名稱結尾幾個字加屬性開頭；JetEngine 會跑巨集的欄位，兩個巨集（或巨集與 `%s`）緊接或中間只有空白的也擋（例 `%title% %current_id%`，中間加別的字即可）；欄位格式這類 sprintf 格式的 `%` 只收 `%s`、`%1$s`（`%n$s`）、`%%`（照字面的 %），巨集要寫成 `%%title%%`（原文 `%title%` 會被 sprintf 當成轉換），其他轉換（`%c`、`%d`、`%'[11s`…）不收；外掛用 filter 加的名稱照實際字元比對（可以有 `.`、`:`）；JetEngine 會跑巨集與短代碼的欄位，巨集或 `%s` 的值補上 `[` 與名稱一部分就拼得成的寫法也擋（例 `%title%ngine …]`；巨集後面緊接文字的可能誤擋，例 `%title%e`，空一格即可）；已知限制：JetEngine 巨集換成的值、Elementor 動態標籤取到的值都是站上既有資料，不是透過 MCP 寫入的資料不在檢查範圍；網址：存檔前會清理的（選單自訂網址、`navigation-link-add` 的網址、商品匯入的 `external_url`、canonical）看清理（`esc_url_raw`）後要存的值；照原字串存、輸出時才 `esc_url` 的（文章與導覽內容裡 `core/navigation-link`、`core/navigation-submenu`、`core/social-link` 等區塊的 `url` 屬性，Elementor 的連結（含 repeater 裡的），Blocksy 的網址設定，區塊綁定讀的 meta）另外照輸出時的樣子再看一次：`esc_url` 會刪掉 `"`、`<`、`>`、`\`、`^`、反引號、`{`、`}`、換行與控制字元，反覆刪 `%0d`、`%0a`，把 `;//` 換成 `://`，用這些字元拆開名稱或 `scheme://` 的也擋（一般文字刪掉這些字元後才拼出名稱的也會擋，例 `[jet"_engine`）；顯示用的 `&` → `&#038;`、`'` → `&#039;` 轉換後的樣子也看，前段（scheme、帳號密碼段、主機）在網址後面又出現一次的，當作路徑的方括號也不會被編碼；`core/navigation-link` 輸出前可能整串 `rawurldecode`，解碼後的樣子也看。帳號密碼段或主機有 `[`、`]`、`%5B`、`%5D`（不分大小寫）的網址一律擋（`esc_url` 只把路徑之後的方括號換成 `%5B`、`%5D`，帳號密碼段與主機原樣保留；IPv6 位址、路徑與查詢字串裡的 `%5B` 照收）；JetEngine 的 Gutenberg 區塊（`jet-engine/` 開頭）經文章、區塊工具寫入時不收新的，請改用 Elementor 或 JetEngine 工具；WordPress 核心與其他已註冊的短代碼（例：沒有 caption、width 的 `[caption]` 原樣回傳包住的內容）換成包住的內容、換成空字串之後拼出來的也擋（例 `[jet[caption]_engine …][/caption]`）；這些過濾與拆包裝會接著發生（存檔的 kses 拿掉標籤之後包裝短代碼才露出來），所以每一種過濾後的樣子都再套一次每一種過濾與拆包裝，直到不再出現新的樣子（最多 3 輪、40 種）；另外，Elementor 元素資料、文章的內容標題摘要、JetEngine CCT 資料、Blocksy 自訂器發布，存完會讀回實際存進資料庫的值再檢查一次（跟寫入前的值與送出的值比），存檔時被過濾後才拼出來的就還原並回 `ys_mcp_data_shortcode`（新建的文章整篇刪掉；Elementor 存檔順手寫進文章內容的純文字也換回、這次存檔產生的修訂版本刪掉）；已知限制：會跑兩次短代碼的地方，第三方短代碼第一輪輸出別的內容、oEmbed 產生的內容檢查不到；Elementor 頁面上原本就有的短代碼綁元素與設定位置，搬到別的元素或設定都算新的（`element-duplicate` 同一頁一字不改的複本照收並警告）；網站原本就有的照收並警告。外掛可用 filter `ys_mcp_data_shortcodes` 再加（不能拿掉內建的）。
+- **Elementor 頁面資料**：`_elementor_` 開頭的 meta 只能用 elementor 工具或 Elementor 官方 `update-page-settings` 改，`post-meta-update`、`rest-request` 不能寫（`ys_mcp_meta_builder_owned`）。
 - **沒改的舊內容只警告**：改既有內容時，跟資料庫裡的原值比；原本就有的不安全 HTML（例如管理員自己放的追蹤碼）回警告「既有內容含不安全 HTML」、照樣寫入；這次新寫或改動的部分一律拒收。舊的不能拿來偽裝：同一個元素改了別的屬性、`<object>`／`<noscript>` 或送到外站的表單裡換了內容、屬性 JSON 的舊值搬到別的屬性、沒關好的標籤前面多塞東西，都算新的。只改元素裡的文字、不動屬性照收。
 - **套用的工具**：`post-create`／`post-update`（內容、標題、摘要）、`post-duplicate` 的新標題（原文就有的只警告）、區塊工具（`block-insert`、`block-update`、`block-delete`、`block-move`、`block-duplicate`）、Navigation（含標題）與選單項目、GreenShift 頁面（含標題）與區塊寫入、媒體的標題／說明／描述／alt、WooCommerce 商品的名稱與描述、訂單筆記、YS CART 的商品（描述、短描述、其他欄位、規格）、紀錄、設定頁與 add-on 寫入、Elementor 的設定、多語系譯文（含 AI 翻譯；原文就有的照收）、留言回覆、分類項目的名稱與描述、`content-update`、`option-update`、`module-option-patch`、網站設定、文章 meta、Rank Math schema、`rest-request`（文章類路由的內容與標題跟原值比；其他路由的參數一律檢查，小工具的 `form_data`、`instance.encoded` 解開再查）。
 - **原始 HTML 開關**：設定頁「允許有 unfiltered_html 的帳號經 MCP 寫入原始 HTML」（設定鍵 `allow_raw_html`，存在外掛自己的設定表，預設 0）打開、而且綁定帳號有 `unfiltered_html` 時，`post-create`、`post-update`、`block-insert`、`block-update` 才收不安全的 HTML，**而且一定要核准**（授權設自動也一樣）；核准單最上面用紅色列出這次要寫入的不安全 HTML，執行時只放行核准單列到的（核准後資料庫變了、多出來的照樣拒收）。其他工具不受這個開關影響。
@@ -204,6 +212,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
   - `block-update` 的陣列項目沒有 `uid`／`id` 時照位置對應：同一次又改內容又換位置（或在前面插入項目），殘留欄位會跟別的舊項目比，可能被當成新的擋下。請帶 `uid`，或分兩次改。
   - `post-duplicate` 複製內文時不跟目前的內容比（原文本來就在站上）。
   - 第三方 ability 只檢查輸入，不知道它把參數寫到哪裡、會不會轉換。
+  - 會讀資料的短代碼只看透過 MCP 寫進去的值：核心 `core/rss`、`core/latest-comments` 這類輸出外部網站或其他人（訪客留言）資料的區塊，輸出的內容不在範圍。
 
 ### 錯誤回應
 
@@ -221,19 +230,20 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 | 工具包 | 依賴 | 工具數 | 內容 |
 |--------|------|-------:|------|
-| core | 無（永遠註冊） | 95 | 網站概況、指引、站方說明（SKILLS）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（物件快取、頁面快取單頁或整站清除、transient、排程、除錯記錄）；受控 REST 通道 |
+| core | 無（永遠註冊） | 100 | 網站概況、指引、站方說明（SKILLS）；自訂欄位（`fields-schema`／`-get`／`-update`：已註冊 meta、ACF、JetEngine meta box、模組宣告的欄位，1.4.0）；文章批次匯入（`posts-import-preview`、`posts-import`：分類、主圖與內文圖片下載、Rank Math、自訂欄位，1.4.0）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（物件快取、頁面快取單頁或整站清除、transient、排程、除錯記錄）；受控 REST 通道 |
 | module | 無（永遠註冊） | 9 | 自建模組自動學習：偵測、側寫、區塊真實範例、文件（唯讀）；模組設定的讀取與葉節點修改（永遠要核准）；模組資料表的結構與唯讀查詢（個資預設遮蔽）。沒有資料表寫入工具 |
 | ys-components | 無（永遠註冊，全部唯讀） | 8 | （舊版，已由 module 取代，保留給 0.1 的授權相容）站上 ys-* 外掛的區塊、短代碼、文章類型、樣板與檔案 |
-| yscart | YS CART 3.0 以上 | 最多 63 | 後台能做的都能做、動錢的不做：商品（含多規格、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
+| yscart | YS CART 3.0 以上 | 最多 65 | 後台能做的都能做、動錢的不做：商品（含多規格、批次上架 `yscart-products-import`（每列可帶頁籤，1.4.0）、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
 | ysmenu | YS MENU（API v1） | 3 | 狀態、設定、權限檢查（全部唯讀） |
-| woocommerce | WooCommerce | 16 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准 |
-| elementor | Elementor | 12 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
-| greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別要核准（`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
+| woocommerce | WooCommerce | 22 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准；批次上架與匯入（1.4.0）：`woocommerce-products-import-preview`／`-import`（列資料，最多 50 列）、`-import-file`（CSV，背景分段）、`import-job-get`／`-cancel`、`products-bulk-status`；上架或改已上架商品只限網站管理員核准 |
+| elementor | Elementor | 13 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。動態標籤（`dynamic` 參數與 `elementor-dynamic-tags-list`：文章欄位、ACF、JetEngine；會執行程式或讀網址參數、使用者資料的標籤與資料來源不開放，1.4.0）；JetEngine listing 範本可編。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
+| jetengine | JetEngine | 8～12 | 自訂內容類型（CCT 模組開著才有：列表、項目列表、存、刪（永遠核准））、選項頁讀寫、關聯查詢與連結、Query Builder 與 listing 範本列表；寫入預設要核准；meta box 欄位接到 core 的欄位工具（1.4.0） |
+| greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別是破壞性、預設要核准（全域類別 1.4.0 起不在永遠要核准，可以改自動；`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
 | rankmath | Rank Math | 13～24 | 文章 SEO 讀寫（含麵包屑標題、基石內容、主要分類、唯讀 SEO 分數）、索引設定（破壞性）；分類項目 SEO 讀寫（Rank Math 有 SEO 欄位的分類法都可以，含自訂分類法；改 robots、advanced_robots 或 canonical 一律核准）；作者頁 SEO 讀寫（`author-seo-get`、`author-seo-update`）；社群分享讀寫（`social-get`、`social-update`，文章、分類項目、作者頁）；schema 讀寫與刪除（`post-schema-delete` 一律核准）要 Schema 模組開著；全站設定（`settings-get`、`settings-update`，白名單、不回金鑰，寫入一律核准）與模組開關（`modules-list`、`module-toggle`，一律核准）；轉址（`redirects-list`／`-get`／`-create`／`-update`／`-delete`）、404 紀錄（`404-list`、`404-delete`）、IndexNow（`indexnow-submit`，一律核准）在對應模組開著時才有 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |
 | updraftplus | UpdraftPlus（免費版即可） | 3 | 最近的備份與遠端儲存類型（唯讀）、觸發只備份資料庫（預設要核准，回傳工作 ID，在背景跑）、查備份進度（唯讀）；不提供還原、刪除備份、改設定。破壞性操作核准後先備份見「破壞性操作前先備份」 |
-| blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（一定要核准；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准；預設只換回那次改到的鍵，`full` 才整份換回）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
+| blocksy | Blocksy 主題（或子主題）啟用中 | 8 | 讀取：`blocksy-settings-get` 讀主題設定（頁首選單綁定與層數、下拉寬度與互動、調色盤、容器寬度、內容樣式；要 `edit_theme_options`）、`blocksy-post-options-get` 讀單篇版面設定（要 `read_post`），都回 `revision`；輸出遮蔽秘密、上限約 60 KB。寫入（1.1.0，授權分組「改全站外觀」，要 `edit_theme_options`）：只走 WordPress 自訂器草稿，`blocksy-changeset-draft`（白名單：頁首頁尾建構器的元件與擺放、黏住與透明頁首、調色盤、字型、容器寬度、各頁型版面；帶 `based_on_revision`）、`blocksy-changeset-get`、`blocksy-changeset-discard`、`blocksy-changeset-publish`（1.4.0 起是寫入，依授權設定，預設自動；發布前存快照、發布後逐鍵讀回）、`blocksy-restore`（一定要核准；預設只換回那次改到的鍵，`full` 才整份換回）、`blocksy-post-options-update`（單篇設定白名單鍵）。小工具草稿的發布也用這裡的工具 |
 
 工具數是定義數（core 含 SKILLS 的兩個；「最多」與範圍＝依 add-on 或模組開關而定）。站上實際註冊的工具用 `wp ys-mcp tools` 列出。
 
@@ -373,6 +383,34 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - 自建模組：資料表有名稱不是英數與底線的文字欄位（中文、空白、連字號…，白名單外的也算）時，整張表不能查（`ys_mcp_table_odd_column`）；要開放請改欄名或提供模組自己的 ability。
 - 自建模組：前綴核對的「自己原始碼定義的識別字」只略過 `vendor`、`node_modules` 這類資料夾；複製在別的資料夾（例 `lib/`）的第三方函式庫，常數與類別名稱也算模組自己的。函式庫請放 `vendor/`。
 - 自建模組：錯誤紀錄的路徑遮蔽是字串比對，協定相對網址（`//cdn.example.com/a/b`）也會被換成 `…/b`；鍵值表的鍵只抓前 65 字、開頭有空白又超過 64 字時，同列值欄位一律遮蔽（看不到全文，保守處理）。
+- 存完讀回再檢查會讀資料的短代碼，不過時會還原（1.4.0）。還原的限制如下：
+  - 存檔時其他外掛已經做的事（通知、同步、計數）換不回來，文章的修改時間（`post_modified`）也留著。
+  - 文章的條件寫入只比對標題、內容、摘要；檢查期間別人只改了其他欄位時，那些欄位一樣會換回。
+  - YS CART 商品與頁籤、Blocksy、JetEngine CCT 的還原是先讀再寫（讀到的跟存完讀回的不同就不蓋）。中間被改的空檔很短，但沒有資料庫層的條件寫入。
+  - 文章列與 Elementor 元素資料的條件寫入用 `BINARY` 比對（欄位的定序不分大小寫，別人只改了大小寫也算改過）。
+  - `revision-restore` 一起寫回的 meta（核心的 revisioned meta、Elementor 與 ACF 存在修訂版的欄位）跟文章列一起檢查、一起換回；換回 meta 的條件是資料庫裡還是這次寫進去的列。每個鍵在一個交易裡換（讀列時 `FOR UPDATE`），逐列用 `meta_id` 加 `BINARY` 值條件刪除再寫回；資料表不支援交易時，刪不到的（被改過）就把已經刪的照原值寫回、不換（`meta_id` 會變）。值是 `NULL` 的列照 `NULL` 寫回。
+  - 換回狀態或日期時會重排排程發佈（還原後是排程的照還原後的日期再排）。
+  - 全站頁籤這次刪掉的列沒辦法復原（YS CART 不能用原來的 id 加回去）。
+  - YS CART 商品修改時，描述、短描述以外的欄位與圖片照存，訊息會列出這些欄位。
+  - `post-create` 先存草稿、檢查通過才發佈；其他外掛看到的狀態轉換是草稿改成發佈，不是新建就發佈。JetEngine CCT 對應的單篇文章由 JetEngine 直接用要求的狀態建立，沒有先存草稿。
+  - 請求中途結束（逾時、致命錯誤）時，只有文章、媒體與 Elementor 頁面（含 `revision-restore` 寫回的 meta）會在 shutdown 還原，YS CART、Blocksy、JetEngine CCT 不會。shutdown 的條件是資料庫裡還是這個請求寫進去的值（寫入時記下的標題、內容、摘要與元素資料；文章從 `wp_insert_post_data`、媒體從 `wp_insert_attachment_data` 記），之後又被別人改過、或沒有記到寫入就不動。程序被直接結束、shutdown 沒跑到時也不會還原。
+  - 存完讀回再檢查分兩組比：會執行短代碼的欄位（內容、描述、頁籤內容、Elementor 元素）一組，不會執行的（標題、摘要、短描述、頁籤標題）一組；舊短代碼從不會執行的欄位搬到會執行的欄位算新的。
+- 短代碼檢查的固定點有上限：3 輪、40 種樣子。
+  - 用完時，或算樣子時正則出錯，改用保守檢查。保守檢查對原文不照過濾的順序反覆拿到不再變，最多 64 趟：標籤（kses 與 `strip_tags` 兩種切法）、註解、`script`／`style`（只拿掉標籤或連內容）、`%xx`（`%5b`／`%5d` 換成括號或全部刪掉）、反斜線（拿掉或 `stripcslashes`）、控制字元、其他已註冊的短代碼（換成包住的內容或整段拿掉；排在每一趟的最後或最前面），十進位實體 `&#91;`／`&#93;` 換成括號。控制字元排在標籤之前（kses 的順序）。有分歧的步驟兩種都算、取多的。十六進位實體 `&#x5B;` 不換也不刪（照字面顯示的寫法）。
+  - 兩邊用同一把尺：已經展開的樣子與保守檢查都數「`[` 加名稱」（前綴就算）與開頭就是名稱，名稱含 `elementor-template`；保守檢查拿掉的片段（標籤屬性、註解、包裝短代碼）裡的名稱照樣算，片段也先拿掉反斜線、控制字元、`%xx`、換實體再數一次。保守檢查數到的比已經展開的樣子多就整段拒收。64 趟還沒拿完、或正則出錯也整段拒收。
+  - 拆其他已註冊的短代碼照 WordPress 的結果：只有一邊多一個方括號（`[[包裝]…` 或 `…[/包裝]]`）時，那個括號留在輸出裡（`do_shortcode_tag()` 的寫法）。包夾的結尾位置事先列好，沒有結尾的開頭不往後找。
+  - 保守檢查是近似，只涵蓋上面列的步驟；kses 對屬性值的改寫、核心以外的 pre_kses 外掛做的事不在裡面。
+  - 保守檢查寧可多擋：內容很複雜、用完了額度，又有只靠保守檢查才拼得出的名稱（包括實際上不會發生的步驟組合）時會誤擋。遇到時請把那段拆開寫。
+- 固定點裡的 kses 有省時捷徑：一段文字的每個標籤都出現在之前整段 kses 不會改的文字裡，而且只有核心的 pre_kses 時，就直接當作 kses 不會改。跟真的 kses 只差在實體的寫法，不會多出或少掉方括號與名稱。以前固定算的那幾種樣子一定用真的 kses。
+- 短代碼檢查最後一道是實際執行偵測（1.4.0）：上面的靜態檢查之後，會跑短代碼的文字用 WordPress 真的 `do_shortcode` 跑最多 3 輪（輸出不變就停），每輪之前另外套 `wp_kses_post`、`stripcslashes`、解 HTML 實體（十六進位 `&#x5B;`／`&#x5D;` 不解），組合最多 64 次。被拒的短代碼（含 `ys_mcp_data_shortcodes` 加的、`jet-engine` 連字號寫法、判斷不過的 `elementor-template`）在 `pre_do_shortcode_tag` 最前面攔下、不執行，攔到的跟寫入前的值同樣跑出來的比，多出來的拒收（存完讀回的還原）。寫入前檢查、存完讀回再檢查、Elementor 元素指紋都有這一道。
+  - **第三方短代碼在偵測裡會真的執行**：等同匿名訪客看這一頁（偵測期間目前帳號換成 0、`global $post` 換成存的那一篇，寫入前檢查時是 `null`），核心的 `gallery`、`playlist`、`audio`、`video`、`caption`、`embed` 照常跑；直接輸出的用 output buffer 收掉，警告不輸出，結束一定還原帳號、`$post`、filter 與 buffer。短代碼本身在顯示時就有寫入副作用（例如計數、記錄、寄信、建立工作階段）的外掛，偵測時也會發生一次；公開的 `elementor-template` 在偵測裡不輸出內容。站上有這種短代碼時請留意。
+  - 偵測時短代碼丟例外、`do_shortcode` 出錯或正則出錯：那一段當有發現（新的拒收；內容一字不差的舊內容照收）。站上沒註冊的被拒名稱，偵測期間暫時註冊成空的（外掛之後才啟用也擋），結束拿掉。
+  - 時間與大小上限：一次檢查（靜態檢查加實際執行偵測）最多 5 秒（filter `ys_mcp_shortcode_check_seconds`，秒），一段文字最多 2 MB 送進偵測（filter `ys_mcp_shortcode_probe_bytes`，位元組）。超過時，寫入前檢查保守拒收（請把內容拆小，分幾次寫入），存完讀回再檢查當有發現並還原；跟舊內容一字不差的字串不檢查、照收。一次 `do_shortcode` 跑到一半不能中斷：大量沒有結尾的包裝短代碼（例如上萬個沒有 `[/caption]` 的 `[caption …]`）會讓 WordPress 的 `do_shortcode` 本身跑好幾秒（前台顯示這頁也一樣慢），檢查可能超過上限被拒收。
+  - 存完讀回再檢查時，不會執行短代碼的那一組欄位（標題、摘要、短描述、頁籤標題）照舊只有靜態檢查；寫入前檢查分不出欄位會不會執行短代碼，有 `[` 的字串都跑。
+  - 偵測只看 `do_shortcode` 這條路：短代碼以外的輸出管線（例如外掛自己解析文字、在 `the_content` 以外的地方組字串）不在裡面；YS CART 描述前台不跑短代碼，也照樣跑這道（多擋不少擋）。
+  - 偵測的新舊比對以指紋計數為準、不分位置與轉換路徑：頁面上本來就有同一個被拒短代碼（例如管理員寫的教學段落），而且只在轉換後才會執行時，新內容裡同一個短代碼可能被當成舊的照收（只警告）。經 MCP 新寫入的一定先經過檢查，所以只有站上原本就有的內容會這樣。
+  - 偵測會在寫入前、舊內容、存完讀回各跑一次（Elementor 另算元素前後指紋），顯示時就有副作用的第三方短代碼可能發生不只一次；會直接結束程式、轉址、送 header 或 cookie 的短代碼，在存完讀回時可能讓這次寫入被當成中途結束（文章類由 shutdown 換回，YS CART 不會）。偵測時是 REST 情境，沒有主查詢、也不在 `the_content` 裡，跟真的前台不完全相同。
+- 送出沒有正常完成、事後用 SKU 或名稱找到的 YS CART 商品（不一定是這次建立的），再檢查不過時不整筆刪掉，只清空描述與短描述（狀態不動），請到後台核對。
 - 結構化內容：寫入只改 post meta，不更新文章的修改時間；沒有持久 ID 的模型（ys-product-builder）uid 依內容推導，改過就變。ys-product-builder 的清理會丟掉它不認得的樣式鍵（例如渲染器有讀的 `overlay_color`），任何一次寫入都會連帶拿掉，核准單與回傳列成警示。
 
 ## WP-CLI
@@ -440,7 +478,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | `src/Tools/Skills/` + `docs/skills-spec.md` | SKILLS：YAML 前言最小解析、資料夾掃描與路徑防護、三層覆蓋與快取、`skills-list`／`skill-get`、related_skills、`.json` 區塊範例；規格跟著打包 |
 | `src/Tools/Content/` + `docs/content-model.md` | 結構化內容模型的契約、工具、寫前備份；規範跟著打包 |
 
-資料表（`{prefix}ys_mcp_*`）：settings、agents、grants、approvals、audit、clients、codes、tokens、backups、cache（資料表版本 4：grants 加 `resource_type`，工具授權與 REST 路由授權共用一張表；版本 7：backups 存結構化內容的寫前備份；版本 8：cache 快取表、版本號改存設定表；版本 9：approvals 加執行前備份的 `backup_state`、`backup_job`、`backup_note`、`backup_at`）。
+資料表（`{prefix}ys_mcp_*`）：settings、agents、grants、approvals、audit、clients、codes、tokens、backups、cache（資料表版本 4：grants 加 `resource_type`，工具授權與 REST 路由授權共用一張表；版本 7：backups 存結構化內容的寫前備份；版本 8：cache 快取表、版本號改存設定表；版本 9：approvals 加執行前備份的 `backup_state`、`backup_job`、`backup_note`、`backup_at`；版本 10：jobs 匯入的背景工作，1.4.0）。
 
 ### 資料存放
 
@@ -452,6 +490,9 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | 資料表版本 | `ys_mcp_settings` 的 `_db_version` 列（不在設定預設值裡，設定頁與 `YSSettings::set()` 碰不到）。表還沒建時讀不到這一列＝要建表；表被刪或還原成舊備份時下一次載入會自己重建。同表的 `_tables_checked_at` 列記上次檢查表在不在的時間：超過一天就查一次，只刪了某張表（例如快取表）也會補建 |
 | 代理、授權、核准單、稽核、OAuth、結構化內容的寫前備份 | 各自的表（agents、grants、approvals、audit、clients、codes、tokens、backups） |
 | 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時）、UpdraftPlus 備份工作紀錄（`updraft_job:<工作 ID>`，7 天，1.1.0） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |
+| 商品匯入的背景工作（工作紀錄、進度、每段結果；完成 7 天或建立 30 天後由每日清理刪，1.4.0） | `ys_mcp_jobs` |
+| 匯入的執行鎖（整批、單列、圖片，1.4.0） | 不存：資料庫 `GET_LOCK`（同一條連線拿多把，要 MySQL 5.7.5／MariaDB 10.0.2 以上） |
+| 匯入寫到一半的標記（1.4.0） | 商品的 post meta `_ys_mcp_import_partial`（帶工作、行號、時間與簽章）、文章的 `_ys_mcp_post_import_partial`；中斷後下一次匯入把核對通過的半成品移到垃圾桶，不永久刪除。`_ys_mcp_` 開頭的 meta 不能經受控 REST 通道寫入 |
 | AI 翻譯一頁的執行鎖 | 不存：資料庫 `GET_LOCK`（鎖名含站台雜湊，請求結束或中斷時資料庫自己放掉） |
 | 預覽連結權杖 | 文章的 post meta `_ys_mcp_preview_tokens`（跟著文章） |
 

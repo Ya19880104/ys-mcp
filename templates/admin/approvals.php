@@ -88,6 +88,9 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 		<?php if ( ! $ys_mcp_self ) : ?>
 			<div class="ys-admin-note ys-admin-note--warning"><p>你的角色設定為「只有管理員能核准」：你可以看內容、拒絕自己的單；核准要請網站管理員在「MCP 系統設定 → 核准佇列」處理。</p></div>
 		<?php endif; ?>
+		<?php if ( $ys_mcp_own && YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
+			<p class="ysca-field__hint">依核准規則：<?php echo esc_html( YSApprovalRules::LABELS[ YSApprovalRules::NONE ] ); ?>。你的 AI 呼叫大多直接執行、不會在這裡建單；這裡只會出現「永遠要核准」的工具與依輸入算破壞性的呼叫（要網站管理員核准）、寫入原始 HTML 的呼叫（你可以核准），以及系統為了先備份資料庫代為核准的單。</p>
+		<?php endif; ?>
 		<?php if ( $ys_mcp_console ) : ?>
 			<div class="ys-admin-note ys-admin-note--info"><p><?php echo esc_html( YSConsoleAccess::MANAGE === ( $ys_mcp['level'] ?? '' ) ? '「永遠要核准」的工具只有網站管理員能核准；你自己的單照你的角色的核准規則；綁定帳號權限比你高的單要由網站管理員處理。' : '你的主控台權限是「檢視」：可以看核准單，不能核准或拒絕。' ); ?></p></div>
 		<?php endif; ?>

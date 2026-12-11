@@ -13,10 +13,12 @@
  *
  * @package YangSheep\MCP
  *
- * @var array<string, mixed> $ys_mcp ctx（admin／connect）、grant_groups、lock、agent（不是 embed 時要有）、embed（選填）、id（選填，元素 id 前綴）。
+ * @var array<string, mixed> $ys_mcp ctx（admin／connect）、grant_groups、lock、agent（不是 embed 時要有）、embed（選填）、id（選填，元素 id 前綴）、
+ *                            approval_rule（選填，1.4.0：none 時加一行「依核准規則：不用核准（直接執行）」）。
  */
 
 use YangSheep\MCP\Admin\YSAdminMenu;
+use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Policy\YSToolScope;
 use YangSheep\MCP\Tools\Modules\YSModuleRegistry;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
@@ -65,6 +67,9 @@ if ( isset( $ys_mcp['grant_groups']['ys-mcp-module'] ) ) {
 	</div>
 	<p class="ysca-field__hint">分類左邊的勾選框是「全選」。全選、「全部」與預設組合只勾<?php echo esc_html( $ys_mcp_is_admin ? '在綁定帳號權限上限內、帳號也有權限' : '你可以用' ); ?>的工具；破壞性與規定要核准的工具維持「要核准」，其他設成「自動」，你手動改過的模式不會被蓋掉。</p>
 	<p class="ys-mcp-grantpicker__summary" data-ys-mcp-grant-summary role="status" aria-live="polite">已選 <?php echo esc_html( (string) $ys_mcp_picked ); ?> 支工具，其中 <?php echo esc_html( (string) $ys_mcp_approval ); ?> 支要核准。</p>
+	<?php if ( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
+		<p class="ysca-field__hint">依核准規則：<?php echo esc_html( YSApprovalRules::LABELS[ YSApprovalRules::NONE ] ); ?>。<?php echo esc_html( $ys_mcp_is_admin ? '綁定帳號' : '你' ); ?>的 AI 呼叫設「要核准」也直接執行；標「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。</p>
+	<?php endif; ?>
 	<?php foreach ( (array) $ys_mcp['grant_groups'] as $ys_mcp_cat => $ys_mcp_rows ) : ?>
 		<?php
 		++$ys_mcp_group_no;

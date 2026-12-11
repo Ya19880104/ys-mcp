@@ -418,14 +418,24 @@ final class YSPostLifecycleTools {
 		}
 		// 自訂欄位（含精選圖片 _thumbnail_id、範本 _wp_page_template）。
 		$copied = 0;
+		$metas  = [];
 		foreach ( get_post_meta( $source->ID ) as $key => $values ) {
 			$key = (string) $key;
 			if ( in_array( $key, self::DUPLICATE_SKIP_META, true ) || 0 === strpos( $key, '_wp_trash_' ) ) {
 				continue;
 			}
 			foreach ( (array) $values as $value ) {
+				$metas[ $key ][] = maybe_unserialize( $value );
 				add_post_meta( $new_id, $key, wp_slash( maybe_unserialize( $value ) ) );
 				++$copied;
+			}
+		}
+		// 1.4.0 補審：複製的自訂欄位也跑會讀資料的短代碼檢查。跟內文、摘要一樣以原文為準（原文就有、原樣複製的只警告）：
+		// 參數一個字都沒變，複本讀到的跟原文一樣；擋下來反而不能複製用 ACF、Elementor 短代碼的頁面。
+		if ( [] !== $metas ) {
+			$meta_warn = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $metas, $metas, 'meta' );
+			if ( is_array( $meta_warn ) ) {
+				$copy_warnings = array_merge( $copy_warnings, $meta_warn );
 			}
 		}
 		$post = get_post( $new_id );
@@ -804,9 +814,60 @@ final class YSPostLifecycleTools {
 		$rev    = $plan['rev'];
 		$saved  = wp_revisions_enabled( $post ) ? wp_save_post_revision( $post->ID ) : 0;
 		$before = is_int( $saved ) ? $saved : YSContentWriter::latest_revision( $post->ID );
+		// 1.4.0 複審 D1：還原也是一次存檔（kses、其他外掛的 filter）：存完讀回再檢查會讀資料的短代碼，不過就整列換回還原前。
+		// 1.4.0 複審 D2 S5：wp_restore_post_revision 也寫回 meta（核心的 revisioned meta、Elementor 的 _elementor_data 等、ACF 的欄位）：
+		// 這些鍵寫入前先記下原始列，存完一起讀回再檢查；不過（文章列或 meta 任一個）就條件換回兩者（資料庫還是這次寫進去的才換）。
+		$keys        = self::restored_meta_keys( $post, $rev );
+		$meta_before = YSPostRollback::meta_rows( $post->ID, $keys );
+		$snap        = YSPostRollback::snapshot( $post->ID );
+		if ( null !== $snap ) {
+			YSPostRollback::arm(
+				$post->ID,
+				$snap,
+				'文章',
+				static fn( array $meta ): string => YSPostRollback::meta_restore_if( $post->ID, $meta_before, $meta ),
+				$keys
+			);
+		}
 		$result = wp_restore_post_revision( $rev->ID );
 		if ( ! $result || is_wp_error( $result ) ) {
+			YSPostRollback::disarm( $post->ID );
 			return new \WP_Error( 'ys_mcp_revision_restore_failed', '還原修訂版失敗' . ( is_wp_error( $result ) ? '：' . $result->get_error_message() : '。' ) );
+		}
+		if ( null !== $snap ) {
+			$label      = '文章 #' . $post->ID;
+			$text       = null;
+			$meta_after = YSPostRollback::meta_rows( $post->ID, $keys );
+			$errors     = array_filter(
+				[
+					YSPostRollback::find(
+						$post->ID,
+						$snap,
+						[
+							'post_content' => (string) $rev->post_content,
+							'post_title'   => (string) $rev->post_title,
+							'post_excerpt' => (string) $rev->post_excerpt,
+						],
+						$label,
+						null,
+						$text
+					),
+					$meta_after === $meta_before ? null : \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored(
+						self::decode_meta( $meta_after ),
+						self::decode_meta( $meta_before ),
+						self::decode_meta( YSPostRollback::meta_rows( $rev->ID, $keys ) ),
+						$label . ' 還原時一起寫回的 meta',
+						null,
+						get_post( $post->ID ) // 1.4.0 複審 D3：實際執行偵測時 global $post 是這一篇。
+					),
+				]
+			);
+			if ( [] !== $errors ) {
+				$undo = YSPostRollback::meta_restore_if( $post->ID, $meta_before, $meta_after ) . YSPostRollback::undo( $post->ID, $snap, $text );
+				YSPostRollback::disarm( $post->ID );
+				return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( \YangSheep\MCP\Security\YSShortcodeGuard::combine( ...array_values( $errors ) ), $undo );
+			}
+			YSPostRollback::disarm( $post->ID );
 		}
 		$stored = YSContentWriter::stored_content( $post->ID );
 		$warn   = YSContentWriter::readback_matches( (string) $rev->post_content, $stored ) ? [] : [ '還原後的內容和修訂版不完全相同（綁定帳號沒有 unfiltered_html，WordPress 存檔時過濾了部分標籤）。' ];
@@ -837,6 +898,7 @@ final class YSPostLifecycleTools {
 	 *
 	 * 0.3.0-beta.10：修訂版的標題、內文、摘要跟目前的比（YSHtmlGuard）：目前內容就有的不安全 HTML 只警告，
 	 * 修訂版裡有、目前沒有的（還原會重新放回去的）拒收。以前不查，舊修訂版裡的 ‹script› 可以經 MCP 還原回來。
+	 * 1.4.0 補審：修訂版的 meta（還原時一起寫回）也查會讀資料的短代碼。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array{post: \WP_Post, rev: \WP_Post, warnings: string[]}|\WP_Error
@@ -862,6 +924,22 @@ final class YSPostLifecycleTools {
 			}
 			$warnings = array_merge( $warnings, $check );
 		}
+		// 1.4.0 補審：還原也會寫回修訂版存的 meta（wp_post_revision_meta_keys 登錄的鍵；ACF、Elementor 會把自己的欄位、_elementor_data 存在修訂版、
+		// 還原時寫回）。修訂版的 meta 跟目前的值比，檢查會讀資料的短代碼：目前就有的只警告，修訂版裡有、目前沒有的拒收。
+		$rev_meta = [];
+		$now_meta = [];
+		foreach ( get_post_meta( $rev->ID ) as $key => $values ) {
+			$key              = (string) $key;
+			$rev_meta[ $key ] = array_map( 'maybe_unserialize', (array) $values );
+			$now_meta[ $key ] = get_post_meta( $post->ID, $key, false );
+		}
+		if ( [] !== $rev_meta ) {
+			$check = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $rev_meta, $now_meta, '修訂版 #' . $rev->ID . ' 的 meta' );
+			if ( is_wp_error( $check ) ) {
+				return $check;
+			}
+			$warnings = array_merge( $warnings, $check );
+		}
 		return [
 			'post'     => $post,
 			'rev'      => $rev,
@@ -870,6 +948,32 @@ final class YSPostLifecycleTools {
 	}
 
 	/* ───────────── 內部 ───────────── */
+
+	/**
+	 * 1.4.0 複審 D2 S5：wp_restore_post_revision 可能寫回的 meta 鍵：修訂版上有的鍵（Elementor、ACF 照修訂版複製）加上這個類型的
+	 * revisioned meta（核心會整個鍵換成修訂版的，修訂版沒有就刪掉）。編輯鎖、Elementor 自己會重產的 CSS 與元素快取不算。
+	 *
+	 * @param \WP_Post $post 文章。
+	 * @param \WP_Post $rev  修訂版。
+	 * @return string[]
+	 */
+	private static function restored_meta_keys( \WP_Post $post, \WP_Post $rev ): array {
+		$keys = array_map( 'strval', array_keys( (array) get_post_meta( $rev->ID ) ) );
+		if ( function_exists( 'wp_post_revision_meta_keys' ) ) {
+			$keys = array_merge( $keys, array_map( 'strval', (array) wp_post_revision_meta_keys( $post->post_type ) ) );
+		}
+		return array_values( array_diff( array_unique( $keys ), [ '_edit_lock', '_edit_last', '_elementor_css', '_elementor_element_cache' ] ) );
+	}
+
+	/**
+	 * meta 原始列解序列化（短代碼檢查用）。
+	 *
+	 * @param array<string, array<int, string|null>> $rows YSPostRollback::meta_rows()（1.4.0 複審 D3：NULL 的列是 null）。
+	 * @return array<string, array<int, mixed>>
+	 */
+	private static function decode_meta( array $rows ): array {
+		return array_map( static fn( array $values ): array => array_map( 'maybe_unserialize', $values ), $rows );
+	}
 
 	/**
 	 * 網站時區的日期字串 → Y-m-d H:i:s。

@@ -3,7 +3,8 @@
  * greenshift 工具包（規格 §1）
  *
  * 唯讀：site-info、classes-list、class-get、palette-get、page-read、markup-validate、local-css-audit。
- * 寫入：page-create（只建草稿）、block-update、local-css-set；破壞性：page-write（整頁）、class-upsert（全站，永遠要核准）。
+ * 寫入：page-create（只建草稿）、block-update、local-css-set；破壞性：page-write（整頁）、class-upsert（全站；1.4.0 起不在「永遠要核准」，
+ * 新授權預設要核准，管理員可以改自動，本人依核准規則可以核准自己的單）。
  * 寫入一律拒收 inline style、<style>、<script>、事件屬性；CSS 拒收 <、@import、expression() 等（規格 §1.3）。
  *
  * @package YangSheep\MCP\Tools\GreenShift
@@ -295,9 +296,10 @@ final class YSGreenShiftPack extends YSAbstractPack {
 			'class-upsert'    => [
 				'label'        => '新增或修改全域類別',
 				'description'  => '新增或修改 GreenShift 全域類別，全站所有用到它的頁面立即生效。名稱要用站上允許的前綴（預設 ys-），不能跟模組宣告的樣式類別（classes-list 的 source=module，含 modifiers）同名，也不能用模組的保留前綴（reserved_prefixes）開頭，也不能是模組前台 .css 裡的類別選擇器（class_in_module_css，例如模組 CSS 裡的 ys-sec：全站生效會蓋掉模組的樣式）。新增時 expected_class_hash 填 "new"；修改時填 greenshift-class-get 的 hash。不提供刪除與改名（改名＝新增一個再改頁面）。GreenShift 自己的類別清單 greenshift_global_classes 存在時一併依 value 換掉或補上（回應 global_classes_copy）。',
+				// 1.4.0：不在「永遠要核准」（站主自己維護全站外觀）。寫入前沒有可以還原的快照、也沒有還原工具（只有核准單預覽看得到改之前的 CSS，
+				// 讀回失敗才自動換回），所以維持破壞性：新授權預設要核准，管理員可以改自動，本人依核准規則可以核准自己的單。
 				'risk'         => YSAbilityPolicy::RISK_DESTRUCTIVE,
 				'capability'   => 'edit_theme_options',
-				'always_approval' => true,
 				'input_schema' => [
 					'type'                 => 'object',
 					'properties'           => [

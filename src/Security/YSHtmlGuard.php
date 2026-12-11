@@ -51,6 +51,10 @@
  * - 元素的簽名先把屬性照名稱排序（只換屬性順序不算改）。
  * - 錯誤帶 data.details（每個發現的種類、欄位、區塊路徑與名稱、屬性），YSToolCaller 放進 structuredContent。
  *
+ * 1.4.0：check_document()、check_value() 也檢查會讀資料的短代碼（YSShortcodeGuard：jet_engine、jet_engine_data、acf…，
+ * 錯誤碼 ys_mcp_data_shortcode，新舊比對同一套），所以所有經這兩個方法的寫入（文章、區塊、GreenShift、YS CART、WooCommerce、
+ * meta、option、選單、第三方 ability 的參數…）都會套到。
+ *
  * @package YangSheep\MCP\Security
  */
 
@@ -233,12 +237,18 @@ final class YSHtmlGuard {
 	 * @return string[]|\WP_Error 警告。
 	 */
 	public static function check_document( string $content, string $old, string $field, bool $raw_ok = false ) {
+		// 1.4.0：會讀資料的短代碼（YSShortcodeGuard；jet_engine、acf…）：新出現的拒收（不吃允許原始 HTML、不能核准），舊的只警告。
+		$data = YSShortcodeGuard::check_document( $content, $old, $field );
+		if ( is_wp_error( $data ) ) {
+			return $data;
+		}
 		$new = self::scan_document( $content );
 		if ( [] === $new ) {
-			return [];
+			return $data;
 		}
 		$split = self::diff( $new, '' === $old ? [] : self::scan_document( $old ) );
-		return self::decide( self::locate( $content, $split['fresh'] ), self::locate( $content, $split['legacy'] ), $field, $raw_ok );
+		$html  = self::decide( self::locate( $content, $split['fresh'] ), self::locate( $content, $split['legacy'] ), $field, $raw_ok );
+		return is_wp_error( $html ) ? $html : array_values( array_merge( $data, $html ) );
 	}
 
 	/**
@@ -281,9 +291,15 @@ final class YSHtmlGuard {
 	 * @param array<int, array<int, string|int>> $text_paths 0.3.0-beta.12：確定是純文字、不會放進網址的欄位（從根算起的鍵路徑，'*'＝任何鍵；
 	 *                          例 [ [ 'title' ], [ 'attributes', '*', 'values', '*' ] ]）。符合的字串不看危險網址（url_depth 以內也一樣），
 	 *                          HTML、事件屬性、逃出引號照查。呼叫端要寫明為什麼是純文字（前台怎麼跳脫輸出）。
+	 * @param bool   $shortcodes 1.4.0：也檢查會讀資料的短代碼（YSShortcodeGuard，同一個舊值比對）。Elementor 元素設定給 false：
+	 *                          那邊的舊值是整頁的元素指紋（YSElementorRules::literal_fingerprints），由 Elementor 寫入工具自己比。
 	 * @return string[]|\WP_Error 警告。
 	 */
-	public static function check_value( $value, $old, string $field, bool $raw_ok = false, int $url_depth = -1, array $text_paths = [] ) {
+	public static function check_value( $value, $old, string $field, bool $raw_ok = false, int $url_depth = -1, array $text_paths = [], bool $shortcodes = true ) {
+		$data = $shortcodes ? YSShortcodeGuard::check_value( $value, $old, $field ) : [];
+		if ( is_wp_error( $data ) ) {
+			return $data;
+		}
 		// 0.3.0-beta.10：最外層的單一值用欄位名當鍵（tagline、title 這類文字欄位不看危險網址；value、data、params 這類照看）。
 		self::$url_depth  = $url_depth;
 		self::$text_paths = [];
@@ -296,7 +312,7 @@ final class YSHtmlGuard {
 		try {
 			$new = self::scan_value( $value, $field, 0, '', $url_depth >= 0 ? null : $field );
 			if ( [] === $new ) {
-				return [];
+				return $data;
 			}
 			self::$key_path = [];
 			$prev           = null === $old ? [] : self::scan_value( $old, $field, 0, '', $url_depth >= 0 ? null : $field );
@@ -306,7 +322,8 @@ final class YSHtmlGuard {
 			self::$key_path   = [];
 		}
 		$split = self::diff( $new, $prev );
-		return self::decide( $split['fresh'], $split['legacy'], $field, $raw_ok );
+		$html  = self::decide( $split['fresh'], $split['legacy'], $field, $raw_ok );
+		return is_wp_error( $html ) ? $html : array_values( array_merge( $data, $html ) );
 	}
 
 	/**

@@ -11,10 +11,11 @@
  *
  * @package YangSheep\MCP
  *
- * @var array<string, mixed> $ys_mcp 見 YSConnectPage::data_for( 'connections' )：clients、grant_groups、lock、summary、guide。
+ * @var array<string, mixed> $ys_mcp 見 YSConnectPage::data_for( 'connections' )：clients、grant_groups、lock、approval_rule（1.4.0）、summary、guide。
  */
 
 use YangSheep\MCP\Admin\YSAdminMenu;
+use YangSheep\MCP\Policy\YSApprovalRules;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -114,6 +115,7 @@ $ys_mcp_n     = 0;
 							AI 只能用你勾的工具。你的權限上限：<strong><?php echo esc_html( (string) $ys_mcp['summary'] ); ?></strong>；超出上限或你的帳號沒有權限的工具不能勾。
 							「自動」＝直接執行；「要核准」＝先送核准單，到「我的核准單」核准後才執行。
 							<?php echo ! empty( $ys_mcp['lock'] ) ? esc_html( '你的角色設定為「只有管理員能核准」：破壞性工具一律要核准，由網站管理員核准。' ) : ''; ?>
+							<?php echo YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ? esc_html( '依核准規則：' . YSApprovalRules::LABELS[ YSApprovalRules::NONE ] . '。你的 AI 呼叫不開核准單，「要核准」也直接執行；「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。' ) : ''; ?>
 						</p>
 					</div>
 					<?php
@@ -123,6 +125,7 @@ $ys_mcp_n     = 0;
 							'ctx'          => 'connect',
 							'grant_groups' => $ys_mcp['grant_groups'],
 							'lock'         => $ys_mcp['lock'],
+							'approval_rule' => $ys_mcp['approval_rule'] ?? '',
 							'embed'        => true,
 							'id'           => 'ys-mcp-cm-g',
 						]

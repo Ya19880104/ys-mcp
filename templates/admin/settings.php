@@ -68,7 +68,7 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 					<input type="checkbox" name="updraft_pre_backup" value="1" <?php checked( (int) $ys_mcp_s['updraft_pre_backup'], 1 ); ?>>
 					<span class="slider"></span>
 				</span>
-				<span class="ys-admin-switch__text"><strong>執行破壞性操作前，先用 UpdraftPlus 備份資料庫</strong>只對要核准的破壞性工具（含「永遠要核准」的工具）作用；授權設成自動、不用核准的不會先備份。核准單預覽會寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」，稽核紀錄會記下備份的工作 ID。</span>
+				<span class="ys-admin-switch__text"><strong>執行破壞性操作前，先用 UpdraftPlus 備份資料庫</strong>只對要核准的破壞性工具（含「永遠要核准」的工具）作用；授權設成自動、不用核准的不會先備份。核准規則是「不用核准（直接執行）」的帳號，本來要核准的破壞性操作由系統代為核准，一樣先備份、完成才執行。核准單預覽會寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」，稽核紀錄會記下備份的工作 ID。</span>
 			</label>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-updraft-reuse">幾分鐘內不重複備份</label>

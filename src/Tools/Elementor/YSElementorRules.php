@@ -25,6 +25,9 @@ final class YSElementorRules {
 	/** 不開放的設定鍵（Pro 自訂 CSS、自訂屬性、自訂 JS）。 */
 	private const FORBIDDEN_KEYS = [ 'custom_css', '_attributes', 'custom_attributes', 'attributes', 'custom_js' ];
 
+	/** 1.4.0：會讀資料的短代碼的指紋前綴（literal_fingerprints；YSShortcodeGuard 的 sig）。 */
+	public const SHORTCODE_FP = 'shortcode:';
+
 	/** 只有 UI、不存值的控制項類型。 */
 	public const UI_CONTROL_TYPES = [ 'section', 'tab', 'tabs', 'heading', 'raw_html', 'divider', 'notice', 'alert', 'deprecated_notice', 'button', 'hidden' ];
 
@@ -221,7 +224,8 @@ final class YSElementorRules {
 		// 0.3.0-beta.9：整份設定跑一次 YSHtmlGuard::check_value（任何深度）：字串本身是 javascript: 網址（連結控制項的 url，
 		// 含實體編碼）、{name: onclick} 成對寫法、事件鍵名、字串裡的 JSON、逃出引號、太深的設定，下面逐字串的 html_violation 看不到。
 		// 0.3.0-beta.12：每個設定（第 1 層）不管鍵名都看危險網址（url_depth 1），只有 text_settings() 列的純文字控制項不看。
-		$unsafe = \YangSheep\MCP\Security\YSHtmlGuard::check_value( $settings, null, 'settings', false, 1, self::text_settings( $type ) );
+		// 1.4.0：會讀資料的短代碼不在這裡查（沒有舊值會連頁面上原本就有的也擋）：由寫入工具照整頁指紋比（literal_fingerprints 的 shortcode:）。
+		$unsafe = \YangSheep\MCP\Security\YSHtmlGuard::check_value( $settings, null, 'settings', false, 1, self::text_settings( $type ), false );
 		if ( is_wp_error( $unsafe ) ) {
 			$this->error( $id, $path, 'unsafe_html', $unsafe->get_error_message() );
 		}
@@ -428,6 +432,8 @@ final class YSElementorRules {
 
 	/**
 	 * 是不是寫死的顏色值（#hex、rgb()、hsl()）。var(…) 與空字串不算。
+	 * 1.4.0 補審 E：rgb()／hsl() 要整串是合法的 CSS 顏色（三或四個數字，逗號或空白分隔，可以有 % 與角度單位、「/ 透明度」），
+	 * 以前只看開頭，「rgb([jet_engine …])」也算顏色，管理員允許寫死顏色時就寫得進去。
 	 *
 	 * @param mixed $value 值。
 	 */
@@ -436,7 +442,12 @@ final class YSElementorRules {
 			return false;
 		}
 		$value = trim( $value );
-		return 1 === preg_match( '/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value ) || 1 === preg_match( '/^(rgb|rgba|hsl|hsla)\s*\(/i', $value );
+		if ( 1 === preg_match( '/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value ) ) {
+			return true;
+		}
+		$n = '[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|rad|grad|turn)?';
+		return 1 === preg_match( '/^(?:rgba?|hsla?)\(\s*' . $n . '(?:\s*,\s*' . $n . '){2,3}\s*\)$/i', $value )
+			|| 1 === preg_match( '/^(?:rgba?|hsla?)\(\s*' . $n . '(?:\s+' . $n . '){2}(?:\s*\/\s*' . $n . ')?\s*\)$/i', $value );
 	}
 
 	/**
@@ -499,9 +510,29 @@ final class YSElementorRules {
 						$out[ 'color:' . strtolower( $color ) ] = [ 'id' => $id, 'key' => 'styles' ];
 					}
 				}
+				// 1.4.0：設定裡會讀資料的短代碼（文字編輯器、短代碼元件、按鈕文字…任何字串；YSShortcodeGuard）：頁面上原本就有的照收，新的拒收。
+				// 1.4.0 補審 E：指紋一律綁元素 ID、設定路徑（清單的第幾項不算）與第幾個：以前只看短代碼本身，頁面上任何地方有一個，
+				// 就能把同一個短代碼寫進別的元素、別的設定（洗成舊的）。換到別的元素、同一個位置變多、複製元素都算新的。
+				// 1.4.0 複審 D3：靜態檢查之後，再加實際執行偵測攔到的（sig 是 p: 開頭，跟靜態的分開數；同一套綁元素 ID、路徑與第幾個）。
+				$slots = [];
+				$found = array_merge(
+					\YangSheep\MCP\Security\YSShortcodeGuard::scan_value( $settings ),
+					\YangSheep\MCP\Security\YSShortcodeGuard::probe_value( $settings )
+				);
+				foreach ( $found as $f ) {
+					$slot           = $id . '|' . $f['path'] . '|' . $f['sig'];
+					$slots[ $slot ] = ( $slots[ $slot ] ?? 0 ) + 1;
+					$fp             = self::SHORTCODE_FP . $slot . '#' . $slots[ $slot ];
+					$out[ $fp ] = [
+						'id'   => $id,
+						'key'  => '' !== $f['path'] ? $f['path'] : 'settings',
+						'what' => \YangSheep\MCP\Security\YSShortcodeGuard::describe_one( $f ),
+					];
+				}
 			}
 		);
-		return $out;
+		// 1.4.0：會自己取資料的元件（JetEngine Dynamic Field…、Listing Grid）的資料來源設定，同一份指紋（YSElementorDataSources 檢查）。
+		return $out + YSElementorDataSources::fingerprints( $nodes );
 	}
 
 	/**
@@ -549,7 +580,16 @@ final class YSElementorRules {
 	public static function new_literals( array $nodes, array $allowed ): array {
 		$errors = [];
 		foreach ( self::literal_fingerprints( $nodes ) as $fp => $where ) {
-			if ( isset( $allowed[ $fp ] ) ) {
+			if ( isset( $allowed[ $fp ] ) || 0 === strpos( $fp, YSElementorDataSources::FP ) ) {
+				continue; // 資料來源設定由 YSElementorDataSources::violations 檢查（不是寫死的樣式）。
+			}
+			if ( 0 === strpos( $fp, self::SHORTCODE_FP ) ) {
+				$errors[] = [
+					'id'      => $where['id'],
+					'path'    => $where['key'],
+					'code'    => \YangSheep\MCP\Security\YSShortcodeGuard::CODE,
+					'message' => '會讀資料的短代碼 ' . ( $where['what'] ?? '' ) . '。' . \YangSheep\MCP\Security\YSShortcodeGuard::rule(),
+				];
 				continue;
 			}
 			[ $kind, $value ] = explode( ':', $fp, 2 );
@@ -558,7 +598,7 @@ final class YSElementorRules {
 				? '寫死的顏色 ' . $value . '（設定 ' . $where['key'] . '）。顏色請用 Kit 全站色：用 element-set-style 的 colors，或在設定的 __globals__ 寫 globals/colors?id=…（kit-get 查 ID）。'
 				: ( 'font' === $kind
 					? '寫死的字型 ' . $value . '（設定 ' . $where['key'] . '）。字型請用 Kit 全站字型（element-set-style 的 typography）。'
-					: '新的動態標籤（__dynamic__）不開放由 AI 新增。' );
+					: '不能直接寫新的 __dynamic__（原始標籤字串）。要綁動態標籤請在元素上用 dynamic：{ "控制項": { "tag": 標籤名稱, "settings": { … } } }（element-set-content 的 dynamic 參數，或 insert／page-write 元素物件裡的 dynamic 鍵），由伺服器檢查後組成；可用的標籤用 elementor-dynamic-tags-list 查。' );
 			$errors[] = [
 				'id'      => $where['id'],
 				'path'    => $where['key'],

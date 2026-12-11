@@ -1015,7 +1015,8 @@ final class YSBlockTools {
 	 * @param string[]             $warnings    警告。
 	 * @param string               $path        回報用的路徑。
 	 * @param string               $guard       0.3.0-beta.9 不安全 HTML 檢查（整篇新舊比對，YSHtmlGuard）：strict（預設）、
-	 *                                          raw（block-insert／block-update：接受「允許原始 HTML」＋核准）、off（主題或外掛提供的 pattern）。
+	 *                                          raw（block-insert／block-update：接受「允許原始 HTML」＋核准）、off（主題或外掛提供的 pattern；
+	 *                                          1.4.0 補審起只查會讀資料的短代碼）。
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	private static function finish_plan( array $ctx, string $new_content, int $expected, array $warnings, string $path, string $guard = 'strict' ) {
@@ -1030,6 +1031,13 @@ final class YSBlockTools {
 				return $unsafe;
 			}
 			$warnings = array_merge( $warnings, $unsafe );
+		} else {
+			// 1.4.0 補審：主題或外掛提供的 pattern 不看不安全 HTML，但會讀資料的短代碼照查（跟目前內容比；遠端 pattern 目錄的也會註冊進來）。
+			$data = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( $new_content, (string) $ctx['content'], 'content' );
+			if ( is_wp_error( $data ) ) {
+				return $data;
+			}
+			$warnings = array_merge( $warnings, $data );
 		}
 		return [
 			'post'        => $ctx['post'],

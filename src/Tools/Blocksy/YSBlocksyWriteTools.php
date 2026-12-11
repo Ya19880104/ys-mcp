@@ -3,8 +3,9 @@
  * blocksy 工具包的寫入工具（1.1.0）：用 WordPress 核心的自訂器草稿（customize_changeset）安全地改 Blocksy 主題設定
  *
  * 流程：blocksy-settings-get 讀（拿 revision）→ blocksy-changeset-draft 建草稿（帶 based_on_revision；前台不變，回預覽網址）
- * → 給人看預覽 → blocksy-changeset-publish 發布（一定要核准；發布前把整份 theme_mods_<主題> 與受影響的小工具選項存成快照，
- * 發布後逐鍵讀回）→ 有問題用 blocksy-restore 從快照還原（一定要核准）。
+ * → 給人看預覽 → blocksy-changeset-publish 發布（1.4.0 起是寫入、不在「永遠要核准」：依授權設定，新授權預設自動，
+ * 管理員可以改成要核准；發布前把整份 theme_mods_<主題> 與受影響的小工具選項存成快照，發布後逐鍵讀回）
+ * → 有問題用 blocksy-restore 從快照還原（一定要核准）。
  * - 不直接寫 theme_mods 或 widget option（一般設定工具仍然禁寫，YSOptionGuard）；發布交給核心（每個設定照自己的 save()）。
  * - 能改的範圍見 YSBlocksyWhitelist；白名單通過後再跑 Blocksy 註冊的 validate／sanitize。
  * - 小工具的草稿（core 的 widgets-changeset-draft）也用這裡的查看、發布、丟棄、還原。
@@ -24,6 +25,7 @@ use YangSheep\MCP\Tools\Customizer\YSAppearanceState;
 use YangSheep\MCP\Tools\Customizer\YSChangesetStore;
 use YangSheep\MCP\Tools\Customizer\YSCustomizerContext;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
+use YangSheep\MCP\Tools\YSCachePurger;
 use YangSheep\MCP\Tools\YSPermission;
 
 defined( 'ABSPATH' ) || exit;
@@ -147,12 +149,13 @@ final class YSBlocksyWriteTools {
 			],
 			'changeset-publish'   => [
 				'label'        => '發布主題設定或小工具草稿（改全站外觀）',
-				'description'  => '發布一份草稿（主題設定或小工具），全站立即生效；一定要核准。發布前把整份主題設定（theme_mods）與受影響的小工具選項存成快照，'
-					. '發布後逐鍵讀回比對。草稿建立之後站上被改過的鍵會拒收（請丟棄重建）。要復原用 blocksy-restore（backup_id 在回傳裡）。',
-				'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
+				'description'  => '發布一份草稿（主題設定或小工具），全站立即生效。要不要核准依授權設定（預設自動）。發布前把整份主題設定（theme_mods）與受影響的小工具選項存成快照，'
+					. '發布後逐鍵讀回比對。發布前請先請人打開預覽網址確認。草稿建立之後站上被改過的鍵會拒收（請丟棄重建）。要復原用 blocksy-restore（backup_id 在回傳裡）。',
+				// 1.4.0：只發布人看過預覽的草稿、發布前存快照、發布後逐鍵讀回（不符自動還原）、可以用 blocksy-restore 還原，
+				// 所以算寫入、不在「永遠要核准」（站主自己維護全站外觀）；管理員要的話可以在授權裡設成要核准。
+				'risk'            => YSAbilityPolicy::RISK_WRITE,
 				'capability'      => 'edit_theme_options',
 				'category'        => $cat,
-				'always_approval' => true,
 				'input_schema'    => [
 					'type'                 => 'object',
 					'properties'           => [
@@ -299,7 +302,7 @@ final class YSBlocksyWriteTools {
 			'front_preview_url'  => $urls['front_preview_url'],
 			'settings'           => self::describe_theme( $plan['data'] ),
 			'warnings'           => array_values( array_unique( $plan['warnings'] ) ),
-			'next'               => '前台還沒變。請人打開 preview_url（後台自訂器，要登入）確認外觀；front_preview_url（前台，不用登入）看得到文字、顏色與擺放，但 Blocksy 有些元件的樣式（例如社群圖示大小）只在自訂器裡補上，不能拿來確認外觀。確認後用 blocksy-changeset-publish 發布（一定要核准，發布前存快照）；'
+			'next'               => '前台還沒變。請人打開 preview_url（後台自訂器，要登入）確認外觀；front_preview_url（前台，不用登入）看得到文字、顏色與擺放，但 Blocksy 有些元件的樣式（例如社群圖示大小）只在自訂器裡補上，不能拿來確認外觀。確認後用 blocksy-changeset-publish 發布（依授權設定，預設自動；發布前存快照，可用 blocksy-restore 還原）；'
 				. '要再改用同一個 changeset_uuid 與這裡的 changeset_revision；不要了用 blocksy-changeset-discard。',
 		];
 	}
@@ -489,7 +492,7 @@ final class YSBlocksyWriteTools {
 					],
 					'pro'       => YSBlocksyPro::info(),
 					'note'      => '草稿只列 YS MCP 建的、還沒發布的（status pending＝正在發布或發布中斷）；從建立起放超過 ' . YSChangesetStore::EXPIRE_DAYS . ' 天自動丟棄（expires_at）。'
-						. '「外觀 → 自訂」不會自動載入 YS 草稿；從 preview_url 打開只能看，不能在自訂器發布或存檔，發布一律用 blocksy-changeset-publish（一定要核准）。'
+						. '「外觀 → 自訂」不會自動載入 YS 草稿；從 preview_url 打開只能看，不能在自訂器發布或存檔，發布一律用 blocksy-changeset-publish（依授權設定，預設自動；發布前存快照）。'
 						. '還原：blocksy-restore 帶 backups[].backup_id 與它的 restore_revision（一定要核准）；預設只換回那次改到的鍵（changed），changed_since 是之後被改過的鍵，整份換回要帶 full=true。',
 				]
 			);
@@ -672,7 +675,7 @@ final class YSBlocksyWriteTools {
 		$keys = self::draft_option_keys( $kind, $data );
 		// 1. 鎖住草稿：draft → pending，條件是內容還是核准的那份（CAS）。鎖住之後草稿工具改不到、別的發布也鎖不到。
 		if ( ! YSChangesetStore::claim( $id, $approved ) ) {
-			return new \WP_Error( 'ys_mcp_revision_stale', '草稿在核准之後被改過或正在發布（鎖不到），沒有發布。請用 blocksy-changeset-get 重讀狀態。' );
+			return new \WP_Error( 'ys_mcp_revision_stale', '草稿跟要發布的那份（changeset_revision）不同（之後被改過），或正在發布（鎖不到），沒有發布。請用 blocksy-changeset-get 重讀狀態。' );
 		}
 		// 2. 寫前快照。
 		$backup = YSAppearanceState::snapshot( $names, 'ys-mcp/blocksy-changeset-publish', '發布草稿 ' . $post->post_name );
@@ -722,9 +725,9 @@ final class YSBlocksyWriteTools {
 			YSAppearanceState::record_after( $backup, $keys );
 			return new \WP_Error(
 				'ys_mcp_publish_mismatch',
-				'實際發布的草稿內容跟核准的不同（核准之後草稿被改過），'
+				'實際發布的草稿內容跟要發布的那份（changeset_revision）不同（發布途中草稿被改過），'
 					. ( [] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請用 blocksy-restore 還原快照 #' . $backup . '（full=true）。' )
-					. '這份草稿已經用掉，請重讀後重建草稿、重新核准。',
+					. '這份草稿已經用掉，請重讀後重建草稿再發布。',
 				$details
 			);
 		}
@@ -732,6 +735,26 @@ final class YSBlocksyWriteTools {
 		YSCustomizerContext::after_save( false );
 		// 5. 在快照補記發布後每個鍵的狀態（還原時分得出哪些鍵之後被別人改過）。
 		YSAppearanceState::record_after( $backup, $keys );
+		// 1.4.0 複審 D：實際存下的選項再檢查一次會讀資料的短代碼（發布時經過 Blocksy 與核心的清理、其他外掛的存檔 filter）；
+		// 基準是發布前的快照。有新的就跟發布內容對不上一樣自動換回快照。
+		// 1.4.0 複審 D1：放在「讀回跟草稿對不上」之前（以前那個分支直接回錯，不會走到這裡，新的短代碼就留在站上）；
+		// 換回後主動清整站的頁面快取（工具回錯誤時不會自動清，發布到換回之間可能已經被快取）。
+		$recheck = self::recheck_published( $backup );
+		if ( null !== $recheck ) {
+			$loaded = YSAppearanceState::load( $backup );
+			$bad    = is_wp_error( $loaded ) ? $names : YSAppearanceState::write_back( $loaded['options'] );
+			YSCustomizerContext::after_save();
+			YSAppearanceState::record_after( $backup, $keys );
+			try {
+				YSCachePurger::report( [], true );
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
+			return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome(
+				$recheck,
+				[] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣（讀回核對過），已清整站的頁面快取。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請立刻用 blocksy-restore 還原快照 #' . $backup . '（full=true）。'
+			);
+		}
 		$bad = YSChangesetStore::KIND_THEME === $kind ? self::theme_readback( $ctx['manager'], $data ) : YSWidgetTools::readback( $ctx['manager'], $data );
 		if ( [] !== $bad ) {
 			return new \WP_Error(
@@ -854,6 +877,26 @@ final class YSBlocksyWriteTools {
 	}
 
 	/**
+	 * 1.4.0 複審 D：發布後，快照裡每個選項目前存的值跟快照（發布前）比，有沒有新的會讀資料的短代碼（YSShortcodeGuard::recheck_stored）。
+	 *
+	 * @param int $backup 發布前的快照 ID。
+	 */
+	private static function recheck_published( int $backup ): ?\WP_Error {
+		$loaded = YSAppearanceState::load( $backup );
+		if ( is_wp_error( $loaded ) ) {
+			return null;
+		}
+		$before = [];
+		$now    = [];
+		foreach ( $loaded['options'] as $name => $entry ) {
+			$raw             = YSAppearanceState::raw( (string) $name );
+			$before[ $name ] = ! empty( $entry['exists'] ) ? maybe_unserialize( (string) $entry['raw'] ) : null;
+			$now[ $name ]    = null === $raw ? null : maybe_unserialize( $raw );
+		}
+		return \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $now, $before, null, 'Blocksy 設定（發布後讀回）' );
+	}
+
+	/**
 	 * 發布後讀回主題設定：站上的值等於草稿值經過 Blocksy 清理後的值。
 	 *
 	 * @param \WP_Customize_Manager $manager manager。
@@ -959,11 +1002,14 @@ final class YSBlocksyWriteTools {
 		return [
 			'summary'  => '從快照 #' . $id . ' 還原主題設定' . ( count( $loaded['options'] ) > 1 ? '與小工具' : '' ) . ( $full ? '（整份換回，' : '（只換回改到的鍵，' ) . '全站立即生效）',
 			'rows'     => $rows,
-			'warnings' => [
-				$full
-					? '這些選項會整份換回快照的內容，快照之後的其他改動（包括紅色列）也會被蓋掉；還原前會再存一份目前的快照。'
-					: '只換回那次發布改到的鍵；紅色列是發布之後被別人改過的鍵。還原前會再存一份目前的快照。',
-			],
+			'warnings' => array_merge(
+				[
+					$full
+						? '這些選項會整份換回快照的內容，快照之後的其他改動（包括紅色列）也會被蓋掉；還原前會再存一份目前的快照。'
+						: '只換回那次發布改到的鍵；紅色列是發布之後被別人改過的鍵。還原前會再存一份目前的快照。',
+				],
+				$ctx['warnings']
+			),
 		];
 	}
 
@@ -1021,7 +1067,7 @@ final class YSBlocksyWriteTools {
 			'restored_keys'         => $full ? null : YSAppearanceState::labels( $ctx['keys'] ),
 			'kept_changes'          => $kept,
 			'overwritten_changes'   => $overwritten,
-		];
+		] + ( [] !== $ctx['warnings'] ? [ 'warnings' => $ctx['warnings'] ] : [] );
 	}
 
 	/**
@@ -1030,7 +1076,7 @@ final class YSBlocksyWriteTools {
 	 * - 預設：快照有記下發布後的狀態（after）就只換回那次改到的鍵（mode partial）；沒有就要 full=true（ys_mcp_restore_needs_full）。
 	 *
 	 * @param mixed $input 輸入。
-	 * @return array{id: int, loaded: array<string, mixed>, names: string[], mode: string, keys: array<string, string[]>, drift: array<string, string[]>}|\WP_Error
+	 * @return array{id: int, loaded: array<string, mixed>, names: string[], mode: string, keys: array<string, string[]>, drift: array<string, string[]>, warnings: string[]}|\WP_Error
 	 */
 	private static function restore_context( $input ) {
 		$id     = YSPermission::int_arg( $input, 'backup_id' );
@@ -1050,14 +1096,52 @@ final class YSBlocksyWriteTools {
 		if ( ! $full && ! is_array( $loaded['after'] ) ) {
 			return new \WP_Error( 'ys_mcp_restore_needs_full', '快照 #' . $id . ' 沒有記下發布後每個鍵的狀態，分不出哪些鍵是那次改的、哪些是之後別人改的，不能只換回改到的鍵。要整份換回快照請帶 full=true（快照之後的所有改動都會被蓋掉）。' );
 		}
+		// 1.4.0 補審：跟 content-restore 一樣，快照裡要換回的值也跑會讀資料的短代碼檢查：目前就有的照收並警告，
+		// 目前沒有、只在快照裡的拒收（快照可以把後來清掉的帶回來）。validate_restore、preview_restore、restore 都經過這裡。
+		$check = self::restore_shortcodes( $loaded['options'], $full ? null : $loaded['changed'] );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
 		return [
-			'id'     => $id,
-			'loaded' => $loaded,
-			'names'  => $names,
-			'mode'   => $full ? 'full' : 'partial',
-			'keys'   => $full ? [] : $loaded['changed'],
-			'drift'  => YSAppearanceState::drift( $loaded ),
+			'id'       => $id,
+			'loaded'   => $loaded,
+			'names'    => $names,
+			'mode'     => $full ? 'full' : 'partial',
+			'keys'     => $full ? [] : $loaded['changed'],
+			'drift'    => YSAppearanceState::drift( $loaded ),
+			'warnings' => $check,
 		];
+	}
+
+	/**
+	 * 1.4.0 補審：快照裡要換回的值（整份或只有改到的鍵）跟目前的值比，檢查會讀資料的短代碼（YSShortcodeGuard）。
+	 *
+	 * @param array<string, array{exists: bool, raw: ?string}> $options 快照的選項。
+	 * @param array<string, string[]>|null                     $keys    只換回的鍵（null＝整份）。
+	 * @return string[]|\WP_Error 警告。
+	 */
+	private static function restore_shortcodes( array $options, ?array $keys ) {
+		$new = [];
+		$old = [];
+		foreach ( $options as $name => $entry ) {
+			$snap = $entry['exists'] ? maybe_unserialize( (string) $entry['raw'] ) : null;
+			$raw  = YSAppearanceState::raw( (string) $name );
+			$now  = null === $raw ? null : maybe_unserialize( $raw );
+			$list = null === $keys ? null : array_values( array_map( 'strval', (array) ( $keys[ $name ] ?? [] ) ) );
+			if ( null === $list || in_array( YSAppearanceState::WHOLE, $list, true ) || ! is_array( $snap ) || ! is_array( $now ) ) {
+				if ( null !== $list && [] === $list ) {
+					continue;
+				}
+				$new[ $name ] = $snap;
+				$old[ $name ] = $now;
+				continue;
+			}
+			foreach ( $list as $key ) {
+				$new[ $name ][ $key ] = $snap[ $key ] ?? null;
+				$old[ $name ][ $key ] = $now[ $key ] ?? null;
+			}
+		}
+		return [] === $new ? [] : \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $new, $old, '快照' );
 	}
 
 	/* ───────────── blocksy-post-options-update ───────────── */
