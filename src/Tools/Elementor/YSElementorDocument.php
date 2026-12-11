@@ -224,24 +224,30 @@ final class YSElementorDocument {
 		// 1.4.0 複審 D1：存檔前的整列快照（Elementor 存檔會把元件的純文字寫進文章內容、產生修訂版本）；
 		// 存檔失敗、讀回不對、存完讀回再檢查不過時連文章內容一起換回、刪掉這次產生的修訂版本（YSPostRollback）。
 		// 存檔後、檢查完之前請求中斷（逾時、致命錯誤）也在 shutdown 照快照還原。
+		// 1.4.0 複審 D2 S6：shutdown 時元素資料也是條件還原：資料庫裡還是這個請求存進去的那份（arm 記下的寫入值）才換回。
 		$snap = \YangSheep\MCP\Tools\Core\YSPostRollback::snapshot( $post_id );
 		if ( null !== $snap ) {
 			\YangSheep\MCP\Tools\Core\YSPostRollback::arm(
 				$post_id,
 				$snap,
 				'Elementor 頁面',
-				static function () use ( $post_id, $snapshot ): void {
-					self::restore( $post_id, $snapshot );
-				}
+				static function ( array $meta ) use ( $post_id, $snapshot ): string {
+					$rows = $meta[ self::DATA_KEY ] ?? null;
+					if ( null === $rows ) {
+						return '沒有記到這個請求存進去的元素資料，元素資料沒有動。';
+					}
+					return 1 === count( $rows ) ? self::restore_if( $post_id, $snapshot, (string) $rows[0] ) : '元素資料存完不是一筆，沒有動，請到 Elementor 編輯器確認。';
+				},
+				[ self::DATA_KEY ]
 			);
 		}
 		try {
 			$ok = $document->save( [ 'elements' => $tree ] ); // 只傳 elements：傳 settings 會整包覆蓋頁面設定。
 		} catch ( \Throwable $e ) {
 			self::restore( $post_id, $snapshot );
-			self::undo_post( $post_id, $snap, null, null );
-			// Elementor 的例外原文只寫 error_log，回給 AI 的是固定文字。
-			return \YangSheep\MCP\Security\YSErrorSanitizer::from_exception( 'elementor_save_failed', 'Elementor 存檔時出錯，已還原成改之前的版本（Elementor 的訊息只記在伺服器的錯誤紀錄，不回給 AI）。', 'Elementor 存檔 #' . (int) $post_id, $e );
+			$rest = self::undo_post( $post_id, $snap, null, null );
+			// Elementor 的例外原文只寫 error_log，回給 AI 的是固定文字（1.4.0 複審 D2 L3：文章列的還原結果接在後面）。
+			return \YangSheep\MCP\Security\YSErrorSanitizer::from_exception( 'elementor_save_failed', 'Elementor 存檔時出錯，已還原成改之前的版本（Elementor 的訊息只記在伺服器的錯誤紀錄，不回給 AI）。' . $rest, 'Elementor 存檔 #' . (int) $post_id, $e );
 		}
 		if ( true !== $ok ) {
 			self::restore( $post_id, $snapshot );

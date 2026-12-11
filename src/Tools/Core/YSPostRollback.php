@@ -10,6 +10,8 @@
  *    刪掉這次存檔產生的修訂版本（比寫入前最新的修訂版本新、作者是綁定帳號、不是自動儲存、內容是這次存的那份）。
  *    換回、刪除都讀回核對，對不上就照實寫在訊息裡。最後清這篇的頁面快取（含寫入後那一刻的網址）。
  * 3. 寫入到檢查完之間請求中途結束（逾時、致命錯誤）：shutdown 時照快照還原（arm／disarm）。
+ *    1.4.0 複審 D2 S6：shutdown 的條件是 arm 之後這個請求自己寫進去的值（wp_insert_post_data 記下的標題、內容、摘要；
+ *    arm 時指定的 meta 在寫入後讀回的列）：資料庫還是這些值才換回，沒有記到寫入就不動文章列。
  *
  * 換不回來的：存檔時其他外掛跑過的動作（發布通知、分類計數、外部同步…）、post_modified（留著，記錄有寫過）。
  *
@@ -49,7 +51,13 @@ final class YSPostRollback {
 	/** 範本的 meta。 */
 	private const TEMPLATE = '_wp_page_template';
 
-	/** @var array<int, array{snap: ?array<string, mixed>, label: string, before_undo: ?callable}> 寫入後、檢查完之前的還原。 */
+	/** 1.4.0 複審 D2 L7：文章列裡不會執行短代碼的欄位（舊短代碼從這些欄位搬到內容不算照收過）。 */
+	public const TEXT_ONLY = [ 'post_title', 'post_excerpt' ];
+
+	/**
+	 * @var array<int, array{snap: ?array<string, mixed>, label: string, before_undo: ?callable, watch: string[], written: ?array<string, string>, meta: array<string, string[]>}>
+	 * 寫入後、檢查完之前的還原；written、meta 是 arm 之後這個請求寫進去的值（S6）。
+	 */
 	private static array $armed = [];
 
 	/** shutdown 已經登記。 */
@@ -92,22 +100,64 @@ final class YSPostRollback {
 	}
 
 	/**
-	 * 寫入後、檢查完之前：請求中途結束時 shutdown 照快照還原（新建的刪掉）。
+	 * 寫入前：請求中途結束時 shutdown 照快照還原（新建的刪掉）。要在寫入之前叫（寫入時記下這次寫進去的值，S6）。
 	 *
 	 * @param int                       $id          文章 ID。
 	 * @param array<string, mixed>|null $snap        寫入前的快照（新建 null）。
 	 * @param string                    $label       訊息裡的名稱。
-	 * @param callable|null             $before_undo 還原文章前先做的（例：Elementor 換回元素資料）。
+	 * @param callable|null             $before_undo 還原文章前先做的（收這個請求寫進 $watch 的 meta 列：鍵 => 讀回的列，回說明；例：Elementor 條件換回元素資料）。
+	 * @param string[]                  $watch       要記下寫入值的 meta 鍵。
 	 */
-	public static function arm( int $id, ?array $snap, string $label, ?callable $before_undo = null ): void {
+	public static function arm( int $id, ?array $snap, string $label, ?callable $before_undo = null, array $watch = [] ): void {
 		self::$armed[ $id ] = [
 			'snap'        => $snap,
 			'label'       => $label,
 			'before_undo' => $before_undo,
+			'watch'       => array_values( array_map( 'strval', $watch ) ),
+			'written'     => null,
+			'meta'        => [],
 		];
 		if ( ! self::$registered ) {
 			self::$registered = true;
 			register_shutdown_function( [ self::class, 'on_shutdown' ] );
+			add_filter( 'wp_insert_post_data', [ self::class, 'capture_row' ], PHP_INT_MAX, 2 );
+			foreach ( [ 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ] as $hook ) {
+				add_action( $hook, [ self::class, 'capture_meta' ], PHP_INT_MAX, 3 );
+			}
+		}
+	}
+
+	/**
+	 * 1.4.0 複審 D2 S6：wp_insert_post 真正寫進資料庫的標題、內容、摘要（filter 之後、wp_unslash 之前的那份）記在 arm 的文章上。
+	 *
+	 * @param array<string, mixed> $data    要寫的欄位（slashed）。
+	 * @param array<string, mixed> $postarr 參數。
+	 * @return array<string, mixed>
+	 */
+	public static function capture_row( $data, $postarr ) {
+		$id = is_array( $postarr ) ? (int) ( $postarr['ID'] ?? 0 ) : 0;
+		if ( $id > 0 && isset( self::$armed[ $id ] ) && is_array( $data ) ) {
+			$row = [];
+			foreach ( self::TEXT as $col ) {
+				$row[ $col ] = (string) wp_unslash( (string) ( $data[ $col ] ?? '' ) );
+			}
+			self::$armed[ $id ]['written'] = $row;
+		}
+		return $data;
+	}
+
+	/**
+	 * 1.4.0 複審 D2 S6：arm 時指定的 meta 一寫入就讀回那個鍵現在的列（這個請求寫進去的值）。
+	 *
+	 * @param mixed  $meta_id   meta ID。
+	 * @param int    $object_id 文章 ID。
+	 * @param string $meta_key  鍵。
+	 */
+	public static function capture_meta( $meta_id, $object_id, $meta_key ): void {
+		$id  = (int) $object_id;
+		$key = (string) $meta_key;
+		if ( isset( self::$armed[ $id ] ) && in_array( $key, self::$armed[ $id ]['watch'], true ) ) {
+			self::$armed[ $id ]['meta'][ $key ] = self::meta_rows( $id, [ $key ] )[ $key ];
 		}
 	}
 
@@ -118,6 +168,16 @@ final class YSPostRollback {
 	 */
 	public static function disarm( int $id ): void {
 		unset( self::$armed[ $id ] );
+	}
+
+	/**
+	 * 1.4.0 複審 D2：arm 之後這個請求寫進 $watch 的 meta 列（鍵 => 讀回的列；沒寫過的鍵沒有）。
+	 *
+	 * @param int $id 文章 ID。
+	 * @return array<string, string[]>
+	 */
+	public static function written_meta( int $id ): array {
+		return self::$armed[ $id ]['meta'] ?? [];
 	}
 
 	/** 請求結束時還有沒檢查完的寫入（中途逾時、致命錯誤）：照快照還原，寫進錯誤紀錄。 */
@@ -131,10 +191,16 @@ final class YSPostRollback {
 		foreach ( self::$armed as $id => $entry ) {
 			unset( self::$armed[ $id ] );
 			try {
+				$msg = '';
 				if ( is_callable( $entry['before_undo'] ) ) {
-					( $entry['before_undo'] )();
+					$msg .= (string) ( $entry['before_undo'] )( $entry['meta'] );
 				}
-				$msg = self::undo( (int) $id, $entry['snap'], null );
+				// 1.4.0 複審 D2 S6：條件是這個請求寫進去的值（以前重讀目前的值當條件，等於無條件換回，會蓋掉別人之後的修改）。
+				if ( null !== $entry['snap'] && null === $entry['written'] ) {
+					$msg .= '沒有記到這個請求寫進文章列的值（可能還沒寫），文章列沒有動。';
+				} else {
+					$msg .= self::undo( (int) $id, $entry['snap'], $entry['written'] );
+				}
 			} catch ( \Throwable $e ) {
 				$msg = '還原時出錯（' . get_class( $e ) . '）';
 			}
@@ -186,7 +252,8 @@ final class YSPostRollback {
 		if ( $stored === $want && null === $pool ) {
 			return null;
 		}
-		return YSShortcodeGuard::recheck_stored( $stored, $before, null === $pool ? $want : [ $want, $pool ], $label );
+		// 1.4.0 複審 D2 L7：標題、摘要不會執行短代碼，跟內容（與另外的基準，例：Elementor 元素資料）分開比。
+		return YSShortcodeGuard::recheck_stored( $stored, $before, null === $pool ? $want : [ $want, $pool ], $label, YSShortcodeGuard::run_groups( self::TEXT_ONLY ) );
 	}
 
 	/**
@@ -224,9 +291,15 @@ final class YSPostRollback {
 			$done = $wpdb->query( $wpdb->prepare( $sql, $args ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 			clean_post_cache( $id );
 			self::restore_template( $id, $snap['template'] );
+			if ( 1 === (int) $done ) {
+				self::reschedule( $id );
+			}
 			$bad = self::mismatched( $id, $snap );
 			if ( [] === $bad ) {
 				$msg[] = '已換回寫入前的整篇（標題、內容、摘要、狀態、網址代稱、日期、上層、排序、密碼、範本）。';
+			} elseif ( false === $done ) {
+				// 1.4.0 複審 D2 L2：SQL 本身失敗（不是條件不符）。
+				$msg[] = '換回寫入前的整篇時資料庫寫入失敗，沒有換回（' . implode( '、', $bad ) . '跟寫入前不同）。請立刻到後台確認並改回去。';
 			} elseif ( 1 !== (int) $done ) {
 				$msg[] = '沒有換回：存完之後這篇又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動（' . implode( '、', $bad ) . '跟寫入前不同）。請立刻重讀確認，必要時到後台處理。';
 			} else {
@@ -244,7 +317,111 @@ final class YSPostRollback {
 		return implode( '', $msg );
 	}
 
+	/**
+	 * 1.4.0 複審 D2 S5：文章這些 meta 鍵在資料庫裡的原始列（照 meta_id 排序；不經快取、不解序列化）。沒有的鍵是空陣列。
+	 *
+	 * @param int      $id   文章 ID。
+	 * @param string[] $keys 鍵。
+	 * @return array<string, string[]>
+	 */
+	public static function meta_rows( int $id, array $keys ): array {
+		global $wpdb;
+		$out = array_fill_keys( array_map( 'strval', $keys ), [] );
+		if ( [] === $out ) {
+			return [];
+		}
+		$marks = implode( ', ', array_fill( 0, count( $out ), '%s' ) );
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key IN ( {$marks} ) ORDER BY meta_id ASC", array_merge( [ $id ], array_keys( $out ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		foreach ( is_array( $rows ) ? $rows : [] as $row ) {
+			$out[ (string) $row['meta_key'] ][] = (string) $row['meta_value'];
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 複審 D2 S5：meta 的條件換回：每個鍵資料庫裡還是這次寫進去的列（$written）才換回寫入前的列（$before）；
+	 * 已經是寫入前的不動；變成別的（別人之後改過，或沒有記到這次寫入）不動並寫進說明。換回後讀回核對，清 meta 快取；
+	 * 有 Elementor 的鍵時清它的元素快取與 CSS。
+	 *
+	 * @param int                     $id      文章 ID。
+	 * @param array<string, string[]> $before  寫入前的列（meta_rows()）。
+	 * @param array<string, string[]> $written 這次寫進去的列（讀回的 meta_rows()；沒記到的鍵不換）。
+	 * @return string 給 AI 的說明。
+	 */
+	public static function meta_restore_if( int $id, array $before, array $written ): string {
+		global $wpdb;
+		if ( [] === $before ) {
+			return '';
+		}
+		$now      = self::meta_rows( $id, array_keys( $before ) );
+		$done     = [];
+		$conflict = [];
+		foreach ( $before as $key => $rows ) {
+			$cur = $now[ $key ] ?? [];
+			if ( $cur === $rows ) {
+				continue;
+			}
+			if ( ! array_key_exists( $key, $written ) || $cur !== $written[ $key ] ) {
+				$conflict[] = $key;
+				continue;
+			}
+			$wpdb->delete( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key
+			foreach ( $rows as $value ) {
+				$wpdb->insert( $wpdb->postmeta, [ 'post_id' => $id, 'meta_key' => $key, 'meta_value' => $value ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery.slow_query_meta_key, WordPress.DB.SlowDBQuery.slow_query_meta_value
+			}
+			$done[] = $key;
+		}
+		wp_cache_delete( $id, 'post_meta' );
+		if ( [] === $done && [] === $conflict ) {
+			return '';
+		}
+		$after = self::meta_rows( $id, $done );
+		$bad   = [];
+		foreach ( $done as $key ) {
+			if ( ( $after[ $key ] ?? [] ) !== $before[ $key ] ) {
+				$bad[] = $key;
+			}
+		}
+		$elementor = [] !== array_filter( $done, static fn( string $key ): bool => 0 === strpos( $key, '_elementor' ) );
+		if ( $elementor ) {
+			delete_post_meta( $id, '_elementor_element_cache' );
+			if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
+				try {
+					\Elementor\Core\Files\CSS\Post::create( $id )->delete();
+				} catch ( \Throwable $e ) {
+					unset( $e );
+				}
+			}
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		$list = static fn( array $keys ): string => implode( '、', array_slice( $keys, 0, 5 ) ) . ( count( $keys ) > 5 ? ' 等 ' . count( $keys ) . ' 個' : '' );
+		$msg  = '';
+		if ( [] !== $done ) {
+			$ok   = array_values( array_diff( $done, $bad ) );
+			$msg .= [] !== $ok ? '一起寫回的 meta（' . $list( $ok ) . '）已換回寫入前的值。' : '';
+			$msg .= [] !== $bad ? '這些 meta 換回後讀回跟寫入前不同：' . $list( $bad ) . '，請到後台確認。' : '';
+		}
+		if ( [] !== $conflict ) {
+			$msg .= '這些 meta 沒有換回（存完之後又被改過，或沒有記到這次寫入的值）：' . $list( $conflict ) . '，請立刻重讀確認。';
+		}
+		return $msg;
+	}
+
 	/* ───────────── 內部 ───────────── */
+
+	/**
+	 * 1.4.0 複審 D2 L6：換回狀態、日期後重排排程發佈：先清掉這篇的 publish_future_post，還原後是排程（future）就照還原後的日期再排一次
+	 * （同核心 _future_post_hook）。
+	 *
+	 * @param int $id 文章 ID。
+	 */
+	private static function reschedule( int $id ): void {
+		wp_clear_scheduled_hook( 'publish_future_post', [ $id ] );
+		$post = get_post( $id );
+		if ( $post instanceof \WP_Post && 'future' === $post->post_status ) {
+			wp_schedule_single_event( (int) strtotime( get_gmt_from_date( $post->post_date ) . ' GMT' ), 'publish_future_post', [ $id ] );
+		}
+	}
 
 	/**
 	 * 資料庫裡的標題、內容、摘要（不經快取）。
@@ -265,6 +442,7 @@ final class YSPostRollback {
 	 */
 	private static function remove_new( int $id ): string {
 		global $wpdb;
+		wp_clear_scheduled_hook( 'publish_future_post', [ $id ] ); // 1.4.0 複審 D2 L6：改成排程時排下的發佈。
 		wp_delete_post( $id, true );
 		clean_post_cache( $id );
 		$left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE ID = %d", $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery

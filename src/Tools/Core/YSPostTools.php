@@ -659,6 +659,12 @@ final class YSPostTools {
 		if ( null !== $recheck ) {
 			return $recheck;
 		}
+		// 1.4.0 複審 D2 L8：分類、標籤、精選圖片在改成公開之前就設好（以前公開之後才設：公開那一刻的通知、快取、外部同步看到的是沒有分類的文章）。
+		$extra = self::apply_relations( $post_id, $input );
+		if ( is_wp_error( $extra ) ) {
+			$draft = $staged ? '（還是草稿，沒有改成「' . self::status_label( $want ) . '」）' : '';
+			return new \WP_Error( $extra->get_error_code(), '已建立 #' . $post_id . $draft . '，但' . $extra->get_error_message() );
+		}
 		if ( $staged ) {
 			$publish = [
 				'ID'          => $post_id,
@@ -683,11 +689,6 @@ final class YSPostTools {
 			if ( null !== $recheck ) {
 				return $recheck;
 			}
-		}
-
-		$extra = self::apply_relations( $post_id, $input );
-		if ( is_wp_error( $extra ) ) {
-			return new \WP_Error( $extra->get_error_code(), '已建立 #' . $post_id . '，但' . $extra->get_error_message() );
 		}
 
 		$post = get_post( $post_id );

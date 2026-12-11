@@ -289,11 +289,13 @@ final class YSCartTabTools {
 		if ( null !== $fail ) {
 			return $fail;
 		}
+		// 1.4.0 複審 D2 L5：可能已經寫入（YS CART 無法確認、或送出後讀不回表單）時，也先讀資料表再檢查一次，有新的就換回再回結果不確定。
+		$prior = is_wp_error( $prior ) ? (array) ( $used['current'] ?? [] ) : $prior;
 		if ( self::has_unconfirmed( $result['notices'] ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 無法確認頁籤設定有沒有存好（可能已經寫入）。請先用 yscart-global-tabs-get 核對，不要直接再送一次。' );
+			return self::global_recheck( $prior, $used, $result['after'] ) ?? new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 無法確認頁籤設定有沒有存好（可能已經寫入）。請先用 yscart-global-tabs-get 核對，不要直接再送一次。' );
 		}
 		if ( is_wp_error( $result['after'] ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', '送出後讀回失敗：' . $result['after']->get_error_message() . ' 請先用 yscart-global-tabs-get 核對，不要重送。' );
+			return self::global_recheck( $prior, $used, $result['after'] ) ?? new \WP_Error( 'ys_mcp_yscart_uncertain', '送出後讀回失敗：' . $result['after']->get_error_message() . ' 請先用 yscart-global-tabs-get 核對，不要重送。' );
 		}
 		$check   = self::verify_global( (array) $used['rows'], $result['after'] );
 		$success = YSCartAdmin::has_tone( $result['notices'], 'success' );
@@ -303,13 +305,9 @@ final class YSCartTabTools {
 		}
 		// 1.4.0 複審 D1：實際存下的頁籤標題、內容再檢查一次會讀資料的短代碼（YS CART 存檔依綁定帳號權限過濾之後才拼出來的）。
 		// 基準：寫入前資料表裡的列與送出的列。有新的就換回寫入前的列（讀回核對）並清整站的頁面快取（全站頁籤出現在每個商品頁）。
-		$prior  = is_wp_error( $prior ) ? (array) ( $used['current'] ?? [] ) : $prior;
-		$stored = self::store_rows();
-		if ( ! is_wp_error( $stored ) ) {
-			$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::global_texts( $stored ), self::global_texts( $prior ), self::global_texts( (array) $used['rows'] ), '全站商品頁籤' );
-			if ( null !== $recheck ) {
-				return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $result['after'] ) );
-			}
+		$recheck = self::global_recheck( $prior, $used, $result['after'] );
+		if ( null !== $recheck ) {
+			return $recheck;
 		}
 		YSCartFormOps::log(
 			'YS MCP 修改全站商品頁籤',
@@ -550,7 +548,8 @@ final class YSCartTabTools {
 		if ( '1' !== (string) ( $query['updated'] ?? '' ) || $id !== (int) ( $query['id'] ?? 0 ) ) {
 			$text = YSCartAdmin::first_text( $result['notices'], [ 'danger', 'warning', 'info' ] );
 			if ( false !== strpos( $text, '還不確定' ) ) {
-				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報寫入結果還不確定：' . $text . ' 請先用 yscart-product-tabs-get 核對，不要直接再送一次。' );
+				// 1.4.0 複審 D2 L5：可能已經寫入：先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定。
+				return self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報寫入結果還不確定：' . $text . ' 請先用 yscart-product-tabs-get 核對，不要直接再送一次。' );
 			}
 			return YSCartFormOps::failure( $result['notices'], '修改商品頁籤' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . ( '' !== $text ? '（YS CART：' . $text . '）' : '' ) );
 		}
@@ -604,7 +603,8 @@ final class YSCartTabTools {
 		if ( is_wp_error( $after ) ) {
 			return null;
 		}
-		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::product_texts( $after['state'] ), self::product_texts( $old ), self::product_texts( $plan ), '商品 #' . $id . ' 的頁籤' );
+		// 1.4.0 複審 D2 L7：頁籤標題跟內容分開比（舊短代碼從標題搬到內容不算照收過）。
+		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::product_texts( $after['state'] ), self::product_texts( $old ), self::product_texts( $plan ), '商品 #' . $id . ' 的頁籤', \YangSheep\MCP\Security\YSShortcodeGuard::run_groups( [ 'title' ] ) );
 		if ( null === $recheck ) {
 			return null;
 		}
@@ -613,19 +613,43 @@ final class YSCartTabTools {
 	}
 
 	/**
+	 * 1.4.0 複審 D2：全站頁籤存完讀回再檢查（資料表裡的列；也用在 YS CART 回報結果不確定、送出後讀不回表單的時候）。
+	 * 有新的會讀資料的短代碼就換回寫入前的列，回錯誤；沒有、或讀不到資料表回 null。
+	 *
+	 * @param array<int, array<string, mixed>>           $prior 寫入前的列。
+	 * @param array<string, mixed>|null                  $used  送出的計畫（rows）。
+	 * @param array<int, array<string, mixed>>|\WP_Error $after 送出後從表單讀回的列。
+	 */
+	private static function global_recheck( array $prior, ?array $used, $after ): ?\WP_Error {
+		$stored = self::store_rows();
+		if ( is_wp_error( $stored ) ) {
+			return null;
+		}
+		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::global_texts( $stored ), self::global_texts( $prior ), self::global_texts( (array) ( $used['rows'] ?? [] ) ), '全站商品頁籤', \YangSheep\MCP\Security\YSShortcodeGuard::run_groups( [ 'title' ] ) );
+		return null === $recheck ? null : \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $after ) );
+	}
+
+	/**
 	 * 單件商品頁籤會輸出到前台的文字（自訂頁籤、覆寫全域頁籤的標題與內容；純函式）。
+	 * 1.4.0 複審 D2 L7：標題、內容用鍵分開（title、content），再檢查時分組比。
 	 *
 	 * @param array<string, mixed> $state admin_state() 或計畫（custom、globals）。
-	 * @return array<string, array{0: string, 1: string}>
+	 * @return array<string, array{title: string, content: string}>
 	 */
 	public static function product_texts( array $state ): array {
 		$out = [];
 		foreach ( array_values( (array) ( $state['custom'] ?? [] ) ) as $i => $tab ) {
-			$out[ 'c' . ( $i + 1 ) ] = [ (string) ( $tab['title'] ?? '' ), (string) ( $tab['content'] ?? '' ) ];
+			$out[ 'c' . ( $i + 1 ) ] = [
+				'title'   => (string) ( $tab['title'] ?? '' ),
+				'content' => (string) ( $tab['content'] ?? '' ),
+			];
 		}
 		foreach ( (array) ( $state['globals'] ?? [] ) as $gid => $g ) {
 			if ( 'override' === ( $g['mode'] ?? '' ) ) {
-				$out[ 'g' . (int) $gid ] = [ (string) ( $g['title'] ?? '' ), (string) ( $g['content'] ?? '' ) ];
+				$out[ 'g' . (int) $gid ] = [
+					'title'   => (string) ( $g['title'] ?? '' ),
+					'content' => (string) ( $g['content'] ?? '' ),
+				];
 			}
 		}
 		return $out;
@@ -635,13 +659,16 @@ final class YSCartTabTools {
 	 * 全站頁籤會輸出到前台的文字（一般全域頁籤的標題與內容；純函式）。
 	 *
 	 * @param array<int, array<string, mixed>> $rows 列。
-	 * @return array<string, array{0: string, 1: string}>
+	 * @return array<string, array{title: string, content: string}>
 	 */
 	public static function global_texts( array $rows ): array {
 		$out = [];
 		foreach ( array_values( $rows ) as $i => $row ) {
 			if ( 'tab' === ( $row['type'] ?? '' ) ) {
-				$out[ (string) ( $row['key'] ?? $i ) ] = [ (string) ( $row['title'] ?? '' ), (string) ( $row['content'] ?? '' ) ];
+				$out[ (string) ( $row['key'] ?? $i ) ] = [
+					'title'   => (string) ( $row['title'] ?? '' ),
+					'content' => (string) ( $row['content'] ?? '' ),
+				];
 			}
 		}
 		return $out;

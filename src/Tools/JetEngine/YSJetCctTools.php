@@ -610,7 +610,7 @@ final class YSJetCctTools {
 		$after = YSJetEnv::cct_item( $factory, $id );
 		$bad   = null === $after ? [ '整筆讀不到' ] : self::mismatches( $plan, $after );
 		if ( [] !== $bad ) {
-			$undo = self::undo( $plan, $id );
+			$undo = self::undo( $plan, $id, $after );
 			return new \WP_Error(
 				'ys_mcp_jet_readback_mismatch',
 				sprintf( '存完讀回的值跟預期不一樣（%s），可能有別的外掛在儲存時改了資料。%s', implode( '、', $bad ), $undo )
@@ -620,7 +620,7 @@ final class YSJetCctTools {
 		// 基準是寫入前的那筆與送出的欄位。有新的就跟讀回不一致一樣還原。
 		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $after, $plan['before'], $plan['submit'], sprintf( '內容類型「%s」的資料', $plan['slug'] ) );
 		if ( null !== $recheck ) {
-			$undo = self::undo( $plan, $id );
+			$undo = self::undo( $plan, $id, $after );
 			return \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, $undo );
 		}
 		$recheck = $single ? self::recheck_single( $plan, $after, $single_id, $single_snap ) : null;
@@ -743,7 +743,7 @@ final class YSJetCctTools {
 		}
 		// 先換回那篇（條件寫入要比對這次存的內容；刪修訂版本也認這次存的內容），再還原這筆（JetEngine 改回原值時會再同步那篇，同步的是原值）。
 		$undo = null !== $snap ? \YangSheep\MCP\Tools\Core\YSPostRollback::undo( $post_id, $snap, $text ) : '';
-		$undo .= self::undo( $plan, (int) ( $after['_ID'] ?? 0 ) );
+		$undo .= self::undo( $plan, (int) ( $after['_ID'] ?? 0 ), $after );
 		if ( null === $snap && get_post( $post_id ) instanceof \WP_Post ) {
 			$undo .= \YangSheep\MCP\Tools\Core\YSPostRollback::undo( $post_id, null, null );
 		} elseif ( null === $snap ) {
@@ -755,13 +755,23 @@ final class YSJetCctTools {
 	/**
 	 * 讀回不一致時還原：新增的刪掉（Item_Handler::raw_delete_item），修改的用 JetEngine 改回原值。
 	 *
-	 * @param array<string, mixed> $plan 計畫。
-	 * @param int                  $id   資料 ID。
+	 * @param array<string, mixed>      $plan   計畫。
+	 * @param int                       $id     資料 ID。
+	 * @param array<string, mixed>|null $expect 存完讀回的那筆（修改時：資料表裡還是這份才改回；null＝不比）。
 	 * @return string 給 AI 的說明。
 	 */
-	private static function undo( array $plan, int $id ): string {
+	private static function undo( array $plan, int $id, ?array $expect = null ): string {
 		$factory = $plan['factory'];
 		$handler = $factory->get_item_handler();
+		// 1.4.0 複審 D2 L4：修改的先讀再寫：資料表裡這筆跟存完讀回的不一樣（存完之後又被改過）就不蓋。
+		if ( null !== $plan['before'] && null !== $expect ) {
+			$now = YSJetEnv::cct_item( $factory, $id );
+			foreach ( array_merge( array_keys( $plan['fields'] ), [ 'cct_status' ] ) as $name ) {
+				if ( ! is_array( $now ) || ( $now[ $name ] ?? null ) !== ( $expect[ $name ] ?? null ) ) {
+					return sprintf( '沒有改回：第 #%d 筆存完之後又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動，請立刻重讀確認，必要時到 JetEngine 後台處理。', $id );
+				}
+			}
+		}
 		if ( null === $plan['before'] ) {
 			YSJetEnv::cct_query(
 				$factory,

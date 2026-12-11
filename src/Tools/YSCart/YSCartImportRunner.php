@@ -349,6 +349,11 @@ final class YSCartImportRunner {
 		if ( '1' !== ( $res['query']['updated'] ?? '' ) || $id !== (int) ( $res['query']['id'] ?? 0 ) ) {
 			$text = YSCartAdmin::first_text( $res['notices'], [ 'danger', 'warning', 'info' ] );
 			if ( false !== strpos( $text, '還不確定' ) ) {
+				// 1.4.0 複審 D2 L5：可能已經寫入：先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定。
+				$recheck = self::recheck_row( $plan, $out, $prior ? $prior : null );
+				if ( null !== $recheck ) {
+					return $recheck;
+				}
 				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報寫入結果還不確定：' . $text . ' 請先用 yscart-product-get 與 yscart-product-tabs-get 核對，不要直接再送一次。' );
 			}
 			return YSCartFormOps::failure( $res['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::hint( $res['notices'] ) );
@@ -385,17 +390,27 @@ final class YSCartImportRunner {
 				}
 			}
 		}
-		$error = null === $old || [] !== $old ? YSCartWriteTools::recheck_saved( $id, $old, $form, '商品 #' . $id ) : null;
-		if ( null === $error && null !== $plan['tabs'] ) {
-			$error = YSCartTabTools::recheck_product_tabs( $id, (array) ( $plan['tabs']['state'] ?? [] ), (array) $plan['tabs']['plan'], null !== $prior );
-			if ( null !== $error && null === $prior ) {
-				$row   = \YangSheep\Ecommerce\Models\YSProduct::find( $id );
-				$error = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $error, $row ? YSCartWriteTools::drop_new( $id, [ 'description' => '', 'short_description' => '' ], $row ) : '' );
+		// 1.4.0 複審 D2 S4：描述與頁籤兩個都檢查、不過的都換回（以前描述不過就不看頁籤，修改時頁籤裡的新短代碼留著）。
+		// 先描述（直接寫資料表），再頁籤（後台表單送出時描述已經是換回的值）；新增的描述不過時商品已經刪掉，頁籤讀不到就不用看。
+		$errors = [];
+		$desc   = null === $old || [] !== $old ? YSCartWriteTools::recheck_saved( $id, $old, $form, '商品 #' . $id ) : null;
+		if ( null !== $desc ) {
+			$errors[] = $desc;
+		}
+		if ( null !== $plan['tabs'] ) {
+			$tabs = YSCartTabTools::recheck_product_tabs( $id, (array) ( $plan['tabs']['state'] ?? [] ), (array) $plan['tabs']['plan'], null !== $prior );
+			if ( null !== $tabs && null === $prior ) {
+				$row  = \YangSheep\Ecommerce\Models\YSProduct::find( $id );
+				$tabs = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $tabs, $row ? YSCartWriteTools::drop_new( $id, [ 'description' => '', 'short_description' => '' ], $row ) : '剛建立的商品 #' . $id . ' 已刪除。' );
+			}
+			if ( null !== $tabs ) {
+				$errors[] = $tabs;
 			}
 		}
-		if ( null === $error ) {
+		if ( [] === $errors ) {
 			return null;
 		}
+		$error = \YangSheep\MCP\Security\YSShortcodeGuard::combine( ...$errors );
 		if ( null === $prior ) {
 			$out['product_id'] = \YangSheep\Ecommerce\Models\YSProduct::find( $id ) ? $id : null;
 		} else {

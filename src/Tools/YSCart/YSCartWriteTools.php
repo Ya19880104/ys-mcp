@@ -382,7 +382,8 @@ final class YSCartWriteTools {
 			$stored[ $field ] = (string) ( $row->{$field} ?? '' );
 		}
 		$old   = null === $before ? null : array_map( 'strval', array_intersect_key( $before, $stored ) );
-		$error = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $stored, $old, array_map( static fn( $v ) => is_scalar( $v ) ? (string) $v : '', $intended ), $label );
+		// 1.4.0 複審 D2 L7：短描述跟描述分開比（舊短代碼從短描述搬到描述不算照收過）。
+		$error = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $stored, $old, array_map( static fn( $v ) => is_scalar( $v ) ? (string) $v : '', $intended ), $label, \YangSheep\MCP\Security\YSShortcodeGuard::run_groups( [ 'short_description' ] ) );
 		if ( null === $error ) {
 			return null;
 		}

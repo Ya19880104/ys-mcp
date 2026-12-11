@@ -112,6 +112,29 @@ final class YSShortcodeGuard {
 	/** @var array{0: string, 1: array<string, string>, 2: bool}|null edge_views() 上一次的文字、結果、有沒有可疑的沒展開樣子。 */
 	private static ?array $views_memo = null;
 
+	/** @var array<string, array<string, int>|null> 1.4.0 複審 D2 S3：保守檢查的結果（文字與名稱的 md5 => 每個名稱的次數；null＝正則出錯或不收斂），同一個請求裡有效。 */
+	private static array $norm_memo = [];
+
+	/** 1.4.0 複審 D2 S2：算過濾後的樣子時有沒有正則出錯（wrap、other_tags、unescape_brackets 失敗時設；edge_views 每次重算前清掉）。 */
+	private static bool $regex_failed = false;
+
+	/** 1.4.0 複審 D2 S2：保守檢查數被拿掉的片段時有沒有正則出錯（normalize_once 每一種組合開始時清掉、每一趟結束時看）。 */
+	private static bool $norm_failed = false;
+
+	/** 1.4.0 複審 D2：保守檢查最多幾趟、最多記幾筆結果。 */
+	private const NORM_PASSES   = 64;
+	private const NORM_MEMO_MAX = 32;
+
+	/** 1.4.0 複審 D2 S1：保守檢查拿掉標籤的兩種切法。kses：< 到第一個 >（中間不能再有 <；沒有 > 就到結尾）；strip_tags：引號裡的 <、> 不算（引號沒有關就到結尾）。 */
+	private const KSES_TAG  = '/<[^<>]*+(?:>|\z)/';
+	private const STRIP_TAG = '/<(?:[^<>"\']++|"[^"]*+(?:"|\z)|\'[^\']*+(?:\'|\z))*+(?:>|\z)/';
+
+	/** 標籤裡有引號包住 <、> 或沒關的引號（這時兩種切法結果不同，兩種都要算）。 */
+	private const QUOTE_TAG = '/<(?:[^<>"\']++|"[^"<>]*+"|\'[^\'<>]*+\')*+["\']/';
+
+	/** 1.4.0 複審 D2 S4：WP_Error 另外存還原結果與原因的鍵（combine() 合併用；不是錯誤碼，get_error_data() 拿不到，不會回給 AI）。 */
+	private const OUTCOME_KEY = 'ys_mcp_recheck_outcome';
+
 	/* ───────────── 檢查（YSHtmlGuard 與寫入工具用） ───────────── */
 
 	/**
@@ -198,7 +221,63 @@ final class YSShortcodeGuard {
 		if ( '' === $outcome ) {
 			return $error;
 		}
-		return new \WP_Error( $error->get_error_code(), '存完讀回發現新的會讀資料的短代碼，' . $outcome . '原因：' . $error->get_error_message(), $error->get_error_data() );
+		$out = new \WP_Error( $error->get_error_code(), '存完讀回發現新的會讀資料的短代碼，' . $outcome . '原因：' . $error->get_error_message(), $error->get_error_data() );
+		$out->add_data(
+			[
+				'outcome' => $outcome,
+				'reason'  => $error->get_error_message(),
+			],
+			self::OUTCOME_KEY
+		);
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 複審 D2 S4：同一次寫入有好幾份資料（例：批次上架的描述與頁籤）各自存完讀回再檢查、各自還原時，合成一個錯誤：
+	 * 還原結果全部放最前面（照順序），原因接在後面，details 合在一起（最多 20 筆）。只有一個時原樣回。
+	 *
+	 * @param \WP_Error ...$errors recheck_stored() 或 with_outcome() 的錯誤。
+	 */
+	public static function combine( \WP_Error ...$errors ): \WP_Error {
+		if ( 1 === count( $errors ) ) {
+			return $errors[0];
+		}
+		$outcomes = [];
+		$reasons  = [];
+		$details  = [];
+		foreach ( $errors as $error ) {
+			$part = $error->get_error_data( self::OUTCOME_KEY );
+			if ( is_array( $part ) ) {
+				$outcomes[] = (string) $part['outcome'];
+				$reasons[]  = (string) $part['reason'];
+			} else {
+				$reasons[] = $error->get_error_message();
+			}
+			$data = $error->get_error_data();
+			foreach ( is_array( $data ) && is_array( $data['details'] ?? null ) ? $data['details'] : [] as $one ) {
+				$details[] = $one;
+			}
+		}
+		$merged = new \WP_Error( self::CODE, implode( '；', $reasons ), [ 'details' => array_slice( $details, 0, 20 ) ] );
+		return [] === $outcomes ? $merged : self::with_outcome( $merged, implode( '', $outcomes ) );
+	}
+
+	/**
+	 * 1.4.0 複審 D2 L7：recheck_stored() 的分組：路徑上有這些鍵的發現算「不會執行短代碼」的欄位（text），其他算會執行的（run）。
+	 * 舊短代碼在標題、摘要這類不會執行的欄位，搬到內容（會執行）不算照收過。
+	 *
+	 * @param string[] $text_keys 不會執行短代碼的欄位鍵（例 post_title、post_excerpt）。
+	 * @return callable(string): string
+	 */
+	public static function run_groups( array $text_keys ): callable {
+		return static function ( string $path ) use ( $text_keys ): string {
+			foreach ( preg_split( '/[\/|]/', $path ) ?: [] as $segment ) {
+				if ( in_array( $segment, $text_keys, true ) ) {
+					return 'text';
+				}
+			}
+			return 'run';
+		};
 	}
 
 	/**
@@ -210,12 +289,16 @@ final class YSShortcodeGuard {
 	 * 1.4.0 複審 D1：比的是短代碼本身（名稱＋原文的指紋 sig），不分位置、不分是原文還是哪一種過濾後的樣子找到的：
 	 * 存檔可能搬動位置（Elementor 把元素的文字寫進文章內容），寫入前已經檢查過的那份裡有同一個短代碼就算照收過。
 	 *
-	 * @param mixed  $stored   存完讀回的值。
-	 * @param mixed  $before   寫入前的資料庫值（新建時 null）。
-	 * @param mixed  $intended 送出、寫入前已經檢查過的值（沒有時 null）。
-	 * @param string $field    訊息裡的欄位名。
+	 * 1.4.0 複審 D2 L7：$group 給了就分組比（run_groups()：會執行短代碼的欄位一組、不會執行的一組）：舊短代碼只在標題、摘要這類
+	 * 不會執行的欄位，存完出現在內容（會執行）就算新的。
+	 *
+	 * @param mixed                         $stored   存完讀回的值。
+	 * @param mixed                         $before   寫入前的資料庫值（新建時 null）。
+	 * @param mixed                         $intended 送出、寫入前已經檢查過的值（沒有時 null）。
+	 * @param string                        $field    訊息裡的欄位名。
+	 * @param (callable(string): string)|null $group  發現的路徑 => 組名（null＝不分組）。
 	 */
-	public static function recheck_stored( $stored, $before, $intended, string $field ): ?\WP_Error {
+	public static function recheck_stored( $stored, $before, $intended, string $field, ?callable $group = null ): ?\WP_Error {
 		if ( $stored === $intended ) {
 			return null;
 		}
@@ -223,11 +306,12 @@ final class YSShortcodeGuard {
 		if ( [] === $found ) {
 			return null;
 		}
+		$key  = static fn( array $f ): string => ( null === $group ? '' : (string) $group( (string) $f['path'] ) ) . "\n" . $f['sig'];
 		$pool = [];
 		foreach ( [ $before, $intended ] as $side ) {
 			$count = [];
 			foreach ( null === $side ? [] : self::scan_value( $side ) as $f ) {
-				$count[ $f['sig'] ] = ( $count[ $f['sig'] ] ?? 0 ) + 1;
+				$count[ $key( $f ) ] = ( $count[ $key( $f ) ] ?? 0 ) + 1;
 			}
 			foreach ( $count as $sig => $n ) {
 				$pool[ $sig ] = max( $pool[ $sig ] ?? 0, $n );
@@ -235,8 +319,8 @@ final class YSShortcodeGuard {
 		}
 		$fresh = [];
 		foreach ( $found as $f ) {
-			if ( ( $pool[ $f['sig'] ] ?? 0 ) > 0 ) {
-				--$pool[ $f['sig'] ];
+			if ( ( $pool[ $key( $f ) ] ?? 0 ) > 0 ) {
+				--$pool[ $key( $f ) ];
 				continue;
 			}
 			$fresh[] = $f;
@@ -402,7 +486,7 @@ final class YSShortcodeGuard {
 		self::scan_lead( $text, $path, $out );
 		// 1.4.0 複審 D1：過濾的組合多到固定點展開不完，沒展開的樣子又可疑：整段當一個發現（這段沒變才算舊的），不放行。
 		if ( self::views_overflow( $text ) ) {
-			$out[] = self::finding( '?', '存檔與輸出時的過濾、拆包裝組合太多（超過 ' . self::VIEW_ROUNDS . ' 輪或 ' . self::VIEW_MAX . ' 種），還沒逐一展開的樣子拿掉標籤、實體、反斜線與包裝短代碼之後，[ 後面接著會讀資料的短代碼名稱', $text, $path, 'v' );
+			$out[] = self::finding( '?', '存檔與輸出時的過濾、拆包裝組合太多（超過 ' . self::VIEW_ROUNDS . ' 輪或 ' . self::VIEW_MAX . ' 種），保守檢查（標籤、註解、script／style、%xx、反斜線、十進位實體、包裝短代碼反覆拿掉）之後，[ 後面接著會讀資料的短代碼名稱比逐一展開的樣子多，或檢查時正則出錯', $text, $path, 'v' );
 		}
 		// 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊（屬性裡不一定有 [），也放在前面。
 		if ( false !== strpos( $text, 'wp:' . self::JET_BLOCKS ) ) {
@@ -514,6 +598,7 @@ final class YSShortcodeGuard {
 		if ( null !== self::$views_memo && self::$views_memo[0] === $text ) {
 			return self::$views_memo[1];
 		}
+		self::$regex_failed = false;
 		$out  = [ 'o' => $text ];
 		$seen = [ $text => true ];
 		// 1.4.0 複審 D1：先一定算以前固定的那幾種（k、t、x、u、e、c、ce、ke、kc、kce）與拆包裝（w、z），不佔固定點的額度：
@@ -558,48 +643,113 @@ final class YSShortcodeGuard {
 			}
 			$frontier = $next;
 		}
-		$over = false;
-		if ( [] !== $left ) {
-			$known = self::name_counts( $out );
-			foreach ( $left as $one ) {
-				if ( self::suspicious( $one, $known ) ) {
-					$over = true;
-					break;
-				}
-			}
+		// 1.4.0 複審 D2 S2：算樣子時正則出錯（樣子少算了）也算可疑，不管額度有沒有用完。
+		$over = self::$regex_failed;
+		if ( ! $over && [] !== $left ) {
+			$over = self::suspicious( $text, self::name_counts( $out ) );
 		}
 		self::$views_memo = [ $text, $out, $over ];
 		return $out;
 	}
 
 	/**
-	 * 1.4.0 複審 D1：已經展開的樣子裡，每個會讀資料的短代碼名稱（[ 後面接名稱）最多出現幾次，與有沒有字串開頭就是名稱的樣子
-	 * （這些已經逐一檢查過；舊內容本來就有的短代碼也在這裡，保守檢查只看比這更多的）。
+	 * 1.4.0 複審 D1、D2：已經展開的樣子裡，每個會讀資料的短代碼名稱最多出現幾次（count_names() 同一把尺；這些已經逐一檢查過，
+	 * 舊內容本來就有的短代碼也在這裡，保守檢查只看比這更多的）。
 	 *
 	 * @param array<string, string> $views 已經展開的樣子。
-	 * @return array{counts: array<string, int>, lead: bool}
+	 * @return array<string, int>
 	 */
 	private static function name_counts( array $views ): array {
-		$names  = array_keys( self::$names );
 		$counts = [];
-		$lead   = false;
-		if ( [] === $names ) {
-			return [ 'counts' => [], 'lead' => false ];
-		}
-		$alt = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $names ) );
 		foreach ( $views as $one ) {
-			$lead = $lead || null !== self::lead_name( ltrim( $one ), $names );
-			if ( false === strpos( $one, '[' ) || ! preg_match_all( '/\[\[?(' . $alt . ')(?![\w-])/', $one, $m ) ) {
-				continue;
-			}
-			foreach ( array_count_values( $m[1] ) as $name => $n ) {
+			foreach ( self::count_names( $one ) as $name => $n ) {
 				$counts[ $name ] = max( $counts[ $name ] ?? 0, $n );
 			}
 		}
-		return [
-			'counts' => $counts,
-			'lead'   => $lead,
-		];
+		return $counts;
+	}
+
+	/** 1.4.0 複審 D2 S1：保守檢查數的名稱（被拒的名稱，加上有條件開放的 elementor-template）。 */
+	private static function guard_names(): array {
+		static $src = null, $names = [];
+		if ( $src !== self::$names ) {
+			$src   = self::$names;
+			$names = array_values( array_unique( array_merge( array_map( 'strval', array_keys( self::$names ) ), [ self::TEMPLATE ] ) ) );
+		}
+		return $names;
+	}
+
+	/**
+	 * 1.4.0 複審 D2 B1：保守檢查兩邊共用的尺。每個名稱：[ 後面接名稱的次數（前綴就算，不看名稱後面接什麼：
+	 * 後面接的實體、%xx、控制字元被拿掉之後還是同一個），字串開頭就是名稱加屬性（lead_name）再算一次。
+	 *
+	 * @param string $text 文字。
+	 * @return array<string, int>
+	 */
+	private static function count_names( string $text ): array {
+		$names = self::guard_names();
+		$out   = [];
+		if ( false !== strpos( $text, '[' ) ) {
+			foreach ( $names as $name ) {
+				$n = substr_count( $text, '[' . $name );
+				if ( $n > 0 ) {
+					$out[ $name ] = $n;
+				}
+			}
+		}
+		$lead = self::lead_name( ltrim( $text ), $names );
+		if ( null !== $lead ) {
+			$out[ $lead ] = ( $out[ $lead ] ?? 0 ) + 1;
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 複審 D2 B1：保守檢查拿掉一段（$whole 換成 $left）時，被拿掉的名稱照樣算進 $kept（[ 加名稱的次數差）。
+	 * 片段裡的名稱可能被反斜線、控制字元、%xx、十進位實體隔開（別的過濾先拿掉它們才拼得起來，例如 kses 先拿掉控制字元再看標籤），
+	 * 所以片段也用 fragment_forms() 那幾種洗過的樣子各數一次，取最多。
+	 *
+	 * @param string             $whole 整段。
+	 * @param string             $left  換成的文字。
+	 * @param array<string, int> $kept  被拿掉的名稱次數（就地加）。
+	 */
+	private static function count_removed( string $whole, string $left, array &$kept ): void {
+		if ( false === strpos( $whole, '[' ) && false === strpos( $whole, '\\' ) && false === strpos( $whole, '&#' ) && false === stripos( $whole, '%5b' ) ) {
+			return;
+		}
+		$wholes = self::fragment_forms( $whole );
+		$lefts  = self::fragment_forms( $left );
+		foreach ( self::guard_names() as $name ) {
+			$n = 0;
+			foreach ( $wholes as $i => $one ) {
+				$n = max( $n, substr_count( $one, '[' . $name ) - substr_count( $lefts[ $i ], '[' . $name ) );
+			}
+			if ( $n > 0 ) {
+				$kept[ $name ] = ( $kept[ $name ] ?? 0 ) + $n;
+			}
+		}
+	}
+
+	/**
+	 * 1.4.0 複審 D2 B1：被拿掉的片段數名稱時用的幾種樣子（固定四個，順序固定）：原樣；十進位實體與跳脫換括號、拿掉控制字元之後，
+	 * 再 %5b／%5d 換括號、刪其他 %xx、拿掉全部反斜線；同上但最後改 stripcslashes；同上但 %xx 全部刪掉。正則出錯記在 $norm_failed。
+	 *
+	 * @param string $text 片段。
+	 * @return string[]
+	 */
+	private static function fragment_forms( string $text ): array {
+		if ( '' === $text ) {
+			return [ '', '', '', '' ];
+		}
+		$base = preg_replace( [ '/&#0*91;|\\\\+(?:x5b|0*133|u005b)/i', '/&#0*93;|\\\\+(?:x5d|0*135|u005d)/i', '/[\x00-\x08\x0B\x0C\x0E-\x1F]/' ], [ '[', ']', '' ], $text );
+		$pct  = null === $base ? null : preg_replace( [ '/%5b/i', '/%5d/i', '/%[0-9a-f]{2}/i' ], [ '[', ']', '' ], $base );
+		$cut  = null === $base ? null : preg_replace( '/%[0-9a-f]{2}/i', '', $base );
+		$cs   = null === $pct ? null : preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', stripcslashes( $pct ) );
+		if ( null === $pct || null === $cut || null === $cs ) {
+			self::$norm_failed = true;
+			return [ $text, $text, $text, $text ];
+		}
+		return [ $text, str_replace( '\\', '', $pct ), $cs, str_replace( '\\', '', $cut ) ];
 	}
 
 	/**
@@ -647,58 +797,235 @@ final class YSShortcodeGuard {
 	}
 
 	/**
-	 * 1.4.0 複審 D1：沒展開的樣子保守檢查。有 [、&#、反斜線、%5b 這類記號時，把過濾與拆包裝會拿掉的東西反覆拿掉直到不再變
-	 * （每一趟：&#91;、&#x5B;、%5B、\x5b 換成 [；拿掉 HTML 註解與標籤；拿掉反斜線或 stripcslashes；拿掉控制字元、其他實體、%xx；
-	 * 其他已註冊的短代碼只拿掉標記，或整段拿掉），[ 後面接著會讀資料的短代碼名稱的次數比已經展開的樣子多
-	 * （或字串開頭就是名稱加屬性、已經展開的樣子都沒有）就算可疑。已經展開的樣子裡就有的（例如舊內容本來就有的短代碼）不算。
-	 * 不照過濾的先後順序、反覆到底，比逐一展開寬（寧可多擋）；只在固定點用完輪數或額度時才用。
+	 * 1.4.0 複審 D1、D2：edge_views() 用完輪數或額度時的保守檢查（可疑的整段拒收）。
+	 * 對原文（不是個別沒展開的樣子：原文反覆拿到底，涵蓋從它展開出來的樣子）把過濾與拆包裝會拿掉的東西反覆拿掉直到不再變，
+	 * 會讀資料的短代碼名稱（含 elementor-template）比已經展開的樣子多就算可疑。
+	 * 1.4.0 複審 D2 B1：同一把尺——兩邊都用 count_names() 數，而且拿掉的片段（標籤與它的屬性、註解、script／style、包裝短代碼的
+	 * 屬性或整段）裡的名稱照樣算（count_removed()）：舊內容放在標籤屬性、註解、包裝短代碼裡的舊短代碼不會因為被拿掉，
+	 * 讓出名額給只在深層樣子才拼得出的同名新短代碼。
+	 * 1.4.0 複審 D2 S1：每一趟的步驟涵蓋 view_steps()，有分歧的步驟兩種都算（只算這段文字用得到的組合，normalize_once() 回報）：
+	 * - 標籤：kses 的切法（KSES_TAG）或 strip_tags 的切法（STRIP_TAG，引號裡的 > 不算結尾）；
+	 * - script、style：只拿掉標籤，或連內容整段拿掉（sanitize_textarea_field 的 wp_strip_all_tags）；
+	 * - %xx：%5b、%5d 換成括號再刪其他的，或全部刪掉（sanitize_textarea_field）；
+	 * - 反斜線：全部拿掉，或 stripcslashes；
+	 * - 其他已註冊的短代碼：wrap() 換成包住的內容，或整段（自閉合與包夾）拿掉；排在每一趟的最後，或最前面（標籤、註解裡的包裝短代碼先拆）。
+	 * 十進位實體 &#91;、&#93; 換成括號；十六進位實體（&#x5B;）不換也不刪（S7：WordPress 不會換回，是 rule() 教 AI 照字面顯示的寫法）。
+	 * S2：任何一步正則出錯、NORM_PASSES 趟還不收斂都算可疑。S3：結果依文字的 md5 記住。
 	 *
-	 * @param string                                       $text  沒展開的樣子。
-	 * @param array{counts: array<string, int>, lead: bool} $known 已經展開的樣子（name_counts()）。
+	 * @param string             $text  原文。
+	 * @param array<string, int> $known 已經展開的樣子（name_counts()）。
 	 */
 	private static function suspicious( string $text, array $known ): bool {
-		if ( 1 !== preg_match( '/[\[\\\\]|&#|%5b/i', $text ) ) {
-			return false;
+		$counts = self::normalized_counts( $text );
+		if ( null === $counts ) {
+			return true;
 		}
-		$names = array_keys( self::$names );
-		if ( [] === $names ) {
-			return false;
+		foreach ( $counts as $name => $n ) {
+			if ( $n > ( $known[ $name ] ?? 0 ) ) {
+				return true;
+			}
 		}
-		$alt = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $names ) );
-		foreach ( [ false, true ] as $cslash ) {
-			foreach ( [ false, true ] as $spans ) {
-				$one = $text;
-				for ( $pass = 0; $pass < 64; $pass++ ) {
-					$prev = $one;
-					$one  = (string) preg_replace( [ '/&#0*91;|&#x0*5b;|%5b|\\\\+(?:x5b|0*133|u005b)/i', '/&#0*93;|&#x0*5d;|%5d|\\\\+(?:x5d|0*135|u005d)/i' ], [ '[', ']' ], $one );
-					$one  = (string) preg_replace( [ '/<!--.*?(?:-->|$)/s', '/<[^<>]*>/' ], '', $one );
-					$one  = $cslash ? stripcslashes( $one ) : str_replace( '\\', '', $one );
-					$one  = (string) preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]|&#?[a-z0-9]+;|%[0-9a-f]{2}/i', '', $one );
-					$others = self::other_tags( $one );
-					if ( [] !== $others ) {
-						$tags = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $others ) );
-						$one  = $spans
-							? (string) preg_replace( '/\[(' . $tags . ')(?![\w-])[^\[\]]*\].*?\[\/\1\]/s', '', $one )
-							: (string) preg_replace( '/\[\[?\/?(?:' . $tags . ')(?![\w-])[^\[\]]*\]\]?/', '', $one );
-					}
-					if ( $one === $prev ) {
-						break;
-					}
-				}
-				if ( ! $known['lead'] && null !== self::lead_name( ltrim( $one ), $names ) ) {
-					return true;
-				}
-				if ( false === strpos( $one, '[' ) || ! preg_match_all( '/\[\[?(' . $alt . ')(?![\w-])/', $one, $m ) ) {
-					continue;
-				}
-				foreach ( array_count_values( $m[1] ) as $name => $n ) {
-					if ( $n > ( $known['counts'][ $name ] ?? 0 ) ) {
-						return true;
+		return false;
+	}
+
+	/**
+	 * 1.4.0 複審 D2：保守檢查每個名稱最多幾次（各種組合取最多）；正則出錯或不收斂回 null。
+	 *
+	 * @param string $text 原文。
+	 * @return array<string, int>|null
+	 */
+	private static function normalized_counts( string $text ): ?array {
+		$memo = md5( $text ) . md5( implode( "\n", self::guard_names() ) );
+		if ( array_key_exists( $memo, self::$norm_memo ) ) {
+			return self::$norm_memo[ $memo ];
+		}
+		$dims  = [];
+		$done  = [];
+		$todo  = [ [] ];
+		$total = [];
+		while ( [] !== $todo ) {
+			$alt = array_shift( $todo );
+			ksort( $alt );
+			$id = implode( ',', array_keys( $alt ) );
+			if ( isset( $done[ $id ] ) ) {
+				continue;
+			}
+			$done[ $id ] = true;
+			$touched     = [];
+			$counts      = self::normalize_once( $text, $alt, $touched );
+			if ( null === $counts ) {
+				$total = null;
+				break;
+			}
+			foreach ( $counts as $name => $n ) {
+				$total[ $name ] = max( $total[ $name ] ?? 0, $n );
+			}
+			// 這一種跑到的分歧步驟有新的：所有分歧步驟的組合重新排（跑過的跳過）。
+			if ( [] !== array_diff_key( $touched, $dims ) ) {
+				$dims += $touched;
+				$todo  = [ [] ];
+				foreach ( array_keys( $dims ) as $dim ) {
+					foreach ( $todo as $one ) {
+						$todo[] = $one + [ $dim => true ];
 					}
 				}
 			}
 		}
-		return false;
+		if ( count( self::$norm_memo ) >= self::NORM_MEMO_MAX ) {
+			self::$norm_memo = [];
+		}
+		self::$norm_memo[ $memo ] = $total;
+		return $total;
+	}
+
+	/**
+	 * 1.4.0 複審 D2：保守檢查的一種組合：反覆拿到不再變，回每個名稱的次數（剩下的加上被拿掉的）；正則出錯或不收斂回 null。
+	 * 每一趟依序：（wrapfirst 時先拆包裝）實體與跳脫換括號 → %xx → 控制字元 → 註解、script／style、標籤 → 反斜線 → （拆包裝）。
+	 * $touched 帶回這段文字在哪些分歧步驟上兩種做法可能不同（strip、block、pct、cslash、drop、wrapfirst）。
+	 *
+	 * @param string              $text    原文。
+	 * @param array<string, true> $alt     這一種要用另一種做法的分歧步驟。
+	 * @param array<string, true> $touched 用得到的分歧步驟（就地加）。
+	 * @return array<string, int>|null
+	 */
+	private static function normalize_once( string $text, array $alt, array &$touched ): ?array {
+		$kept              = [];
+		$one               = $text;
+		self::$norm_failed = false;
+		for ( $pass = 0; $pass < self::NORM_PASSES; $pass++ ) {
+			$prev = $one;
+			// 拆包裝要不要排在每一趟的最前面（標籤、註解裡的包裝短代碼先拆開，再拿掉標籤；真的過濾可能先 w 後 t）。
+			if ( isset( $alt['wrapfirst'] ) ) {
+				$one = self::norm_wrap( $one, $alt, $kept, $touched );
+				if ( null === $one ) {
+					return null;
+				}
+			}
+			// 十進位實體、反斜線跳脫換成括號（十六進位實體不換）。
+			if ( false !== strpos( $one, '&#' ) || false !== strpos( $one, '\\' ) ) {
+				$one = preg_replace( [ '/&#0*91;|\\\\+(?:x5b|0*133|u005b)/i', '/&#0*93;|\\\\+(?:x5d|0*135|u005d)/i' ], [ '[', ']' ], $one );
+				if ( null === $one ) {
+					return null;
+				}
+			}
+			if ( false !== strpos( $one, '%' ) ) {
+				$pct = preg_match( '/%5[bd]/i', $one );
+				if ( false === $pct ) {
+					return null;
+				}
+				if ( 1 === $pct ) {
+					$touched['pct'] = true;
+					$one            = isset( $alt['pct'] ) ? $one : preg_replace( [ '/%5b/i', '/%5d/i' ], [ '[', ']' ], $one );
+				}
+				$one = null === $one ? null : preg_replace( '/%[0-9a-f]{2}/i', '', $one );
+				if ( null === $one ) {
+					return null;
+				}
+			}
+			// 控制字元排在標籤前面（wp_kses 先 wp_kses_no_null 再切標籤：標籤屬性裡被控制字元隔開的名稱會先接起來）。
+			$one = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $one );
+			if ( null === $one ) {
+				return null;
+			}
+			if ( false !== strpos( $one, '<' ) ) {
+				// 標籤、註解裡有包裝短代碼時，先拆或後拆結果不同：兩種順序都算。
+				if ( ! isset( $alt['wrapfirst'] ) && false !== strpos( $one, '[' ) ) {
+					self::$regex_failed = false;
+					if ( [] !== self::other_tags( $one ) ) {
+						$touched['wrapfirst'] = true;
+					}
+					if ( self::$regex_failed ) {
+						return null;
+					}
+				}
+				$one = self::drop_counted( '/<!--.*?(?:-->|\z)/s', $one, $kept );
+				if ( null !== $one && 1 === preg_match( '/<\s*(?:script|style)/i', $one ) ) {
+					$touched['block'] = true;
+					if ( isset( $alt['block'] ) ) {
+						$one = self::drop_counted( '@<(script|style)[^>]*?>.*?</\1>@si', $one, $kept );
+					}
+				}
+				$quote = null === $one ? false : preg_match( self::QUOTE_TAG, $one );
+				if ( false === $quote ) {
+					return null;
+				}
+				if ( 1 === $quote ) {
+					$touched['strip'] = true;
+				}
+				$one = self::drop_counted( isset( $alt['strip'] ) ? self::STRIP_TAG : self::KSES_TAG, $one, $kept );
+				if ( null === $one ) {
+					return null;
+				}
+			}
+			if ( false !== strpos( $one, '\\' ) ) {
+				$touched['cslash'] = true;
+				$one               = isset( $alt['cslash'] ) ? stripcslashes( $one ) : str_replace( '\\', '', $one );
+				// stripcslashes 可能換出控制字元（\0、\x01…）。
+				$one = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $one );
+				if ( null === $one ) {
+					return null;
+				}
+			}
+			if ( ! isset( $alt['wrapfirst'] ) ) {
+				$one = self::norm_wrap( $one, $alt, $kept, $touched );
+				if ( null === $one ) {
+					return null;
+				}
+			}
+			if ( self::$norm_failed ) {
+				return null;
+			}
+			if ( $one === $prev ) {
+				$counts = self::count_names( $one );
+				foreach ( $kept as $name => $n ) {
+					$counts[ $name ] = ( $counts[ $name ] ?? 0 ) + $n;
+				}
+				return $counts;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 1.4.0 複審 D2：保守檢查的拆包裝一步（其他已註冊的短代碼換成包住的內容，或 drop 時整段拿掉）。正則出錯回 null。
+	 *
+	 * @param string              $one     文字。
+	 * @param array<string, true> $alt     這一種要用另一種做法的分歧步驟。
+	 * @param array<string, int>  $kept    被拿掉的名稱次數（就地加）。
+	 * @param array<string, true> $touched 用得到的分歧步驟（就地加）。
+	 */
+	private static function norm_wrap( string $one, array $alt, array &$kept, array &$touched ): ?string {
+		self::$regex_failed = false;
+		$others             = self::other_tags( $one );
+		if ( self::$regex_failed ) {
+			return null;
+		}
+		if ( [] === $others ) {
+			return $one;
+		}
+		$next = self::wrap( $one, $others, ! isset( $alt['drop'] ), $kept );
+		if ( null !== $next && $next !== $one ) {
+			$touched['drop'] = true;
+		}
+		return $next;
+	}
+
+	/**
+	 * 1.4.0 複審 D2 B1：整段拿掉符合的片段，片段裡的名稱算進 $kept。正則出錯回 null。
+	 *
+	 * @param string             $regex 正則。
+	 * @param string             $text  文字。
+	 * @param array<string, int> $kept  被拿掉的名稱次數（就地加）。
+	 */
+	private static function drop_counted( string $regex, string $text, array &$kept ): ?string {
+		return preg_replace_callback(
+			$regex,
+			static function ( array $m ) use ( &$kept ): string {
+				self::count_removed( $m[0], '', $kept );
+				return '';
+			},
+			$text
+		);
 	}
 
 	/**
@@ -801,7 +1128,11 @@ final class YSShortcodeGuard {
 		if ( false === strpos( $text, '[' ) || false === strpos( $text, ']' ) || ! is_array( $shortcode_tags ) || [] === $shortcode_tags ) {
 			return [];
 		}
-		if ( 1 > (int) preg_match_all( '@\[([^<>&/\[\]\x00-\x20=]++)@', $text, $m ) ) {
+		$found = preg_match_all( '@\[([^<>&/\[\]\x00-\x20=]++)@', $text, $m );
+		if ( false === $found ) {
+			self::$regex_failed = true;
+		}
+		if ( 1 > (int) $found ) {
 			return [];
 		}
 		$tags = array_intersect( array_keys( $shortcode_tags ), $m[1] );
@@ -809,26 +1140,102 @@ final class YSShortcodeGuard {
 	}
 
 	/**
-	 * 1.4.0 補審 D：把這些短代碼換成包住的內容（$keep）或空字串，最多換三輪（換完可能又拼出別的）。[[x]] 照 WordPress 換成 [x]。
+	 * 1.4.0 補審 D：把這些短代碼換成包住的內容（$keep）或空字串，最多換三輪（換完可能又拼出別的）。[[x]] 照 WordPress 換成 [x]，
+	 * 只有一邊多的括號照 WordPress 留著（1.4.0 複審 D2，見 wrap()）。
 	 *
 	 * @param string   $text 文字。
 	 * @param string[] $tags 短代碼名稱。
 	 * @param bool     $keep 換成包住的內容（false＝空字串）。
 	 */
 	private static function unwrap( string $text, array $tags, bool $keep ): string {
-		$regex = '/' . get_shortcode_regex( $tags ) . '/';
+		$kept = null;
+		$out  = self::wrap( $text, $tags, $keep, $kept );
+		if ( null === $out ) {
+			self::$regex_failed = true; // 1.4.0 複審 D2 S2：拆不開（正則出錯）時這個樣子少算了，edge_views 當可疑。
+			return $text;
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 複審 D2：unwrap() 的本體，照 get_shortcode_regex()＋do_shortcode_tag() 的結果，最多換三輪（換完可能又拼出別的）：
+	 * - [[x]] 換成 [x]；只有一邊多一個括號時，do_shortcode_tag() 把那個括號留在輸出前後（$m[1]、$m[6]），這裡也留（「[[包裝]名稱…]」
+	 *   拆完是「[名稱…]」）。
+	 * - 包夾的內容到這個名稱下一個 [/名稱] 為止；自閉合（/]）沒有內容。
+	 * - S3：不用一條正則找開頭加結尾（get_shortcode_regex 每個開頭都往後找結尾，沒有結尾的開頭多又長時是開頭數×長度）：
+	 *   開頭用一條正則找（屬性段佔有式），結尾位置事先依名稱列好、照順序往後走，整段是線性的。
+	 * - B1：$kept 不是 null 時，被拿掉的部分（屬性、整段）裡的名稱算進去（保守檢查用）。
+	 * 正則出錯回 null。
+	 *
+	 * @param string                  $text 文字。
+	 * @param string[]                $tags 短代碼名稱。
+	 * @param bool                    $keep 換成包住的內容（false＝空字串）。
+	 * @param array<string, int>|null $kept 被拿掉的名稱次數（就地加；null＝不數）。
+	 */
+	private static function wrap( string $text, array $tags, bool $keep, ?array &$kept ): ?string {
+		if ( [] === $tags ) {
+			return $text;
+		}
+		$names = implode( '|', array_map( static fn( string $tag ): string => preg_quote( $tag, '/' ), $tags ) );
+		$open  = '/\[(\[?)(' . $names . ')(?![\w-])[^\]\/]*+(?:\/(?!\])[^\]\/]*+)*+(\/?)\]/';
 		for ( $i = 0; $i < 3; $i++ ) {
-			$next = preg_replace_callback(
-				$regex,
-				static function ( array $m ) use ( $keep ): string {
-					if ( '[' === $m[1] && ']' === ( $m[6] ?? '' ) ) {
-						return substr( $m[0], 1, -1 );
+			$found = preg_match_all( $open, $text, $m, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
+			if ( false === $found ) {
+				return null;
+			}
+			if ( 0 === $found ) {
+				break;
+			}
+			// 每個名稱的 [/名稱] 位置（由前到後），與目前走到第幾個。
+			$closers = [];
+			$at      = [];
+			foreach ( $tags as $tag ) {
+				$needle = '[/' . $tag . ']';
+				$list   = [];
+				for ( $pos = strpos( $text, $needle ); false !== $pos; $pos = strpos( $text, $needle, $pos + 1 ) ) {
+					$list[] = $pos;
+				}
+				$closers[ $tag ] = $list;
+				$at[ $tag ]      = 0;
+			}
+			$out    = '';
+			$cursor = 0;
+			$len    = strlen( $text );
+			foreach ( $m as $one ) {
+				$start = $one[0][1];
+				if ( $start < $cursor ) {
+					continue; // 在前一個包夾的內容裡（這一輪不拆，下一輪拆）。
+				}
+				$tag  = $one[2][0];
+				$end  = $start + strlen( $one[0][0] );
+				$body = '';
+				if ( '/' !== $one[3][0] ) {
+					$list = $closers[ $tag ];
+					$k    = $at[ $tag ];
+					while ( isset( $list[ $k ] ) && $list[ $k ] < $end ) {
+						++$k;
 					}
-					return $keep ? (string) ( $m[5] ?? '' ) : '';
-				},
-				$text
-			);
-			if ( ! is_string( $next ) || $next === $text ) {
+					$at[ $tag ] = $k;
+					if ( isset( $list[ $k ] ) ) {
+						$body = substr( $text, $end, $list[ $k ] - $end );
+						$end  = $list[ $k ] + strlen( $tag ) + 3;
+					}
+				}
+				$lb = $one[1][0];
+				$rb = $end < $len && ']' === $text[ $end ] ? ']' : '';
+				if ( '' !== $rb ) {
+					++$end;
+				}
+				$whole = substr( $text, $start, $end - $start );
+				$rep   = '[' === $lb && ']' === $rb ? substr( $whole, 1, -1 ) : $lb . ( $keep ? $body : '' ) . $rb;
+				if ( null !== $kept ) {
+					self::count_removed( $whole, $rep, $kept );
+				}
+				$out   .= substr( $text, $cursor, $start - $cursor ) . $rep;
+				$cursor = $end;
+			}
+			$next = $out . substr( $text, $cursor );
+			if ( $next === $text ) {
 				break;
 			}
 			$text = $next;
@@ -838,6 +1245,7 @@ final class YSShortcodeGuard {
 
 	/**
 	 * 十進位實體 &#91;、&#93;（可以多寫幾個 0）換回 [、]（WordPress unescape_invalid_shortcodes() 換的是 &#91;／&#93;，多換前導 0 的寫法求保守）。
+	 * 1.4.0 複審 D2 S2：正則出錯時原樣回（以前回空字串），記成正則出錯。
 	 *
 	 * @param string $text 文字。
 	 */
@@ -845,7 +1253,12 @@ final class YSShortcodeGuard {
 		if ( false === strpos( $text, '&#' ) ) {
 			return $text;
 		}
-		return (string) preg_replace( [ '/&#0*91;/', '/&#0*93;/' ], [ '[', ']' ], $text );
+		$out = preg_replace( [ '/&#0*91;/', '/&#0*93;/' ], [ '[', ']' ], $text );
+		if ( null === $out ) {
+			self::$regex_failed = true;
+			return $text;
+		}
+		return $out;
 	}
 
 	/**
