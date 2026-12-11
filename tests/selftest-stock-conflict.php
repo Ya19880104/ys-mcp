@@ -17,13 +17,15 @@
  * E. 送出之後沒有拿到結果時的說明：照事實寫送出了什麼、讀回時看到什麼，再寫怎麼查；全站頁籤與商品頁籤先讀回再寫結果，
  *    認 YS CART 新舊兩版（3.0.5 起「資料庫沒有正常回覆」與紅字段落；以前的提示框）靠代碼、結構與讀回，不靠核心的中文字句。
  *    G5～G8：全站頁籤送出的回應頁本身讀不到全域表時，那句不算被拒，照重開設定頁的讀回判斷。
+ *    G10、G10b：存完再檢查短代碼有接上（替身讓存下的頁籤多一段純文字，看送出之後有沒有從再檢查進短代碼檢查）。
  * F. 被拒時的說明：3.0.5 以前的提示框、3.0.5 起的紅字段落（text-danger／text-danger-emphasis 的 p）都認成失敗；
  *    庫存衝突那幾行、藏起來的、<template> 裡的、每頁都有的紅字不算。商品修改、商品列表動作、後台紀錄（建立、修改、列表動作）、
  *    設定頁被拒時，舊版與 3.0.5 都回 write_refused 並帶 YS CART 的說明，不報成功。
  * H. 存好後導到別的頁（編輯頁或列表），那一頁自己有讀取錯誤：找得到新的那一筆、讀回一致時照成功回、那句放進 warnings；
  *    導頁本身不算成功（有的頁被拒也導頁），事實沒有證明時照舊回 write_refused；沒有導頁時頁上的錯誤就是被拒。
  * J. 導頁後頁上有紅字、一次改多個欄位只存進一部分：照舊回 write_refused。送出後讀回本身失敗：回 uncertain（頁上有沒有紅字都一樣）。
- *    品牌頁「儲存結果尚未確認」：回 uncertain；新增時先看資料表裡有沒有比送出前新的那一筆，下一步避免重複建立。
+ *    品牌頁「儲存結果尚未確認」：回 uncertain。新增時這次建立的是哪一筆以 YS CART 重畫的表單上的 brand_id 為準；
+ *    是 0 才拿最大 ID 當線索、名稱要相符，送出前沒讀到最大 ID 就叫呼叫端先用列表找，下一步避免重複建立、不指到別人建的那一筆。
  * 任何一項失敗：印出 FAIL 並以非 0 結束。
  *
  * @package YangSheep\MCP
@@ -675,8 +677,19 @@ $sc_gt_saved   = "<div id='setting-error-ys_ec_global_tabs_saved' class='notice 
  * @param string $answer    送出後的頁首提示。
  * @param string $reload    重開讀回：same＝還是開著（跟送出的不同）、sent＝跟送出的一樣（關掉了）、read_failed＝讀不到。
  * @param string $page_fail 送出的回應頁本身讀不到全域表：''（讀得到）｜p｜box（見 $sc_gt_page）。
+ * @param string $tag       有給就把送出之後的過濾器紀錄存進 $sc_rc[$tag]（存完再檢查有沒有跑）。
  */
-$sc_gt_run = static function ( string $answer, string $reload, string $page_fail = '' ) use ( $sc_gt_page, $sc_gt_url ) {
+$sc_rc       = [];
+$sc_gt_plain = [
+	[
+		'id'          => 9,
+		'tab_title'   => '保固說明',
+		'tab_content' => '一年保固，純文字。',
+		'apply_to'    => 'all',
+		'is_active'   => 1,
+	],
+];
+$sc_gt_run   = static function ( string $answer, string $reload, string $page_fail = '', string $tag = '' ) use ( $sc_gt_page, $sc_gt_url, $sc_gt_plain, &$sc_rc ) {
 	$sent = false;
 	YSCartAdminSession::script(
 		[ 'id' => 0 ],
@@ -689,9 +702,12 @@ $sc_gt_run = static function ( string $answer, string $reload, string $page_fail
 					'location' => '',
 				];
 			},
-			'post' => static function ( string $url, array $pairs ) use ( &$sent, $sc_gt_page, $answer, $page_fail ): array {
+			'post' => static function ( string $url, array $pairs ) use ( &$sent, $sc_gt_page, $answer, $page_fail, $sc_gt_plain ): array {
 				unset( $url, $pairs );
 				$sent = true;
+				// 存完資料表裡多一列純文字的全域頁籤（跟送出的不同）：存完再檢查要讀到它、比過（純文字沒有短代碼，檢查回沒事）。
+				\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$global_rows = $sc_gt_plain;
+				\YSTestFilters::reset();
 				return [
 					'code'     => 200,
 					'body'     => $sc_gt_page( $answer, '1', $page_fail ),
@@ -703,7 +719,7 @@ $sc_gt_run = static function ( string $answer, string $reload, string $page_fail
 	$form = YSCartForm::from_html( $sc_gt_page( '', '1' ), $sc_gt_url, YSCartTabTools::GLOBAL_MATCH );
 	$hash = null === $form ? '' : YSCartTabTools::global_hash( YSCartTabTools::form_global_rows( $form ) );
 	try {
-		return YSCartTabTools::global_update(
+		$r = YSCartTabTools::global_update(
 			[
 				'expected_hash' => $hash,
 				'tabs'          => [
@@ -716,19 +732,24 @@ $sc_gt_run = static function ( string $answer, string $reload, string $page_fail
 			]
 		);
 	} catch ( \Throwable $e ) {
-		return $e;
+		$r = $e;
 	}
+	if ( '' !== $tag ) {
+		$sc_rc[ $tag ] = \YSTestFilters::$calls;
+	}
+	\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$global_rows = [];
+	return $r;
 };
-$sc_e['g_differ']   = $sc_gt_run( $sc_gt_unknown, 'same' );
-$sc_e['g_unknown']  = $sc_gt_run( $sc_gt_unknown, 'read_failed' );
-$sc_e['g_saved']    = $sc_gt_run( $sc_gt_saved, 'read_failed' );
+$sc_e['g_differ']   = $sc_gt_run( $sc_gt_unknown, 'same', '', 'g_differ' );
+$sc_e['g_unknown']  = $sc_gt_run( $sc_gt_unknown, 'read_failed', '', 'g_unknown' );
+$sc_e['g_saved']    = $sc_gt_run( $sc_gt_saved, 'read_failed', '', 'g_saved' );
 // 送出的回應頁本身讀不到全域表（YS CART 同一個請求先存再畫頁，畫頁時讀不到）：那句錯誤說的是這一頁讀不到，要看重開讀回。
 $sc_e['g_p1'] = $sc_gt_run( $sc_gt_saved, 'sent', 'p' );
 $sc_e['g_p4'] = $sc_gt_run( $sc_gt_saved, 'sent', 'box' );
-$sc_e['g_p5'] = $sc_gt_run( $sc_gt_saved, 'sent' );
-$sc_e['g_p2'] = $sc_gt_run( $sc_gt_saved, 'read_failed', 'p' );
+$sc_e['g_p5'] = $sc_gt_run( $sc_gt_saved, 'sent', '', 'g_p5' );
+$sc_e['g_p2'] = $sc_gt_run( $sc_gt_saved, 'read_failed', 'p', 'g_p2' );
 $sc_e['g_p3'] = $sc_gt_run( $sc_gt_unknown, 'sent', 'p' );
-$sc_e['g_p6'] = $sc_gt_run( '', 'same', 'p' );
+$sc_e['g_p6'] = $sc_gt_run( '', 'same', 'p', 'g_p6' );
 // 商品頁籤：送出後沒有回到存檔成功頁、讀回是第三種內容（跟送出前、跟要的都不同）。
 $sc_pt_url  = YSCartAdminSession::BASE . 'admin.php?page=ys-ec-products&action=edit&id=12';
 $sc_pt_page = static function ( string $top ) use ( $sc_h, $sc_pt_url ): string {
@@ -742,8 +763,9 @@ $sc_pt_page = static function ( string $top ) use ( $sc_h, $sc_pt_url ): string 
  *
  * @param string $said  YS CART 的說明（3.0.5 的紅字段落）。
  * @param string $after 送出後資料表裡的 baseline。
+ * @param string $tag   有給就把送出之後的過濾器紀錄存進 $sc_rc[$tag]（存完再檢查有沒有跑）。
  */
-$sc_pt_run = static function ( string $said, string $after ) use ( $sc_pt_page, $sc_call ) {
+$sc_pt_run = static function ( string $said, string $after, string $tag = '' ) use ( $sc_pt_page, $sc_call, &$sc_rc ) {
 	\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
 	YSCartAdminSession::script(
 		[
@@ -760,6 +782,15 @@ $sc_pt_run = static function ( string $said, string $after ) use ( $sc_pt_page, 
 			'post' => static function ( string $url, array $pairs ) use ( $sc_pt_page, $said, $after ): array {
 				unset( $url, $pairs );
 				\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = $after;
+				// 存完這件商品多一個純文字的自訂頁籤（跟送出的不同）：存完再檢查要讀到它、比過（純文字沒有短代碼，檢查回沒事）。
+				\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$custom = [
+					[
+						'title'   => '保固說明',
+						'content' => '一年保固，純文字。',
+						'active'  => 1,
+					],
+				];
+				\YSTestFilters::reset();
 				return [
 					'code'     => 200,
 					'body'     => $sc_pt_page( YSCartAdminSession::error_html( 'v305', $said ) ),
@@ -777,27 +808,33 @@ $sc_pt_run = static function ( string $said, string $after ) use ( $sc_pt_page, 
 			'description_active' => false,
 		]
 	);
+	if ( '' !== $tag ) {
+		$sc_rc[ $tag ] = \YSTestFilters::$calls;
+	}
 	\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$baseline = 'B0';
+	\YangSheep\Ecommerce\Services\ProductTabs\YSProductTabRepository::$custom   = [];
 	return $r;
 };
 $sc_pt_saved_but = '商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。';
 $sc_pt_pending   = '商品資料提交結果待確認，已停止本次處理，請勿重複送出。';
-$sc_e['p_third'] = $sc_pt_run( $sc_pt_saved_but, 'B9' );
+$sc_e['p_third'] = $sc_pt_run( $sc_pt_saved_but, 'B9', 'p_third' );
 // 這次要的 baseline（替身後台已經有 #12 這件商品，照 MCP 的算法算）。
 $sc_pt_prep = YSCartTabTools::product_plan_input( [ 'product_id' => 12, 'expected_baseline' => 'B0', 'description_active' => false ] );
 $sc_pt_want = is_array( $sc_pt_prep ) ? YSCartTabTools::state_baseline( (array) $sc_pt_prep['plan'] ) : 'B0';
 // 1.4.0 起「商品已儲存，但…」「提交結果待確認」算停在半路：讀回是送出前的、或已經是要的，都不當成拒絕、也不照成功回。
-$sc_e['p_halt_before'] = $sc_pt_run( $sc_pt_saved_but, 'B0' );
-$sc_e['p_halt_want']   = $sc_pt_run( $sc_pt_pending, $sc_pt_want );
+$sc_e['p_halt_before'] = $sc_pt_run( $sc_pt_saved_but, 'B0', 'p_halt_before' );
+$sc_e['p_halt_want']   = $sc_pt_run( $sc_pt_pending, $sc_pt_want, 'p_halt_want' );
 // 一般拒絕（不是停在半路）：讀回是送出前的就是沒存；已經是要的照成功回、說明放進 warnings。
 $sc_pt_refusal          = '自訂頁籤的標題不能空白，這次沒有儲存。';
-$sc_e['p_refused']      = $sc_pt_run( $sc_pt_refusal, 'B0' );
-$sc_e['p_refused_want'] = $sc_pt_run( $sc_pt_refusal, $sc_pt_want );
+$sc_e['p_refused']       = $sc_pt_run( $sc_pt_refusal, 'B0', 'p_refused' );
+$sc_e['p_refused_want']  = $sc_pt_run( $sc_pt_refusal, $sc_pt_want, 'p_refused_want' );
+// 一般拒絕、讀回跟送出前與這次要的都不同：頁籤可能已經寫了，先再檢查一次再回 uncertain。
+$sc_e['p_refused_other'] = $sc_pt_run( $sc_pt_refusal, 'B9', 'p_refused_other' );
 
 /** E 的對外文字（D15 掃禁用詞、E9 核對工具名稱）。 */
 $sc_e_outputs = static function () use ( $sc_e, $sc_text_of ): array {
 	$out = [];
-	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'save_unavailable', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet', 'g_differ', 'g_unknown', 'g_saved', 'p_third', 'p_halt_before', 'p_halt_want', 'p_refused', 'g_p2', 'g_p6' ] as $k ) {
+	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'save_unavailable', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet', 'g_differ', 'g_unknown', 'g_saved', 'p_third', 'p_halt_before', 'p_halt_want', 'p_refused', 'p_refused_other', 'g_p2', 'g_p6' ] as $k ) {
 		$out[] = $sc_text_of( $sc_e[ $k ] );
 	}
 	$out[] = is_array( $sc_e['rest_call'] ) ? (string) ( $sc_e['rest_call']['message'] ?? '' ) : '';
@@ -1329,6 +1366,45 @@ $sc_try( '[G4c] 商品頁籤（整段流程）：沒有回到存檔成功頁、Y
 		&& is_array( $w ) && true === ( $w['updated'] ?? null ) && false !== strpos( $ws, '已經是這次送出的內容' ) && false !== strpos( $ws, $sc_pt_refusal );
 	if ( ! $ok ) {
 		$sc_say( $sc_dump( $r ) . '｜' . $sc_dump( $w ) );
+	}
+	return $ok;
+} );
+// G10、G10b：存完再檢查（YSShortcodeGuard::recheck_stored）有接上。替身在送出時讓資料表多一段跟送出的不同的純文字，
+// 檢查一定會開始（開始時讀一次時間上限過濾器），純文字沒有短代碼所以回沒事、結果不變；過濾器紀錄在送出時歸零，送出前的輸入檢查不算。
+$sc_try( '[G10] 全站頁籤：讀不回表單（資料庫沒有正常回覆、存檔成功、回應頁也讀不到）、資料庫沒有正常回覆＋讀回不同、存成功，送出之後都有從 global_recheck() 跑短代碼檢查；回應頁讀不到又讀回不同而回被拒的那條不檢查（對照，證明紀錄有歸零）', static function () use ( $sc_rc, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'g_unknown', 'g_saved', 'g_p2', 'g_differ', 'g_p5' ] as $k ) {
+		$n = \YSTestFilters::via( (array) ( $sc_rc[ $k ] ?? [] ), 'global_recheck' );
+		if ( $n < 1 ) {
+			$ok = false;
+			$sc_say( $k . '：送出之後從 global_recheck 進短代碼檢查 ' . $n . ' 次' );
+		}
+	}
+	$n = \YSTestFilters::via( (array) ( $sc_rc['g_p6'] ?? [ [ 'hook' => \YSTestFilters::BUDGET, 'via' => [ 'global_recheck' ] ] ] ), 'global_recheck' );
+	if ( 0 !== $n ) {
+		$ok = false;
+		$sc_say( 'g_p6：送出之後從 global_recheck 進短代碼檢查 ' . $n . ' 次（應該是 0）' );
+	}
+	return $ok;
+} );
+$sc_try( '[G10b] 商品頁籤：停在半路（讀回跟兩者都不同、是送出前的、已經是要的）、一般拒絕但讀回不是送出前的、一般拒絕但讀回已經是要的，送出之後都有從 recheck_product_tabs() 跑短代碼檢查；一般拒絕讀回跟兩者都不同回 uncertain；讀回還是送出前的那條不檢查（對照）', static function () use ( $sc_rc, $sc_e, $sc_is_err, $sc_has, $sc_pt_refusal, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'p_third', 'p_halt_before', 'p_halt_want', 'p_refused_other', 'p_refused_want' ] as $k ) {
+		$n = \YSTestFilters::via( (array) ( $sc_rc[ $k ] ?? [] ), 'recheck_product_tabs' );
+		if ( $n < 1 ) {
+			$ok = false;
+			$sc_say( $k . '：送出之後從 recheck_product_tabs 進短代碼檢查 ' . $n . ' 次' );
+		}
+	}
+	$n = \YSTestFilters::via( (array) ( $sc_rc['p_refused'] ?? [ [ 'hook' => \YSTestFilters::BUDGET, 'via' => [ 'recheck_product_tabs' ] ] ] ), 'recheck_product_tabs' );
+	if ( 0 !== $n ) {
+		$ok = false;
+		$sc_say( 'p_refused：送出之後從 recheck_product_tabs 進短代碼檢查 ' . $n . ' 次（應該是 0）' );
+	}
+	$o = $sc_e['p_refused_other'];
+	if ( ! $sc_is_err( $o, 'ys_mcp_yscart_uncertain' ) || ! $sc_has( $o, [ '（YS CART：' . $sc_pt_refusal . '）', '跟送出前、跟這次要的都不同' ] ) ) {
+		$ok = false;
+		$sc_say( 'p_refused_other：' . $sc_dump( $o ) );
 	}
 	return $ok;
 } );
@@ -2183,7 +2259,7 @@ $sc_try( '[H4b] 會員生日：YS CART 拒絕時也導回詳情頁（說明在�
 // ═══════════════ J. 導頁後的紅字與讀回、品牌「儲存結果尚未確認」 ═══════════════
 // J1：導頁、頁上有紅字、一次改多個欄位但只存進一部分 → 被拒（帶紅字）。導頁本身、有一部分讀回一致都不算存好。
 // J2、J3：YS CART 的品牌存完讀回對不上時同一頁重畫，印「品牌儲存結果尚未確認，請檢查資料後再重試。」（YSBrandAdmin）：
-//   可能已經寫入，回 uncertain、不回被拒；下一步照新增或修改寫，新增時先找比送出前新的那一筆，免得重複建立品牌。
+//   可能已經寫入，回 uncertain、不回被拒；下一步照新增或修改寫，新增時先找這次建立的那一筆（怎麼找見 J6～J8），免得重複建立品牌。
 // J4：導頁之後讀回本身失敗（重開表單讀不到、讀資料表失敗）→ uncertain，不回被拒。
 $sc_x = [];
 foreach ( [ 'old', 'v305' ] as $sc_core ) {
@@ -2421,6 +2497,174 @@ $sc_try( '[J3] 品牌修改：YS CART 回「品牌儲存結果尚未確認」→
 		if ( ! $sc_unconfirmed( $sc_x[ 'j3_' . $core ], [ '修改品牌 #5', '（YS CART：' . $sc_brand_unconfirmed . '）', 'yscart-admin-form-get（kind=brand，id=5）', '已經是要的就不用再送' ] ) ) {
 			$ok = false;
 			$sc_say( $core . '：' . $sc_dump( $sc_x[ 'j3_' . $core ] ) );
+		}
+	}
+	return $ok;
+} );
+
+// J6～J8：品牌新增「儲存結果尚未確認」時，這次建立的是哪一筆以 YS CART 重畫的表單上的 brand_id 為準
+// （YSBrandAdmin 把 create 拿到的 ID 放回表單；create 沒有寫入時是 0）。brand_id 是 0 才拿最大 ID 當線索，而且名稱要跟這次送的一樣；
+// 送出前沒讀到最大 ID 時不說「比送出前新的」。確定是這次的那一筆，才叫呼叫端用 yscart-brand-save 改它。
+$sc_brand_row = static fn( int $id, string $name ): array => [
+	'id'         => $id,
+	'name'       => $name,
+	'slug'       => 'brand-' . $id,
+	'sort_order' => 0,
+	'is_active'  => 1,
+];
+/**
+ * 品牌新增送出一次：YS CART 同一頁重畫、印「品牌儲存結果尚未確認」，重畫的表單上 brand_id 是 $on_post 回的 ID。
+ * 跑完把品牌表放回只有 #5「既有品牌」、資料庫不再讀失敗。
+ *
+ * @param string   $core    old｜v305。
+ * @param bool     $pre_bad 送出前讀最大 ID 時資料庫沒有正常回覆（開新增頁時恢復）。
+ * @param callable $on_post 送出時：function( string $name ): int，可以改品牌表，回重畫表單上的 brand_id。
+ * @param array    $fields  這次送出的欄位。
+ */
+$sc_brand_go = static function ( string $core, bool $pre_bad, callable $on_post, array $fields = [ 'brand_name' => '新品牌' ] ) use ( $sc_brand_form, $sc_brand_unconfirmed, $sc_brand_row, $sc_call ) {
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $core, $sc_brand_form ): array {
+				unset( $url );
+				$GLOBALS['wpdb']->fail_tables = [];
+				return [
+					'code'     => 200,
+					'body'     => '<html><body><div class="wrap">' . ( 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE ) . $sc_brand_form( 0, '' ) . '</div></body></html>',
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( $core, $on_post, $sc_brand_form, $sc_brand_unconfirmed ): array {
+				unset( $url );
+				$name = '';
+				foreach ( $pairs as [ $n, $v ] ) {
+					if ( 'brand_name' === $n ) {
+						$name = (string) $v;
+					}
+				}
+				$id = (int) $on_post( $name );
+				return [
+					'code'     => 200,
+					'body'     => '<html><body><div class="wrap">' . ( 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE ) . YSCartAdminSession::error_html( $core, $sc_brand_unconfirmed ) . $sc_brand_form( $id, $name ) . '</div></body></html>',
+					'location' => '',
+				];
+			},
+		]
+	);
+	$GLOBALS['wpdb']->fail_tables = $pre_bad ? [ 'wp_ys_ec_brands' ] : [];
+	$r                            = $sc_call( YSCartRecordTools::class, 'save_brand', [ 'fields' => $fields ] );
+	$GLOBALS['wpdb']->fail_tables = [];
+	$GLOBALS['wpdb']->tables['wp_ys_ec_brands'] = [ 5 => $sc_brand_row( 5, '既有品牌' ) ];
+	return $r;
+};
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	// J6：送出前讀最大 ID 失敗。這次沒寫進去（表單 brand_id=0、表裡只有舊的 #5）；這次寫進去 #6（表單 brand_id=6）。
+	$sc_x[ 'j6_none_' . $sc_core ]  = $sc_brand_go( $sc_core, true, static fn( string $name ): int => 0 );
+	$sc_x[ 'j6_wrote_' . $sc_core ] = $sc_brand_go(
+		$sc_core,
+		true,
+		static function ( string $name ) use ( $sc_brand_row ): int {
+			$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] = $sc_brand_row( 6, $name );
+			return 6;
+		}
+	);
+	// J7：這次沒寫進去（brand_id=0），送出期間另一位管理員建了 #6：名稱不同、名稱剛好一樣各一。
+	$sc_x[ 'j7_other_' . $sc_core ] = $sc_brand_go(
+		$sc_core,
+		false,
+		static function ( string $name ) use ( $sc_brand_row ): int {
+			$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] = $sc_brand_row( 6, '別人的品牌' );
+			return 0;
+		}
+	);
+	$sc_x[ 'j7_same_' . $sc_core ]  = $sc_brand_go(
+		$sc_core,
+		false,
+		static function ( string $name ) use ( $sc_brand_row ): int {
+			$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] = $sc_brand_row( 6, $name );
+			return 0;
+		}
+	);
+	// 這次沒有送名稱（只送代稱）：沒辦法用名稱比對，照事實說，不說可能是這次的。
+	$sc_x[ 'j7_noname_' . $sc_core ] = $sc_brand_go(
+		$sc_core,
+		false,
+		static function ( string $name ) use ( $sc_brand_row ): int {
+			$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] = $sc_brand_row( 6, '別人的品牌' );
+			return 0;
+		},
+		[ 'brand_slug' => 'no-name' ]
+	);
+	// J8：這次寫進去是 #6（表單 brand_id=6），別人接著建了 #7。
+	$sc_x[ 'j8_' . $sc_core ] = $sc_brand_go(
+		$sc_core,
+		false,
+		static function ( string $name ) use ( $sc_brand_row ): int {
+			$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] = $sc_brand_row( 6, $name );
+			$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][7] = $sc_brand_row( 7, '別人的品牌' );
+			return 6;
+		}
+	);
+}
+/** 回傳的 data（不是 WP_Error 時空陣列）。 */
+$sc_edata = static fn( $r ): array => $r instanceof \WP_Error ? (array) $r->get_error_data() : [];
+/**
+ * 確定是這次建立的那一筆（#6「新品牌」）：寫出 ID 與名稱、先讀它、不要再建立一次、欄位不對用 yscart-brand-save 改這一筆，data 帶 id；不提 $not。
+ *
+ * @param mixed    $r   工具回傳。
+ * @param string[] $not 不能出現的字句。
+ */
+$sc_brand_this = static function ( $r, array $not ) use ( $sc_unconfirmed, $sc_brand_unconfirmed, $sc_edata, $sc_text_of ): bool {
+	$t = $sc_text_of( $r );
+	foreach ( $not as $s ) {
+		if ( false !== strpos( $t, $s ) ) {
+			return false;
+		}
+	}
+	return $sc_unconfirmed( $r, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「新品牌」', 'yscart-admin-form-get（kind=brand，id=6）', '不要再建立一次', 'yscart-brand-save（id=6）' ] )
+		&& 6 === ( $sc_edata( $r )['id'] ?? null );
+};
+$sc_try( '[J6] 品牌新增「儲存結果尚未確認」、送出前讀最大 ID 失敗：這次沒寫進去時不說「比送出前新的」、不指到舊的 #5，叫呼叫端先用品牌列表找；這次寫進去時照重畫表單上的 brand_id 寫 #6', static function () use ( $sc_x, $sc_unconfirmed, $sc_brand_unconfirmed, $sc_brand_this, $sc_edata, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		$n = $sc_x[ 'j6_none_' . $core ];
+		$w = $sc_x[ 'j6_wrote_' . $core ];
+		if ( ! $sc_unconfirmed( $n, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '送出前', '沒辦法判斷', 'yscart-brands-list（search 帶這次的名稱）', '不要再建立一次' ] )
+			|| false !== strpos( $sc_dump( $n ), '比送出前新的' ) || false !== strpos( $sc_dump( $n ), '#5' ) || false !== strpos( $sc_dump( $n ), 'yscart-brand-save' ) || isset( $sc_edata( $n )['id'] )
+			|| ! $sc_brand_this( $w, [ '#5', '比送出前新的' ] ) ) {
+			$ok = false;
+			$sc_say( $core . '：' . $sc_dump( $n ) . ' ／ ' . $sc_dump( $w ) );
+		}
+	}
+	return $ok;
+} );
+$sc_try( '[J7] 品牌新增「儲存結果尚未確認」、這次沒寫進去（brand_id=0）但送出期間別人建了 #6：名稱不同時不說可能是這次的、不叫呼叫端改它、data 不帶 id；名稱剛好一樣時只說可能是、叫呼叫端先讀它，也不叫呼叫端改它；這次沒送名稱時照事實說沒辦法比對', static function () use ( $sc_x, $sc_unconfirmed, $sc_brand_unconfirmed, $sc_edata, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		$o = $sc_x[ 'j7_other_' . $core ];
+		$s = $sc_x[ 'j7_same_' . $core ];
+		if ( ! $sc_unconfirmed( $o, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「別人的品牌」', '名稱跟這次送的不同', 'yscart-brands-list（search 帶這次的名稱）' ] )
+			|| false !== strpos( $sc_dump( $o ), '可能就是這次建立的' ) || false !== strpos( $sc_dump( $o ), 'yscart-brand-save' ) || isset( $sc_edata( $o )['id'] )
+			|| ! $sc_unconfirmed( $s, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「新品牌」', '名稱跟這次送的一樣', '可能就是這次建立的', 'yscart-admin-form-get（kind=brand，id=6）', '不要再建立一次' ] )
+			|| false !== strpos( $sc_dump( $s ), 'yscart-brand-save' ) || isset( $sc_edata( $s )['id'] ) || 6 !== ( $sc_edata( $s )['candidate'] ?? null ) ) {
+			$ok = false;
+			$sc_say( $core . '：' . $sc_dump( $o ) . ' ／ ' . $sc_dump( $s ) );
+		}
+		$q = $sc_x[ 'j7_noname_' . $core ];
+		if ( ! $sc_unconfirmed( $q, [ '品牌 #6「別人的品牌」', '這次送出的欄位裡沒有名稱，沒辦法比對', 'yscart-brands-list（search 帶這次的名稱）' ] )
+			|| false !== strpos( $sc_dump( $q ), '可能就是這次建立的' ) || false !== strpos( $sc_dump( $q ), '名稱跟這次送的不同' ) || false !== strpos( $sc_dump( $q ), 'yscart-brand-save' ) || [] !== $sc_edata( $q ) ) {
+			$ok = false;
+			$sc_say( $core . ' 沒送名稱：' . $sc_dump( $q ) );
+		}
+	}
+	return $ok;
+} );
+$sc_try( '[J8] 品牌新增「儲存結果尚未確認」、這次寫進去是 #6（重畫表單上的 brand_id=6）、別人接著建了 #7：照 brand_id 寫 #6，不指到 #7', static function () use ( $sc_x, $sc_brand_this, $sc_dump, $sc_say ): bool {
+	$ok = true;
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		if ( ! $sc_brand_this( $sc_x[ 'j8_' . $core ], [ '#7', '別人的品牌' ] ) ) {
+			$ok = false;
+			$sc_say( $core . '：' . $sc_dump( $sc_x[ 'j8_' . $core ] ) );
 		}
 	}
 	return $ok;

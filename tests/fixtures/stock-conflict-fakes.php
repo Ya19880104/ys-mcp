@@ -148,7 +148,45 @@ namespace {
 	}
 
 	/**
-	 * 沒有掛任何過濾器：原值照回（1.4.0 的短代碼檢查用它讀時間上限）。
+	 * 過濾器被讀的紀錄：測試用它看存完再檢查有沒有跑。短代碼檢查（YSShortcodeGuard）每次開始都會讀一次時間上限
+	 * （ys_mcp_shortcode_check_seconds），記下這一次是從 YSCartTabTools 的哪些方法進來的。測試在送出時歸零，送出前的輸入檢查不算。
+	 */
+	final class YSTestFilters {
+
+		/** 短代碼檢查讀時間上限的過濾器名稱（YSShortcodeGuard::BUDGET_FILTER）。 */
+		public const BUDGET = 'ys_mcp_shortcode_check_seconds';
+
+		/**
+		 * 每一次讀過濾器：hook 與呼叫鏈上 YSCartTabTools 的方法（只有 BUDGET 才記方法）。
+		 *
+		 * @var array<int, array{hook: string, via: string[]}>
+		 */
+		public static array $calls = [];
+
+		/** 歸零。 */
+		public static function reset(): void {
+			self::$calls = [];
+		}
+
+		/**
+		 * 短代碼檢查從 YSCartTabTools::$method 進來的次數。
+		 *
+		 * @param array<int, array{hook: string, via: string[]}> $calls  紀錄（預設現在的）。
+		 * @param string                                         $method 方法名稱。
+		 */
+		public static function via( array $calls, string $method ): int {
+			$n = 0;
+			foreach ( $calls as $c ) {
+				if ( self::BUDGET === $c['hook'] && in_array( $method, $c['via'], true ) ) {
+					++$n;
+				}
+			}
+			return $n;
+		}
+	}
+
+	/**
+	 * 沒有掛任何過濾器：原值照回（1.4.0 的短代碼檢查用它讀時間上限），每次都記進 YSTestFilters。
 	 *
 	 * @param string $hook  過濾器名稱。
 	 * @param mixed  $value 原值。
@@ -156,7 +194,19 @@ namespace {
 	 * @return mixed
 	 */
 	function apply_filters( $hook, $value, ...$args ) {
-		unset( $hook, $args );
+		unset( $args );
+		$via = [];
+		if ( YSTestFilters::BUDGET === $hook ) {
+			foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $frame ) {
+				if ( isset( $frame['class'] ) && 'YangSheep\MCP\Tools\YSCart\YSCartTabTools' === $frame['class'] ) {
+					$via[] = (string) $frame['function'];
+				}
+			}
+		}
+		YSTestFilters::$calls[] = [
+			'hook' => (string) $hook,
+			'via'  => $via,
+		];
 		return $value;
 	}
 
@@ -442,37 +492,65 @@ namespace YangSheep\Ecommerce\Utils {
 
 namespace YangSheep\Ecommerce\Services\ProductTabs {
 
-	/** 商品頁籤資料表替身：這個站沒有全域頁籤；商品的頁籤狀態只記 baseline（測試直接改）。 */
+	/**
+	 * 商品頁籤資料表替身：預設這個站沒有全域頁籤、商品沒有自己的頁籤；商品的頁籤狀態只記 baseline（測試直接改）。
+	 * 存完再檢查的測試在送出時放一段跟送出的不同的純文字（$global_rows 一列全域頁籤、$custom 一個自訂頁籤），讓檢查有東西比。
+	 */
 	final class YSProductTabRepository {
 
 		/** 商品目前的頁籤 baseline。 */
 		public static string $baseline = 'B0';
 
+		/**
+		 * 全域頁籤表的列（id、tab_title、tab_content、apply_to、is_active）。
+		 *
+		 * @var array<int, array<string, mixed>>
+		 */
+		public static array $global_rows = [];
+
+		/**
+		 * 商品自己的頁籤（title、content、active）。
+		 *
+		 * @var array<int, array<string, mixed>>
+		 */
+		public static array $custom = [];
+
 		/** @return array<int, array<string, mixed>> */
 		public static function global_rows(): array {
-			return [];
+			return self::$global_rows;
 		}
 
 		/**
 		 * @param int $id 商品 ID。
-		 * @return array<string, string>
+		 * @return array<string, mixed>
 		 */
 		public static function product_rows( $id ): array {
 			unset( $id );
-			return [ 'baseline' => self::$baseline ];
+			return [
+				'baseline' => self::$baseline,
+				'custom'   => self::$custom,
+			];
 		}
 	}
 
-	/** 商品頁籤狀態替身：沒有全域頁籤、沒有自己的頁籤、商品描述開著；baseline 照資料表替身（canonical、text 不提供，用 MCP 自己的算法）。 */
+	/** 商品頁籤狀態替身：全域頁籤照資料表替身的列（預設沒有）、商品描述開著；baseline 照資料表替身（canonical、text 不提供，用 MCP 自己的算法）。 */
 	final class YSProductTabState {
 
 		/**
+		 * 全域頁籤表的每一列都當成一般全域頁籤（預設沒有列，所以沒有位置）。
+		 *
 		 * @param array<int, array<string, mixed>> $global_rows 全域頁籤列。
 		 * @return array<int, array<string, mixed>>
 		 */
 		public static function positions( $global_rows ): array {
-			unset( $global_rows );
-			return [];
+			$out = [];
+			foreach ( (array) $global_rows as $row ) {
+				$out[] = [
+					'type' => 'tab',
+					'row'  => $row,
+				];
+			}
+			return $out;
 		}
 
 		/**
@@ -497,7 +575,7 @@ namespace YangSheep\Ecommerce\Services\ProductTabs {
 		public static function admin_state( $product_rows, $global_rows ): array {
 			unset( $global_rows );
 			return [
-				'custom'   => [],
+				'custom'   => array_values( (array) ( $product_rows['custom'] ?? [] ) ),
 				'globals'  => [],
 				'desc'     => 1,
 				'baseline' => (string) ( $product_rows['baseline'] ?? '' ),
