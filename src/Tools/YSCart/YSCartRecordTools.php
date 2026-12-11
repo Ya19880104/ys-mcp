@@ -938,7 +938,7 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $next ) ) {
 			return $next;
 		}
-		$bad = YSCartAdmin::access_problem( $next );
+		$bad = YSCartAdmin::access_problem( $next, true );
 		if ( null !== $bad ) {
 			return $bad;
 		}

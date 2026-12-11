@@ -12,7 +12,9 @@
  * - v305_titledrop：判斷同 v305，但名稱沒有存進去（測其他欄位讀回不一致時照實回報）。
  * - legacy：3.0.5 以前（例如 3.0.2.1.x）。表單沒有隱藏欄，庫存照送來的值直接寫。
  * - legacy_keep：3.0.5 以前，但這次沒有寫庫存（舊版因為其他原因沒套用；讀回不一致要照舊回報）。
- * 另有商品模型替身（YSProduct，讀同一份「資料庫」）與系統日誌替身（YSLogger，記下每一筆給測試核對）。
+ * - get500：開編輯頁就回 HTTP 500（沒有送出任何東西）。post500：送出時回 HTTP 502（送出了，回應裡沒有結果）。
+ * 另有商品模型替身（YSProduct，讀同一份「資料庫」；update() 可以設成丟例外）與系統日誌替身（YSLogger，記下每一筆給測試核對），
+ * 以及 YS CART 後台 REST 的替身（rest_do_request 一律丟例外）、YSCatalogMutationUncertain 替身。
  *
  * @package YangSheep\MCP
  */
@@ -98,6 +100,76 @@ namespace {
 	function admin_url( $path = '' ): string {
 		return \YangSheep\MCP\Tools\YSCart\YSCartAdminSession::BASE . ltrim( (string) $path, '/' );
 	}
+
+	/**
+	 * @param string $action 動作。
+	 */
+	function wp_create_nonce( $action = '' ): string {
+		return 'nonce-' . (string) $action;
+	}
+
+	/** WP_REST_Request 替身（只記下設定的值）。 */
+	class WP_REST_Request {
+
+		/** @var array<string, mixed> */
+		public array $set = [];
+
+		/**
+		 * @param string $method 方法。
+		 * @param string $route  路徑。
+		 */
+		public function __construct( $method = 'GET', $route = '' ) {
+			$this->set = [
+				'method' => (string) $method,
+				'route'  => (string) $route,
+			];
+		}
+
+		/**
+		 * @param string $name  名稱。
+		 * @param string $value 值。
+		 */
+		public function set_header( $name, $value ): void {
+			$this->set[ 'header:' . (string) $name ] = (string) $value;
+		}
+
+		/**
+		 * @param array<string, mixed> $params 參數。
+		 */
+		public function set_query_params( $params ): void {
+			$this->set['query'] = $params;
+		}
+
+		/**
+		 * @param string $body 本文。
+		 */
+		public function set_body( $body ): void {
+			$this->set['body'] = (string) $body;
+		}
+
+		/**
+		 * @param array<string, mixed> $params 參數。
+		 */
+		public function set_body_params( $params ): void {
+			$this->set['body_params'] = $params;
+		}
+	}
+
+	/**
+	 * rest_do_request 替身：YS CART 處理時丟出例外（訊息帶表名與 SQL，測試核對這些不會回給呼叫端）。
+	 *
+	 * @param WP_REST_Request $request 請求。
+	 */
+	function rest_do_request( $request ) {
+		unset( $request );
+		throw new \RuntimeException( 'SELECT * FROM wp_ys_ec_orders WHERE id = 7' );
+	}
+}
+
+namespace YangSheep\Ecommerce\Services\Projection {
+
+	/** YS CART 寫入商品資料時「提交結果沒有回覆」的例外替身。 */
+	final class YSCatalogMutationUncertain extends \RuntimeException {}
 }
 
 namespace YangSheep\Ecommerce\Models {
@@ -121,6 +193,28 @@ namespace YangSheep\Ecommerce\Models {
 		 */
 		public static function forget( $id ): void {
 			unset( $id );
+		}
+
+		/**
+		 * 寫入時要丟的例外（null＝照常寫入）。
+		 *
+		 * @var \Throwable|null
+		 */
+		public static $update_throws = null;
+
+		/**
+		 * @param int                  $id   商品 ID。
+		 * @param array<string, mixed> $data 欄位。
+		 */
+		public static function update( $id, $data ): bool {
+			if ( null !== self::$update_throws ) {
+				throw self::$update_throws;
+			}
+			foreach ( (array) $data as $k => $v ) {
+				YSCartAdminSession::$row[ $k ] = $v;
+			}
+			unset( $id );
+			return true;
 		}
 
 		/**
@@ -209,7 +303,7 @@ namespace YangSheep\MCP\Tools\YSCart {
 		 */
 		public static array $row = [];
 
-		/** v305｜v305_note｜v305_code｜v305_titledrop｜legacy｜legacy_keep。 */
+		/** v305｜v305_note｜v305_code｜v305_titledrop｜legacy｜legacy_keep｜get500｜post500。 */
 		public static string $mode = 'v305';
 
 		/**
@@ -267,6 +361,13 @@ namespace YangSheep\MCP\Tools\YSCart {
 		 * @return array{code:int, body:string, location:string}
 		 */
 		public function get( string $url ): array {
+			if ( 'get500' === self::$mode ) {
+				return [
+					'code'     => 500,
+					'body'     => '',
+					'location' => '',
+				];
+			}
 			$q = [];
 			parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $q );
 			if ( 'ys-ec-products' !== ( $q['page'] ?? '' ) || 'edit' !== ( $q['action'] ?? '' ) || (int) ( $q['id'] ?? 0 ) !== (int) self::$row['id'] ) {
@@ -304,6 +405,13 @@ namespace YangSheep\MCP\Tools\YSCart {
 		public function post( string $url, array $pairs, string $referer ): array {
 			unset( $url, $referer );
 			++self::$posts;
+			if ( 'post500' === self::$mode ) {
+				return [
+					'code'     => 502,
+					'body'     => '',
+					'location' => '',
+				];
+			}
 			if ( null !== self::$between ) {
 				$fn            = self::$between;
 				self::$between = null;

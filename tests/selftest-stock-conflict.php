@@ -12,6 +12,9 @@
  * B. 沒有衝突：照常寫入，回傳跟以前一樣（沒有 stock）。
  * C. 舊版（3.0.5 以前，例如 3.0.2.1.x，沒有這個機制）：回傳跟以前一樣；庫存讀回不一致照舊回報。
  * D. 純函式：紅字段落解析（不算提示、不算失敗）、判斷條件、下一步的寫法（不超出工具參數的範圍）、說明的開頭。
+ *    D15 另外掃整個 src 與 guides 的禁用詞（不確定、無法確認、未知、稍後再試、請聯絡），只放過例外清單上的那幾行。
+ * E. 送出之後沒有拿到結果時的說明：照事實寫送出了什麼、讀回時看到什麼，再寫怎麼查；全站頁籤與商品頁籤先讀回再寫結果，
+ *    認 YS CART 新舊兩版（3.0.5 起「資料庫沒有正常回覆」與紅字段落；以前的提示框）靠代碼、結構與讀回，不靠核心的中文字句。
  * 任何一項失敗：印出 FAIL 並以非 0 結束。
  *
  * @package YangSheep\MCP
@@ -41,12 +44,19 @@ spl_autoload_register(
 	}
 );
 
+use YangSheep\Ecommerce\Models\YSProduct;
+use YangSheep\Ecommerce\Services\Projection\YSCatalogMutationUncertain;
 use YangSheep\Ecommerce\Utils\YSLogger;
 use YangSheep\MCP\Tools\YSCart\YSCartAdmin;
 use YangSheep\MCP\Tools\YSCart\YSCartAdminSession;
 use YangSheep\MCP\Tools\YSCart\YSCartEnv;
 use YangSheep\MCP\Tools\YSCart\YSCartFormOps;
 use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
+use YangSheep\MCP\Tools\YSCart\YSCartRecordTools;
+use YangSheep\MCP\Tools\YSCart\YSCartRest;
+use YangSheep\MCP\Tools\YSCart\YSCartShippingTools;
+use YangSheep\MCP\Tools\YSCart\YSCartTabTools;
+use YangSheep\MCP\Tools\YSCart\YSCartWriteTools;
 
 $sc_fail  = 0;
 $sc_pass  = 0;
@@ -540,10 +550,149 @@ $sc_texts = static function () use ( $sc_text, $sc_rb, $sc_a1, $sc_a2, $sc_a3, $
 		'sources' => $sources,
 	];
 };
-$sc_try( '[D15] 這次新增的對外文字與原始碼不出現禁用詞：不確定、無法確認、未知、稍後再試、請聯絡', static function () use ( $sc_texts, $sc_say ): bool {
+// ═══════════════ E. 送出之後沒有拿到結果時的說明（先算好，D15 也要掃） ═══════════════
+
+// 例外只寫進伺服器的錯誤紀錄：測試時導到暫存檔，最後核對、刪掉。
+$sc_errlog = sys_get_temp_dir() . '/ysmcp-selftest-errlog-' . getmypid() . '.log';
+ini_set( 'error_log', $sc_errlog );
+
+/** 叫一支（可能是私有、可能還不存在的）靜態函式；丟出來的例外原樣回傳，紅燈時才不會整支測試停掉。 */
+$sc_call = static function ( string $class, string $method, ...$args ) {
+	try {
+		return ( new \ReflectionMethod( $class, $method ) )->invoke( null, ...$args );
+	} catch ( \Throwable $e ) {
+		return $e;
+	}
+};
+/** WP_Error → 代碼｜訊息；字串 → 原樣；其他 → 空字串。 */
+$sc_text_of = static fn( $r ): string => $r instanceof \WP_Error ? $r->get_error_message() : ( is_string( $r ) ? $r : '' );
+$sc_is_err  = static fn( $r, string $code ): bool => $r instanceof \WP_Error && $code === $r->get_error_code();
+$sc_has     = static function ( $r, array $parts ) use ( $sc_text_of ): bool {
+	$text = $sc_text_of( $r );
+	foreach ( $parts as $part ) {
+		if ( false === strpos( $text, $part ) ) {
+			return false;
+		}
+	}
+	return '' !== $text;
+};
+
+$sc_e = [];
+// E1：後台頁回 5xx。沒送出（開頁）與送出之後分開寫。
+$sc_e['admin_get']      = $sc_call( YSCartAdmin::class, 'access_problem', [ 'code' => 500, 'body' => '', 'location' => '' ] );
+$sc_e['admin_sent']     = $sc_call( YSCartAdmin::class, 'access_problem', [ 'code' => 502, 'body' => '', 'location' => '' ], true );
+$sc_e['admin_die']      = $sc_call( YSCartAdmin::class, 'access_problem', [ 'code' => 500, 'body' => '<html><body id="error-page"><div class="wp-die-message">資料庫錯誤</div></body></html>', 'location' => '' ], true );
+$sc_e['update_get500']  = $sc_run( 'get500', 5, [ 'title' => '新名稱' ] );
+$sc_e['posts_get500']   = YSCartAdminSession::$posts;
+$sc_e['update_post500'] = $sc_run( 'post500', 5, [ 'title' => '新名稱' ] );
+$sc_e['posts_post500']  = YSCartAdminSession::$posts;
+// E2：YS CART 後台 REST（rest_do_request 替身一律丟例外）。
+$sc_e['rest_call']  = YSCartRest::call( 'POST', '/admin/orders/7/cancel', [ 'reason' => 'x' ] );
+$sc_e['rest_error'] = YSCartRest::error( $sc_e['rest_call'], '取消訂單' );
+$sc_e['rest_502']   = YSCartRest::error( [ 'status' => 502, 'ok' => false, 'data' => null, 'message' => 'Bad Gateway', 'code' => 'http_502' ], '讀取會員列表' );
+// E3：商品描述、價格：寫完讀不回；寫入時資料庫沒有正常回覆。
+$sc_e['reread_content'] = $sc_call( YSCartWriteTools::class, 'reread_failed', [ 'description', 'short_description' ], 'yscart-product-content-update' );
+$sc_e['reread_price']   = $sc_call( YSCartWriteTools::class, 'reread_failed', [ 'price', 'sale_price' ], 'yscart-product-price-update' );
+YSProduct::$update_throws = new YSCatalogMutationUncertain( 'Catalog commit could not be proved; stop this request.' );
+$sc_e['save_uncertain']   = $sc_call( YSCartWriteTools::class, 'save', 12, [ 'description' => '<p>新</p>', 'short_description' => '新' ] );
+YSProduct::$update_throws = null;
+// E4：自訂物流。
+$sc_e['ship_exception'] = $sc_call( YSCartShippingTools::class, 'read_exception', new \RuntimeException( 'SELECT setting_value FROM wp_ys_ec_settings' ) );
+$sc_e['ship_raw']       = $sc_call( YSCartShippingTools::class, 'raw_read_failed' );
+// E5：全站頁籤：「資料庫沒有正常回覆」（store_unknown）認代碼；以前的句子與 3.0.5 的句子也都認。
+$sc_unknown_html = "<div class=\"wrap\"><div id='setting-error-ys_ec_global_tabs_store_unknown' class='notice notice-warning settings-error is-dismissible'> \n<p><strong>（任何字句）</strong></p></div></div>";
+$sc_e['tabs_has']    = [
+	'id'    => $sc_call( YSCartTabTools::class, 'has_unconfirmed', $sc_unknown_html, [] ),
+	'old'   => $sc_call( YSCartTabTools::class, 'has_unconfirmed', '', [ [ 'tone' => 'warning', 'text' => '無法確認頁籤設定有沒有存好，可能已經寫入。這一頁顯示的是目前存著的設定，請先核對，不要直接再送一次。' ] ] ),
+	'new'   => $sc_call( YSCartTabTools::class, 'has_unconfirmed', '', [ [ 'tone' => 'warning', 'text' => '儲存頁籤設定時資料庫沒有正常回覆。這一頁顯示的是剛重新讀到、目前存著的設定，請核對；跟你要的不一樣，在這一頁改好再儲存一次。' ] ] ),
+	'other' => $sc_call( YSCartTabTools::class, 'has_unconfirmed', "<div id='setting-error-ys_ec_global_tabs_store_failed' class='notice notice-error settings-error'><p>這次沒有儲存：存取資料庫時發生錯誤</p></div>", [ [ 'tone' => 'danger', 'text' => '這次沒有儲存：存取資料庫時發生錯誤，頁籤設定都維持原樣。' ] ] ),
+	'none'  => $sc_call( YSCartTabTools::class, 'has_unconfirmed', '', [] ),
+];
+$sc_rows             = [ [ 'type' => 'description', 'id' => 0, 'active' => 1 ] ];
+$sc_e['global_fail'] = $sc_call( YSCartTabTools::class, 'global_unconfirmed', new \WP_Error( 'ys_mcp_yscart_form_missing', '後台頁面上找不到要送出的表單。' ), null );
+$sc_e['global_same'] = $sc_call( YSCartTabTools::class, 'global_unconfirmed', $sc_rows, [ 'verified' => true, 'structural' => false, 'differs' => [], 'new_ids' => [] ] );
+$sc_e['global_diff'] = $sc_call( YSCartTabTools::class, 'global_unconfirmed', $sc_rows, [ 'verified' => false, 'structural' => true, 'differs' => [ '讀回 3 列、送出 4 列' ], 'new_ids' => [] ] );
+// E6：商品頁籤沒有回到存檔成功頁：先讀回再寫結果。3.0.5 起中止處理的說明是紅字段落（不在提示框裡）。
+$sc_lines_html = '<div class="wrap"><p class="text-danger mb-0">商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。</p>'
+	. '<p class="text-danger-emphasis mb-0">第二句。</p>'
+	. '<p class="text-danger mb-0" data-ys-ec-stock-conflict="">庫存在你編輯期間已變成 4。</p>'
+	. '<p class="text-danger-emphasis" role="alert" data-ys-notice-error hidden>通知狀態未儲存。</p>'
+	. '<p class="text-danger d-none mb-0">藏起來的。</p>'
+	. '<span class="text-danger">*</span><p class="text-muted mb-0">說明</p><p class="text-dangerous">不是紅字類別</p></div>';
+$sc_halt             = [ '商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。' ];
+$sc_e['lines']       = $sc_call( YSCartAdmin::class, 'danger_lines', $sc_lines_html );
+$sc_e['ptab_fail']   = $sc_call( YSCartTabTools::class, 'product_unsaved', [], $sc_halt, 'B0', 'B1', new \WP_Error( 'ys_mcp_yscart_not_found', '找不到這個商品。' ) );
+$sc_e['ptab_same']   = $sc_call( YSCartTabTools::class, 'product_unsaved', [], $sc_halt, 'B0', 'B1', [ 'state' => [ 'baseline' => 'B1' ] ] );
+$sc_e['ptab_before'] = $sc_call( YSCartTabTools::class, 'product_unsaved', [], $sc_halt, 'B0', 'B1', [ 'state' => [ 'baseline' => 'B0' ] ] );
+$sc_e['ptab_other']  = $sc_call( YSCartTabTools::class, 'product_unsaved', [], $sc_halt, 'B0', 'B1', [ 'state' => [ 'baseline' => 'B9' ] ] );
+$sc_e['ptab_refuse'] = $sc_call( YSCartTabTools::class, 'product_unsaved', [ [ 'tone' => 'danger', 'text' => '頁籤名稱不能空白。' ] ], [ '另一句紅字。' ], 'B0', 'B1', [ 'state' => [ 'baseline' => 'B0' ] ] );
+$sc_e['ptab_noop']   = $sc_call( YSCartTabTools::class, 'product_unsaved', [], $sc_halt, 'B0', 'B0', [ 'state' => [ 'baseline' => 'B0' ] ] );
+$sc_e['ptab_quiet']  = $sc_call( YSCartTabTools::class, 'product_unsaved', [], [], 'B0', 'B1', [ 'state' => [ 'baseline' => 'B0' ] ] );
+// 3.0.5 以前的中止提示在提示框裡（原句照 YS CART 轉述；不放進 D15 的輸出，因為那是 YS CART 自己的字）。
+$sc_e['ptab_old']    = $sc_call( YSCartTabTools::class, 'product_unsaved', [ [ 'tone' => 'danger', 'text' => '商品已儲存，但頁籤的寫入結果還不確定，已停止後面的處理。' ] ], [], 'B0', 'B1', [ 'state' => [ 'baseline' => 'B1' ] ] );
+
+/** E 的對外文字（D15 掃禁用詞、E9 核對工具名稱）。 */
+$sc_e_outputs = static function () use ( $sc_e, $sc_text_of ): array {
+	$out = [];
+	foreach ( [ 'admin_get', 'admin_sent', 'admin_die', 'update_get500', 'update_post500', 'rest_error', 'rest_502', 'reread_content', 'reread_price', 'save_uncertain', 'ship_exception', 'ship_raw', 'global_fail', 'global_same', 'global_diff', 'ptab_fail', 'ptab_same', 'ptab_before', 'ptab_other', 'ptab_refuse', 'ptab_noop', 'ptab_quiet' ] as $k ) {
+		$out[] = $sc_text_of( $sc_e[ $k ] );
+	}
+	$out[] = is_array( $sc_e['rest_call'] ) ? (string) ( $sc_e['rest_call']['message'] ?? '' ) : '';
+	return $out;
+};
+
+/**
+ * 禁用詞的例外清單：[路徑（或資料夾開頭）, 那一行要有的字, 幾行, 為什麼留]。
+ * 這次要清的都清了；清單上是給店家或管理員看的正常用法、程式註解，以及這次範圍外、另外處理的句子。
+ * 清單上的每一項都要剛好對到那麼多行（多了、少了、對不到都算失敗），那一行的禁用詞也都要在清單那段字裡，新加的句子不會被放過。
+ */
+$sc_exceptions = [
+	[ 'src/Tools/YSCart/YSCartOrderTools.php', '請聯絡顧客取消後改用預付方式重新下單', 1, '給店家的提醒：請店家去聯絡顧客' ],
+	[ 'src/Admin/YSAdminMenu.php', '不確定裡面是什麼就不要核准', 1, '給核准的管理員：看不到原文就不要核准' ],
+	[ 'guides/wordpress-basics.md', '**不確定就問**', 1, '給呼叫端的做法：要求有兩種解讀時先問使用者' ],
+	[ 'src/Security/YSSecretMasker.php', '太深無法確認', 1, '程式註解' ],
+	[ 'src/Tools/Modules/YSModuleDetector.php', '暫存裡沒有的不列（未知）', 1, '程式註解' ],
+	[ 'src/Tools/Core/YSMediaUploader.php', '無法確認實際連到哪個位址', 1, '範圍外，另外處理：從網址下載時的安全拒絕' ],
+	[ 'src/Tools/Core/YSMediaUploader.php', '無法確認連到的是不是剛檢查過的公開位址', 1, '範圍外，另外處理：從網址下載時的安全拒絕' ],
+	[ 'guides/core.md', '回「無法確認實際連到哪個位址」時', 1, '範圍外，另外處理：指引引用上面那句，要一起改' ],
+	[ 'src/Approvals/YSApprovalRepository.php', '還在等管理員核准，請稍後再試', 1, '範圍外，另外處理' ],
+	[ 'src/Server/YSToolCaller.php', '核准單建立失敗，請稍後再試', 1, '範圍外，另外處理' ],
+	[ 'src/Server/YSToolCaller.php', '未知的工具：', 1, '範圍外，另外處理' ],
+	[ 'src/Tools/Content/YSContentTools.php', '請稍後再試，持續發生請通知網站管理員', 1, '範圍外，另外處理' ],
+	[ 'src/Tools/Multilingual/', '翻譯在執行中，請稍後再試', 1, '範圍外，另外處理' ],
+	[ 'src/OAuth/YSAuthorizeEndpoint.php', '授權碼無法建立，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
+	[ 'src/OAuth/YSRegistrationEndpoint.php', '這個來源註冊太多次，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
+	[ 'src/OAuth/YSRegistrationEndpoint.php', '客戶端註冊失敗，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
+	[ 'src/OAuth/YSTokenEndpoint.php', '權杖無法建立，請稍後再試', 1, '範圍外，另外處理：OAuth 錯誤說明' ],
+	[ 'src/OAuth/YSTokenEndpoint.php', '換發失敗，請稍後再試', 4, '範圍外，另外處理：OAuth 錯誤說明' ],
+	[ 'src/OAuth/YSTokenEndpoint.php', '正在換發，請稍後再試', 3, '範圍外，另外處理：OAuth 錯誤說明' ],
+];
+/** 整個 src 與 guides（測具不掃）：有禁用詞的每一行。 */
+$sc_tree_hits = static function (): array {
+	$root = str_replace( '\\', '/', dirname( __DIR__ ) );
+	$hits = [];
+	foreach ( [ 'src', 'guides' ] as $dir ) {
+		$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/' . $dir, \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $it as $file ) {
+			if ( ! $file->isFile() ) {
+				continue;
+			}
+			$path = str_replace( '\\', '/', $file->getPathname() );
+			$rel  = substr( $path, strlen( $root ) + 1 );
+			foreach ( (array) file( $path ) as $n => $line ) {
+				$words = array_values( array_filter( [ '不確定', '無法確認', '未知', '稍後再試', '請聯絡' ], static fn( string $w ): bool => false !== strpos( (string) $line, $w ) ) );
+				if ( [] !== $words ) {
+					$hits[] = [ 'path' => $rel, 'line' => $n + 1, 'text' => trim( (string) $line ), 'words' => $words ];
+				}
+			}
+		}
+	}
+	return $hits;
+};
+$sc_try( '[D15] 禁用詞（不確定、無法確認、未知、稍後再試、請聯絡）：這次的對外文字與原始碼沒有；整個 src 與 guides 只剩例外清單上的行，清單每一項都剛好對到', static function () use ( $sc_texts, $sc_e_outputs, $sc_exceptions, $sc_tree_hits, $sc_say ): bool {
 	$all  = $sc_texts();
 	$bad  = [];
-	$list = array_merge( $all['outputs'], $all['sources'] );
+	$list = array_merge( $all['outputs'], $all['sources'], $sc_e_outputs() );
 	foreach ( $list as $i => $text ) {
 		foreach ( [ '不確定', '無法確認', '未知', '稍後再試', '請聯絡' ] as $word ) {
 			if ( false !== mb_strpos( $text, $word ) ) {
@@ -551,26 +700,87 @@ $sc_try( '[D15] 這次新增的對外文字與原始碼不出現禁用詞：不�
 			}
 		}
 	}
-	$ok = [] === $bad && count( $all['outputs'] ) > 100 && ! in_array( '', $all['sources'], true );
+	$used = array_fill( 0, count( $sc_exceptions ), 0 );
+	$tree = [];
+	foreach ( $sc_tree_hits() as $hit ) {
+		$match = null;
+		foreach ( $sc_exceptions as $k => $ex ) {
+			// 同一行多出清單那段以外的禁用詞，就不算這一項放過的。
+			$covered = [] === array_filter( $hit['words'], static fn( string $w ): bool => false === strpos( $ex[1], $w ) );
+			if ( 0 === strpos( $hit['path'], $ex[0] ) && false !== strpos( $hit['text'], $ex[1] ) && $covered ) {
+				$match = $k;
+				break;
+			}
+		}
+		if ( null === $match ) {
+			$tree[] = $hit['path'] . ':' . $hit['line'] . ' ' . implode( '、', $hit['words'] ) . '：' . mb_substr( $hit['text'], 0, 90 );
+		} else {
+			++$used[ $match ];
+		}
+	}
+	$stale = [];
+	foreach ( $sc_exceptions as $k => $ex ) {
+		if ( $used[ $k ] !== $ex[2] ) {
+			$stale[] = $ex[0] . '「' . $ex[1] . '」要 ' . $ex[2] . ' 行、對到 ' . $used[ $k ] . ' 行';
+		}
+	}
+	$e_out = $sc_e_outputs();
+	$ok    = [] === $bad && [] === $tree && [] === $stale && count( $all['outputs'] ) > 100 && ! in_array( '', $all['sources'], true ) && ! in_array( '', $e_out, true );
 	if ( ! $ok ) {
-		$sc_say( (string) json_encode( [ $bad, count( $all['outputs'] ), array_map( 'mb_strlen', $all['sources'] ) ], JSON_UNESCAPED_UNICODE ) );
+		$sc_say( (string) json_encode( [ 'bad' => $bad, 'tree' => $tree, 'stale' => $stale, 'empty_e' => array_keys( $e_out, '', true ) ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
 	}
 	return $ok;
 } );
-$sc_try( '[D15b] 說明與下一步裡提到的工具都真的存在（YSCartPack 有這個名字），而且四支都用到', static function () use ( $sc_texts, $sc_say ): bool {
-	$pack  = (string) file_get_contents( dirname( __DIR__ ) . '/src/Tools/YSCart/YSCartPack.php' );
-	$names = [];
-	foreach ( $sc_texts()['outputs'] as $text ) {
-		if ( preg_match_all( '/yscart-([a-z][a-z-]*[a-z])/', $text, $m ) ) {
-			$names = array_merge( $names, $m[1] );
+/**
+ * 文字裡提到的工具：整段取出（不分大小寫、含數字與底線），要全小寫、去掉 yscart- 之後剛好是 YSCartPack 的工具名；
+ * $bare 列的工具名每次出現，前面都要剛好是小寫的 yscart-（不能少前綴、不能大寫）。
+ *
+ * @param string[] $texts 文字。
+ * @param string[] $bare  要核對前綴的工具名。
+ * @return array{names:string[], problems:string[]}
+ */
+$sc_tool_names = static function ( array $texts, array $bare ): array {
+	$pack     = (string) file_get_contents( dirname( __DIR__ ) . '/src/Tools/YSCart/YSCartPack.php' );
+	$names    = [];
+	$problems = [];
+	foreach ( $texts as $text ) {
+		if ( preg_match_all( '/yscart-[A-Za-z0-9_-]+/i', $text, $m ) ) {
+			foreach ( $m[0] as $token ) {
+				if ( strtolower( $token ) !== $token || 0 !== strpos( $token, 'yscart-' ) ) {
+					$problems[] = '不是全小寫：' . $token;
+					continue;
+				}
+				$name = substr( $token, 7 );
+				if ( 1 !== preg_match( "/(\\\$[a-z]+\\['" . preg_quote( $name, '/' ) . "'\\]\\s*=|'" . preg_quote( $name, '/' ) . "'\\s*=>\\s*\\[)/", $pack ) ) {
+					$problems[] = 'Pack 沒有這支：' . $token;
+					continue;
+				}
+				$names[] = $name;
+			}
+		}
+		foreach ( $bare as $tool ) {
+			if ( preg_match_all( '/([A-Za-z0-9_-]*)' . preg_quote( $tool, '/' ) . '(?![A-Za-z0-9_])/i', $text, $mm ) ) {
+				foreach ( $mm[1] as $prefix ) {
+					if ( 'yscart-' !== $prefix ) {
+						$problems[] = $tool . ' 前面是「' . $prefix . '」';
+					}
+				}
+			}
 		}
 	}
-	$names   = array_values( array_unique( $names ) );
-	$missing = array_values( array_filter( $names, static fn( string $n ): bool => 1 !== preg_match( "/(\\\$t\\['" . preg_quote( $n, '/' ) . "'\\]\\s*=|'" . preg_quote( $n, '/' ) . "'\\s*=>\\s*\\[)/", $pack ) ) );
+	$names = array_values( array_unique( $names ) );
 	sort( $names );
-	$ok = [] === $missing && [ 'admin-form-get', 'product-get', 'product-stock-update', 'product-update' ] === $names;
+	return [
+		'names'    => $names,
+		'problems' => array_values( array_unique( $problems ) ),
+	];
+};
+$sc_try( '[D15b] 說明與下一步裡提到的工具：整段取名、全小寫、剛好是 YSCartPack 的工具名，四支都用到、前面都有 yscart-', static function () use ( $sc_texts, $sc_tool_names, $sc_say ): bool {
+	$four = [ 'admin-form-get', 'product-get', 'product-stock-update', 'product-update' ];
+	$r    = $sc_tool_names( $sc_texts()['outputs'], $four );
+	$ok   = [] === $r['problems'] && $four === $r['names'];
 	if ( ! $ok ) {
-		$sc_say( (string) json_encode( [ $names, $missing ], JSON_UNESCAPED_UNICODE ) );
+		$sc_say( (string) json_encode( $r, JSON_UNESCAPED_UNICODE ) );
 	}
 	return $ok;
 } );
@@ -580,5 +790,178 @@ $sc_try( '[D14] 下一步用的範圍跟 product-stock-update 的參數範圍是
 		&& 1 === preg_match( "/'delta'\s*=>\s*\[\s*'type'\s*=>\s*'integer',\s*'minimum'\s*=>\s*-YSCartProductTools::STOCK_DELTA_MAX,\s*'maximum'\s*=>\s*YSCartProductTools::STOCK_DELTA_MAX\s*\]/", $pack )
 		&& 1 === preg_match( "/'quantity'\s*=>\s*\[\s*'type'\s*=>\s*'integer',\s*'minimum'\s*=>\s*0,\s*'maximum'\s*=>\s*YSCartProductTools::STOCK_QUANTITY_MAX\s*\]/", $pack );
 } );
+
+// ═══════════════ E. 送出之後沒有拿到結果時的說明 ═══════════════
+
+/** 一支函式的原始碼（含說明註解）。 */
+$sc_src = static function ( string $class, string $method ): string {
+	$m     = new \ReflectionMethod( $class, $method );
+	$lines = (array) file( (string) $m->getFileName() );
+	return implode( '', array_slice( $lines, $m->getStartLine() - 1, $m->getEndLine() - $m->getStartLine() + 1 ) );
+};
+
+$sc_try( '[E1] 後台頁回 5xx、沒有送出（開頁）：照事實說頁面沒有打開，不提送出的內容', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$r  = $sc_e['admin_get'];
+	$ok = $sc_is_err( $r, 'ys_mcp_yscart_admin_error' ) && $sc_has( $r, [ 'HTTP 500', '頁面沒有打開', '伺服器的錯誤紀錄' ] ) && false === strpos( $sc_text_of( $r ), '送出' );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $r ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E1b] 後台頁回 5xx、已經送出：說送出了、回應裡沒有存檔結果，下一步是先讀（yscart-admin-form-get）再決定要不要再送', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$ok = $sc_is_err( $sc_e['admin_sent'], 'ys_mcp_yscart_admin_error' )
+		&& $sc_has( $sc_e['admin_sent'], [ 'HTTP 502）', '這次送出的內容', '回應裡沒有存檔結果', 'yscart-admin-form-get', '已經是要的值就不用再送' ] )
+		&& $sc_has( $sc_e['admin_die'], [ 'HTTP 500：資料庫錯誤）', '這次送出的內容' ] );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $sc_e['admin_sent'] ) . ' ／ ' . $sc_text_of( $sc_e['admin_die'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E1c] 整合：開編輯頁就 500 → 沒有送出（0 次）、說頁面沒有打開；送出時 502 → 送了 1 次、說送出了要先讀', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$ok = $sc_is_err( $sc_e['update_get500'], 'ys_mcp_yscart_admin_error' ) && 0 === $sc_e['posts_get500'] && $sc_has( $sc_e['update_get500'], [ '頁面沒有打開' ] )
+		&& $sc_is_err( $sc_e['update_post500'], 'ys_mcp_yscart_admin_error' ) && 1 === $sc_e['posts_post500'] && $sc_has( $sc_e['update_post500'], [ 'HTTP 502）', '這次送出的內容', 'yscart-admin-form-get' ] );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $sc_e['update_get500'] ) . ' ／ ' . $sc_text_of( $sc_e['update_post500'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E1d] 列表上的動作連結（商品、後台紀錄）：開列表頁沿用「沒送出」，按下連結之後的回應用「已送出」', static function () use ( $sc_src ): bool {
+	$a = $sc_src( YSCartProductTools::class, 'follow_link' );
+	$b = $sc_src( YSCartRecordTools::class, 'link_action' );
+	foreach ( [ $a, $b ] as $s ) {
+		if ( 1 !== substr_count( $s, 'YSCartAdmin::access_problem( $res )' ) || 1 !== substr_count( $s, 'YSCartAdmin::access_problem( $next, true )' ) ) {
+			return false;
+		}
+	}
+	return 1 === substr_count( $sc_src( YSCartAdmin::class, 'submit' ), 'self::access_problem( $res, true )' )
+		&& 1 === substr_count( $sc_src( YSCartAdmin::class, 'load_form' ), 'self::access_problem( $res )' );
+} );
+$sc_try( '[E2] YS CART 後台 REST 丟出例外：不回例外原文（表名、SQL），說回應裡沒有處理結果；修改先讀再決定、讀取直接再讀', static function () use ( $sc_e, $sc_errlog, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$c   = $sc_e['rest_call'];
+	$log = is_file( $sc_errlog ) ? (string) file_get_contents( $sc_errlog ) : '';
+	$ok  = is_array( $c ) && false === $c['ok'] && 500 === $c['status'] && 'rest_exception' === $c['code'] && false !== strpos( (string) $c['message'], '丟出例外' )
+		&& false === strpos( (string) $c['message'], 'SELECT' ) && false !== strpos( $log, 'wp_ys_ec_orders' )
+		&& $sc_is_err( $sc_e['rest_error'], 'ys_mcp_yscart_uncertain' )
+		&& 0 === strpos( $sc_text_of( $sc_e['rest_error'] ), 'YS CART 取消訂單時回了錯誤（HTTP 500：' )
+		&& $sc_has( $sc_e['rest_error'], [ '回應裡沒有處理結果', '已經改到就不用再送', '只是讀取的話，直接再讀一次' ] )
+		&& false === strpos( $sc_text_of( $sc_e['rest_error'] ), 'SELECT' )
+		&& $sc_has( $sc_e['rest_502'], [ 'YS CART 讀取會員列表時回了錯誤（HTTP 502：Bad Gateway）' ] );
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( [ $c, $sc_text_of( $sc_e['rest_error'] ), $sc_text_of( $sc_e['rest_502'] ) ], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E3] 商品描述、價格寫完讀不回：寫出送了哪些欄位、讀不到，下一步用 yscart-product-get 比對、要再送用哪一支', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say, $sc_src ): bool {
+	$ok = $sc_is_err( $sc_e['reread_content'], 'ys_mcp_yscart_uncertain' )
+		&& $sc_has( $sc_e['reread_content'], [ 'description、short_description', '讀不到', 'yscart-product-get', '已經是這次送的值就不用再送', 'yscart-product-content-update' ] )
+		&& $sc_is_err( $sc_e['reread_price'], 'ys_mcp_yscart_uncertain' )
+		&& $sc_has( $sc_e['reread_price'], [ 'price、sale_price', 'yscart-product-price-update' ] )
+		&& 1 === substr_count( $sc_src( YSCartWriteTools::class, 'update_content' ), "return self::reread_failed( array_keys( \$data ), 'yscart-product-content-update' );" )
+		&& 1 === substr_count( $sc_src( YSCartWriteTools::class, 'update_price' ), "return self::reread_failed( array_keys( \$data ), 'yscart-product-price-update' );" );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $sc_e['reread_content'] ) . ' ／ ' . $sc_text_of( $sc_e['reread_price'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E3b] 寫入商品資料時 YS CART 回報資料庫沒有正常回覆：寫出送了哪些欄位、已停止處理，下一步用 yscart-product-get 比對', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$ok = $sc_is_err( $sc_e['save_uncertain'], 'ys_mcp_yscart_uncertain' )
+		&& $sc_has( $sc_e['save_uncertain'], [ '資料庫沒有正常回覆', '已停止處理', '（這次送出的欄位：description、short_description）', 'yscart-product-get', '已經是這次送的值就不用再送' ] );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $sc_e['save_uncertain'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E4] 自訂物流：讀取丟出例外不回原文、說沒讀到與下一步；設定表原始資料讀不到時說看不到哪些列、不送出修改', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say, $sc_src ): bool {
+	$ok = $sc_is_err( $sc_e['ship_exception'], 'ys_mcp_yscart_uncertain' )
+		&& $sc_has( $sc_e['ship_exception'], [ '丟出例外', '這次沒有讀到自訂物流', 'yscart-custom-shipping-list' ] )
+		&& false === strpos( $sc_text_of( $sc_e['ship_exception'] ), 'SELECT' )
+		&& $sc_is_err( $sc_e['ship_raw'], 'ys_mcp_yscart_uncertain' )
+		&& $sc_has( $sc_e['ship_raw'], [ '原始資料', '看不到後台列表以外的列', '讀不到時不送出修改', 'yscart-custom-shipping-list' ] )
+		&& 1 === substr_count( $sc_src( YSCartShippingTools::class, 'current' ), 'return self::raw_read_failed();' );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $sc_e['ship_exception'] ) . ' ／ ' . $sc_text_of( $sc_e['ship_raw'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E5] 全站頁籤「資料庫沒有正常回覆」：認 YS CART 的提示代碼（setting-error-ys_ec_global_tabs_store_unknown），舊句、新句也認；別的提示不算', static function () use ( $sc_e, $sc_say ): bool {
+	$h  = $sc_e['tabs_has'];
+	$ok = true === $h['id'] && true === $h['old'] && true === $h['new'] && false === $h['other'] && false === $h['none'];
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( array_map( static fn( $v ) => $v instanceof \Throwable ? get_class( $v ) : $v, $h ), JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E5b] 全站頁籤先讀回再寫結果：讀回一致 → 照成功回、附一句說明；讀回不同 → 列出差異與下一步；重開讀不到 → 說讀不到與下一步', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$ok = is_string( $sc_e['global_same'] ) && $sc_has( $sc_e['global_same'], [ '資料庫沒有正常回覆', '跟這次送出的一致' ] )
+		&& $sc_is_err( $sc_e['global_diff'], 'ys_mcp_yscart_uncertain' ) && $sc_has( $sc_e['global_diff'], [ '資料庫沒有正常回覆', '跟這次送出的不同：讀回 3 列、送出 4 列', 'yscart-global-tabs-get' ] )
+		&& $sc_is_err( $sc_e['global_fail'], 'ys_mcp_yscart_uncertain' ) && $sc_has( $sc_e['global_fail'], [ '也讀不到：後台頁面上找不到要送出的表單。', 'yscart-global-tabs-get', '已經是要的就不用再送' ] );
+	if ( ! $ok ) {
+		$sc_say( $sc_text_of( $sc_e['global_same'] ) . ' ／ ' . $sc_text_of( $sc_e['global_diff'] ) . ' ／ ' . $sc_text_of( $sc_e['global_fail'] ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E5c] global_update 用頁面 HTML 與新提示判斷、先比讀回再決定，讀回一致時把說明加進 warnings', static function () use ( $sc_src ): bool {
+	$s = $sc_src( YSCartTabTools::class, 'global_update' );
+	return 1 === substr_count( $s, "self::has_unconfirmed( (string) ( \$result['html'] ?? '' ), \$result['notices'] )" )
+		&& 2 === substr_count( $s, 'self::global_unconfirmed(' )
+		&& 1 === substr_count( $s, "\$out['warnings'][] = \$same;" )
+		&& strpos( $s, '$check   = self::verify_global(' ) < strpos( $s, 'self::global_unconfirmed( $result[\'after\'], $check )' );
+} );
+$sc_try( '[E6] 3.0.5 起的紅字段落（中止處理）：收一般紅字段落，不收庫存那幾行、藏起來的、不是段落的、不是紅字類別的', static function () use ( $sc_e, $sc_say ): bool {
+	$ok = [ '商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。', '第二句。' ] === $sc_e['lines'];
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( $sc_e['lines'] instanceof \Throwable ? get_class( $sc_e['lines'] ) : $sc_e['lines'], JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E6b] 商品頁籤沒有回到存檔成功頁：讀回已經是要的 → 照成功回、附 YS CART 的說明；還是送出前的 → 沒存進去；都不同、讀不到 → 照事實與下一步', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$halt = '（YS CART：商品已儲存，但寫入頁籤時資料庫沒有正常回覆，已停止後面的處理。）';
+	$ok   = is_string( $sc_e['ptab_same'] ) && $sc_has( $sc_e['ptab_same'], [ $halt, '已經是這次送出的內容' ] )
+		&& $sc_is_err( $sc_e['ptab_before'], 'ys_mcp_yscart_write_refused' ) && $sc_has( $sc_e['ptab_before'], [ $halt, '還是送出前的內容', 'yscart-product-tabs-get' ] )
+		&& $sc_is_err( $sc_e['ptab_other'], 'ys_mcp_yscart_uncertain' ) && $sc_has( $sc_e['ptab_other'], [ $halt, '跟送出前、跟這次要的都不同', 'yscart-product-tabs-get' ] )
+		&& $sc_is_err( $sc_e['ptab_fail'], 'ys_mcp_yscart_uncertain' ) && $sc_has( $sc_e['ptab_fail'], [ $halt, '讀不到：找不到這個商品。', 'yscart-product-tabs-get', '已經是要的就不用再送' ] );
+	if ( ! $ok ) {
+		$sc_say( implode( ' ／ ', array_map( $sc_text_of, [ $sc_e['ptab_same'], $sc_e['ptab_before'], $sc_e['ptab_other'], $sc_e['ptab_fail'] ] ) ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E6c] 說明的來源：提示框優先（以前的版本、一般拒絕），沒有才用紅字段落；都沒有就不加括號；這次沒要改（要的＝送出前）讀回一樣算沒存進去', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$ok = $sc_is_err( $sc_e['ptab_refuse'], 'ys_mcp_yscart_write_refused' ) && $sc_has( $sc_e['ptab_refuse'], [ '（YS CART：頁籤名稱不能空白。）', '還是送出前的內容' ] )
+		&& false === strpos( $sc_text_of( $sc_e['ptab_refuse'] ), '另一句紅字' )
+		&& $sc_is_err( $sc_e['ptab_quiet'], 'ys_mcp_yscart_write_refused' ) && false === strpos( $sc_text_of( $sc_e['ptab_quiet'] ), '（YS CART：' )
+		&& $sc_is_err( $sc_e['ptab_noop'], 'ys_mcp_yscart_write_refused' )
+		&& is_string( $sc_e['ptab_old'] ) && $sc_has( $sc_e['ptab_old'], [ '（YS CART：商品已儲存，但頁籤的寫入結果', '已經是這次送出的內容' ] );
+	if ( ! $ok ) {
+		$sc_say( implode( ' ／ ', array_map( $sc_text_of, [ $sc_e['ptab_refuse'], $sc_e['ptab_quiet'], $sc_e['ptab_noop'], $sc_e['ptab_old'] ] ) ) );
+	}
+	return $ok;
+} );
+$sc_try( '[E6d] product_update 沒有回到存檔成功頁時先讀回（紅字段落一起給），讀回已經是要的就照成功回並附說明；不再比對核心的中文字句', static function () use ( $sc_src ): bool {
+	$s = $sc_src( YSCartTabTools::class, 'product_update' );
+	return 1 === substr_count( $s, "YSCartAdmin::danger_lines( (string) ( \$result['html'] ?? '' ) )" )
+		&& 1 === substr_count( $s, 'self::product_unsaved(' )
+		&& 1 === substr_count( $s, "\$out['warnings'][] = \$same;" )
+		&& false === strpos( $s, '還不確定' );
+} );
+$sc_try( '[E7] 指引與工具說明：uncertain 那列與 product-content-update 的說明照事實寫、給下一步', static function (): bool {
+	$root  = dirname( __DIR__ );
+	$guide = (string) file_get_contents( $root . '/guides/yscart.md' );
+	$pack  = (string) file_get_contents( $root . '/src/Tools/YSCart/YSCartPack.php' );
+	return 1 === substr_count( $guide, '| 送出了、還沒讀回結果（`uncertain`） |' ) && false !== strpos( $guide, '**先讀再決定。**' )
+		&& 1 === preg_match( "/\\\$tools\\['product-content-update'\\][^;]*回 ys_mcp_yscart_uncertain（送出了、還沒讀回結果）時先用 yscart-product-get 重讀/su", $pack );
+} );
+$sc_try( '[E8] 說明裡提到的工具：整段取名、全小寫、剛好是 YSCartPack 的工具名，七支都用到、前面都有 yscart-', static function () use ( $sc_e_outputs, $sc_tool_names, $sc_say ): bool {
+	$seven = [ 'admin-form-get', 'custom-shipping-list', 'global-tabs-get', 'product-content-update', 'product-get', 'product-price-update', 'product-tabs-get' ];
+	$r     = $sc_tool_names( $sc_e_outputs(), $seven );
+	$ok    = [] === $r['problems'] && $seven === $r['names'];
+	if ( ! $ok ) {
+		$sc_say( (string) json_encode( $r, JSON_UNESCAPED_UNICODE ) );
+	}
+	return $ok;
+} );
+
+if ( is_file( $sc_errlog ) ) {
+	unlink( $sc_errlog );
+}
 echo "\n" . $sc_pass . ' PASS／' . $sc_fail . " FAIL\n";
 exit( $sc_fail > 0 ? 1 : 0 );

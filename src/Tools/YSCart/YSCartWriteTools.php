@@ -312,7 +312,7 @@ final class YSCartWriteTools {
 		}
 		$after = YSProduct::find( (int) $product->id );
 		if ( ! $after ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', '寫入後讀不回這個商品，結果不確定。請先用 yscart-product-get 重讀確認，不要重送。' );
+			return self::reread_failed( array_keys( $data ), 'yscart-product-content-update' );
 		}
 		foreach ( $data as $field => $value ) {
 			if ( (string) ( $after->{$field} ?? '' ) !== $value ) {
@@ -370,7 +370,7 @@ final class YSCartWriteTools {
 		}
 		$after_row = YSProduct::find( (int) $product->id );
 		if ( ! $after_row ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', '寫入後讀不回這個商品，結果不確定。請先用 yscart-product-get 重讀確認，不要重送。' );
+			return self::reread_failed( array_keys( $data ), 'yscart-product-price-update' );
 		}
 		$after = [];
 		foreach ( $data as $field => $value ) {
@@ -515,7 +515,20 @@ final class YSCartWriteTools {
 	}
 
 	/**
+	 * 寫入回報成功、寫完再讀這個商品卻讀不到：照事實寫送了哪些欄位、讀不到，下一步讀一次比對。
+	 *
+	 * @param string[] $fields 這次寫入的欄位。
+	 * @param string   $tool   要再送時用的工具。
+	 */
+	public static function reread_failed( array $fields, string $tool ): \WP_Error {
+		return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報 ' . implode( '、', $fields ) . ' 已寫入，但寫完再讀這個商品時讀不到資料，還沒比對存進去的內容。請用 yscart-product-get 讀一次這個商品，比對這些欄位：已經是這次送的值就不用再送；不是的話用新的 hash 再用 ' . $tool . ' 送一次。' );
+	}
+
+	/**
 	 * 經 YSProduct::update() 寫入。
+	 *
+	 * YS CART 丟 YSCatalogMutationUncertain 時，這個請求裡 YS CART 已停止處理商品資料（核心後台同樣不在同一個請求裡重讀），
+	 * 所以這裡不讀回，照事實寫送了哪些欄位，請呼叫端下一次用 yscart-product-get 讀。
 	 *
 	 * @param int                   $id   商品 ID。
 	 * @param array<string, ?string> $data 欄位。
@@ -527,7 +540,7 @@ final class YSCartWriteTools {
 			$ok = YSProduct::update( $id, $data );
 		} catch ( \Throwable $e ) {
 			if ( $e instanceof $uncertain ) {
-				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 無法證明這次寫入有沒有成功（結果不確定）。請不要重送：先用 yscart-product-get 重讀，告訴使用者目前的內容，讓使用者決定。' );
+				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 寫入商品資料時資料庫沒有正常回覆，已停止處理（這次送出的欄位：' . implode( '、', array_keys( $data ) ) . '）。請用 yscart-product-get 讀一次這個商品，比對這些欄位：已經是這次送的值就不用再送；不是的話用新的 hash 再送一次。' );
 			}
 			error_log( 'YS MCP：yscart 商品寫入例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			return new \WP_Error( 'ys_mcp_yscart_write_failed', 'YS CART 寫入時發生錯誤，商品可能沒有被修改。請先重讀確認。' );

@@ -66,7 +66,7 @@ final class YSCartAdmin {
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
-		$bad = self::access_problem( $res );
+		$bad = self::access_problem( $res, true );
 		if ( null !== $bad ) {
 			return $bad;
 		}
@@ -126,9 +126,13 @@ final class YSCartAdmin {
 	/**
 	 * 回應是不是「打不開」（沒登入、沒權限、wp_die）。
 	 *
-	 * @param array{code:int, body:string, location:string} $res 回應。
+	 * 伺服器回 5xx 時照事實寫：開頁（$sent＝false）就是頁面沒有打開；送出表單或按下動作連結之後（$sent＝true）
+	 * 就是內容送出了、回應裡沒有存檔結果，下一步先讀再決定要不要再送。
+	 *
+	 * @param array{code:int, body:string, location:string} $res  回應。
+	 * @param bool                                          $sent 這個回應是不是送出內容之後拿到的。
 	 */
-	public static function access_problem( array $res ): ?\WP_Error {
+	public static function access_problem( array $res, bool $sent = false ): ?\WP_Error {
 		$loc = $res['location'];
 		if ( $res['code'] >= 300 && $res['code'] < 400 && ( false !== strpos( $loc, 'wp-login.php' ) || false !== strpos( $loc, 'reauth=1' )
 			|| ( '' !== $loc && ! YSCartAdminSession::is_own_admin_url( $loc ) && false !== strpos( $loc, 'redirect_to=' ) ) ) ) {
@@ -140,7 +144,11 @@ final class YSCartAdmin {
 		}
 		if ( $res['code'] >= 500 ) {
 			$text = self::die_message( $res['body'] );
-			return new \WP_Error( 'ys_mcp_yscart_admin_error', 'YS CART 後台回了錯誤（HTTP ' . $res['code'] . ( '' !== $text ? '：' . $text : '' ) . '），結果不確定；請先重讀確認，不要重送。' );
+			$http = 'HTTP ' . $res['code'] . ( '' !== $text ? '：' . $text : '' );
+			if ( ! $sent ) {
+				return new \WP_Error( 'ys_mcp_yscart_admin_error', 'YS CART 後台開這一頁時回了錯誤（' . $http . '），頁面沒有打開。一直出現請網站管理員看伺服器的錯誤紀錄。' );
+			}
+			return new \WP_Error( 'ys_mcp_yscart_admin_error', 'YS CART 後台處理這次送出的內容時回了錯誤（' . $http . '），回應裡沒有存檔結果。請先用讀取工具讀一次這筆資料（後台表單用 yscart-admin-form-get），比對要改的欄位：已經是要的值就不用再送；不是再送一次。' );
 		}
 		if ( false !== strpos( $res['body'], 'id="error-page"' ) ) {
 			$text = self::die_message( $res['body'] );
@@ -250,6 +258,39 @@ final class YSCartAdmin {
 		}
 		$out = [];
 		foreach ( ( new \DOMXPath( $dom ) )->query( '//*[@data-ys-ec-stock-conflict]' ) ?: [] as $node ) {
+			$text = trim( preg_replace( '/\s+/u', ' ', (string) $node->textContent ) ?? '' );
+			if ( '' !== $text ) {
+				$out[] = mb_substr( $text, 0, 400 );
+			}
+			if ( count( $out ) >= self::MAX_NOTICES ) {
+				break;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 頁面上的一般紅字段落（純函式）：YS CART 3.0.5 起，商品頁的錯誤與中止處理的說明改成不帶框的紅字段落
+	 * （YSAdminTextPartial 的 `<p class="text-danger mb-0">`，重做頁是 text-danger-emphasis），notices() 不收。
+	 * 只收段落（p）；不收庫存那幾行（data-ys-ec-stock-conflict，另外由 stock_notes() 處理）、藏起來的（hidden、d-none、visually-hidden）。
+	 * 舊版沒有這種段落，回空陣列。
+	 *
+	 * @param string $html HTML。
+	 * @return string[]
+	 */
+	public static function danger_lines( string $html ): array {
+		if ( false === strpos( $html, 'text-danger' ) ) {
+			return [];
+		}
+		$dom = YSCartForm::dom( $html );
+		if ( null === $dom ) {
+			return [];
+		}
+		$query = '//p[(contains(concat(" ", normalize-space(@class), " "), " text-danger ") or contains(concat(" ", normalize-space(@class), " "), " text-danger-emphasis "))'
+			. ' and not(@data-ys-ec-stock-conflict) and not(@hidden)'
+			. ' and not(contains(concat(" ", normalize-space(@class), " "), " d-none ")) and not(contains(concat(" ", normalize-space(@class), " "), " visually-hidden "))]';
+		$out   = [];
+		foreach ( ( new \DOMXPath( $dom ) )->query( $query ) ?: [] as $node ) {
 			$text = trim( preg_replace( '/\s+/u', ' ', (string) $node->textContent ) ?? '' );
 			if ( '' !== $text ) {
 				$out[] = mb_substr( $text, 0, 400 );
