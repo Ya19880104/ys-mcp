@@ -272,12 +272,23 @@ final class YSCartProductTools {
 		if ( '1' !== ( $result['query']['updated'] ?? '' ) || $id !== (int) ( $result['query']['id'] ?? 0 ) ) {
 			return YSCartFormOps::failure( $result['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::notice_hint( $result['notices'] ) );
 		}
-		$payload             = self::payload( $id );
-		$payload['changed']  = array_keys( $changes );
-		$payload['readback'] = $result['readback'];
+		$payload = self::payload( $id );
+		// YS CART 3.0.5 起，庫存可能為了不蓋掉存檔期間的訂單扣量而沒有套用（其他欄位照存）：不算失敗、不重送，另外回報。
+		$stock               = self::stock_unapplied( $changes, $result['query'], (string) ( $result['html'] ?? '' ), isset( $payload['stock_qty'] ) ? (int) $payload['stock_qty'] : null );
+		$payload['changed']  = null === $stock ? array_keys( $changes ) : array_values( array_diff( array_keys( $changes ), [ 'stock_qty' ] ) );
+		$payload['readback'] = null === $stock ? $result['readback'] : self::readback_without_stock( $result['readback'] );
 		$payload['warnings'] = self::redirect_warnings( $result['query'] );
 		$payload['media']    = self::media_report( $media );
-		self::log( $id, '修改商品', [ 'fields' => array_keys( $changes ) ] );
+		$log                 = [ 'fields' => $payload['changed'] ];
+		if ( null !== $stock ) {
+			$payload['warnings'][]    = $stock['message'];
+			$payload['stock']         = $stock;
+			$log['stock_not_applied'] = [
+				'requested' => $stock['requested'],
+				'current'   => $stock['current'],
+			];
+		}
+		self::log( $id, '修改商品', $log );
 		return $payload;
 	}
 
@@ -1449,6 +1460,77 @@ final class YSCartProductTools {
 			$out[] = '多溫層外掛的提示：' . $query['ys_mt_notice'];
 		}
 		return $out;
+	}
+
+	/**
+	 * 這次要設的商品庫存有沒有套用（純函式）。
+	 *
+	 * YS CART 3.0.5 起，後台存檔改成條件式寫入庫存：開表單之後庫存被訂單或其他人改過，就不蓋掉、其他欄位照存，
+	 * 轉址帶 ys_ec_stock_conflict（表單沒有開表單時的庫存時帶 ys_ec_stock_unapplied），編輯頁出 data-ys-ec-stock-conflict 的紅字。
+	 * 這次有要設庫存、看得到上面任何一個訊號、而且現在的庫存不是要設的值，才算「沒有套用」，回現在的庫存與下一步；
+	 * 其他情況回 null，照原本的讀回比對（舊版沒有這些訊號，行為不變）。規格的代碼不算：這裡只看商品本身的庫存。
+	 * 只回報、不重送：自動重送會蓋掉存檔期間的訂單扣量，要不要再設由呼叫端依最新的值決定。
+	 *
+	 * @param array<string, mixed>  $changes 這次送出的欄位。
+	 * @param array<string, string> $query   存檔後轉址的參數。
+	 * @param string                $html    轉址後的編輯頁。
+	 * @param int|null              $current 現在的庫存（讀不到給 null）。
+	 * @return array{applied:bool, requested:int, current:int|null, message:string, next_step:string, yscart_notes:string[]}|null
+	 */
+	public static function stock_unapplied( array $changes, array $query, string $html, ?int $current ): ?array {
+		if ( ! array_key_exists( 'stock_qty', $changes ) ) {
+			return null;
+		}
+		$requested = (int) $changes['stock_qty'];
+		$notes     = YSCartAdmin::stock_notes( $html );
+		$signal    = '' !== (string) ( $query['ys_ec_stock_conflict'] ?? '' ) || '' !== (string) ( $query['ys_ec_stock_unapplied'] ?? '' ) || [] !== $notes;
+		if ( ! $signal || $current === $requested ) {
+			return null;
+		}
+		$now = null === $current ? '讀不到現在的庫存' : "現在的庫存是 {$current}";
+		return [
+			'applied'      => false,
+			'requested'    => $requested,
+			'current'      => $current,
+			'message'      => "其他欄位已存；庫存沒有套用。YS CART 為了不蓋掉存檔期間被訂單或其他人改過的庫存，保留了現在的值：{$now}（這次要設的是 {$requested}）。",
+			'next_step'    => self::stock_next_step( $requested, $current ),
+			'yscart_notes' => $notes,
+		];
+	}
+
+	/**
+	 * 庫存沒有套用時的下一步：用最新的庫存值重新送一次（純函式）。
+	 *
+	 * @param int      $requested 這次要設的值（-1＝不管理庫存）。
+	 * @param int|null $current   現在的庫存（讀不到是 null）。
+	 */
+	private static function stock_next_step( int $requested, ?int $current ): string {
+		if ( null === $current ) {
+			return '先用 yscart-product-get 重讀現在的庫存；還是要改的話，再依最新的值重新送一次。';
+		}
+		if ( -1 === $requested ) {
+			return '還是要停止管理庫存的話：先用 yscart-product-get 重讀（拿新的 expected_hash），再用 yscart-product-update（manage_stock=false）重新送一次。';
+		}
+		if ( -1 === $current ) {
+			return "還是要開始管理庫存的話：先用 yscart-product-get 重讀（拿新的 expected_hash），再用 yscart-product-update（manage_stock=true、initial_stock={$requested}）重新送一次。";
+		}
+		if ( $current < -1 ) {
+			$delta = $requested - $current;
+			return "庫存現在是負數（{$current}）；還是要設成 {$requested} 的話，用 yscart-product-stock-update（mode=adjust、delta={$delta}）以最新的庫存重新送一次（mode=set 的 expected_stock 不收負數）。";
+		}
+		return "庫存已經在管理中；還是要設成 {$requested} 的話，用 yscart-product-stock-update（mode=set、quantity={$requested}、expected_stock={$current}）以最新的庫存重新送一次。";
+	}
+
+	/**
+	 * 讀回結果拿掉庫存那一欄的不一致（庫存沒有套用時另外在 stock 回報）；其他欄位照原本的比對。
+	 *
+	 * @param array{verified:bool, stored:array<string, mixed>, differs:string[]} $readback 讀回結果。
+	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[]}
+	 */
+	private static function readback_without_stock( array $readback ): array {
+		$readback['differs']  = array_values( array_diff( $readback['differs'], [ 'stock_qty' ] ) );
+		$readback['verified'] = [] === $readback['differs'];
+		return $readback;
 	}
 
 	/**

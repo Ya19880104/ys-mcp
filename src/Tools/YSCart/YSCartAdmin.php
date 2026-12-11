@@ -232,6 +232,35 @@ final class YSCartAdmin {
 	}
 
 	/**
+	 * 商品存檔時庫存沒有套用的說明（純函式）：YS CART 3.0.5 起，存檔期間庫存被訂單或其他人改過時，
+	 * 編輯頁會出帶 data-ys-ec-stock-conflict 的一般紅字段落（src/Admin/YSProductAdmin.php render_stock_conflict_notes()）。
+	 * 這些段落不在提示框裡，notices() 不收，也就不會被當成失敗；舊版沒有，回空陣列。
+	 *
+	 * @param string $html HTML。
+	 * @return string[]
+	 */
+	public static function stock_notes( string $html ): array {
+		if ( false === strpos( $html, 'data-ys-ec-stock-conflict' ) ) {
+			return [];
+		}
+		$dom = YSCartForm::dom( $html );
+		if ( null === $dom ) {
+			return [];
+		}
+		$out = [];
+		foreach ( ( new \DOMXPath( $dom ) )->query( '//*[@data-ys-ec-stock-conflict]' ) ?: [] as $node ) {
+			$text = trim( preg_replace( '/\s+/u', ' ', (string) $node->textContent ) ?? '' );
+			if ( '' !== $text ) {
+				$out[] = mb_substr( $text, 0, 400 );
+			}
+			if ( count( $out ) >= self::MAX_NOTICES ) {
+				break;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * class → tone。
 	 *
 	 * @param string $class class（前後有空白）。

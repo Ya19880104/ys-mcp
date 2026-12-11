@@ -483,7 +483,7 @@ final class YSCartPack extends YSAbstractPack {
 				[
 					'product_id'    => $pid,
 					'expected_hash' => $hash,
-					'manage_stock'  => [ 'type' => 'boolean', 'description' => 'true＝開始管理庫存（要給 initial_stock）；false＝不管理（-1）。' ],
+					'manage_stock'  => [ 'type' => 'boolean', 'description' => 'true＝開始管理庫存（要給 initial_stock）；false＝不管理（-1）。YS CART 3.0.5 起，開表單後庫存被訂單或別人改過時會保留現在的庫存、其他欄位照存：回 stock（applied=false、current、next_step），不算失敗，不要自動重送。' ],
 					'initial_stock' => [ 'type' => 'integer', 'minimum' => 0 ],
 				] + $typed,
 				[ 'product_id', 'expected_hash' ]

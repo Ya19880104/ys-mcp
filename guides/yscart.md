@@ -52,6 +52,8 @@
 
 庫存走 YS CART 結帳同一組原子條件，不會跟同時間的下單互相覆蓋。
 
+`yscart-product-update` 用 `manage_stock` 開始或停止管理庫存時，YS CART 3.0.5 起如果開表單後庫存被訂單或別人改過，YS CART 會保留現在的庫存、其他欄位照存。這時工具不算失敗，另外回 `stock`（`applied: false`、`requested`、`current`、`next_step`），`changed` 不列庫存、讀回也不把庫存算成不一致。照實告訴使用者，不要自動重送；還是要改的話，照 `next_step` 用最新的庫存再送一次。
+
 ### 商品頁籤（YS CART 3.0.2 起）
 
 | 工具 | 做什麼 | 核准 |
