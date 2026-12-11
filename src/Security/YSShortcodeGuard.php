@@ -67,8 +67,11 @@ final class YSShortcodeGuard {
 	private const URL_TAG = 'url:authority';
 
 	/** 網址的原因。 */
-	private const URL_WHY = 'esc_url_raw／sanitize_url 只把路徑之後的 [ ] 換成 %5B %5D，帳號密碼段與主機的方括號原樣保留（U+00A0 也留著，短代碼解析當空白）；'
-		. '這種網址放進導覽選單、按鈕連結，頁面內容輸出時 href 裡的短代碼會被執行';
+	private const URL_WHY = 'esc_url、esc_url_raw 只把路徑之後的 [ ] 換成 %5B %5D，帳號密碼段與主機的方括號原樣保留（U+00A0 也留著，短代碼解析當空白），'
+		. 'core/navigation-link 輸出前還會把 %5B %5D 解回 [ ]；這種網址放進導覽、社群連結、按鈕連結，頁面內容輸出時 href 裡的短代碼會被執行';
+
+	/** 1.4.0 第七次審查 X1：esc_url 留下的字元以外都刪掉（formatting.php esc_url() 同一組）。 */
+	private const ESC_URL_DROP = '|[^a-z0-9\-~+_.?#=!&;,/:%@$\|*\'()\[\]\x80-\xff]|i';
 
 	/** 遞迴上限。 */
 	private const MAX_DEPTH = 24;
@@ -238,7 +241,7 @@ final class YSShortcodeGuard {
 			return '區塊 <!-- ' . $f['tag'] . ' -->（' . $f['why'] . '）';
 		}
 		if ( self::URL_TAG === $f['tag'] ) {
-			return '網址的帳號密碼段或主機有方括號「' . $f['text'] . '」（' . $f['why'] . '）';
+			return '網址的帳號密碼段或主機有方括號或 %5B %5D「' . $f['text'] . '」（' . $f['why'] . '）';
 		}
 		return ( '' === $f['tag'] ? '單獨的 [' : '[' . $f['tag'] . ']' ) . '（' . $f['why'] . '）：' . $f['text'];
 	}
@@ -291,6 +294,7 @@ final class YSShortcodeGuard {
 	 * @param array<int, array<string, string>> $out   發現。
 	 */
 	private static function scan_string( string $text, string $path, int $depth, array &$out ): void {
+		$start = count( $out );
 		// 1.4.0 第四次審查 A：開頭就是名稱的（沒有 [）也要看，放在「沒有 [ 就不用看」前面。
 		self::scan_lead( $text, $path, $out );
 		// 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊（屬性裡不一定有 [），也放在前面。
@@ -298,19 +302,29 @@ final class YSShortcodeGuard {
 			self::scan_jet_blocks( $text, $path, $out );
 		}
 		// 1.4.0 第六次審查 B1：整串是網址、帳號密碼段或主機有方括號（清理後還留著，見 check_url）。
-		if ( false !== strpos( $text, '[' ) || false !== strpos( $text, ']' ) ) {
-			self::scan_url_authority( $text, $path, $out );
+		// 1.4.0 第七次審查 X2：%5B、%5D 也算（core/navigation-link 輸出前會整串 rawurldecode）。
+		$marks = false !== strpbrk( $text, '[]' ) || false !== stripos( $text, '%5b' ) || false !== stripos( $text, '%5d' );
+		if ( $marks ) {
+			self::scan_url_authority( $text, $path, 'url', $out );
 		}
 		// 沒有 [ 也沒有 JSON 跳脫的 [（區塊屬性解開後會變成 [）就不用看。
 		// 1.4.0 複審：實體（&#91;）與反斜線跳脫（\x5b、\133）也會變回 [，有這兩種的也要看。
-		if ( false === strpos( $text, '[' ) && false === stripos( $text, '\\u005b' ) && false === strpos( $text, '&#' ) && false === strpos( $text, '\\' ) ) {
-			return;
+		$plain = false === strpos( $text, '[' ) && false === stripos( $text, '\\u005b' ) && false === strpos( $text, '&#' ) && false === strpos( $text, '\\' );
+		if ( ! $plain ) {
+			self::scan_text( $text, $path, 'o', $depth, $out );
+			// 1.4.0 複審 C：先檢查後過濾——存檔或輸出前被過濾掉的東西可以把名稱拆開（[jet<x></x>_engine …] 過 wp_kses_post 就是
+			// [jet_engine …]）；過濾後的幾種樣子也看。
+			foreach ( self::filtered_views( $text ) as $view => $filtered ) {
+				self::scan_text( $filtered, $path, $view, $depth, $out );
+			}
 		}
-		self::scan_text( $text, $path, 'o', $depth, $out );
-		// 1.4.0 複審 C：先檢查後過濾——存檔或輸出前被過濾掉的東西可以把名稱拆開（[jet<x></x>_engine …] 過 wp_kses_post 就是
-		// [jet_engine …]）；過濾後的幾種樣子也看。
-		foreach ( self::filtered_views( $text ) as $view => $filtered ) {
-			self::scan_text( $filtered, $path, $view, $depth, $out );
+		// 1.4.0 第七次審查 X1、X2：存原值、輸出時才 esc_url 的網址（區塊的 url 屬性、Elementor 連結、Blocksy 網址鍵、區塊綁定的 meta）。
+		if ( $marks ) {
+			self::scan_output_url( $text, $path, $depth, $start, $out );
+		}
+		// 1.4.0 第七次審查 X2：只有 %5B、%5D 的（區塊屬性裡的 url 沒有 [）也要拆區塊屬性、解 JSON 再看。
+		if ( $plain && ! $marks ) {
+			return;
 		}
 		if ( false !== strpos( $text, '<!--' ) ) {
 			$segments = [];
@@ -559,20 +573,117 @@ final class YSShortcodeGuard {
 	 * 「https://a b[x]」清理後主機就是「a%20b[x]」（給還沒清理、存檔時才清理的值用）。沒有 scheme 的 // 開頭只看到空白為止、// 後面不能緊接空白
 	 * （程式碼註解「// 說明 [x]」不算網址）。IPv6 位址（[ ] 裡只有 0-9a-f : .，而且有 :）照收；裡面的字一樣會被一般的短代碼檢查看到。
 	 * 指紋看那一段的原文（同一個網址原樣送回算舊的）。
+	 * 1.4.0 第七次審查 X2：這一段有 %5B、%5D（不分大小寫）也擋（core/navigation-link 輸出前會整串 rawurldecode 成 [ ]）。
 	 *
 	 * @param string                            $text 字串。
 	 * @param string                            $path 鍵路徑。
+	 * @param string                            $view 掃法（url＝原文；q、r 見 scan_output_url）。
 	 * @param array<int, array<string, string>> $out  發現。
 	 */
-	private static function scan_url_authority( string $text, string $path, array &$out ): void {
+	private static function scan_url_authority( string $text, string $path, string $view, array &$out ): void {
 		if ( 1 !== preg_match( '#^\s*(?|[a-z][a-z0-9+.\-]*://([^/?\#\r\n]*)|//(?!\s)([^/?\#\s]*))#i', $text, $m ) ) {
 			return;
 		}
 		$authority = $m[1];
+		// 1.4.0 第七次審查 X2：%5B、%5D（不分大小寫）一律擋：core/navigation-link 輸出前會整串 rawurldecode。
+		if ( 1 === preg_match( '/%5[bd]/i', $authority ) ) {
+			$out[] = self::finding( self::URL_TAG, self::URL_WHY, $authority, $path, $view );
+			return;
+		}
 		if ( false === strpbrk( $authority, '[]' ) || 1 === preg_match( '/^(?:[^\[\]@]*@)?\[(?=[0-9a-f.]*:)[0-9a-f:.]+\](?::\d*)?$/i', $authority ) ) {
 			return;
 		}
-		$out[] = self::finding( self::URL_TAG, self::URL_WHY, $authority, $path, 'url' );
+		$out[] = self::finding( self::URL_TAG, self::URL_WHY, $authority, $path, $view );
+	}
+
+	/**
+	 * 1.4.0 第七次審查 X1、X2：存原值、輸出時才 esc_url 的網址在 href 裡的樣子再看一次（名稱掃描與帳號密碼段、主機）：
+	 * - q：esc_url 的字元過濾與替換——空白換成 %20，刪掉 " < > \ ^ ` { } 、其他空白字元與控制字元，反覆刪 %0d %0a（mailto: 除外），;// 換成 ://
+	 *   （formatting.php esc_url()）。原值用這些字元拆開名稱或 scheme://（「https:^//[jet^_engine=1 …]@…」），輸出後才拼起來。
+	 * - r：先 rawurldecode 再 q（core/navigation-link 的 block_core_navigation_link_maybe_urldecode 整串解碼後才 esc_url）。
+	 * 名稱掃描看 esc_url 真正輸出的樣子（esc_url_output：沒有 scheme 的補 http://、帳號密碼段與主機之後的 [ ] 換成 %5B %5D），
+	 * 所以路徑裡的（含 %5B 解碼後的）不算；對任何字串都看（過濾後才拼出被拒名稱的一般文字幾乎不會有）。帳號密碼段與主機只對整串
+	 * 沒有空白、換行的值看（網址是一個詞；程式碼註解「// 說明\nvar a = [1];」刪掉換行後會像網址），也不補 http://（「[公告]今天休息」
+	 * 補了就像主機有方括號）。跟原文那幾種樣子已經找到的一樣（刪掉同一組字元與空白後相同）的不重複記，網址的發現一串只記一個：
+	 * 舊內容裡的短代碼不會因為多看幾種樣子而變多、塞滿上限。
+	 *
+	 * @param string                            $text  字串。
+	 * @param string                            $path  鍵路徑。
+	 * @param int                               $depth 深度。
+	 * @param int                               $start 這個字串的發現從 $out 的第幾個開始。
+	 * @param array<int, array<string, string>> $out   發現。
+	 */
+	private static function scan_output_url( string $text, string $path, int $depth, int $start, array &$out ): void {
+		$views = [ 'q' => self::esc_url_view( $text ) ];
+		if ( false !== strpos( $text, '%' ) ) {
+			$views['r'] = self::esc_url_view( rawurldecode( $text ) );
+		}
+		$single = 1 !== preg_match( '/[ \r\n]/', trim( $text ) );
+		foreach ( $views as $view => $one ) {
+			if ( $one === $text || ( 'r' === $view && $one === $views['q'] ) ) {
+				continue;
+			}
+			$have = [];
+			$url  = false;
+			foreach ( array_slice( $out, $start ) as $f ) {
+				$have[ $f['loose'] ] = ( $have[ $f['loose'] ] ?? 0 ) + 1;
+				$url                 = $url || self::URL_TAG === $f['tag'];
+			}
+			$tmp = [];
+			if ( $single && ! $url ) {
+				self::scan_url_authority( $one, $path, $view, $tmp );
+			}
+			self::scan_text( self::esc_url_output( $one ), $path, $view, $depth, $tmp );
+			foreach ( $tmp as $f ) {
+				if ( ( $have[ $f['loose'] ] ?? 0 ) > 0 ) {
+					--$have[ $f['loose'] ];
+					continue;
+				}
+				$out[] = $f;
+			}
+		}
+	}
+
+	/**
+	 * esc_url() 的字元過濾與替換：空白換成 %20、刪掉其他字元、反覆刪 %0d %0a（mailto: 除外）、;// 換成 ://
+	 * （不補 http://、不換 & 與引號、不編碼方括號、不核 scheme；這幾步在 esc_url_output）。
+	 *
+	 * @param string $url 字串。
+	 */
+	private static function esc_url_view( string $url ): string {
+		$url = (string) preg_replace( self::ESC_URL_DROP, '', str_replace( ' ', '%20', ltrim( $url ) ) );
+		if ( 0 !== stripos( $url, 'mailto:' ) ) {
+			do {
+				$before = $url;
+				$url    = str_ireplace( [ '%0d', '%0a' ], '', $url );
+			} while ( $before !== $url );
+		}
+		return str_replace( ';//', '://', $url );
+	}
+
+	/**
+	 * esc_url() 接著做的：沒有 scheme、也不是 / # ? 開頭的補 http://，再把帳號密碼段與主機之後的 [ ] 換成 %5B %5D
+	 * （照 esc_url 用 wp_parse_url 拼回前段；解析不了時整串都換）。給名稱掃描看 href 真正的樣子。
+	 * 補 http:// 的條件比 esc_url（整串沒有冒號才補）寬：core/social-link 在開頭看不出 scheme 時就先補 https://
+	 * （「[jet^_engine=1 … post_id=1:2]@…」中間有冒號 esc_url 不補，social-link 會補）；補了帳號密碼段與主機的方括號才留著，比較保守。
+	 *
+	 * @param string $url esc_url_view() 之後的字串。
+	 */
+	private static function esc_url_output( string $url ): string {
+		if ( '' === $url || false === strpbrk( $url, '[]' ) ) {
+			return $url;
+		}
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9+.\-]*:/i', $url ) && ! in_array( $url[0], [ '/', '#', '?' ], true ) && 1 !== preg_match( '/^[a-z0-9-]+?\.php/i', $url ) ) {
+			$url = 'http://' . $url;
+		}
+		$parsed = wp_parse_url( $url );
+		$parsed = is_array( $parsed ) ? $parsed : [];
+		$front  = isset( $parsed['scheme'] ) ? $parsed['scheme'] . '://' : ( '/' === $url[0] ? '//' : '' );
+		$front .= (string) ( $parsed['user'] ?? '' ) . ( isset( $parsed['pass'] ) ? ':' . $parsed['pass'] : '' );
+		$front .= isset( $parsed['user'] ) || isset( $parsed['pass'] ) ? '@' : '';
+		$front .= (string) ( $parsed['host'] ?? '' ) . ( isset( $parsed['port'] ) ? ':' . $parsed['port'] : '' );
+		$dirty  = '' === $front ? $url : str_replace( $front, '', $url );
+		return '' === $dirty ? $url : str_replace( $dirty, str_replace( [ '[', ']' ], [ '%5B', '%5D' ], $dirty ), $url );
 	}
 
 	/**
@@ -705,14 +816,17 @@ final class YSShortcodeGuard {
 		$norm = (string) preg_replace( '/\s+/u', ' ', trim( $text ) );
 		$sig  = $tag . '|' . md5( $norm );
 		return [
-			'kind' => 'shortcode',
-			'tag'  => $tag,
-			'why'  => $why,
-			'text' => mb_substr( $norm, 0, 120 ) . ( mb_strlen( $norm ) > 120 ? '…' : '' ),
-			'path' => ltrim( $path, '/' ),
-			'sig'  => $sig,
-			'key'  => $view . '|' . $path . '|' . $sig,
-			'open' => $open ? '1' : '',
+			'kind'  => 'shortcode',
+			'tag'   => $tag,
+			'why'   => $why,
+			'text'  => mb_substr( $norm, 0, 120 ) . ( mb_strlen( $norm ) > 120 ? '…' : '' ),
+			'path'  => ltrim( $path, '/' ),
+			'sig'   => $sig,
+			'key'   => $view . '|' . $path . '|' . $sig,
+			'open'  => $open ? '1' : '',
+			// 1.4.0 第七次審查 X1：刪掉 esc_url 會刪的字元與空白後的指紋（scan_output_url 拿來判斷是不是原文那幾種樣子已經找到的；
+			// 換行在 esc_url 是刪掉、空白是換成 %20，原文裡都是空白，所以空白也不算）。
+			'loose' => $tag . '|' . md5( str_ireplace( '%20', '', self::esc_url_view( $norm ) ) ),
 		];
 	}
 
@@ -779,7 +893,7 @@ final class YSShortcodeGuard {
 			self::CODE,
 			$field . ( $blocks ? ' 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：' : ( $urls ? ' 有會讀資料的短代碼或帳號密碼段、主機有方括號的網址，沒有寫入：' : ' 有會讀資料的短代碼，沒有寫入：' ) ) . self::listing( $fresh ) . '。' . self::rule()
 				. ( $blocks ? 'JetEngine 的 Gutenberg 區塊（jet-engine/…）也不收新的：請用 Elementor 工具或 JetEngine 工具；頁面上原本就有、沒改屬性的照收。' : '' )
-				. ( $urls ? '網址的帳號密碼段與主機不能有 [ ]（IPv6 位址除外）：清理網址只會把路徑之後的方括號換成 %5B %5D。' : '' ),
+				. ( $urls ? '網址的帳號密碼段與主機不能有 [ ]、%5B、%5D（IPv6 位址除外），用 esc_url 會刪的字元（" ^ { } ` 換行）拆開也一樣：esc_url 只會把路徑之後的方括號換成 %5B %5D。' : '' ),
 			[ 'details' => $details ]
 		);
 	}

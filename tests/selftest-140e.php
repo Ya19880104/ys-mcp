@@ -35,6 +35,9 @@
  *   退款原因、優惠券代碼、新使用者姓名、YS CART 改生日原因、選單名稱與網址、Blocksy 字串鍵：會讀資料的短代碼擋下、舊的照收並警告。
  * 21 第六次審查 B1：網址的帳號密碼段、主機藏短代碼（esc_url_raw 不編碼這一段，屬性用 U+00A0 隔開）：YSShortcodeGuard::check_url、
  *   選單自訂網址（新增、修改）、products-import 的 external_url、Elementor 連結擋下，舊的照收並警告；S1 訂單改狀態的備註。
+ * 22 第七次審查 X1、X2：存原值、輸出時才 esc_url 的網址（esc_url 會刪的字元拆開名稱與 scheme://、;// 換成 ://、%0a 刪掉）、
+ *   core/navigation-link 輸出前 rawurldecode（帳號密碼段的 %5B %5D %C2%A0）：區塊的 url 屬性、Elementor 連結、Blocksy 網址鍵、
+ *   navigation-create、navigation-link-add 擋下；一般文字、程式碼註解、路徑與查詢字串的 %5B 照收。
  * 自建的東西一律帶 ysmcp03-140e／ysmcp03_140e 前綴：頁面、listing 範本、附件、投稿者帳號、代理（含核准單與稽核）、
  * 只在這個程序註冊的 ACF 本機欄位群組、JetEngine meta box 欄位與選項頁、Elementor 標籤、短代碼、不公開的分類法與文章類型（不寫資料庫；結尾拿掉）。外部 HTTP 一律擋。
  * WP-CLI 下 Elementor 會省略控制項的選項（前台最佳化）；測具在開頭關掉，跟 MCP 端點（REST 請求）一樣看得到選項，結尾還原。
@@ -4052,6 +4055,184 @@ try {
 			$a     = \YangSheep\MCP\Tools\WooCommerce\YSWooOrderTools::validate_status( $base + [ 'note' => $g_acf ] );
 			$b     = \YangSheep\MCP\Tools\WooCommerce\YSWooOrderTools::validate_status( $base + [ 'note' => 'ysmcp03 改狀態 [ 1 ]' ] );
 			return $g_sc( $a ) && true === $b ? true : (string) wp_json_encode( [ $cur, $to, $g_code( $a ), $g_code( $b ) ], JSON_UNESCAPED_UNICODE );
+		}
+	);
+
+	/* ───── 22 第七次審查 X1、X2：存原值、輸出時才 esc_url 的網址；core/navigation-link 輸出前 rawurldecode ───── */
+	$x_att = 'component=meta_field' . $h_nb . 'post_id=1' . $h_nb . 'field=ysmcp03_140e_x]@example.com/';
+	$x_enc = 'component=meta_field%C2%A0post_id=1%C2%A0field=ysmcp03_140e_x';
+	$x_bad = [
+		'caret'     => 'https:^//[jet^_engine=1' . $h_nb . $x_att,
+		'quote'     => 'htt"ps://[jet"_engine=1' . $h_nb . $x_att,
+		'braces'    => 'https:{}//[jet{}_engine=1' . $h_nb . $x_att,
+		'backtick'  => 'https:`//[jet`_engine=1' . $h_nb . $x_att,
+		'semicolon' => 'https;//[jet^_engine=1' . $h_nb . $x_att,
+		'%0a'       => 'https:%0a//[jet^_engine=1' . $h_nb . $x_att,
+		'newline'   => "https:\n//[jet\n_engine=1" . $h_nb . $x_att,
+		'no-scheme' => '[jet^_engine=1' . $h_nb . $x_att,
+		'colon'     => '[jet^_engine=1' . $h_nb . 'component=meta_field' . $h_nb . 'post_id=1:2' . $h_nb . 'field=ysmcp03_140e_x]@example.com/',
+		'slash'     => '/{}/[jet^_engine=1' . $h_nb . $x_att,
+		'bare'      => 'https:^//[ysmcp03]@example.com/',
+		'x2'        => 'https://%5Bjet_engine=1%C2%A0' . $x_enc . '%5D@example.com/?a=%2520',
+		'x2-lower'  => 'https://%5bjet_engine=1%c2%a0' . $x_enc . '%5d@example.com/?a=%2520',
+		'x2-bare'   => 'https://%5Bysmcp03%5D@example.com/',
+		'x2-host'   => 'https://%5Bysmcp03%5D/',
+	];
+	$e_try(
+		'[22] X1／X2 YSShortcodeGuard：esc_url 會刪的字元（^ " {} ` 換行、%0a、;//）拆開名稱與 scheme://、沒有 scheme、帳號密碼段的 %5B %5D（含小寫）→ 拒收；一般文字、程式碼註解、路徑與查詢字串的 %5B、IPv6 照收；原樣送回的舊值照收並警告',
+		static function () use ( $g_sc, $g_code, $x_bad ) {
+			$bad = [];
+			foreach ( $x_bad as $label => $value ) {
+				$r = YSShortcodeGuard::check_value( $value, null, 'url' );
+				if ( ! $g_sc( $r ) ) {
+					$bad[] = [ $label, $g_code( $r ) ];
+				}
+			}
+			foreach (
+				[
+					'https://example.com/ysmcp03-140e/?q=%5B1%5D',
+					'https://example.com/ysmcp03-140e/%5Bysmcp03%5D',
+					'http://[::1]:8080/ysmcp03-140e',
+					"// 說明 [1]\nvar a = [1];",
+					"https://example.com\n[ysmcp03]",
+					'限時 "特價" {ysmcp03} [ysmcp03]',
+					'<p>看 https://example.com/[ysmcp03] 的 "說明"</p>',
+					'mailto:ysmcp03@example.com?subject=[ysmcp03]',
+				] as $ok
+			) {
+				$r = YSShortcodeGuard::check_value( $ok, null, 'url' );
+				if ( [] !== $r ) {
+					$bad[] = [ 'ok', $ok, $g_code( $r ) ];
+				}
+			}
+			$r = YSShortcodeGuard::check_value( $x_bad['caret'], $x_bad['caret'], 'url' );
+			if ( ! is_array( $r ) || false === strpos( implode( ' ', $r ), '既有' ) ) {
+				$bad[] = [ 'legacy', $g_code( $r ) ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[22] X1／X2 文章內容的 core/navigation-link、core/navigation-submenu、core/social-link 的 url 屬性（存原值，輸出時才 esc_url）→ post-create 驗證就擋 ys_mcp_data_shortcode（舊版照收）',
+		static function () use ( $g_sc, $g_code, $x_bad ) {
+			$blk   = static fn( string $name, array $attrs ): string => '<!-- wp:' . $name . ' ' . serialize_block_attributes( $attrs ) . ' /-->';
+			$cases = [
+				'navigation-link caret'  => '<!-- wp:navigation -->' . $blk( 'navigation-link', [ 'label' => 'ysmcp03', 'url' => $x_bad['caret'], 'kind' => 'custom' ] ) . '<!-- /wp:navigation -->',
+				'navigation-link x2'     => '<!-- wp:navigation -->' . $blk( 'navigation-link', [ 'label' => 'ysmcp03', 'url' => $x_bad['x2'], 'kind' => 'custom' ] ) . '<!-- /wp:navigation -->',
+				'navigation-submenu'     => '<!-- wp:navigation --><!-- wp:navigation-submenu ' . serialize_block_attributes( [ 'label' => 'ysmcp03', 'url' => $x_bad['braces'], 'kind' => 'custom' ] ) . ' --><!-- /wp:navigation-submenu --><!-- /wp:navigation -->',
+				'social-link caret'      => '<!-- wp:social-links --><ul class="wp-block-social-links">' . $blk( 'social-link', [ 'url' => $x_bad['caret'], 'service' => 'facebook' ] ) . '</ul><!-- /wp:social-links -->',
+				'social-link colon'      => '<!-- wp:social-links --><ul class="wp-block-social-links">' . $blk( 'social-link', [ 'url' => $x_bad['colon'], 'service' => 'facebook' ] ) . '</ul><!-- /wp:social-links -->',
+				'navigation-link quote'  => '<!-- wp:navigation -->' . $blk( 'navigation-link', [ 'label' => 'ysmcp03', 'url' => $x_bad['quote'], 'kind' => 'custom' ] ) . '<!-- /wp:navigation -->',
+			];
+			$bad = [];
+			foreach ( $cases as $label => $content ) {
+				$r = \YangSheep\MCP\Tools\Core\YSPostTools::validate_create( [ 'post_type' => 'page', 'title' => 'ysmcp03-140e 22', 'content' => $content ] );
+				if ( ! $g_sc( $r ) ) {
+					$bad[] = [ $label, $g_code( $r ) ];
+				}
+			}
+			$r = \YangSheep\MCP\Tools\Core\YSPostTools::validate_create( [ 'post_type' => 'page', 'title' => 'ysmcp03-140e 22', 'content' => '<!-- wp:navigation -->' . $blk( 'navigation-link', [ 'label' => 'ysmcp03', 'url' => 'https://example.com/ysmcp03-140e/?q=%5B1%5D', 'kind' => 'custom' ] ) . '<!-- /wp:navigation -->' ] );
+			if ( true !== $r ) {
+				$bad[] = [ 'plain', $g_code( $r ) ];
+			}
+			// 本來就在內容裡的（沒有變動）照收並警告；同一頁另外加一個新的才擋。
+			$old = $cases['navigation-link x2'];
+			$r   = YSShortcodeGuard::check_document( $old . '<!-- wp:paragraph --><p>ysmcp03</p><!-- /wp:paragraph -->', $old, 'content' );
+			if ( ! is_array( $r ) || [] === $r ) {
+				$bad[] = [ 'legacy', $g_code( $r ) ];
+			}
+			$r = YSShortcodeGuard::check_document( $old . $cases['navigation-link caret'], $old, 'content' );
+			if ( ! $g_sc( $r ) ) {
+				$bad[] = [ 'legacy+new', $g_code( $r ) ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[22] X1 Elementor element-insert 的連結控制項（按鈕 link、圖示清單 repeater 的 link；存原值，輸出時才 esc_url）→ ys_mcp_data_shortcode、頁面沒動（舊版寫得進去）',
+		static function () use ( $e15ins, $e15w, $e_json, $x_bad ) {
+			$out = [];
+			foreach (
+				[
+					'button'    => $e15w( 'button', [ 'text' => 'ysmcp03 X1', 'link' => [ 'url' => $x_bad['caret'] ] ] ),
+					'icon-list' => $e15w( 'icon-list', [ 'icon_list' => [ [ 'text' => 'ysmcp03 X1', 'link' => [ 'url' => $x_bad['braces'] ] ] ] ] ),
+				] as $label => $element
+			) {
+				if ( ! YSElementorRules::widget_type( (string) $element['widgetType'] ) ) {
+					continue;
+				}
+				[ $r, $same ] = $e15ins( $element );
+				if ( ! $r['error'] || YSShortcodeGuard::CODE !== $r['code'] || ! $same ) {
+					$out[] = [ $label, 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 200 ) ];
+				}
+			}
+			return [] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[22] X1 Blocksy 網址鍵：「/{}/[jet^_engine=1 …]@…」（Blocksy 照原字串存，esc_url 刪掉 { } ^ 之後變成 //[jet_engine=1 …]@…）→ unsafe（舊版照收）',
+		static function () use ( $x_bad ) {
+			$out = \YangSheep\MCP\Tools\Blocksy\YSBlocksyWhitelist::check( 'blog_structure', [ 'button_link' => $x_bad['slash'] ], [], null );
+			return [] !== $out['errors'] && 'unsafe' === $out['errors'][0]['kind'] ? true : (string) wp_json_encode( $out, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[22] X1／X2 navigation-create 的 markup、navigation-link-add 的 url（%5B…%5D@，輸出前 rawurldecode）→ ys_mcp_data_shortcode、沒有寫入（舊版寫得進去）',
+		static function () use ( $g_sc, $g_code, $x_bad ) {
+			$bad = [];
+			$nid = wp_insert_post(
+				[
+					'post_title'   => 'ysmcp03-140e 導覽 22',
+					'post_type'    => 'wp_navigation',
+					'post_status'  => 'publish',
+					'post_content' => '',
+				],
+				true
+			);
+			if ( is_wp_error( $nid ) ) {
+				return 'navigation：' . $nid->get_error_message();
+			}
+			try {
+				$r = \YangSheep\MCP\Tools\Core\YSNavigationTools::create(
+					[
+						'title'  => 'ysmcp03-140e 導覽 22b',
+						'markup' => '<!-- wp:navigation-link ' . serialize_block_attributes( [ 'label' => 'ysmcp03', 'url' => $x_bad['caret'], 'kind' => 'custom' ] ) . ' /-->',
+					]
+				);
+				if ( is_array( $r ) && (int) ( $r['navigation_id'] ?? 0 ) > 0 ) {
+					$made = get_post( (int) $r['navigation_id'] );
+					if ( $made instanceof \WP_Post && 0 === strpos( $made->post_title, 'ysmcp03-140e' ) ) {
+						wp_delete_post( $made->ID, true ); // 舊版建出來了：刪掉。
+					}
+				}
+				if ( ! $g_sc( $r ) ) {
+					$bad[] = [ 'create', $g_code( $r ) ];
+				}
+				foreach ( [ 'x2', 'x2-lower' ] as $label ) {
+					$r = \YangSheep\MCP\Tools\Core\YSNavigationTools::add_link(
+						[
+							'navigation_id' => (int) $nid,
+							'expected_hash' => md5( \YangSheep\MCP\Tools\Core\YSContentWriter::stored_content( (int) $nid ) ),
+							'label'         => 'ysmcp03',
+							'url'           => $x_bad[ $label ],
+						]
+					);
+					if ( ! $g_sc( $r ) ) {
+						$bad[] = [ 'add_link ' . $label, $g_code( $r ) ];
+					}
+				}
+				clean_post_cache( (int) $nid );
+				$left = (string) get_post_field( 'post_content', (int) $nid );
+				if ( '' !== trim( $left ) ) {
+					$bad[] = [ 'written', mb_substr( $left, 0, 200 ) ];
+				}
+			} finally {
+				$nav = get_post( (int) $nid );
+				if ( $nav instanceof \WP_Post && 'ysmcp03-140e 導覽 22' === $nav->post_title ) {
+					wp_delete_post( (int) $nid, true );
+				}
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
 		}
 	);
 } catch ( \Throwable $e ) {
