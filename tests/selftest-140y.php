@@ -27,6 +27,8 @@
  *   YSMCP03MARK 改成 jet_engine 短代碼（測試欄位 ysmcp03_test，沒有秘密值）；query 過濾器模擬還原前被同時改過。
  *   product-update／product-create／規格／單件頁籤／批次上架都當成可能已寫入：先讀回再檢查，再回 ys_mcp_yscart_uncertain，不回拒絕；
  *   批次上架那一列標 uncertain、整批錯誤開頭寫有幾列可能已寫入；沒有換回的說明帶欄位名。
+ *   product-create 送出後連線中斷（回應換成連線錯誤）找回這次建立的商品；送出前就斷線回原錯誤。
+ *   全站頁籤送出後讀不回表單：再讀得到、跟資料表一致就用寫入前的快照寫回；再讀也讀不到就不寫、回結果不確定。
  *
  * 對外 HTTP 一律擋（pre_http_request），只放行打本站（YS CART 後台表單）。自建資料一律 ysmcp03- 前綴。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
@@ -190,7 +192,7 @@ $t_s2 = $t_tag . '-s2';
 $t_s3 = $t_tag . '-s3';
 $t_ids = [];
 // [18] 的模擬狀態（清除時一定關掉）。
-$t_sim  = [ 'on' => false, 'inject' => false, 'mode' => '', 'text' => '', 'id' => 0, 'hits' => 0, 'rewrote' => 0 ];
+$t_sim  = [ 'on' => false, 'inject' => false, 'mode' => '', 'text' => '', 'id' => 0, 'hits' => 0, 'rewrote' => 0, 'posted' => false, 'breaks' => 0 ];
 $t_race = [ 'mode' => '', 'busy' => false, 'did' => false, 'value' => '', 'id' => 0 ];
 
 try {
@@ -1336,16 +1338,57 @@ try {
 		999,
 		0
 	);
-	// 後台表單送出的回應：halt＝換成 YS CART 的停止提示（HTTP 200、不轉址）；children＝換成子項目沒存好的導回（不帶 updated）。
-	$t_resp = static function ( $response, $a, $url ) use ( &$t_sim, $t_inject ) {
-		if ( ! $t_sim['on'] || ! is_array( $response ) || 'POST' !== strtoupper( (string) ( $a['method'] ?? 'GET' ) ) ) {
+	// 全站頁籤存完改寫：只動內容或標題含記號的列（只有這一組自己新增的列有）。
+	$t_gcols = [];
+	foreach ( (array) $wpdb->get_results( "SHOW COLUMNS FROM `{$t_p}ys_ec_global_tabs`" ) as $c ) { // phpcs:ignore
+		if ( 1 === preg_match( '/char|text/i', (string) $c->Type ) ) {
+			$t_gcols[] = (string) $c->Field;
+		}
+	}
+	$t_inject_g = static function () use ( &$t_sim, $wpdb, $t_p, $t_gcols, $t_MARK, $t_SC ): void {
+		$lk = '%' . $wpdb->esc_like( $t_MARK ) . '%';
+		foreach ( $t_gcols as $col ) {
+			$t_sim['hits'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE `{$t_p}ys_ec_global_tabs` SET `{$col}` = REPLACE(`{$col}`, %s, %s) WHERE `{$col}` LIKE %s", $t_MARK, $t_SC, $lk ) ); // phpcs:ignore
+		}
+	};
+	$t_own = static fn( string $url ): bool => strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) === strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) && false === strpos( $url, 'wp-login.php' ) && false === strpos( $url, 'admin-ajax.php' );
+	// 送出前就斷線（neterr_pre：請求沒有送到 YS CART）。
+	$t_pre = static function ( $pre, $a, $url ) use ( &$t_sim, $t_own ) {
+		if ( false !== $pre || ! $t_sim['on'] || 'neterr_pre' !== $t_sim['mode'] || 'POST' !== strtoupper( (string) ( $a['method'] ?? 'GET' ) ) || ! $t_own( (string) $url ) ) {
+			return $pre;
+		}
+		$t_sim['mode'] = 'done';
+		++$t_sim['rewrote'];
+		return new \WP_Error( 'http_request_failed', 'cURL error 7: Failed to connect（ysmcp03 模擬，沒有送出）' );
+	};
+	add_filter( 'pre_http_request', $t_pre, 20, 3 );
+	// 後台表單送出的回應：halt＝換成 YS CART 的停止提示（HTTP 200、不轉址）；children＝換成子項目沒存好的導回（不帶 updated）；
+	// neterr＝送到了、YS CART 也寫了，但回應變成連線錯誤；noread＝送出之後前 breaks 次讀表單（load_form）讀到沒有表單的頁面。
+	$t_resp = static function ( $response, $a, $url ) use ( &$t_sim, $t_inject, $t_inject_g, $t_own ) {
+		if ( ! $t_sim['on'] || ! is_array( $response ) || ! $t_own( (string) $url ) ) {
 			return $response;
 		}
-		if ( strtolower( (string) wp_parse_url( (string) $url, PHP_URL_HOST ) ) !== strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) || false !== strpos( (string) $url, 'wp-login.php' ) || false !== strpos( (string) $url, 'admin-ajax.php' ) ) {
+		$method = strtoupper( (string) ( $a['method'] ?? 'GET' ) );
+		if ( 'GET' === $method ) {
+			if ( 'noread' === $t_sim['mode'] && $t_sim['posted'] && $t_sim['breaks'] > 0 && in_array( 'load_form', array_column( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 40 ), 'function' ), true ) ) { // phpcs:ignore
+				--$t_sim['breaks'];
+				++$t_sim['rewrote'];
+				$response['body'] = '<!DOCTYPE html><html><head><title>x</title></head><body class="wp-admin"><div class="wrap"><p>ysmcp03 模擬：這次讀不到表單</p></div></body></html>';
+			}
+			return $response;
+		}
+		if ( 'POST' !== $method ) {
 			return $response;
 		}
 		if ( $t_sim['inject'] ) {
 			$t_inject();
+			$t_inject_g();
+		}
+		$t_sim['posted'] = true;
+		if ( 'neterr' === $t_sim['mode'] ) {
+			$t_sim['mode'] = 'done';
+			++$t_sim['rewrote'];
+			return new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out（ysmcp03 模擬）' );
 		}
 		if ( 'halt' === $t_sim['mode'] ) {
 			$response['response'] = [ 'code' => 200, 'message' => 'OK' ];
@@ -1363,8 +1406,8 @@ try {
 		return $response;
 	};
 	add_filter( 'http_response', $t_resp, 10, 3 );
-	$t_arm = static function ( bool $inject, string $mode, string $text = '', int $id = 0 ) use ( &$t_sim ): void {
-		$t_sim = [ 'on' => true, 'inject' => $inject, 'mode' => $mode, 'text' => $text, 'id' => $id, 'hits' => 0, 'rewrote' => 0 ];
+	$t_arm = static function ( bool $inject, string $mode, string $text = '', int $id = 0, int $breaks = 0 ) use ( &$t_sim ): void {
+		$t_sim = [ 'on' => true, 'inject' => $inject, 'mode' => $mode, 'text' => $text, 'id' => $id, 'hits' => 0, 'rewrote' => 0, 'posted' => false, 'breaks' => $breaks ];
 	};
 	$t_disarm = static function () use ( &$t_sim ): array {
 		$was         = $t_sim;
@@ -1641,7 +1684,96 @@ try {
 				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE );
 		}
 	);
+	$t_try(
+		'[18] product-create 送出後連線中斷（YS CART 已建立，回應變成連線錯誤；乾淨內容）：找回這次建立的商品，回 ys_mcp_yscart_uncertain、帶商品 #ID、說重送會再建立一件；站上只有這一件',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_by_sku ) {
+			$sku = $t_tag . '-n1';
+			$t_arm( false, 'neterr' );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 連線中斷新增', 'sku' => $sku, 'price' => 10, 'description' => '<p>N1 乾淨 ysmcp03</p>' ] );
+			$s   = $t_disarm();
+			$ids = $t_by_sku( $sku );
+			return 1 === $s['rewrote'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && 1 === count( $ids ) && false !== mb_strpos( $r['text'], '#' . $ids[0] ) && false !== mb_strpos( $r['text'], '再建立一件' )
+				? true : "改寫回應 {$s['rewrote']}；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+		}
+	);
+	$t_try(
+		'[18] product-create 送出後連線中斷＋描述被改寫：找回的商品讀回再檢查，整筆刪掉（讀回 0 件），回短代碼錯誤',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_MARK, $t_by_sku ) {
+			$sku = $t_tag . '-n2';
+			$t_arm( true, 'neterr' );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 連線中斷新增短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>N2 ' . $t_MARK . '</p>' ] );
+			$s   = $t_disarm();
+			$ids = $t_by_sku( $sku );
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && [] === $ids && false !== mb_strpos( $r['text'], '已刪除' )
+				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+		}
+	);
+	$t_try(
+		'[18] product-create 送出前就斷線（請求沒有送到 YS CART）：找不到新商品，回原來的錯誤（不是結果不確定），站上 0 件',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_by_sku ) {
+			$sku = $t_tag . '-n3';
+			$t_arm( false, 'neterr_pre' );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 送出前斷線', 'sku' => $sku, 'price' => 10 ] );
+			$s   = $t_disarm();
+			$ids = $t_by_sku( $sku );
+			return 1 === $s['rewrote'] && $r['error'] && 'ys_mcp_yscart_uncertain' !== $t_code( $r ) && false === mb_strpos( $r['text'], '再建立一件' ) && [] === $ids
+				? true : "改寫 {$s['rewrote']}；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+		}
+	);
+	// 全站頁籤：送出後讀不回表單時的還原（直接呼叫 global_update，不經核准）。
+	$t_gstate = static function (): array {
+		$g    = YSCartTabTools::global_get( [] );
+		$keys = [];
+		foreach ( (array) ( $g['tabs'] ?? [] ) as $tab ) {
+			$keys[] = [ 'key' => (string) $tab['key'] ];
+		}
+		return [ (string) ( $g['hash'] ?? '' ), $keys, (array) ( $g['tabs'] ?? [] ) ];
+	};
+	$t_gnew = static fn( string $title, string $content ): array => [ 'key' => 'new', 'title' => $title, 'content' => $content, 'apply_to' => 'all', 'active' => false ];
+	$t_head = static function ( string $m ): string {
+		$i = mb_strpos( $m, '原因：' );
+		return false === $i ? $m : mb_substr( $m, 0, $i );
+	};
+	$t_try(
+		'[18] 全站頁籤＋新增列內容存完被改成短代碼＋送出後第一次讀表單失敗（再讀得到、跟資料表一致）：用寫入前的快照寫回；回短代碼錯誤、開頭「已換回寫入前的全站頁籤」、hash 讀回跟寫入前相同',
+		static function () use ( $t_arm, $t_disarm, $t_gstate, $t_gnew, $t_head, $t_MARK ) {
+			[ $gh, $keys ] = $t_gstate();
+			$t_arm( true, 'noread', '', 0, 1 );
+			$r = YSCartTabTools::global_update( [ 'tabs' => array_merge( $keys, [ $t_gnew( 'ysmcp03 讀不回 G1', '<p>G1 ' . $t_MARK . '</p>' ) ] ), 'expected_hash' => $gh ] );
+			$s = $t_disarm();
+			$m = is_wp_error( $r ) ? $r->get_error_message() : '';
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && is_wp_error( $r ) && 'ys_mcp_data_shortcode' === $r->get_error_code() && false !== mb_strpos( $t_head( $m ), '已換回寫入前的全站頁籤' ) && $t_gstate()[0] === $gh
+				? true : "讀表單失敗 {$s['rewrote']} 次、改寫 {$s['hits']} 列；" . ( is_wp_error( $r ) ? $r->get_error_code() . '：' . mb_substr( $m, 0, 300 ) : '沒有回錯誤' ) . '；hash ' . ( $t_gstate()[0] === $gh ? '相同' : '不同' );
+		}
+	);
+	$t_try(
+		'[18] 全站頁籤＋新增列內容存完被改成短代碼＋送出後兩次都讀不到表單：不寫回，回 ys_mcp_yscart_uncertain、開頭「沒有換回全站頁籤」並說寫進去的內容可能還在；之後刪掉這一列，hash 讀回跟寫入前相同',
+		static function () use ( $t_arm, $t_disarm, $t_gstate, $t_gnew, $t_head, $t_MARK ) {
+			[ $gh, $keys ] = $t_gstate();
+			$t_arm( true, 'noread', '', 0, 2 );
+			$r  = YSCartTabTools::global_update( [ 'tabs' => array_merge( $keys, [ $t_gnew( 'ysmcp03 讀不回 G2', '<p>G2 ' . $t_MARK . '</p>' ) ] ), 'expected_hash' => $gh ] );
+			$s  = $t_disarm();
+			$m  = is_wp_error( $r ) ? $r->get_error_message() : '';
+			$ok = 2 === $s['rewrote'] && $s['hits'] > 0 && is_wp_error( $r ) && 'ys_mcp_yscart_uncertain' === $r->get_error_code() && false !== mb_strpos( $t_head( $m ), '沒有換回全站頁籤' ) && false !== mb_strpos( $t_head( $m ), '可能還在' );
+			// 清掉這一列（模擬裡沒有寫回）。
+			[ $h2, , $tabs ] = $t_gstate();
+			$keep = [];
+			$drop = [];
+			foreach ( $tabs as $tab ) {
+				if ( 0 === strpos( (string) ( $tab['title'] ?? '' ), 'ysmcp03 讀不回' ) && (int) ( $tab['id'] ?? 0 ) > 0 ) {
+					$drop[] = (int) $tab['id'];
+				} else {
+					$keep[] = [ 'key' => (string) $tab['key'] ];
+				}
+			}
+			$d = [] === $drop ? true : YSCartTabTools::global_update( [ 'tabs' => $keep, 'delete' => $drop, 'expected_hash' => $h2 ] );
+			$same = $t_gstate()[0] === $gh;
+			return $ok && ! is_wp_error( $d ) && $same
+				? true : "讀表單失敗 {$s['rewrote']} 次、改寫 {$s['hits']} 列；" . ( is_wp_error( $r ) ? $r->get_error_code() . '：' . mb_substr( $m, 0, 300 ) : '沒有回錯誤' ) . '；清除 ' . ( is_wp_error( $d ) ? $d->get_error_message() : 'OK' ) . '；hash ' . ( $same ? '相同' : '不同' );
+		}
+	);
 	remove_filter( 'http_response', $t_resp, 10 );
+	remove_filter( 'pre_http_request', $t_pre, 20 );
 	remove_filter( 'query', $t_racef );
 } catch ( \Throwable $e ) {
 	$t_ok( '測具中斷：' . $e->getMessage(), false );

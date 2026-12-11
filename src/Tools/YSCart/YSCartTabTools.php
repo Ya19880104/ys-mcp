@@ -625,7 +625,13 @@ final class YSCartTabTools {
 			return null;
 		}
 		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( self::global_texts( $stored ), self::global_texts( $prior ), self::global_texts( (array) ( $used['rows'] ?? [] ) ), '全站商品頁籤', \YangSheep\MCP\Security\YSShortcodeGuard::run_groups( [ 'title' ] ) );
-		return null === $recheck ? null : \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $after ) );
+		if ( null === $recheck ) {
+			return null;
+		}
+		$unread = false;
+		$error  = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $after, $stored, $unread ) );
+		// 1.4.0 複審 D2 低項：表單讀不回、沒有寫回時，寫進去的內容可能還在：回結果不確定（訊息一樣把沒有換回放在最前面）。
+		return $unread ? new \WP_Error( 'ys_mcp_yscart_uncertain', $error->get_error_message(), $error->get_error_data() ) : $error;
 	}
 
 	/**
@@ -724,13 +730,32 @@ final class YSCartTabTools {
 	 * 用後台表單把全站頁籤換回寫入前的列（條件：表單上的列還是這次存完讀回的）：寫入前就有、還在的列照寫入前的標題、內容、範圍、
 	 * 開關、順序；這次新增的列刪掉；這次刪掉的列沒辦法復原（id 已經沒了）。讀回核對，清整站的頁面快取。
 	 *
-	 * @param array<int, array<string, mixed>>           $prior 寫入前的列。
-	 * @param array<int, array<string, mixed>>|\WP_Error $after 這次存完從表單讀回的列。
+	 * 1.4.0 複審 D2 低項：送出後讀不回表單（$after 是錯誤）時現在再讀一次，表單上的列跟存完從資料表讀到的一致，才當成這次存完的列
+	 * 寫回寫入前的快照；不一致不動（可能有人同時在改）；再讀也讀不回就不寫，$unread 設 true（呼叫端回結果不確定）。
+	 *
+	 * @param array<int, array<string, mixed>>           $prior  寫入前的列。
+	 * @param array<int, array<string, mixed>>|\WP_Error $after  這次存完從表單讀回的列。
+	 * @param array<int, array<string, mixed>>           $stored 這次存完從資料表讀回的列（store_rows()）。
+	 * @param bool                                       $unread 回傳：表單讀不回、沒有寫回。
 	 * @return string 給 AI 的說明。
 	 */
-	private static function undo_global( array $prior, $after ): string {
+	private static function undo_global( array $prior, $after, array $stored, bool &$unread = false ): string {
+		$unread = false;
 		if ( is_wp_error( $after ) ) {
-			return '沒有換回全站頁籤：存完讀不回後台表單，請立刻用 yscart-global-tabs-get 核對，到 YS CART 後台改回去。';
+			$page = YSCartAdminSession::with(
+				static function ( YSCartAdminSession $s ) {
+					return YSCartAdmin::load_form( $s, self::GLOBAL_PATH, self::GLOBAL_MATCH );
+				}
+			);
+			if ( is_wp_error( $page ) ) {
+				$unread = true;
+				return '沒有換回全站頁籤：存完讀不回後台表單（' . $page->get_error_message() . '），確認不了表單上的列是不是這次存的，為了不蓋掉別人的修改沒有寫回；這次寫進去的內容可能還在。請立刻用 yscart-global-tabs-get 核對，到 YS CART 後台改回去。';
+			}
+			$rows = self::form_global_rows( $page['form'] );
+			if ( ! hash_equals( self::global_hash( $stored ), self::global_hash( $rows ) ) ) {
+				return '沒有換回全站頁籤：存完之後後台表單上的列跟資料表讀到的不同（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-global-tabs-get 重讀確認，必要時到 YS CART 後台處理。';
+			}
+			$after = $rows;
 		}
 		$by_id = [];
 		$kinds = [];

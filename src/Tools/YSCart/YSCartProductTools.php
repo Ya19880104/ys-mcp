@@ -143,7 +143,7 @@ final class YSCartProductTools {
 			return $media;
 		}
 
-		// 1.4.0 複審 D2 L5-7：YS CART 停在半路時用來找回可能已建立的商品（只認送出之後才出現的，見 YSCartImportRunner::find_created()）。
+		// 1.4.0 複審 D2 L5-7：YS CART 停在半路、送出後連線中斷時用來找回可能已建立的商品（只認送出之後才出現的，見 YSCartImportRunner::find_created()）。
 		$since  = [ YSCartImportRunner::max_product_id(), (string) current_time( 'mysql' ) ];
 		$result = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $changes, $media ) {
@@ -160,7 +160,10 @@ final class YSCartProductTools {
 			}
 		);
 		if ( is_wp_error( $result ) ) {
-			return $result;
+			// 1.4.0 複審 D2：送出後連線中斷這類錯誤（submit_form 回錯誤）時商品可能已經建立：比照批次上架找回這次建立的商品，
+			// 找到就讀回再檢查並回結果不確定（帶商品 ID）；找不到才回原來的錯誤（送出前就出錯的也找不到）。
+			$found = YSCartImportRunner::find_created( (string) ( $changes['sku'] ?? '' ), (string) ( $changes['title'] ?? '' ), $since[0], $since[1] );
+			return null === $found ? $result : self::create_found( $found, $changes, '但這次送出沒有拿到 YS CART 的結果（' . mb_substr( $result->get_error_message(), 0, 120 ) . '）。' );
 		}
 		$id = (int) ( $result['query']['id'] ?? 0 );
 		if ( ! self::created_ok( $result['query'] ) || $id <= 0 ) {
@@ -202,12 +205,23 @@ final class YSCartProductTools {
 			$e = self::halt_error( $halt, '新增商品', 'yscart-products-list（用' . ( '' !== $sku ? ' SKU' : '名稱' ) . '搜尋）' );
 			return new \WP_Error( $e->get_error_code(), $e->get_error_message() . '送出之後還找不到這件新商品，但可能已經建立；重送前先搜尋，避免多建一件。' );
 		}
+		return self::create_found( $id, $changes, '但 YS CART 停在半路（' . mb_substr( $halt['text'], 0, 160 ) . '），' . ( $halt['saved'] ? ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好或結果不確定。' : '結果待確認。' ) );
+	}
+
+	/**
+	 * 新增商品沒有正常完成、但找到這次建立的商品：照存好的路徑讀回再檢查（有新的會讀資料的短代碼就整筆刪掉，回那個錯誤），
+	 * 沒有就回結果不確定並帶商品 ID（create_halted() 與送出後連線中斷共用）。
+	 *
+	 * @param int                  $id      找到的商品 ID。
+	 * @param array<string, mixed> $changes 送出的欄位。
+	 * @param string               $why     YS CART 回了什麼（接在商品 ID 那句後面）。
+	 */
+	private static function create_found( int $id, array $changes, string $why ): \WP_Error {
 		$recheck = YSCartWriteTools::recheck_saved( $id, null, $changes, '商品 #' . $id );
 		if ( null !== $recheck ) {
 			return $recheck;
 		}
-		$e = self::halt_error( $halt, '新增商品', 'yscart-product-get' );
-		return new \WP_Error( $e->get_error_code(), '送出之後站上出現了商品 #' . $id . '（草稿），應該就是這次建立的。' . $e->get_error_message() . '重送會再建立一件。' );
+		return new \WP_Error( 'ys_mcp_yscart_uncertain', '送出之後站上出現了商品 #' . $id . '（草稿），應該就是這次建立的，' . $why . '請先用 yscart-product-get 核對，不要直接再送一次（重送會再建立一件）。' );
 	}
 
 	/**
