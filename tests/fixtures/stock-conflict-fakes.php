@@ -296,6 +296,13 @@ namespace {
 				}
 				return [] === $ids ? null : (string) max( $ids );
 			}
+			// 「SELECT COUNT(*) FROM 表 WHERE id > N」：比 N 新的有幾筆。
+			if ( 1 === preg_match( '/SELECT\s+COUNT\(\*\)\s+FROM\s+(\S+)\s+WHERE\s+id\s*>\s*(\d+)\s*\z/i', (string) $sql, $m ) ) {
+				if ( $this->failed( $m[1] ) ) {
+					return null;
+				}
+				return (string) count( array_filter( array_keys( $this->tables[ $m[1] ] ?? [] ), static fn( $id ): bool => (int) $id > (int) $m[2] ) );
+			}
 			return null;
 		}
 

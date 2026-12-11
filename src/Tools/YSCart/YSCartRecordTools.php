@@ -19,6 +19,9 @@ final class YSCartRecordTools {
 	/** 一次最多幾筆（啟用停用、刪除）。 */
 	public const MAX_IDS = 20;
 
+	/** YS CART 從這版起，新增存好才導回（導回的網址帶 saved=1 就是已確認寫進去）。 */
+	private const SAVED_CONFIRMED_SINCE = '3.0.2';
+
 	/**
 	 * 種類定義。
 	 * page：後台頁 slug；form：表單 id；new：新增頁參數；table／title：列表用的資料表與名稱欄；
@@ -197,8 +200,14 @@ final class YSCartRecordTools {
 			if ( $max <= $max_before ) {
 				return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立' . $def['label'] . self::hint( $result['notices'] ) . '。' );
 			}
-			// 有比送出前新的，但網址和頁面上都沒有這次的 ID：最大的那一筆可能是別人同時建的，只當線索（名稱要相符），不當成這次的。
-			return self::create_without_id( $kind, $result, $fail, $changes, $floor, $max );
+			// YS CART 確認寫進去才導回 saved=1（見 saved_confirmed()）、比送出前新的剛好一筆、名稱相符：這次的那一筆一定比送出前新，新的又只有一筆，就是它。
+			$name = self::sent_name( $kind, $changes );
+			if ( self::saved_confirmed( $result ) && '' !== $name && self::name_id( $kind, $name, $floor ) === $max && 1 === self::new_count( $kind, $floor ) ) {
+				$id = $max;
+			} else {
+				// 有比送出前新的，但網址和頁面上都沒有這次的 ID：最大的那一筆可能是別人同時建的，只當線索（名稱要相符），不當成這次的。
+				return self::create_without_id( $kind, $result, $fail, $changes, $floor, $max );
+			}
 		}
 		YSCartFormOps::log( "YS MCP 建立{$def['label']} #{$id}", [ 'kind' => $kind, 'fields' => array_keys( $changes ) ] );
 		$out = [
@@ -1160,6 +1169,32 @@ final class YSCartRecordTools {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、欄位與表名是常數
 		$id = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(id) FROM {$table} WHERE id > %d AND {$def['title']} = %s", $after, $name ) );
 		return null === $id && '' !== (string) $wpdb->last_error ? null : (int) $id;
+	}
+
+	/**
+	 * 比 $after 新的有幾筆。讀資料表時資料庫回錯誤回 null。
+	 *
+	 * @param string $kind  種類。
+	 * @param int    $after 送出前的最大 ID。
+	 */
+	private static function new_count( string $kind, int $after ): ?int {
+		global $wpdb;
+		$table = $wpdb->prefix . self::KINDS[ $kind ]['table'];
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名是常數
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE id > %d", $after ) );
+		return null === $count ? null : (int) $count;
+	}
+
+	/**
+	 * YS CART 是不是確認寫進去之後才導回這一頁：YS CART 3.0.2 起，新增存好才導回、沒存好在同一頁顯示錯誤，
+	 * 所以導回的網址帶 saved=1、沒有帶 id（帶 id 卻沒採用是另一回事，照沒拿到編號處理）時算確認。讀不到 YS CART 版本時不算。
+	 *
+	 * @param array<string, mixed> $result YSCartFormOps::submit_form() 的結果（query）。
+	 */
+	private static function saved_confirmed( array $result ): bool {
+		$query = (array) ( $result['query'] ?? [] );
+		return '1' === (string) ( $query['saved'] ?? '' ) && ! array_key_exists( 'id', $query )
+			&& defined( 'YS_ECOMMERCE_VERSION' ) && version_compare( (string) YS_ECOMMERCE_VERSION, self::SAVED_CONFIRMED_SINCE, '>=' );
 	}
 
 	/**

@@ -2740,11 +2740,11 @@ $sc_nonum_red = '讀不到列表的統計資料，請重新整理後再確認。
  *                        ided＝不導頁、同一頁出現成功提示，重畫的編輯表單上帶這次的 ID｜stale＝同上，但表單上帶的是送出前就有的那一筆的 ID｜
  *                        lost＝跟 clean 一樣說存好了，但這次的那一筆其實沒寫進去（只有別人的那一筆）。
  * @param bool   $pre_bad 送出前讀最大 ID 失敗。
- * @param string $other   別人那一筆的名稱（跟這次送的一樣＝名稱相符）。
+ * @param ?string $other  別人那一筆的名稱（跟這次送的一樣＝名稱相符；null＝送出期間別人沒有建）。
  * @param string $mine    這次送的名稱。
  * @return array{0:mixed, 1:int} 工具回傳、這次的那一筆的 ID（別人的是下一個）。
  */
-$sc_nonum_go = static function ( string $core, string $kind, string $landing, bool $pre_bad = true, string $other = '別人建的', string $mine = '這次的名稱' ) use ( $sc_nonum, $sc_nonum_red, $sc_call ): array {
+$sc_nonum_go = static function ( string $core, string $kind, string $landing, bool $pre_bad = true, ?string $other = '別人建的', string $mine = '這次的名稱' ) use ( $sc_nonum, $sc_nonum_red, $sc_call ): array {
 	$k     = $sc_nonum[ $kind ];
 	$noise = 'old' === $core ? '' : YSCartAdminSession::PAGE_NOISE;
 	$new   = max( array_keys( $k['keep'] ) ) + 1;
@@ -2778,10 +2778,12 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing, bo
 						$k['title'] => $name,
 					];
 				}
-				$GLOBALS['wpdb']->tables[ $k['table'] ][ $new + 1 ] = [
-					'id'        => $new + 1,
-					$k['title'] => $other,
-				];
+				if ( null !== $other ) {
+					$GLOBALS['wpdb']->tables[ $k['table'] ][ $new + 1 ] = [
+						'id'        => $new + 1,
+						$k['title'] => $other,
+					];
+				}
 				if ( 'ided' === $landing || 'stale' === $landing ) {
 					return [
 						'code'     => 200,
@@ -3532,6 +3534,63 @@ $sc_try( '[J14] 核心 3.0.2 的購物金活動新增：導回網址上帶這次
 		$sc_say( $sc_dump( $r ) );
 	}
 	return $ok;
+} );
+// J15（接在 J14 後面，核心版本是 3.0.2）：核心 3.0.2 起存好才導回 saved=1。導回網址是 saved=1（不帶 id）、送出前讀得到最大 ID、
+// 比送出前新的剛好一筆、名稱相符時，那一筆只能是這次的，照它回建立成功、帶 id。任一條件不成立照舊：
+// 新的兩筆以上（別人也建了，名稱不同、相同各一）、送出前讀最大 ID 失敗、沒導頁（優惠券同一頁成功提示）、導回網址沒有 saved=1（購物金活動列表）、
+// 網址帶 id=0、新的那一筆名稱不同（這次的沒寫進去）。新舊兩版核心各跑一次。
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	foreach ( $sc_nonum as $sc_kind => $sc_k ) {
+		$GLOBALS['wpdb']->tables[ $sc_k['table'] ] = $sc_k['keep'];
+	}
+	$sc_x[ 'j15_one_' . $sc_core ]     = $sc_nonum_go( $sc_core, 'brand', 'clean', false, null );
+	$sc_x[ 'j15_two_d_' . $sc_core ]   = $sc_nonum_go( $sc_core, 'brand', 'clean', false );
+	$sc_x[ 'j15_two_s_' . $sc_core ]   = $sc_nonum_go( $sc_core, 'brand', 'clean', false, '這次的名稱' );
+	$sc_x[ 'j15_nomax_' . $sc_core ]   = $sc_nonum_go( $sc_core, 'brand', 'clean', true, null );
+	$sc_x[ 'j15_coupon_' . $sc_core ]  = $sc_nonum_go( $sc_core, 'coupon', 'clean', false, null );
+	$sc_x[ 'j15_cc_list_' . $sc_core ] = $sc_nonum_go( $sc_core, 'credit_campaign', 'clean', false, null );
+	$sc_x[ 'j15_cc_zero_' . $sc_core ] = $sc_nonum_go( $sc_core, 'credit_campaign', 'zero', false, '這次的名稱' );
+	$sc_x[ 'j15_lost_' . $sc_core ]    = $sc_nonum_go( $sc_core, 'brand', 'lost', false );
+}
+$sc_try( '[J15] 核心 3.0.2 的新增：導回 saved=1、送出前讀得到最大 ID、比送出前新的剛好一筆、名稱相符 → 那一筆就是這次的，回建立成功帶 id；新的兩筆以上、送出前讀最大 ID 失敗、沒導頁、沒有 saved=1、網址 id=0、名稱不同時照舊不帶 id（新舊兩版核心）', static function () use ( $sc_x, $sc_text_of, $sc_dump, $sc_say ): bool {
+	$bad     = [];
+	$no_id   = static fn( $r ): bool => is_array( $r ) && true === ( $r['created'] ?? null ) && array_key_exists( 'id', $r ) && null === $r['id'] && array_key_exists( 'record', $r ) && null === $r['record'];
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		[ $r, $new ] = $sc_x[ 'j15_one_' . $core ];
+		if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && '這次的名稱' === ( $r['record']['name'] ?? null ) && ! isset( $r['warnings'] ) && ! isset( $r['candidate'] ) ) ) {
+			$bad[] = $core . ' 剛好一筆＝' . $sc_dump( $r );
+		}
+		[ $r, $new ] = $sc_x[ 'j15_two_d_' . $core ];
+		if ( ! ( $no_id( $r ) && ! isset( $r['candidate'] ) ) ) {
+			$bad[] = $core . ' 兩筆、名稱不同＝' . $sc_dump( $r );
+		}
+		[ $r, $new ] = $sc_x[ 'j15_two_s_' . $core ];
+		if ( ! ( $no_id( $r ) && $new + 1 === ( $r['candidate'] ?? null ) ) ) {
+			$bad[] = $core . ' 兩筆、名稱相同＝' . $sc_dump( $r );
+		}
+		[ $r, $new ] = $sc_x[ 'j15_nomax_' . $core ];
+		if ( ! ( $no_id( $r ) && ! isset( $r['candidate'] ) && false === strpos( $sc_dump( $r ), '#' . $new ) ) ) {
+			$bad[] = $core . ' 送出前讀最大 ID 失敗＝' . $sc_dump( $r );
+		}
+		foreach ( [ 'coupon' => '沒導頁', 'cc_list' => '沒有 saved=1' ] as $key => $what ) {
+			[ $r, $new ] = $sc_x[ 'j15_' . $key . '_' . $core ];
+			if ( ! ( $no_id( $r ) && $new === ( $r['candidate'] ?? null ) ) ) {
+				$bad[] = $core . ' ' . $what . '＝' . $sc_dump( $r );
+			}
+		}
+		[ $r, $new ] = $sc_x[ 'j15_cc_zero_' . $core ];
+		if ( ! ( $r instanceof \WP_Error && 'ys_mcp_yscart_uncertain' === $r->get_error_code() && false !== strpos( $sc_text_of( $r ), '網址上帶的 ID 是 0' ) && ! isset( ( (array) $r->get_error_data() )['id'] ) ) ) {
+			$bad[] = $core . ' 網址 id=0＝' . $sc_dump( $r );
+		}
+		[ $r, $new ] = $sc_x[ 'j15_lost_' . $core ];
+		if ( ! ( $r instanceof \WP_Error && 'ys_mcp_yscart_uncertain' === $r->get_error_code() && false === strpos( $sc_dump( $r ), '"id":' ) ) ) {
+			$bad[] = $core . ' 新的那一筆名稱不同＝' . $sc_dump( $r );
+		}
+	}
+	if ( [] !== $bad ) {
+		$sc_say( implode( ' ／ ', $bad ) );
+	}
+	return [] === $bad;
 } );
 unset( $GLOBALS['wpdb'] );
 
