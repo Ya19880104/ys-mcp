@@ -1327,6 +1327,8 @@ try {
 	$t_inject = static function () use ( &$t_sim, $wpdb, $t_p, $t_tag, $t_MARK, $t_SC ): void {
 		$lk             = '%' . $wpdb->esc_like( $t_MARK ) . '%';
 		$t_sim['hits'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t_p}ys_ec_products SET description = REPLACE(description, %s, %s), short_description = REPLACE(short_description, %s, %s) WHERE ( description LIKE %s OR short_description LIKE %s ) AND sku LIKE %s", $t_MARK, $t_SC, $t_MARK, $t_SC, $lk, $lk, $wpdb->esc_like( $t_tag ) . '%' ) ); // phpcs:ignore
+		// 商品頁籤內容也一樣（只動這一輪測試商品的頁籤）。
+		$t_sim['hits'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t_p}ys_ec_product_tabs t INNER JOIN {$t_p}ys_ec_products p ON p.id = t.product_id SET t.tab_content = REPLACE(t.tab_content, %s, %s) WHERE t.tab_content LIKE %s AND p.sku LIKE %s", $t_MARK, $t_SC, $lk, $wpdb->esc_like( $t_tag ) . '%' ) ); // phpcs:ignore
 	};
 	add_action(
 		'ys_ec_product_saved',
@@ -1364,7 +1366,7 @@ try {
 	add_filter( 'pre_http_request', $t_pre, 20, 3 );
 	// 後台表單送出的回應：halt＝換成 YS CART 的停止提示（HTTP 200、不轉址）；children＝換成子項目沒存好的導回（不帶 updated）；
 	// neterr＝送到了、YS CART 也寫了，但回應變成連線錯誤；noread＝送出之後前 breaks 次讀表單（load_form）讀到沒有表單的頁面。
-	$t_resp = static function ( $response, $a, $url ) use ( &$t_sim, $t_inject, $t_inject_g, $t_own ) {
+	$t_resp = static function ( $response, $a, $url ) use ( &$t_sim, $t_inject, $t_inject_g, $t_own, $wpdb, $t_p ) {
 		if ( ! $t_sim['on'] || ! is_array( $response ) || ! $t_own( (string) $url ) ) {
 			return $response;
 		}
@@ -1395,8 +1397,14 @@ try {
 			$response['headers']  = [];
 			$response['body']     = '<!DOCTYPE html><html><head><title>x</title></head><body class="wp-admin"><div class="wrap"><div class="notice notice-error"><p>' . esc_html( $t_sim['text'] ) . '</p></div></div></body></html>';
 		} elseif ( 'children' === $t_sim['mode'] ) {
+			// 新增時導回帶的 id：給了 sku 就用 YS CART 這次存下的那件（送出後才出現、比送出前最大 ID 大）。
+			$cid = (int) $t_sim['id'];
+			if ( $cid <= 0 && '' !== $t_sim['sku'] ) {
+				$cid = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$t_p}ys_ec_products WHERE sku = %s ORDER BY id DESC LIMIT 1", $t_sim['sku'] ) ); // phpcs:ignore
+			}
+			$t_sim['cid']         = $cid;
 			$response['response'] = [ 'code' => 302, 'message' => 'Found' ];
-			$response['headers']  = [ 'location' => admin_url( 'admin.php?page=ys-ec-products&action=edit&id=' . (int) $t_sim['id'] . '&ys_ec_children_failed=attributes' ) ];
+			$response['headers']  = [ 'location' => admin_url( 'admin.php?page=ys-ec-products&action=edit&id=' . $cid . '&ys_ec_children_failed=attributes' ) ];
 			$response['body']     = '';
 		} else {
 			return $response;
@@ -1406,8 +1414,8 @@ try {
 		return $response;
 	};
 	add_filter( 'http_response', $t_resp, 10, 3 );
-	$t_arm = static function ( bool $inject, string $mode, string $text = '', int $id = 0, int $breaks = 0 ) use ( &$t_sim ): void {
-		$t_sim = [ 'on' => true, 'inject' => $inject, 'mode' => $mode, 'text' => $text, 'id' => $id, 'hits' => 0, 'rewrote' => 0, 'posted' => false, 'breaks' => $breaks ];
+	$t_arm = static function ( bool $inject, string $mode, string $text = '', int $id = 0, int $breaks = 0, string $sku = '' ) use ( &$t_sim ): void {
+		$t_sim = [ 'on' => true, 'inject' => $inject, 'mode' => $mode, 'text' => $text, 'id' => $id, 'hits' => 0, 'rewrote' => 0, 'posted' => false, 'breaks' => $breaks, 'sku' => $sku, 'cid' => 0 ];
 	};
 	$t_disarm = static function () use ( &$t_sim ): array {
 		$was         = $t_sim;
@@ -1556,16 +1564,48 @@ try {
 				? true : "改寫回應 {$s['rewrote']}；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
 		}
 	);
+	// 1.4.0 審查（e430334）：事後用 SKU／名稱找到的商品不一定是這次建立的：再檢查不過時不整筆刪掉，只清空描述、短描述（狀態不動）。
+	$t_blanked = static function ( array $r, string $sku, array $s ) use ( $t_code, $t_by_sku ): string {
+		$ids = $t_by_sku( $sku );
+		$row = 1 === count( $ids ) ? YSCartProductTools::fresh_product( $ids[0] ) : null;
+		$ok  = 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && $row
+			&& '' === (string) ( $row->description ?? 'x' ) && '' === (string) ( $row->short_description ?? 'x' ) && 'draft' === (string) ( $row->status ?? '' )
+			&& false !== mb_strpos( $r['text'], '不一定是這次建立的' ) && false !== mb_strpos( $r['text'], '已清空' ) && false === mb_strpos( $r['text'], '已刪除' );
+		return $ok ? '' : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件' . ( $row ? '（描述「' . mb_substr( (string) $row->description, 0, 40 ) . '」短描述「' . mb_substr( (string) $row->short_description, 0, 40 ) . '」狀態 ' . $row->status . '）' : '' ) . '；' . $t_code( $r ) . '：' . $r['text'];
+	};
 	$t_try(
-		'[18] L5-7 product-create＋「提交結果待確認」＋描述被改寫：先讀回再檢查，剛建立的商品整筆刪掉（讀回 0 件），回短代碼錯誤',
-		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_MARK, $t_halt_u, $t_by_sku ) {
+		'[18] L5-7 product-create＋「提交結果待確認」（沒有導回 id）＋描述被改寫：用 SKU 找到的商品讀回再檢查，不整筆刪掉，只清空描述與短描述（草稿不動），回短代碼錯誤、說「不一定是這次建立的」',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_tag, $t_MARK, $t_halt_u, $t_blanked ) {
 			$sku = $t_tag . '-h3';
 			$t_arm( true, 'halt', $t_halt_u );
-			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 停在半路新增短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>H ' . $t_MARK . '</p>' ] );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 停在半路新增短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>H ' . $t_MARK . '</p>', 'short_description' => 'H 短描述 ysmcp03' ] );
+			$why = $t_blanked( $r, $sku, $t_disarm() );
+			return '' === $why ? true : $why;
+		}
+	);
+	$t_try(
+		'[18] product-create＋子項目沒存好（導回帶這次新建的 id，比送出前最大 ID 大）＋描述被改寫：確定是這次建立的，照舊整筆刪掉（讀回 0 件）、說「已刪除」',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_MARK, $t_by_sku ) {
+			$sku = $t_tag . '-h7';
+			$t_arm( true, 'children', '', 0, 0, $sku );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 導回新 id 短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>H7 ' . $t_MARK . '</p>' ] );
 			$s   = $t_disarm();
 			$ids = $t_by_sku( $sku );
-			return 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && [] === $ids && false !== mb_strpos( $r['text'], '已刪除' )
-				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && $s['cid'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && [] === $ids && false !== mb_strpos( $r['text'], '已刪除' ) && false === mb_strpos( $r['text'], '不一定是這次建立的' )
+				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列、導回 id {$s['cid']}；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+		}
+	);
+	$t_try(
+		'[18] product-create＋子項目沒存好但導回帶的是舊商品 id（不大於送出前最大 ID）＋描述被改寫：改用 SKU 找到新的那件，不刪只清空；導回 id 那件舊商品沒被動',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_hd, $t_tag, $t_MARK, $t_hset, $t_blanked, &$t_hid ) {
+			$t_hset();
+			$h0  = $t_jh( $t_hid );
+			$sku = $t_tag . '-h8';
+			$t_arm( true, 'children', '', $t_hid );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 導回舊 id 短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>H8 ' . $t_MARK . '</p>', 'short_description' => 'H8 短描述 ysmcp03' ] );
+			$why = $t_blanked( $r, $sku, $t_disarm() );
+			$old = $t_hd === $t_jd( $t_hid ) && $h0 === $t_jh( $t_hid );
+			return '' === $why && $old ? true : $why . ( $old ? '' : '／舊商品 #' . $t_hid . ' 被動到' );
 		}
 	);
 	if ( (int) ( $t_ids['s2'] ?? 0 ) > 0 ) {
@@ -1672,16 +1712,50 @@ try {
 		}
 	);
 	$t_try(
-		'[18] L5-7 products-import 新增列＋「提交結果待確認」＋描述被改寫：找回的商品也讀回再檢查，整筆刪掉（讀回 0 件），這一列 failed、錯誤寫短代碼',
+		'[18] L5-7 products-import 新增列＋「提交結果待確認」（沒有導回 id）＋描述被改寫：找回的列讀回再檢查，不整筆刪掉，只清空描述與短描述（草稿不動）；這一列 failed、錯誤寫短代碼與「不一定是這次建立的」',
 		static function () use ( $t_call, $t_arm, $t_disarm, $t_tag, $t_MARK, $t_halt_u, $t_by_sku ) {
 			$sku = $t_tag . '-h6';
 			$t_arm( true, 'halt', $t_halt_u );
-			$r   = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $sku, 'title' => $t_tag . ' 停在半路批次新增短代碼', 'description' => '<p>H9 ' . $t_MARK . '</p>' ] ] ] );
+			$r   = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $sku, 'title' => $t_tag . ' 停在半路批次新增短代碼', 'description' => '<p>H9 ' . $t_MARK . '</p>', 'short_description' => 'H9 短描述 ysmcp03' ] ] ] );
 			$s   = $t_disarm();
 			$d   = (array) ( $r['data']['details'] ?? [] );
 			$ids = $t_by_sku( $sku );
-			return 1 === $s['rewrote'] && $s['hits'] > 0 && [] === $ids && 'failed' === ( $d[0]['result'] ?? '' ) && false !== mb_strpos( (string) ( $d[0]['error'] ?? '' ), '短代碼' )
-				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE );
+			$row = 1 === count( $ids ) ? YSCartProductTools::fresh_product( $ids[0] ) : null;
+			$err = (string) ( $d[0]['error'] ?? '' );
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && $row && '' === (string) $row->description && '' === (string) $row->short_description && 'draft' === (string) $row->status
+				&& 'failed' === ( $d[0]['result'] ?? '' ) && false !== mb_strpos( $err, '短代碼' ) && false !== mb_strpos( $err, '不一定是這次建立的' ) && false !== mb_strpos( $err, '已清空' )
+				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件' . ( $row ? '（描述「' . mb_substr( (string) $row->description, 0, 40 ) . '」狀態 ' . $row->status . '）' : '' ) . '；' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$t_try(
+		'[18] products-import 新增列＋子項目沒存好（導回帶這次新建的 id）＋描述被改寫：確定是這次建立的，照舊整筆刪掉（讀回 0 件），這一列 failed、錯誤寫「已刪除」',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_tag, $t_MARK, $t_by_sku ) {
+			$sku = $t_tag . '-h9';
+			$t_arm( true, 'children', '', 0, 0, $sku );
+			$r   = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $sku, 'title' => $t_tag . ' 批次導回新 id 短代碼', 'description' => '<p>H10 ' . $t_MARK . '</p>' ] ] ] );
+			$s   = $t_disarm();
+			$d   = (array) ( $r['data']['details'] ?? [] );
+			$ids = $t_by_sku( $sku );
+			$err = (string) ( $d[0]['error'] ?? '' );
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && $s['cid'] > 0 && [] === $ids && 'failed' === ( $d[0]['result'] ?? '' ) && false !== mb_strpos( $err, '已刪除' ) && false === mb_strpos( $err, '不一定是這次建立的' )
+				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列、導回 id {$s['cid']}；站上 " . count( $ids ) . ' 件；' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$t_try(
+		'[18] products-import 新增列（帶頁籤）＋「提交結果待確認」＋頁籤內容被改寫（描述乾淨）：找回的列不刪、頁籤也不動（仍是草稿），這一列 failed、錯誤說「不一定是這次建立的」',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_tag, $t_MARK, $t_halt_u, $t_by_sku, $wpdb, $t_p ) {
+			$sku = $t_tag . '-h10';
+			$t_arm( true, 'halt', $t_halt_u );
+			$r   = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $sku, 'title' => $t_tag . ' 批次頁籤短代碼', 'description' => '<p>H11 乾淨 ysmcp03</p>', 'tabs' => [ 'custom' => [ [ 'title' => 'ysmcp03 H11', 'content' => '<p>H11 ' . $t_MARK . '</p>' ] ] ] ] ] ] );
+			$s   = $t_disarm();
+			$d   = (array) ( $r['data']['details'] ?? [] );
+			$ids = $t_by_sku( $sku );
+			$row = 1 === count( $ids ) ? YSCartProductTools::fresh_product( $ids[0] ) : null;
+			$tab = $row ? (string) $wpdb->get_var( $wpdb->prepare( "SELECT tab_content FROM {$t_p}ys_ec_product_tabs WHERE product_id = %d AND tab_content LIKE %s LIMIT 1", (int) $ids[0], '%jet_engine%' ) ) : ''; // phpcs:ignore
+			$err = (string) ( $d[0]['error'] ?? '' );
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && $row && 'draft' === (string) $row->status && '' !== $tab && false !== strpos( (string) $row->description, 'H11 乾淨' )
+				&& 'failed' === ( $d[0]['result'] ?? '' ) && false !== mb_strpos( $err, '不一定是這次建立的' ) && false !== mb_strpos( $err, '頁籤也沒動' )
+				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；頁籤' . ( '' !== $tab ? '還有' : '沒有' ) . '改寫後的短代碼；' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE );
 		}
 	);
 	$t_try(
@@ -1697,15 +1771,13 @@ try {
 		}
 	);
 	$t_try(
-		'[18] product-create 送出後連線中斷＋描述被改寫：找回的商品讀回再檢查，整筆刪掉（讀回 0 件），回短代碼錯誤',
-		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_MARK, $t_by_sku ) {
+		'[18] product-create 送出後連線中斷＋描述被改寫：用 SKU 找回的商品讀回再檢查，不整筆刪掉，只清空描述與短描述（草稿不動），回短代碼錯誤、說「不一定是這次建立的」',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_tag, $t_MARK, $t_blanked ) {
 			$sku = $t_tag . '-n2';
 			$t_arm( true, 'neterr' );
-			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 連線中斷新增短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>N2 ' . $t_MARK . '</p>' ] );
-			$s   = $t_disarm();
-			$ids = $t_by_sku( $sku );
-			return 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && [] === $ids && false !== mb_strpos( $r['text'], '已刪除' )
-				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 連線中斷新增短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>N2 ' . $t_MARK . '</p>', 'short_description' => 'N2 短描述 ysmcp03' ] );
+			$why = $t_blanked( $r, $sku, $t_disarm() );
+			return '' === $why ? true : $why;
 		}
 	);
 	$t_try(
