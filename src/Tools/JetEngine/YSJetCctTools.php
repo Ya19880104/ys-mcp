@@ -594,7 +594,12 @@ final class YSJetCctTools {
 			$itemarr['_ID'] = $plan['item_id'];
 		}
 		$itemarr['cct_status'] = $plan['status'];
-		$result                = YSJetEnv::cct_query( $factory, static fn() => $handler->update_item( $itemarr ) );
+		// 1.4.0 複審 D1：有對應單篇文章的類型，JetEngine 存檔時把欄位寫進那篇的標題、內容（wp_insert_post／wp_update_post，經過 kses）：
+		// 寫入前記下那篇的整列快照，存完一起讀回再檢查。
+		$single      = (bool) $factory->get_arg( 'has_single' );
+		$single_id   = $single && ! $create ? (int) ( $plan['before']['cct_single_post_id'] ?? 0 ) : 0;
+		$single_snap = $single_id > 0 ? \YangSheep\MCP\Tools\Core\YSPostRollback::snapshot( $single_id ) : null;
+		$result      = YSJetEnv::cct_query( $factory, static fn() => $handler->update_item( $itemarr ) );
 		if ( is_wp_error( $result ) ) {
 			return new \WP_Error( 'ys_mcp_jet_save_failed', 'JetEngine 沒有存成功：' . YSJetFields::cut( $result->get_error_message(), 300 ) );
 		}
@@ -617,6 +622,10 @@ final class YSJetCctTools {
 		if ( null !== $recheck ) {
 			$undo = self::undo( $plan, $id );
 			return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $undo, $recheck->get_error_data() );
+		}
+		$recheck = $single ? self::recheck_single( $plan, $after, $single_id, $single_snap ) : null;
+		if ( null !== $recheck ) {
+			return $recheck;
 		}
 		return [
 			'action' => $create ? 'created' : 'updated',
@@ -700,6 +709,47 @@ final class YSJetCctTools {
 			return YSJetFields::truthy( $field['is_timestamp'] ?? false );
 		}
 		return 'media' === $type && 'id' === YSJetFields::value_format( $field );
+	}
+
+	/**
+	 * 1.4.0 複審 D1：對應的單篇文章（JetEngine 存檔時把標題欄位、內容欄位寫進去）存完讀回再檢查會讀資料的短代碼。
+	 * 基準：寫入前那篇的值、這筆存下的對應欄位與送出的欄位。不過：先把那篇照寫入前的整列快照換回（YSPostRollback），
+	 * 再照讀回不一致的方式還原這筆（新增的連那篇一起刪掉；修改的改回原值，JetEngine 會再同步那篇）；那篇是這次新建的、還在就刪掉。
+	 *
+	 * @param array<string, mixed>      $plan  計畫。
+	 * @param array<string, mixed>      $after 存完讀回的這筆。
+	 * @param int                       $was   寫入前對應的文章 ID（沒有 0）。
+	 * @param array<string, mixed>|null $snap  寫入前那篇的快照。
+	 */
+	private static function recheck_single( array $plan, array $after, int $was, ?array $snap ): ?\WP_Error {
+		$factory = $plan['factory'];
+		$post_id = (int) ( $after['cct_single_post_id'] ?? 0 );
+		if ( $post_id <= 0 ) {
+			return null;
+		}
+		$snap     = $post_id === $was ? $snap : null;
+		$intended = [];
+		foreach ( [ 'post_title' => 'related_post_type_title', 'post_content' => 'related_post_type_content' ] as $col => $arg ) {
+			$field = (string) $factory->get_arg( $arg );
+			if ( '' !== $field ) {
+				$intended[ $col ] = is_scalar( $after[ $field ] ?? null ) ? (string) $after[ $field ] : '';
+			}
+		}
+		$label = sprintf( '內容類型「%s」對應的單篇文章 #%d', $plan['slug'], $post_id );
+		$text  = null;
+		$error = \YangSheep\MCP\Tools\Core\YSPostRollback::find( $post_id, $snap, $intended, $label, $plan['submit'], $text );
+		if ( null === $error ) {
+			return null;
+		}
+		// 先換回那篇（條件寫入要比對這次存的內容；刪修訂版本也認這次存的內容），再還原這筆（JetEngine 改回原值時會再同步那篇，同步的是原值）。
+		$undo = null !== $snap ? \YangSheep\MCP\Tools\Core\YSPostRollback::undo( $post_id, $snap, $text ) : '';
+		$undo .= self::undo( $plan, (int) ( $after['_ID'] ?? 0 ) );
+		if ( null === $snap && get_post( $post_id ) instanceof \WP_Post ) {
+			$undo .= \YangSheep\MCP\Tools\Core\YSPostRollback::undo( $post_id, null, null );
+		} elseif ( null === $snap ) {
+			$undo .= sprintf( '對應的單篇文章 #%d 已一起刪除。', $post_id );
+		}
+		return new \WP_Error( $error->get_error_code(), $error->get_error_message() . $undo, $error->get_error_data() );
 	}
 
 	/**

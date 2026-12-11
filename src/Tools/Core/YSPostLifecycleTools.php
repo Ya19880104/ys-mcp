@@ -814,9 +814,30 @@ final class YSPostLifecycleTools {
 		$rev    = $plan['rev'];
 		$saved  = wp_revisions_enabled( $post ) ? wp_save_post_revision( $post->ID ) : 0;
 		$before = is_int( $saved ) ? $saved : YSContentWriter::latest_revision( $post->ID );
+		// 1.4.0 複審 D1：還原也是一次存檔（kses、其他外掛的 filter）：存完讀回再檢查會讀資料的短代碼，不過就整列換回還原前。
+		$snap = YSPostRollback::snapshot( $post->ID );
+		if ( null !== $snap ) {
+			YSPostRollback::arm( $post->ID, $snap, '文章' );
+		}
 		$result = wp_restore_post_revision( $rev->ID );
 		if ( ! $result || is_wp_error( $result ) ) {
+			YSPostRollback::disarm( $post->ID );
 			return new \WP_Error( 'ys_mcp_revision_restore_failed', '還原修訂版失敗' . ( is_wp_error( $result ) ? '：' . $result->get_error_message() : '。' ) );
+		}
+		if ( null !== $snap ) {
+			$recheck = YSPostRollback::recheck(
+				$post->ID,
+				$snap,
+				[
+					'post_content' => (string) $rev->post_content,
+					'post_title'   => (string) $rev->post_title,
+					'post_excerpt' => (string) $rev->post_excerpt,
+				],
+				'文章 #' . $post->ID
+			);
+			if ( null !== $recheck ) {
+				return $recheck;
+			}
 		}
 		$stored = YSContentWriter::stored_content( $post->ID );
 		$warn   = YSContentWriter::readback_matches( (string) $rev->post_content, $stored ) ? [] : [ '還原後的內容和修訂版不完全相同（綁定帳號沒有 unfiltered_html，WordPress 存檔時過濾了部分標籤）。' ];

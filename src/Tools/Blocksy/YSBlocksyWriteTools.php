@@ -25,6 +25,7 @@ use YangSheep\MCP\Tools\Customizer\YSAppearanceState;
 use YangSheep\MCP\Tools\Customizer\YSChangesetStore;
 use YangSheep\MCP\Tools\Customizer\YSCustomizerContext;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
+use YangSheep\MCP\Tools\YSCachePurger;
 use YangSheep\MCP\Tools\YSPermission;
 
 defined( 'ABSPATH' ) || exit;
@@ -734,26 +735,33 @@ final class YSBlocksyWriteTools {
 		YSCustomizerContext::after_save( false );
 		// 5. 在快照補記發布後每個鍵的狀態（還原時分得出哪些鍵之後被別人改過）。
 		YSAppearanceState::record_after( $backup, $keys );
-		$bad = YSChangesetStore::KIND_THEME === $kind ? self::theme_readback( $ctx['manager'], $data ) : YSWidgetTools::readback( $ctx['manager'], $data );
-		if ( [] !== $bad ) {
-			return new \WP_Error(
-				'ys_mcp_publish_readback',
-				'已經發布，但讀回時這些設定跟草稿對不上：' . implode( '、', array_slice( $bad, 0, 8 ) ) . '。可以用 blocksy-restore 還原快照 #' . $backup . '（based_on_revision 用 blocksy-changeset-get 的 backups[].restore_revision）。',
-				$details
-			);
-		}
 		// 1.4.0 複審 D：實際存下的選項再檢查一次會讀資料的短代碼（發布時經過 Blocksy 與核心的清理、其他外掛的存檔 filter）；
 		// 基準是發布前的快照。有新的就跟發布內容對不上一樣自動換回快照。
+		// 1.4.0 複審 D1：放在「讀回跟草稿對不上」之前（以前那個分支直接回錯，不會走到這裡，新的短代碼就留在站上）；
+		// 換回後主動清整站的頁面快取（工具回錯誤時不會自動清，發布到換回之間可能已經被快取）。
 		$recheck = self::recheck_published( $backup );
 		if ( null !== $recheck ) {
 			$loaded = YSAppearanceState::load( $backup );
 			$bad    = is_wp_error( $loaded ) ? $names : YSAppearanceState::write_back( $loaded['options'] );
 			YSCustomizerContext::after_save();
 			YSAppearanceState::record_after( $backup, $keys );
+			try {
+				YSCachePurger::report( [], true );
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
 			return new \WP_Error(
 				$recheck->get_error_code(),
-				$recheck->get_error_message() . ( [] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請用 blocksy-restore 還原快照 #' . $backup . '（full=true）。' ),
+				$recheck->get_error_message() . ( [] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣（讀回核對過），已清整站的頁面快取。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請立刻用 blocksy-restore 還原快照 #' . $backup . '（full=true）。' ),
 				$recheck->get_error_data()
+			);
+		}
+		$bad = YSChangesetStore::KIND_THEME === $kind ? self::theme_readback( $ctx['manager'], $data ) : YSWidgetTools::readback( $ctx['manager'], $data );
+		if ( [] !== $bad ) {
+			return new \WP_Error(
+				'ys_mcp_publish_readback',
+				'已經發布，但讀回時這些設定跟草稿對不上：' . implode( '、', array_slice( $bad, 0, 8 ) ) . '。可以用 blocksy-restore 還原快照 #' . $backup . '（based_on_revision 用 blocksy-changeset-get 的 backups[].restore_revision）。',
+				$details
 			);
 		}
 		YSContentBackups::prune( 0, YSAppearanceState::MODEL, $backup );

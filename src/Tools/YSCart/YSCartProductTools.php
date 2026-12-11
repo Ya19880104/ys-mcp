@@ -164,6 +164,11 @@ final class YSCartProductTools {
 		if ( ! self::created_ok( $result['query'] ) || $id <= 0 ) {
 			return YSCartFormOps::failure( $result['notices'], '新增商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立商品（沒有回到編輯頁）。' . self::notice_hint( $result['notices'] ) );
 		}
+		// 1.4.0 複審 D1：實際存下的描述、短描述再檢查一次會讀資料的短代碼（YS CART 後台存檔的過濾之後才拼出來的），有就整筆刪掉。
+		$recheck = YSCartWriteTools::recheck_saved( $id, null, $changes, '商品 #' . $id );
+		if ( null !== $recheck ) {
+			return $recheck;
+		}
 		$payload = self::payload( $id );
 		$payload['created']  = true;
 		$payload['warnings'] = self::redirect_warnings( $result['query'] );
@@ -289,6 +294,18 @@ final class YSCartProductTools {
 		}
 		if ( '1' !== ( $result['query']['updated'] ?? '' ) || $id !== (int) ( $result['query']['id'] ?? 0 ) ) {
 			return YSCartFormOps::failure( $result['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::notice_hint( $result['notices'] ) );
+		}
+		// 1.4.0 複審 D1：實際存下的描述、短描述再檢查一次會讀資料的短代碼，有就換回寫入前的值（讀回核對、清商品頁快取）。
+		$old = [];
+		foreach ( YSCartWriteTools::RECHECK_FIELDS as $field ) {
+			if ( array_key_exists( $field, $changes ) ) {
+				$old[ $field ] = (string) ( $product->{$field} ?? '' );
+			}
+		}
+		$recheck = [] === $old ? null : YSCartWriteTools::recheck_saved( $id, $old, $changes, '商品 #' . $id );
+		if ( null !== $recheck ) {
+			$rest = array_diff( array_keys( $changes ), array_keys( $old ) );
+			return [] === $rest && [] === $media ? $recheck : new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . '這次其他欄位（' . implode( '、', array_slice( array_merge( $rest, [] === $media ? [] : [ 'image／gallery' ] ), 0, 10 ) ) . '）的修改已經存了，沒有還原，請用 yscart-product-get 確認。', $recheck->get_error_data() );
 		}
 		$payload             = self::payload( $id );
 		$payload['changed']  = array_keys( $changes );

@@ -79,6 +79,11 @@ final class YSContentWriter {
 		}
 		$before = wp_revisions_enabled( $post ) ? wp_save_post_revision( $id ) : 0;
 		$before = is_int( $before ) ? $before : self::latest_revision( $id );
+		// 1.4.0 複審 D1：寫入前的整列快照（存完讀回再檢查不過時換回）；寫入後、檢查完之前請求中斷也照快照還原。
+		$snap = YSPostRollback::snapshot( $id );
+		if ( null !== $snap ) {
+			YSPostRollback::arm( $id, $snap, '文章' );
+		}
 
 		$updated = wp_update_post(
 			wp_slash(
@@ -94,18 +99,20 @@ final class YSContentWriter {
 			// 還原：直接寫回原文（避免還原時又被 kses 改掉）。
 			$wpdb->update( $wpdb->posts, [ 'post_content' => $old_content ], [ 'ID' => $id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			clean_post_cache( $id );
+			YSPostRollback::disarm( $id );
 			if ( is_wp_error( $updated ) ) {
 				return new \WP_Error( 'ys_mcp_write_failed', '寫入失敗，已還原：' . $updated->get_error_message() );
 			}
 			return self::kses_error( $new_content, $stored );
 		}
-		// 1.4.0 複審 D：只差在序列化、讀回算相符時，實際存的再檢查一次會讀資料的短代碼。
-		if ( $stored !== $new_content ) {
-			$recheck = self::recheck_shortcodes( $id, [ 'post_content' => $new_content ], [ 'post_content' => $old_content ], is_int( $before ) ? $before : 0 );
+		// 1.4.0 複審 D：只差在序列化、讀回算相符時，實際存的再檢查一次會讀資料的短代碼（D1：不過就換回整列快照，見 YSPostRollback）。
+		if ( $stored !== $new_content && null !== $snap ) {
+			$recheck = YSPostRollback::recheck( $id, $snap, [ 'post_content' => $new_content ], '文章 #' . $id );
 			if ( null !== $recheck ) {
 				return $recheck;
 			}
 		}
+		YSPostRollback::disarm( $id );
 		return [
 			'content_hash'       => md5( $stored ),
 			'revision_id'        => self::latest_revision( $id ),
@@ -152,53 +159,6 @@ final class YSContentWriter {
 			'ys_mcp_kses_stripped',
 			'kses_stripped：WordPress 存檔時改掉了部分內容（綁定帳號的 HTML 權限不足' . ( [] !== $missing ? '，被拿掉的標籤：' . implode( '、', array_slice( $missing, 0, 10 ) ) : '' ) . '），已還原，沒有改動。請換成允許的寫法，或請管理員處理。'
 		);
-	}
-
-	/**
-	 * 1.4.0 複審 D：wp_insert_post／wp_update_post 存完，讀回實際存的內容、標題、摘要，再檢查一次會讀資料的短代碼
-	 * （YSShortcodeGuard::recheck_stored；綁定帳號沒有 unfiltered_html 時 kses 會拿掉標籤，其他外掛的 content_save_pre 也可能改內容）。
-	 * 有新的：新建的整篇刪掉；修改的直接寫資料庫換回寫入前的值（避免還原時又被過濾），並刪掉這次存檔產生、內容是過濾後那份的修訂版本。
-	 *
-	 * @param int                        $id       文章 ID。
-	 * @param array<string, mixed>       $intended 送出的欄位（只看 post_content、post_title、post_excerpt）。
-	 * @param array<string, string>|null $before   寫入前的值（新建時 null）。
-	 * @param int                        $revision 寫入前最新的修訂版本 ID（比它新的才可能是這次產生的）。
-	 */
-	public static function recheck_shortcodes( int $id, array $intended, ?array $before, int $revision = 0 ): ?\WP_Error {
-		$fields = [];
-		foreach ( [ 'post_content', 'post_title', 'post_excerpt' ] as $name ) {
-			if ( array_key_exists( $name, $intended ) ) {
-				$fields[ $name ] = (string) $intended[ $name ];
-			}
-		}
-		if ( [] === $fields ) {
-			return null;
-		}
-		global $wpdb;
-		clean_post_cache( $id );
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT post_content, post_title, post_excerpt FROM {$wpdb->posts} WHERE ID = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		if ( ! is_array( $row ) ) {
-			return null;
-		}
-		$stored = array_map( 'strval', array_intersect_key( $row, $fields ) );
-		$old    = null === $before ? null : array_map( 'strval', array_intersect_key( $before, $fields ) );
-		$error  = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $stored, $old, $fields, '文章 #' . $id );
-		if ( null === $error ) {
-			return null;
-		}
-		if ( null === $old ) {
-			wp_delete_post( $id, true );
-			return new \WP_Error( $error->get_error_code(), $error->get_error_message() . '剛建立的 #' . $id . ' 已刪除。', $error->get_error_data() );
-		}
-		$wpdb->update( $wpdb->posts, $old, [ 'ID' => $id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		clean_post_cache( $id );
-		$revisions = wp_get_post_revisions( $id, [ 'numberposts' => 5 ] );
-		foreach ( is_array( $revisions ) ? $revisions : [] as $rev ) {
-			if ( $rev instanceof \WP_Post && (int) $rev->ID > $revision && ( ! isset( $stored['post_content'] ) || (string) $rev->post_content === $stored['post_content'] ) ) {
-				wp_delete_post_revision( $rev->ID );
-			}
-		}
-		return new \WP_Error( $error->get_error_code(), $error->get_error_message() . '已換回寫入前的內容。', $error->get_error_data() );
 	}
 
 	/**

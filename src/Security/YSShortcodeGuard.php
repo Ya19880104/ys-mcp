@@ -87,7 +87,10 @@ final class YSShortcodeGuard {
 	private const KSES_TOKEN      = '%<!--.*?(?:-->|$)|<[^>]*(?:>|$)|>%s';
 	private const KSES_STABLE_MAX = 20000;
 
-	/** 1.4.0 複審 D：edge_views() 固定點最多幾輪、最多幾個樣子。 */
+	/**
+	 * 1.4.0 複審 D：edge_views() 固定點最多幾輪、最多幾個樣子（不含一定會算的固定那幾種）。
+	 * 1.4.0 複審 D1：用完了還有沒展開的樣子時，那些樣子另外做保守檢查（suspicious()），可疑的整段拒收，不放行。
+	 */
 	private const VIEW_ROUNDS = 3;
 	private const VIEW_MAX    = 40;
 
@@ -106,7 +109,7 @@ final class YSShortcodeGuard {
 	/** @var array<string, true> 1.4.0 複審 D：整段 kses 不會改的文字裡出現過的標籤（kses_view 用；同一個請求裡有效）。 */
 	private static $kses_stable = [];
 
-	/** @var array{0: string, 1: array<string, string>}|null edge_views() 上一次的文字與結果。 */
+	/** @var array{0: string, 1: array<string, string>, 2: bool}|null edge_views() 上一次的文字、結果、有沒有可疑的沒展開樣子。 */
 	private static ?array $views_memo = null;
 
 	/* ───────────── 檢查（YSHtmlGuard 與寫入工具用） ───────────── */
@@ -188,6 +191,8 @@ final class YSShortcodeGuard {
 	 * 短代碼，寫入前看送出的值不一定看得到（過濾的組合會變，看過濾後樣子的檢查追不完）；這裡看的是實際存的值，以後新的變形也擋得到。
 	 * 基準：寫入前的資料庫值，加上寫入前已經檢查過、照收的那份（例：複製含舊短代碼的元素，舊的照收並警告）；同一個發現取兩邊比較多的
 	 * 數量，多出來的算新的。存的就是送出的那份時不用再看。有新的回 WP_Error（ys_mcp_data_shortcode），呼叫端還原，訊息後面自己補怎麼還原的。
+	 * 1.4.0 複審 D1：比的是短代碼本身（名稱＋原文的指紋 sig），不分位置、不分是原文還是哪一種過濾後的樣子找到的：
+	 * 存檔可能搬動位置（Elementor 把元素的文字寫進文章內容），寫入前已經檢查過的那份裡有同一個短代碼就算照收過。
 	 *
 	 * @param mixed  $stored   存完讀回的值。
 	 * @param mixed  $before   寫入前的資料庫值（新建時 null）。
@@ -206,16 +211,16 @@ final class YSShortcodeGuard {
 		foreach ( [ $before, $intended ] as $side ) {
 			$count = [];
 			foreach ( null === $side ? [] : self::scan_value( $side ) as $f ) {
-				$count[ $f['key'] ] = ( $count[ $f['key'] ] ?? 0 ) + 1;
+				$count[ $f['sig'] ] = ( $count[ $f['sig'] ] ?? 0 ) + 1;
 			}
-			foreach ( $count as $key => $n ) {
-				$pool[ $key ] = max( $pool[ $key ] ?? 0, $n );
+			foreach ( $count as $sig => $n ) {
+				$pool[ $sig ] = max( $pool[ $sig ] ?? 0, $n );
 			}
 		}
 		$fresh = [];
 		foreach ( $found as $f ) {
-			if ( ( $pool[ $f['key'] ] ?? 0 ) > 0 ) {
-				--$pool[ $f['key'] ];
+			if ( ( $pool[ $f['sig'] ] ?? 0 ) > 0 ) {
+				--$pool[ $f['sig'] ];
 				continue;
 			}
 			$fresh[] = $f;
@@ -379,6 +384,10 @@ final class YSShortcodeGuard {
 		$start = count( $out );
 		// 1.4.0 第四次審查 A：開頭就是名稱的（沒有 [）也要看，放在「沒有 [ 就不用看」前面。
 		self::scan_lead( $text, $path, $out );
+		// 1.4.0 複審 D1：過濾的組合多到固定點展開不完，沒展開的樣子又可疑：整段當一個發現（這段沒變才算舊的），不放行。
+		if ( self::views_overflow( $text ) ) {
+			$out[] = self::finding( '?', '存檔與輸出時的過濾、拆包裝組合太多（超過 ' . self::VIEW_ROUNDS . ' 輪或 ' . self::VIEW_MAX . ' 種），還沒逐一展開的樣子拿掉標籤、實體、反斜線與包裝短代碼之後，[ 後面接著會讀資料的短代碼名稱', $text, $path, 'v' );
+		}
 		// 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊（屬性裡不一定有 [），也放在前面。
 		if ( false !== strpos( $text, 'wp:' . self::JET_BLOCKS ) ) {
 			self::scan_jet_blocks( $text, $path, $out );
@@ -489,28 +498,191 @@ final class YSShortcodeGuard {
 		if ( null !== self::$views_memo && self::$views_memo[0] === $text ) {
 			return self::$views_memo[1];
 		}
-		$out      = [ 'o' => $text ];
-		$seen     = [ $text => true ];
-		$frontier = [ '' => $text ];
-		for ( $round = 0; $round < self::VIEW_ROUNDS && [] !== $frontier; $round++ ) {
-			$next = [];
-			foreach ( $frontier as $name => $one ) {
-				foreach ( self::view_steps( $one, (string) $name ) as $step => $result ) {
+		$out  = [ 'o' => $text ];
+		$seen = [ $text => true ];
+		// 1.4.0 複審 D1：先一定算以前固定的那幾種（k、t、x、u、e、c、ce、ke、kc、kce）與拆包裝（w、z），不佔固定點的額度：
+		// 以前固定點的額度被 k、t、x、u 的子樣子用完時直接停，kce 這種三步的就算不到（舊版固定清單一定算）。
+		$frontier = [ [ '', $text ] ];
+		foreach ( self::fixed_views( $text ) as $chain => $one ) {
+			if ( ! isset( $seen[ $one ] ) ) {
+				$seen[ $one ]  = true;
+				$out[ $chain ] = $one;
+				$frontier[]    = [ $chain, $one ];
+			}
+		}
+		// 固定點：每個樣子再套每一步，直到不再出現新的樣子；最多 VIEW_ROUNDS 輪、另外 VIEW_MAX 個。
+		// 輪數用完後多看一輪（只看會不會再出現新的樣子，不加進去）；額度用完時剩下的樣子不再展開。這兩種都記成「沒展開的樣子」。
+		$added = 0;
+		$left  = [];
+		for ( $round = 0; [] !== $frontier; $round++ ) {
+			$probe = $round >= self::VIEW_ROUNDS;
+			$next  = [];
+			foreach ( $frontier as [ $chain, $one ] ) {
+				if ( $added >= self::VIEW_MAX ) {
+					$left[] = $one;
+					continue;
+				}
+				foreach ( self::view_steps( $one, $chain ) as $step => $result ) {
 					if ( isset( $seen[ $result ] ) ) {
 						continue;
 					}
-					if ( count( $out ) > self::VIEW_MAX ) {
-						break 3;
+					$seen[ $result ] = true;
+					if ( $probe || $added >= self::VIEW_MAX ) {
+						$left[] = $result;
+						continue;
 					}
-					$seen[ $result ]       = true;
-					$out[ $name . $step ]  = $result;
-					$next[ $name . $step ] = $result;
+					++$added;
+					$name = isset( $out[ $chain . $step ] ) ? $chain . $step . '#' . $added : $chain . $step;
+					$out[ $name ] = $result;
+					$next[]       = [ $chain . $step, $result ];
 				}
+			}
+			if ( $probe ) {
+				break;
 			}
 			$frontier = $next;
 		}
-		self::$views_memo = [ $text, $out ];
+		$over = false;
+		if ( [] !== $left ) {
+			$known = self::name_counts( $out );
+			foreach ( $left as $one ) {
+				if ( self::suspicious( $one, $known ) ) {
+					$over = true;
+					break;
+				}
+			}
+		}
+		self::$views_memo = [ $text, $out, $over ];
 		return $out;
+	}
+
+	/**
+	 * 1.4.0 複審 D1：已經展開的樣子裡，每個會讀資料的短代碼名稱（[ 後面接名稱）最多出現幾次，與有沒有字串開頭就是名稱的樣子
+	 * （這些已經逐一檢查過；舊內容本來就有的短代碼也在這裡，保守檢查只看比這更多的）。
+	 *
+	 * @param array<string, string> $views 已經展開的樣子。
+	 * @return array{counts: array<string, int>, lead: bool}
+	 */
+	private static function name_counts( array $views ): array {
+		$names  = array_keys( self::$names );
+		$counts = [];
+		$lead   = false;
+		if ( [] === $names ) {
+			return [ 'counts' => [], 'lead' => false ];
+		}
+		$alt = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $names ) );
+		foreach ( $views as $one ) {
+			$lead = $lead || null !== self::lead_name( ltrim( $one ), $names );
+			if ( false === strpos( $one, '[' ) || ! preg_match_all( '/\[\[?(' . $alt . ')(?![\w-])/', $one, $m ) ) {
+				continue;
+			}
+			foreach ( array_count_values( $m[1] ) as $name => $n ) {
+				$counts[ $name ] = max( $counts[ $name ] ?? 0, $n );
+			}
+		}
+		return [
+			'counts' => $counts,
+			'lead'   => $lead,
+		];
+	}
+
+	/**
+	 * 1.4.0 複審 D1：以前固定算的那幾種樣子（k、t、x、u、e、c、ce、ke、kc、kce，有其他已註冊的短代碼時加 w、z），寫法跟 1.4.0 補審 D 一樣
+	 * （k 直接跑 wp_kses_post，不用 kses_view() 的省時判斷）。跟原文一樣的不回。
+	 *
+	 * @param string $text 文字。
+	 * @return array<string, string>
+	 */
+	private static function fixed_views( string $text ): array {
+		$views = [];
+		if ( 1 === preg_match( '/[<>%&\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text ) ) {
+			$kses  = (string) wp_kses_post( $text );
+			$slash = stripcslashes( $text );
+			$kc    = stripcslashes( $kses );
+			$views = [
+				'k'   => $kses,
+				't'   => strip_tags( $text ), // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+				'x'   => sanitize_textarea_field( $text ),
+				'u'   => stripslashes( $text ),
+				'e'   => self::unescape_brackets( $text ),
+				'c'   => $slash,
+				'ce'  => self::unescape_brackets( $slash ),
+				'ke'  => self::unescape_brackets( $kses ),
+				'kc'  => $kc,
+				'kce' => self::unescape_brackets( $kc ),
+			];
+		}
+		$others = self::other_tags( $text );
+		if ( [] !== $others ) {
+			$views['w'] = self::unwrap( $text, $others, true );
+			$views['z'] = self::unwrap( $text, $others, false );
+		}
+		return array_filter( $views, static fn( string $one ): bool => $one !== $text );
+	}
+
+	/**
+	 * 1.4.0 複審 D1：edge_views() 的固定點用完輪數或額度時，還有沒展開、又可疑的樣子（這段文字要整段拒收）。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function views_overflow( string $text ): bool {
+		self::edge_views( $text );
+		return null !== self::$views_memo && self::$views_memo[0] === $text && ! empty( self::$views_memo[2] );
+	}
+
+	/**
+	 * 1.4.0 複審 D1：沒展開的樣子保守檢查。有 [、&#、反斜線、%5b 這類記號時，把過濾與拆包裝會拿掉的東西反覆拿掉直到不再變
+	 * （每一趟：&#91;、&#x5B;、%5B、\x5b 換成 [；拿掉 HTML 註解與標籤；拿掉反斜線或 stripcslashes；拿掉控制字元、其他實體、%xx；
+	 * 其他已註冊的短代碼只拿掉標記，或整段拿掉），[ 後面接著會讀資料的短代碼名稱的次數比已經展開的樣子多
+	 * （或字串開頭就是名稱加屬性、已經展開的樣子都沒有）就算可疑。已經展開的樣子裡就有的（例如舊內容本來就有的短代碼）不算。
+	 * 不照過濾的先後順序、反覆到底，比逐一展開寬（寧可多擋）；只在固定點用完輪數或額度時才用。
+	 *
+	 * @param string                                       $text  沒展開的樣子。
+	 * @param array{counts: array<string, int>, lead: bool} $known 已經展開的樣子（name_counts()）。
+	 */
+	private static function suspicious( string $text, array $known ): bool {
+		if ( 1 !== preg_match( '/[\[\\\\]|&#|%5b/i', $text ) ) {
+			return false;
+		}
+		$names = array_keys( self::$names );
+		if ( [] === $names ) {
+			return false;
+		}
+		$alt = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $names ) );
+		foreach ( [ false, true ] as $cslash ) {
+			foreach ( [ false, true ] as $spans ) {
+				$one = $text;
+				for ( $pass = 0; $pass < 64; $pass++ ) {
+					$prev = $one;
+					$one  = (string) preg_replace( [ '/&#0*91;|&#x0*5b;|%5b|\\\\+(?:x5b|0*133|u005b)/i', '/&#0*93;|&#x0*5d;|%5d|\\\\+(?:x5d|0*135|u005d)/i' ], [ '[', ']' ], $one );
+					$one  = (string) preg_replace( [ '/<!--.*?(?:-->|$)/s', '/<[^<>]*>/' ], '', $one );
+					$one  = $cslash ? stripcslashes( $one ) : str_replace( '\\', '', $one );
+					$one  = (string) preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]|&#?[a-z0-9]+;|%[0-9a-f]{2}/i', '', $one );
+					$others = self::other_tags( $one );
+					if ( [] !== $others ) {
+						$tags = implode( '|', array_map( static fn( string $n ): string => preg_quote( $n, '/' ), $others ) );
+						$one  = $spans
+							? (string) preg_replace( '/\[(' . $tags . ')(?![\w-])[^\[\]]*\].*?\[\/\1\]/s', '', $one )
+							: (string) preg_replace( '/\[\[?\/?(?:' . $tags . ')(?![\w-])[^\[\]]*\]\]?/', '', $one );
+					}
+					if ( $one === $prev ) {
+						break;
+					}
+				}
+				if ( ! $known['lead'] && null !== self::lead_name( ltrim( $one ), $names ) ) {
+					return true;
+				}
+				if ( false === strpos( $one, '[' ) || ! preg_match_all( '/\[\[?(' . $alt . ')(?![\w-])/', $one, $m ) ) {
+					continue;
+				}
+				foreach ( array_count_values( $m[1] ) as $name => $n ) {
+					if ( $n > ( $known['counts'][ $name ] ?? 0 ) ) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1077,6 +1249,12 @@ final class YSShortcodeGuard {
 	public static function edge_problem( string $before, string $after ): ?string {
 		self::begin();
 		$names = array_merge( array_keys( self::$names ), [ self::TEMPLATE ] );
+		// 1.4.0 複審 D1：過濾組合多到展開不完、沒展開的樣子又可疑的，不收。
+		foreach ( [ 'before' => $before, 'after' => $after ] as $side => $one ) {
+			if ( '' !== $one && self::views_overflow( $one ) ) {
+				return $side . ' 的標籤、實體、反斜線、包裝短代碼組合太多，沒辦法逐一檢查過濾後的樣子，拿掉這些之後含會讀資料的短代碼名稱。請改成單純的文字';
+			}
+		}
 		// 1.4.0 第五次審查低 4：before、after 都看 filtered_views() 同一組樣子（拿掉標籤、反斜線、實體換回括號之後的邊界）。
 		foreach ( '' !== $before ? self::edge_views( $before ) : [] as $one ) {
 			if ( '[' === substr( rtrim( $one ), -1 ) ) {

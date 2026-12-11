@@ -221,25 +221,32 @@ final class YSElementorDocument {
 		if ( ! $document ) {
 			return new \WP_Error( 'document_unavailable', 'Elementor 無法把這篇當成可編輯的文件開啟，沒有存檔。' );
 		}
-		// 1.4.0 複審 D：存檔前最新的修訂版本（存完讀回再檢查不過時，刪掉這次存檔產生的修訂版本）。
-		$rev_mark = wp_get_post_revisions(
-			$post_id,
-			[
-				'numberposts' => 1,
-				'fields'      => 'ids',
-			]
-		);
-		$rev_mark = [] === $rev_mark ? 0 : (int) reset( $rev_mark );
+		// 1.4.0 複審 D1：存檔前的整列快照（Elementor 存檔會把元件的純文字寫進文章內容、產生修訂版本）；
+		// 存檔失敗、讀回不對、存完讀回再檢查不過時連文章內容一起換回、刪掉這次產生的修訂版本（YSPostRollback）。
+		// 存檔後、檢查完之前請求中斷（逾時、致命錯誤）也在 shutdown 照快照還原。
+		$snap = \YangSheep\MCP\Tools\Core\YSPostRollback::snapshot( $post_id );
+		if ( null !== $snap ) {
+			\YangSheep\MCP\Tools\Core\YSPostRollback::arm(
+				$post_id,
+				$snap,
+				'Elementor 頁面',
+				static function () use ( $post_id, $snapshot ): void {
+					self::restore( $post_id, $snapshot );
+				}
+			);
+		}
 		try {
 			$ok = $document->save( [ 'elements' => $tree ] ); // 只傳 elements：傳 settings 會整包覆蓋頁面設定。
 		} catch ( \Throwable $e ) {
 			self::restore( $post_id, $snapshot );
+			self::undo_post( $post_id, $snap, null, null );
 			// Elementor 的例外原文只寫 error_log，回給 AI 的是固定文字。
 			return \YangSheep\MCP\Security\YSErrorSanitizer::from_exception( 'elementor_save_failed', 'Elementor 存檔時出錯，已還原成改之前的版本（Elementor 的訊息只記在伺服器的錯誤紀錄，不回給 AI）。', 'Elementor 存檔 #' . (int) $post_id, $e );
 		}
 		if ( true !== $ok ) {
 			self::restore( $post_id, $snapshot );
-			return new \WP_Error( 'elementor_save_refused', 'Elementor 拒絕存檔（綁定帳號不能用 Elementor 編輯這頁，或 Elementor 的角色管理排除了這個角色），已還原。' );
+			$rest = self::undo_post( $post_id, $snap, null, null );
+			return new \WP_Error( 'elementor_save_refused', 'Elementor 拒絕存檔（綁定帳號不能用 Elementor 編輯這頁，或 Elementor 的角色管理排除了這個角色），已還原。' . $rest );
 		}
 
 		// 讀回驗證。
@@ -250,7 +257,8 @@ final class YSElementorDocument {
 		$fresh  = is_array( $fresh ) ? array_values( $fresh ) : null;
 		if ( null === $fresh || ( [] === $fresh && [] !== $tree ) ) {
 			self::restore( $post_id, $snapshot );
-			return new \WP_Error( 'elementor_save_empty', 'Elementor 回報存檔成功，但讀回是空的（已知的 Elementor 4.2 問題）。已還原成改之前的版本。' );
+			$rest = self::undo_post( $post_id, $snap, null, $stored );
+			return new \WP_Error( 'elementor_save_empty', 'Elementor 回報存檔成功，但讀回是空的（已知的 Elementor 4.2 問題）。已還原成改之前的版本。' . $rest );
 		}
 		$want = YSElementorTree::count_nodes( $tree );
 		$got  = YSElementorTree::count_nodes( $fresh );
@@ -258,17 +266,25 @@ final class YSElementorDocument {
 		$miss = array_values( array_filter( $expect_ids, static fn( $id ): bool => ! isset( $ids[ (string) $id ] ) ) );
 		if ( $want !== $got || [] !== $miss ) {
 			self::restore( $post_id, $snapshot );
-			return new \WP_Error( 'verify_failed', '存檔後讀回的元素數（' . $got . '）跟送出的（' . $want . '）不一樣' . ( [] !== $miss ? '，少了 ' . implode( '、', array_slice( $miss, 0, 10 ) ) : '' ) . '（Elementor 會丟掉不認得的元素）。已還原成改之前的版本。' );
+			$rest = self::undo_post( $post_id, $snap, null, $stored );
+			return new \WP_Error( 'verify_failed', '存檔後讀回的元素數（' . $got . '）跟送出的（' . $want . '）不一樣' . ( [] !== $miss ? '，少了 ' . implode( '、', array_slice( $miss, 0, 10 ) ) : '' ) . '（Elementor 會丟掉不認得的元素）。已還原成改之前的版本。' . $rest );
 		}
 		// 1.4.0 複審 D：實際存下的值再檢查一次會讀資料的短代碼（綁定帳號沒有 unfiltered_html 時 Elementor 存檔跑 kses_post_deep，
 		// 拿掉標籤之後才拼出來的；其他外掛的 elementor/document/before_save 也可能改資料）。基準是寫入前的資料庫值與送出的樹。
 		$before_tree = '' !== $snapshot ? json_decode( $snapshot, true ) : null;
 		$recheck     = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $fresh, is_array( $before_tree ) ? $before_tree : null, $tree, 'Elementor 元素資料' );
-		if ( null !== $recheck ) {
-			self::restore( $post_id, $snapshot );
-			self::undo_side_effects( $post, $rev_mark );
-			return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . '已還原成改之前的版本。', $recheck->get_error_data() );
+		// 1.4.0 複審 D1：Elementor 存檔順手寫進文章內容的純文字（db.php get_plain_text_from_data 會刪 div、span、i 標籤與「 class="…"」，
+		// 可以把名稱的兩段接起來；RSS、搜尋摘要、關掉 Elementor 時輸出、跑短代碼）也再檢查：基準是寫入前的文章內容與存下的元素資料。
+		$text = null;
+		if ( null === $recheck && null !== $snap ) {
+			$recheck = \YangSheep\MCP\Tools\Core\YSPostRollback::find( $post_id, $snap, [], 'Elementor 寫進文章內容的純文字（#' . $post_id . '）', $fresh, $text );
 		}
+		if ( null !== $recheck ) {
+			$meta = self::restore_if( $post_id, $snapshot, $stored );
+			$rest = self::undo_post( $post_id, $snap, $text, $stored );
+			return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $meta . $rest, $recheck->get_error_data() );
+		}
+		\YangSheep\MCP\Tools\Core\YSPostRollback::disarm( $post_id );
 
 		// 重產 CSS。
 		if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
@@ -320,32 +336,60 @@ final class YSElementorDocument {
 	}
 
 	/**
-	 * 1.4.0 複審 D：存完讀回再檢查不過時，連 Elementor 存檔順手改的也換回：文章內容（Elementor 把元件的純文字存進 post_content，
-	 * 文字編輯器是原文、含短代碼；RSS、關掉 Elementor 時會輸出）直接寫回資料庫的舊值，並刪掉這次存檔產生的修訂版本
-	 * （修訂版本帶著過濾後的元素資料，從 Elementor 的修訂紀錄套用就又寫回去）。
+	 * 1.4.0 複審 D1：元素資料的條件還原：資料庫裡還是這次存的那份才換回寫入前的（免得蓋掉別人之後的存檔），清元素快取與 CSS，讀回核對。
 	 *
-	 * @param \WP_Post $post     寫入前的文章。
-	 * @param int      $rev_mark 存檔前最新的修訂版本 ID。
+	 * @param int    $post_id  文章 ID。
+	 * @param string $snapshot 寫前的原始值（空字串＝原本沒有）。
+	 * @param string $stored   這次存完讀回的原始值。
+	 * @return string 給 AI 的說明。
 	 */
-	private static function undo_side_effects( \WP_Post $post, int $rev_mark ): void {
+	private static function restore_if( int $post_id, string $snapshot, string $stored ): string {
 		global $wpdb;
-		$post_id = (int) $post->ID;
-		$wpdb->update( $wpdb->posts, [ 'post_content' => (string) $post->post_content ], [ 'ID' => $post_id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		clean_post_cache( $post_id );
-		$revisions = wp_get_post_revisions(
-			$post_id,
-			[
-				'numberposts' => 10,
-				'fields'      => 'ids',
-			]
-		);
-		foreach ( is_array( $revisions ) ? $revisions : [] as $rev ) {
-			if ( (int) $rev > $rev_mark ) {
-				wp_delete_post_revision( (int) $rev );
+		if ( '' === $snapshot ) {
+			$done = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s AND meta_value = %s", $post_id, self::DATA_KEY, $stored ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		} else {
+			$done = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s", $snapshot, $post_id, self::DATA_KEY, $stored ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		}
+		wp_cache_delete( $post_id, 'post_meta' );
+		delete_post_meta( $post_id, '_elementor_element_cache' );
+		if ( class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
+			try {
+				\Elementor\Core\Files\CSS\Post::create( $post_id )->delete();
+			} catch ( \Throwable $e ) {
+				unset( $e );
 			}
 		}
+		wp_cache_delete( $post_id, 'post_meta' );
+		$now = get_post_meta( $post_id, self::DATA_KEY, true );
+		$now = is_string( $now ) ? $now : '';
+		if ( $now === $snapshot ) {
+			return '元素資料已還原成改之前的版本。';
+		}
+		return 0 === (int) $done
+			? '元素資料沒有還原：存完之後這頁又被存過（可能有人同時在改），為了不蓋掉別人的修改沒有動，請立刻重讀確認。'
+			: '還原元素資料後讀回跟改之前不同，請到 Elementor 編輯器確認。';
 	}
 
+	/**
+	 * 1.4.0 複審 D1：連 Elementor 存檔順手改的也換回：文章那一列（Elementor 把元件的純文字存進 post_content，RSS、關掉 Elementor 時會輸出、
+	 * 跑短代碼）照寫入前的快照換回，刪掉這次存檔產生的修訂版本（修訂版本帶著這次存的元素資料，從 Elementor 的修訂紀錄套用就又寫回去；
+	 * 只刪元素資料等於這次讀回值的），清頁面快取（YSPostRollback::undo）。解除 shutdown 還原。
+	 *
+	 * @param int                        $post_id 文章 ID。
+	 * @param array<string, mixed>|null  $snap    寫入前的快照。
+	 * @param array<string, string>|null $text    檢查時讀到的標題、內容、摘要（null＝重讀）。
+	 * @param string|null                $stored  這次存完讀回的元素資料（null＝不知道，修訂版本只看內容）。
+	 * @return string 給 AI 的說明。
+	 */
+	private static function undo_post( int $post_id, ?array $snap, ?array $text, ?string $stored ): string {
+		if ( null === $snap ) {
+			return '';
+		}
+		$match = null === $stored ? null : static fn( \WP_Post $rev ): bool => (string) get_post_meta( $rev->ID, self::DATA_KEY, true ) === $stored;
+		$msg   = \YangSheep\MCP\Tools\Core\YSPostRollback::undo( $post_id, $snap, $text, $match );
+		\YangSheep\MCP\Tools\Core\YSPostRollback::disarm( $post_id );
+		return $msg;
+	}
 	/**
 	 * 寫入成功後的共同回傳。
 	 *

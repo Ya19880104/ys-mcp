@@ -643,15 +643,46 @@ final class YSPostTools {
 			$postarr['meta_input'] = $meta_input;
 		}
 
-		$post_id = wp_insert_post( wp_slash( $postarr ), true );
+		// 1.4.0 複審 D1：要公開的（publish、future、private）先存成草稿，讀回再檢查通過才改成要求的狀態：
+		// 存檔時被過濾後才拼出來的會讀資料的短代碼，在檢查完之前不會公開（也不會被頁面快取存下來）。
+		$want   = (string) ( $postarr['post_status'] ?? 'draft' );
+		$staged = in_array( $want, self::PUBLISHING_STATUSES, true );
+		$first  = $staged ? [ 'post_status' => 'draft' ] + $postarr : $postarr;
+		$post_id = wp_insert_post( wp_slash( $first ), true );
 		if ( is_wp_error( $post_id ) ) {
 			return $post_id;
 		}
 		$post_id = (int) $post_id;
 		// 1.4.0 複審 D：實際存下的內容、標題、摘要再檢查一次會讀資料的短代碼（kses 拿掉標籤之後才拼出來的），有就整篇刪掉。
-		$recheck = YSContentWriter::recheck_shortcodes( $post_id, $postarr, null );
+		YSPostRollback::arm( $post_id, null, '文章' );
+		$recheck = YSPostRollback::recheck( $post_id, null, $postarr, '文章 #' . $post_id );
 		if ( null !== $recheck ) {
 			return $recheck;
+		}
+		if ( $staged ) {
+			$publish = [
+				'ID'          => $post_id,
+				'post_status' => $want,
+			];
+			foreach ( [ 'post_name', 'post_date', 'post_date_gmt' ] as $col ) {
+				if ( isset( $postarr[ $col ] ) ) {
+					$publish[ $col ] = $postarr[ $col ];
+				}
+			}
+			if ( isset( $publish['post_date'] ) ) {
+				$publish['edit_date'] = true;
+			}
+			YSPostRollback::arm( $post_id, null, '文章' );
+			$done = wp_update_post( wp_slash( $publish ), true );
+			if ( is_wp_error( $done ) ) {
+				YSPostRollback::disarm( $post_id );
+				return new \WP_Error( $done->get_error_code(), '已建立草稿 #' . $post_id . '，但改成「' . self::status_label( $want ) . '」時失敗：' . $done->get_error_message() );
+			}
+			// 改狀態會再存一次（內容再過一次 kses 與其他外掛的 filter）：再檢查一次，不過就整篇刪掉。
+			$recheck = YSPostRollback::recheck( $post_id, null, $postarr, '文章 #' . $post_id );
+			if ( null !== $recheck ) {
+				return $recheck;
+			}
 		}
 
 		$extra = self::apply_relations( $post_id, $input );
@@ -820,24 +851,22 @@ final class YSPostTools {
 			if ( isset( $postarr['post_date'] ) ) {
 				$postarr['edit_date'] = true;
 			}
-			$rev_before = $revision_id > 0 ? $revision_id : YSContentWriter::latest_revision( $post->ID );
-			$updated    = wp_update_post( wp_slash( $postarr ), true );
+			// 1.4.0 複審 D1：寫入前的整列快照（狀態、網址代稱、日期、上層、排序、範本都記），存完讀回再檢查不過就整列換回。
+			$snap = YSPostRollback::snapshot( $post->ID );
+			if ( null !== $snap ) {
+				YSPostRollback::arm( $post->ID, $snap, '文章' );
+			}
+			$updated = wp_update_post( wp_slash( $postarr ), true );
 			if ( is_wp_error( $updated ) ) {
+				YSPostRollback::disarm( $post->ID );
 				return $updated;
 			}
-			// 1.4.0 複審 D：實際存下的再檢查一次會讀資料的短代碼（kses 拿掉標籤之後才拼出來的），有就換回寫入前的值。
-			$recheck = YSContentWriter::recheck_shortcodes(
-				$post->ID,
-				$postarr,
-				[
-					'post_content' => (string) $post->post_content,
-					'post_title'   => (string) $post->post_title,
-					'post_excerpt' => (string) $post->post_excerpt,
-				],
-				$rev_before
-			);
-			if ( null !== $recheck ) {
-				return $recheck;
+			// 1.4.0 複審 D：實際存下的再檢查一次會讀資料的短代碼（kses 拿掉標籤之後才拼出來的），有就換回寫入前的整列。
+			if ( null !== $snap ) {
+				$recheck = YSPostRollback::recheck( $post->ID, $snap, $postarr, '文章 #' . $post->ID );
+				if ( null !== $recheck ) {
+					return $recheck;
+				}
 			}
 		}
 

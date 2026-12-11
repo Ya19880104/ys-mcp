@@ -297,6 +297,10 @@ final class YSCartImportRunner {
 			return self::maybe_created( $plan, $out, $fail, $since );
 		}
 		$out['product_id'] = $id;
+		$recheck           = self::recheck_row( $plan, $out, null );
+		if ( null !== $recheck ) {
+			return $recheck;
+		}
 		return self::after_form( $plan, $out, $res['query'], 'create' );
 	}
 
@@ -314,7 +318,8 @@ final class YSCartImportRunner {
 		if ( is_wp_error( $media ) ) {
 			return $media;
 		}
-		$res = YSCartAdminSession::with(
+		$prior = YSCartProductTools::fresh_product( $id ); // 1.4.0 複審 D1：存完讀回再檢查不過時換回的值。
+		$res   = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $plan, $media, $id ) {
 				$r = YSCartFormOps::submit_form(
 					$s,
@@ -348,11 +353,55 @@ final class YSCartImportRunner {
 			}
 			return YSCartFormOps::failure( $res['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::hint( $res['notices'] ) );
 		}
+		$recheck = self::recheck_row( $plan, $out, $prior ? $prior : null );
+		if ( null !== $recheck ) {
+			return $recheck;
+		}
 		$res['readback'] = YSCartDescriptionReadback::apply( is_array( $res['readback'] ?? null ) ? $res['readback'] : null, $id, (array) $plan['form'] ); // 描述看資料庫（表單顯示值不準）。
 		if ( is_array( $res['readback'] ?? null ) && ! $res['readback']['verified'] ) {
 			$out['warnings'][] = '已儲存，但讀回這些欄位和送出的不同（YS CART 可能正規化或過濾了內容）：' . implode( '、', array_slice( (array) $res['readback']['differs'], 0, 10 ) ) . '。';
 		}
 		return self::after_form( $plan, $out, $res['query'], 'update' );
+	}
+
+	/**
+	 * 1.4.0 複審 D1：表單存完讀回描述、短描述與頁籤，再檢查一次會讀資料的短代碼（跟單件工具同一套：
+	 * YSCartWriteTools::recheck_saved、YSCartTabTools::recheck_product_tabs）。有新的：新增的商品整筆刪掉（這一列沒有寫入）；
+	 * 修改的換回寫入前的描述、短描述、頁籤（其他欄位、圖片照存，這一列算 partial）。
+	 *
+	 * @param array<string, mixed> $plan  計畫。
+	 * @param array<string, mixed> $out   結果（就地補上）。
+	 * @param object|null          $prior 修改前的商品列（新增 null）。
+	 */
+	private static function recheck_row( array $plan, array &$out, ?object $prior ): ?\WP_Error {
+		$id   = (int) $out['product_id'];
+		$form = (array) $plan['form'];
+		$old  = null;
+		if ( null !== $prior ) {
+			$old = [];
+			foreach ( YSCartWriteTools::RECHECK_FIELDS as $field ) {
+				if ( array_key_exists( $field, $form ) ) {
+					$old[ $field ] = (string) ( $prior->{$field} ?? '' );
+				}
+			}
+		}
+		$error = null === $old || [] !== $old ? YSCartWriteTools::recheck_saved( $id, $old, $form, '商品 #' . $id ) : null;
+		if ( null === $error && null !== $plan['tabs'] ) {
+			$error = YSCartTabTools::recheck_product_tabs( $id, (array) ( $plan['tabs']['state'] ?? [] ), (array) $plan['tabs']['plan'], null !== $prior );
+			if ( null !== $error && null === $prior ) {
+				$row   = \YangSheep\Ecommerce\Models\YSProduct::find( $id );
+				$error = new \WP_Error( $error->get_error_code(), $error->get_error_message() . ( $row ? YSCartWriteTools::drop_new( $id, [ 'description' => '', 'short_description' => '' ], $row ) : '' ), $error->get_error_data() );
+			}
+		}
+		if ( null === $error ) {
+			return null;
+		}
+		if ( null === $prior ) {
+			$out['product_id'] = \YangSheep\Ecommerce\Models\YSProduct::find( $id ) ? $id : null;
+		} else {
+			$out['partially_written'] = 'update';
+		}
+		return $error;
 	}
 
 	/**
