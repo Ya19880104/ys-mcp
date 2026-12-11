@@ -1080,12 +1080,27 @@ try {
 			}
 		);
 		$ap_try(
-			'[9] 沒有記號、從版本 10 升（例：重新啟用）：不跑，要核准的發布保留',
+			'[9] 沒有記號、從版本 10 升（例：重新啟用）：不改授權，要核准的發布保留，並補寫記號（1.4.0 最後一審 M1）',
 			static function () use ( $ap_mig, $ap_g, $ap_m1, $ap_pub, $ap_mig_done, $ap_settings, $wpdb ) {
 				$wpdb->delete( $ap_settings, [ 'setting_key' => $ap_mig_done ], [ '%s' ] ); // phpcs:ignore WordPress.DB
 				$ct = YSTableMaker::create_tables();
 				$g  = $ap_g( $ap_m1, $ap_pub );
-				return true === $ct && 'approval' === ( $g['mode'] ?? '' ) && ! $ap_mig::done() ? true : wp_json_encode( [ $ct, $g ], JSON_UNESCAPED_UNICODE );
+				return true === $ct && 'approval' === ( $g['mode'] ?? '' ) && $ap_mig::done() ? true : wp_json_encode( [ $ct, $g, $ap_mig::done() ], JSON_UNESCAPED_UNICODE );
+			}
+		);
+		$ap_try(
+			'[9] 新裝 1.4.0 → 管理員改回要核准 → 降回 1.3.0（版本寫回 9）→ 再升：授權不被改回自動、不另寫稽核（1.4.0 最後一審 M1）',
+			static function () use ( $ap_mig, $ap_put, $ap_g, $ap_m1, $ap_pub, $ap_mig_done, $ap_settings, $ap_mig_audit, $wpdb ) {
+				$wpdb->delete( $ap_settings, [ 'setting_key' => $ap_mig_done ], [ '%s' ] ); // phpcs:ignore WordPress.DB
+				$r0 = $ap_mig::migrate( '' );
+				$d0 = $ap_mig::done();
+				$ap_put( $ap_m1, $ap_pub, 'approval' );
+				$before = count( $ap_mig_audit() );
+				YSTableMaker::store_version( '9' );
+				$ct = YSTableMaker::create_tables();
+				$g  = $ap_g( $ap_m1, $ap_pub );
+				$ok = true === $r0 && $d0 && true === $ct && 'approval' === ( $g['mode'] ?? '' ) && count( $ap_mig_audit() ) === $before && YSTableMaker::DB_VERSION === YSTableMaker::stored_version();
+				return $ok ? true : wp_json_encode( [ $r0, $d0, $ct, $g, count( $ap_mig_audit() ) - $before, YSTableMaker::stored_version() ], JSON_UNESCAPED_UNICODE );
 			}
 		);
 		$ap_try(

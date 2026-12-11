@@ -54,7 +54,15 @@ final class YSBlocksyPublishMigration {
 	 * @param string $from_version 升級前的資料表版本（YSTableMaker::stored_version()；讀不到是空字串）。
 	 */
 	public static function migrate( string $from_version ): bool {
-		if ( ! self::applies( $from_version ) || self::done() ) {
+		if ( self::done() ) {
+			return true;
+		}
+		if ( ! self::applies( $from_version ) ) {
+			// 新裝或已是 1.4.0 以上：也記已跑過。不然降回 1.3.0（資料表版本寫回 9）再升回來時會被當成第一次升級，
+			// 把管理員在 1.4.0 期間明確改成「要核准」的授權又改回自動。記號寫不進去只記錯誤，不擋啟用。
+			if ( ! self::mark_done() ) {
+				error_log( 'YS MCP：Blocksy 發布遷移的「已跑過」記號寫不進設定表（新裝或已是新版）；之後降版再升版時可能重跑。' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			}
 			return true;
 		}
 		// 讀寫分離時讀主庫：讀回確認不能讀到副本還沒跟上的舊資料。
