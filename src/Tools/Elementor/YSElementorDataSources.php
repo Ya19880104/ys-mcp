@@ -61,13 +61,15 @@ final class YSElementorDataSources {
 		'user_data_to_get', 'marker_label_custom', 'marker_label_custom_output', 'multiple_marker_types', 'multiple_markers',
 		// 1.4.0 第四次審查：JetEngine Listing Injections（插入別的 listing 範本；條件可以讀目前項目的 meta、值會跑巨集與短代碼）。
 		'inject_alternative_items', 'injection_items',
+		// 1.4.0 補審 C：Maps Listing 的標記圖片網址（JetEngine 先 html_entity_decode 再 esc_url_raw，見 entity_url）。
+		'marker_image', 'user_location_marker_image',
 	];
 
 	/** 其他元件的資料來源設定（簽名只看這些鍵；開關也算，打開會讓下層設定生效）。 */
 	private const KEYS = [
 		'jet-listing-dynamic-field'    => [ 'dynamic_field_source', 'dynamic_field_post_object', 'dynamic_field_post_meta', 'dynamic_field_post_meta_custom', 'dynamic_field_option', 'acf_field_key', 'dynamic_field_var_name', 'dynamic_field_filter', 'filter_callback', 'filter_callbacks', 'dynamic_field_custom', 'dynamic_field_format', 'field_fallback', 'object_context', 'user_data_to_get' ],
 		'jet-listing-dynamic-image'   => [ 'dynamic_image_source', 'dynamic_field_option', 'acf_field_key', 'dynamic_image_source_custom', 'linked_image', 'image_link_source', 'image_link_option', 'acf_link_field_key', 'image_link_source_custom', 'object_context' ],
-		'jet-listing-dynamic-link'     => [ 'dynamic_link_source', 'dynamic_link_option', 'acf_field_key', 'dynamic_link_source_custom', 'link_label', 'add_query_args', 'query_args', 'url_anchor', 'object_context' ],
+		'jet-listing-dynamic-link'     => [ 'dynamic_link_source', 'dynamic_link_option', 'acf_field_key', 'dynamic_link_source_custom', 'link_label', 'add_query_args', 'query_args', 'url_anchor', 'object_context', 'added_to_store_url' ],
 		'jet-listing-dynamic-terms'    => [ 'from_tax', 'object_context' ],
 		'jet-listing-dynamic-meta'     => [ 'meta_items' ],
 		'jet-listing-dynamic-repeater' => [ 'dynamic_field_source', 'dynamic_field_option', 'acf_field_key', 'je_query_id', 'dynamic_field_format', 'nested_templates', 'object_context' ],
@@ -82,6 +84,9 @@ final class YSElementorDataSources {
 
 	/** 字串清單（多選）的設定；GRID_KEYS／KEYS 裡沒列在這裡、ROW_KEYS、ANY_KEYS 的一律要是純量（文字、數字、開關）。 */
 	private const LIST_KEYS = [ 'post_status', 'custom_post_types' ];
+
+	/** 1.4.0 補審 C：媒體設定（{ url, id, … } 或網址字串）。 */
+	private const MEDIA_KEYS = [ 'marker_image', 'user_location_marker_image' ];
 
 	/**
 	 * repeater 設定 => { 會檢查的子設定: s（純量）或 l（字串清單） }：值要是物件陣列，子設定照型別。
@@ -123,6 +128,7 @@ final class YSElementorDataSources {
 			'tax_name'                  => 's',
 			'term_name'                 => 's',
 			'marker_icon_color_dynamic' => 's',
+			'marker_image'              => 'm',
 		],
 		'nested_templates' => [ 'template' => 's' ],
 		// 1.4.0 第四次審查：Listing Injections 的每一列（item＝插入的 listing 範本 ID）。
@@ -401,7 +407,7 @@ final class YSElementorDataSources {
 				continue;
 			}
 			if ( ! isset( self::ROW_KEYS[ $key ] ) ) {
-				self::shape( $v, $key, $value, in_array( $key, self::LIST_KEYS, true ) ? 'l' : 's' );
+				self::shape( $v, $key, $value, in_array( $key, self::LIST_KEYS, true ) ? 'l' : ( in_array( $key, self::MEDIA_KEYS, true ) ? 'm' : 's' ) );
 				continue;
 			}
 			if ( is_scalar( $value ) && '' === trim( (string) $value ) ) {
@@ -440,7 +446,11 @@ final class YSElementorDataSources {
 		if ( 'l' === $shape && is_array( $value ) && count( $value ) <= self::MAX_LIST && [] === array_filter( $value, static fn( $one ): bool => ! is_scalar( $one ) ) ) {
 			return;
 		}
-		$v->add( $path, 'datasource_invalid', '「' . $path . '」型別不對：' . ( 'l' === $shape ? '要是文字或文字陣列（最多 ' . self::MAX_LIST . ' 個）' : '要是文字、數字或開關值，不能是陣列或物件' ) . '（型別不對時 JetEngine 會照原值使用，檢查看不到）。' );
+		// 媒體：{ url, id, alt, source, size } 這種一層、值都是純量（或 null）的物件。
+		if ( 'm' === $shape && is_array( $value ) && count( $value ) <= 20 && [] === array_filter( $value, static fn( $one ): bool => null !== $one && ! is_scalar( $one ) ) ) {
+			return;
+		}
+		$v->add( $path, 'datasource_invalid', '「' . $path . '」型別不對：' . ( 'l' === $shape ? '要是文字或文字陣列（最多 ' . self::MAX_LIST . ' 個）' : ( 'm' === $shape ? '要是網址文字或媒體物件（{ url, id }，值都是文字或數字）' : '要是文字、數字或開關值，不能是陣列或物件' ) ) . '（型別不對時 JetEngine 會照原值使用，檢查看不到）。' );
 	}
 
 	/**
@@ -703,7 +713,30 @@ final class YSElementorDataSources {
 		self::text_rule( $v, 'link_label', $v->text( 'link_label' ), true, false );
 		self::text_rule( $v, 'query_args', $v->text( 'query_args' ), true, false );
 		self::text_rule( $v, 'url_anchor', $v->text( 'url_anchor' ), true, false );
+		self::entity_url( $v, 'added_to_store_url', $v->get( 'added_to_store_url' ) );
 		self::context( $v );
+	}
+
+	/**
+	 * 1.4.0 補審 C：JetEngine 先 html_entity_decode（ENT_QUOTES | ENT_HTML5）再 esc_url_raw 的網址設定（Dynamic Link 的 added_to_store_url：
+	 * url-shemes-manager.php sanitize_attribute_url；Maps Listing 的標記圖片：render.php sanitize_marker_image_url）：
+	 * 實體寫的方括號（&#x5B;、&lsqb;）解開後才出現在帳號密碼段或主機，esc_url_raw 不編碼，輸出後被當短代碼執行。
+	 * 解開實體後的樣子跑一次短代碼檢查（含帳號密碼段與主機）；這兩個設定裡照字面寫的 &#x5B; 不算跳脫。
+	 *
+	 * @param YSElementorDataSourceCheck $v     檢查器。
+	 * @param string                     $path  設定。
+	 * @param mixed                      $value 值（網址文字或媒體物件）。
+	 */
+	private static function entity_url( YSElementorDataSourceCheck $v, string $path, $value ): void {
+		$url = is_array( $value ) ? ( $value['url'] ?? '' ) : $value;
+		if ( ! is_string( $url ) || '' === trim( $url ) ) {
+			return;
+		}
+		$decoded = trim( html_entity_decode( $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		$found   = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $decoded, null, $path );
+		if ( is_wp_error( $found ) ) {
+			$v->add( $path, \YangSheep\MCP\Security\YSShortcodeGuard::CODE, '網址解開 HTML 實體後有會讀資料的短代碼，或帳號密碼段、主機有方括號（JetEngine 先解開實體再清理網址，&#x5B; 這類實體會變回 [；這個設定不能用實體跳脫）：' . mb_substr( $found->get_error_message(), 0, 300 ) );
+		}
 	}
 
 	/**
@@ -893,6 +926,11 @@ final class YSElementorDataSources {
 			self::text_rule( $v, $at . '.field_value', YSElementorDataSourceCheck::str( $item['field_value'] ?? '' ), true, true );
 			self::taxonomy( $v, $at . '.tax_name', YSElementorDataSourceCheck::str( $item['tax_name'] ?? '' ) );
 			self::text_rule( $v, $at . '.marker_icon_color_dynamic', YSElementorDataSourceCheck::str( $item['marker_icon_color_dynamic'] ?? '' ), true, true );
+			self::entity_url( $v, $at . '.marker_image', $item['marker_image'] ?? null );
+		}
+		// 1.4.0 補審 C：標記圖片網址（解開實體後再清理）。
+		foreach ( self::MEDIA_KEYS as $key ) {
+			self::entity_url( $v, $key, $v->get( $key ) );
 		}
 	}
 

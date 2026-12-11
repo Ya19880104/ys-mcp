@@ -73,6 +73,16 @@ final class YSShortcodeGuard {
 	/** 1.4.0 第七次審查 X1：esc_url 留下的字元以外都刪掉（formatting.php esc_url() 同一組）。 */
 	private const ESC_URL_DROP = '|[^a-z0-9\-~+_.?#=!&;,/:%@$\|*\'()\[\]\x80-\xff]|i';
 
+	/** 1.4.0 補審 B：Interactivity API 的 data-wp-context（發現的名稱）。 */
+	private const CONTEXT_TAG = 'html:data-wp-context';
+
+	/** data-wp-context 的原因。 */
+	private const CONTEXT_WHY = 'Interactivity API 的 data-wp-context 是 JSON 資料：互動區塊（accordion、tabs、query…）輸出時解開實體與 JSON，'
+		. '經 data-wp-text、data-wp-bind 寫進頁面，接著執行短代碼；MCP 不收新的（頁面上原本就有、沒改的照收）';
+
+	/** 1.4.0 補審 B：一段 HTML 最多看幾個標籤的屬性。 */
+	private const MAX_TAGS = 5000;
+
 	/** 遞迴上限。 */
 	private const MAX_DEPTH = 24;
 
@@ -224,7 +234,7 @@ final class YSShortcodeGuard {
 		return 'MCP 寫入不收會依參數讀資料的短代碼（jet_engine、jet_engine_data、jet_engine_condition、acf、elementor-element，'
 			. '與不公開文章的 elementor-template；不看 unfiltered_html、不能核准）：它們在前台執行時直接讀任意文章、選項頁或使用者的資料，'
 			. '繞過 Elementor／JetEngine 工具的資料來源規則。要顯示欄位請用 Elementor 動態標籤或 JetEngine 元件（elementor-dynamic 指引）；'
-			. '要照字面顯示短代碼，開頭的 [ 請寫成十六進位實體 &#x5B;（例：&#x5B;jet_engine …]）。十進位 &#91;、兩層括號 [[…]] 都不算跳脫：'
+			. '要照字面顯示短代碼，開頭的 [ 請寫成十六進位實體 &#x5B;（例：&#x5B;jet_engine …]；只限文字，HTML 屬性的值會解開實體再檢查）。十進位 &#91;、兩層括號 [[…]] 都不算跳脫：'
 			. '短代碼輸出裡的 &#91; 會被 WordPress 換回 [、[[x]] 會變成 [x]，Elementor 文字編輯器執行一次、頁面輸出又執行一次就生效；'
 			. '用 HTML 標籤、%xx、反斜線（\x5b）把名稱拆開也一樣不收（檢查看存檔、解析後的樣子）；'
 			. '沒有閉合的開頭（例「標題 [jet_engine」「標題 [jet_e」）、結尾單獨一個 [（例「標題 [」）、開頭就是名稱（例「jet_engine component=option …]」）也不收：'
@@ -242,6 +252,9 @@ final class YSShortcodeGuard {
 		}
 		if ( self::URL_TAG === $f['tag'] ) {
 			return '網址的帳號密碼段或主機有方括號或 %5B %5D「' . $f['text'] . '」（' . $f['why'] . '）';
+		}
+		if ( self::CONTEXT_TAG === $f['tag'] ) {
+			return 'HTML 屬性 ' . $f['text'] . '（' . $f['why'] . '）';
 		}
 		return ( '' === $f['tag'] ? '單獨的 [' : '[' . $f['tag'] . ']' ) . '（' . $f['why'] . '）：' . $f['text'];
 	}
@@ -303,9 +316,11 @@ final class YSShortcodeGuard {
 		}
 		// 1.4.0 第六次審查 B1：整串是網址、帳號密碼段或主機有方括號（清理後還留著，見 check_url）。
 		// 1.4.0 第七次審查 X2：%5B、%5D 也算（core/navigation-link 輸出前會整串 rawurldecode）。
-		$marks = false !== strpbrk( $text, '[]' ) || false !== stripos( $text, '%5b' ) || false !== stripos( $text, '%5d' );
-		if ( $marks ) {
-			self::scan_url_authority( $text, $path, 'url', $out );
+		// 1.4.0 補審 C：解開 HTML 實體後才有的也算（JetEngine 的網址設定先 html_entity_decode 再 esc_url_raw）。
+		$decoded = false !== strpos( $text, '&' ) ? html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : $text;
+		$marks   = self::has_marks( $text ) || ( $decoded !== $text && self::has_marks( $decoded ) );
+		if ( self::has_marks( $text ) ) {
+			self::scan_url_authority( $text, $path, 'url', true, $out );
 		}
 		// 沒有 [ 也沒有 JSON 跳脫的 [（區塊屬性解開後會變成 [）就不用看。
 		// 1.4.0 複審：實體（&#91;）與反斜線跳脫（\x5b、\133）也會變回 [，有這兩種的也要看。
@@ -320,7 +335,11 @@ final class YSShortcodeGuard {
 		}
 		// 1.4.0 第七次審查 X1、X2：存原值、輸出時才 esc_url 的網址（區塊的 url 屬性、Elementor 連結、Blocksy 網址鍵、區塊綁定的 meta）。
 		if ( $marks ) {
-			self::scan_output_url( $text, $path, $depth, $start, $out );
+			self::scan_output_url( $text, $decoded, $path, $depth, $start, $out );
+		}
+		// 1.4.0 補審 B：HTML 的屬性逐個取解開實體後的值再看（含 JSON），新的 data-wp-context 不收。
+		if ( $depth < self::MAX_DEPTH && false !== strpos( $text, '<' ) && 1 === preg_match( '/&|\\\\|data-wp-context/i', $text ) && class_exists( '\WP_HTML_Tag_Processor' ) ) {
+			self::scan_html_attrs( $text, $path, $depth, $start, $out );
 		}
 		// 1.4.0 第七次審查 X2：只有 %5B、%5D 的（區塊屬性裡的 url 沒有 [）也要拆區塊屬性、解 JSON 再看。
 		if ( $plain && ! $marks ) {
@@ -381,34 +400,46 @@ final class YSShortcodeGuard {
 	 * 拿掉反斜線、stripcslashes、實體換回括號，與串起來的），跟原文、彼此相同的不重複列；不要求含「[」。
 	 * 開頭是名稱（scan_lead）、動態標籤 before／after 的邊界（edge_problem）也看這一組：
 	 * 「\jet_engine component=…]」拿掉反斜線、「<b></b>acf field=…]」拿掉標籤之後才是名稱開頭。
+	 * 1.4.0 補審 D：站上註冊的其他短代碼（不是被拒的）換成它包住的內容（w）、換成空字串（w0）之後的樣子：核心 [caption] 沒有 caption／width
+	 * 時原樣回傳包住的內容，「[jet[caption]_engine …][/caption]」第一輪跑完就是 [jet_engine …]，Elementor 文字編輯器跑一輪、
+	 * 頁面輸出再跑一輪就執行；回空字串的（例 id 不存在的 [elementor-template]）一樣能把名稱的兩段接起來。
 	 *
 	 * @param string $text 文字。
 	 * @return array<string, string>
 	 */
 	private static function edge_views( string $text ): array {
-		$out = [ 'o' => $text ];
-		if ( 1 !== preg_match( '/[<%&\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text ) ) {
+		$out    = [ 'o' => $text ];
+		$filter = 1 === preg_match( '/[<%&\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text );
+		$others = self::other_tags( $text );
+		if ( ! $filter && [] === $others ) {
 			return $out;
 		}
 		// scan_string() 對同一段文字先 scan_lead() 再 filtered_views()：記住上一次的結果，wp_kses_post 不用跑兩次。
 		if ( null !== self::$views_memo && self::$views_memo[0] === $text ) {
 			return self::$views_memo[1];
 		}
-		$kses  = (string) wp_kses_post( $text );
-		$slash = stripcslashes( $text );
-		$kc    = stripcslashes( $kses );
-		$views = [
-			'k'   => $kses,
-			't'   => strip_tags( $text ), // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
-			'x'   => sanitize_textarea_field( $text ),
-			'u'   => stripslashes( $text ),
-			'e'   => self::unescape_brackets( $text ),
-			'c'   => $slash,
-			'ce'  => self::unescape_brackets( $slash ),
-			'ke'  => self::unescape_brackets( $kses ),
-			'kc'  => $kc,
-			'kce' => self::unescape_brackets( $kc ),
-		];
+		$views = [];
+		if ( $filter ) {
+			$kses  = (string) wp_kses_post( $text );
+			$slash = stripcslashes( $text );
+			$kc    = stripcslashes( $kses );
+			$views = [
+				'k'   => $kses,
+				't'   => strip_tags( $text ), // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+				'x'   => sanitize_textarea_field( $text ),
+				'u'   => stripslashes( $text ),
+				'e'   => self::unescape_brackets( $text ),
+				'c'   => $slash,
+				'ce'  => self::unescape_brackets( $slash ),
+				'ke'  => self::unescape_brackets( $kses ),
+				'kc'  => $kc,
+				'kce' => self::unescape_brackets( $kc ),
+			];
+		}
+		if ( [] !== $others ) {
+			$views['w']  = self::unwrap( $text, $others, true );
+			$views['w0'] = self::unwrap( $text, $others, false );
+		}
 		$seen = [ $text => true ];
 		foreach ( $views as $view => $one ) {
 			if ( isset( $seen[ $one ] ) ) {
@@ -419,6 +450,52 @@ final class YSShortcodeGuard {
 		}
 		self::$views_memo = [ $text, $out ];
 		return $out;
+	}
+
+	/**
+	 * 1.4.0 補審 D：文字裡出現、站上有註冊、又不是被拒的短代碼名稱（照 do_shortcode 取名稱的寫法）。
+	 *
+	 * @param string $text 文字。
+	 * @return string[]
+	 */
+	private static function other_tags( string $text ): array {
+		global $shortcode_tags;
+		if ( false === strpos( $text, '[' ) || false === strpos( $text, ']' ) || ! is_array( $shortcode_tags ) || [] === $shortcode_tags ) {
+			return [];
+		}
+		if ( 1 > (int) preg_match_all( '@\[([^<>&/\[\]\x00-\x20=]++)@', $text, $m ) ) {
+			return [];
+		}
+		$tags = array_intersect( array_keys( $shortcode_tags ), $m[1] );
+		return array_values( array_diff( $tags, array_keys( self::$names ) ) );
+	}
+
+	/**
+	 * 1.4.0 補審 D：把這些短代碼換成包住的內容（$keep）或空字串，最多換三輪（換完可能又拼出別的）。[[x]] 照 WordPress 換成 [x]。
+	 *
+	 * @param string   $text 文字。
+	 * @param string[] $tags 短代碼名稱。
+	 * @param bool     $keep 換成包住的內容（false＝空字串）。
+	 */
+	private static function unwrap( string $text, array $tags, bool $keep ): string {
+		$regex = '/' . get_shortcode_regex( $tags ) . '/';
+		for ( $i = 0; $i < 3; $i++ ) {
+			$next = preg_replace_callback(
+				$regex,
+				static function ( array $m ) use ( $keep ): string {
+					if ( '[' === $m[1] && ']' === ( $m[6] ?? '' ) ) {
+						return substr( $m[0], 1, -1 );
+					}
+					return $keep ? (string) ( $m[5] ?? '' ) : '';
+				},
+				$text
+			);
+			if ( ! is_string( $next ) || $next === $text ) {
+				break;
+			}
+			$text = $next;
+		}
+		return $text;
 	}
 
 	/**
@@ -575,16 +652,21 @@ final class YSShortcodeGuard {
 	 * 指紋看那一段的原文（同一個網址原樣送回算舊的）。
 	 * 1.4.0 第七次審查 X2：這一段有 %5B、%5D（不分大小寫）也擋（core/navigation-link 輸出前會整串 rawurldecode 成 [ ]）。
 	 *
-	 * @param string                            $text 字串。
-	 * @param string                            $path 鍵路徑。
-	 * @param string                            $view 掃法（url＝原文；q、r 見 scan_output_url）。
-	 * @param array<int, array<string, string>> $out  發現。
+	 * @param string                            $text   字串。
+	 * @param string                            $path   鍵路徑。
+	 * @param string                            $view   掃法（url＝原文；q、r、h 見 scan_output_url）。
+	 * @param bool                              $spaced 這一段有空白（%20）也算：原文給 true；esc_url 的樣子給 false
+	 *                                                  （空白換成了 %20、換行刪掉，一般文字「// 說明\nvar a = [1];」會像網址，網址的這一段不會有空白）。
+	 * @param array<int, array<string, string>> $out    發現。
 	 */
-	private static function scan_url_authority( string $text, string $path, string $view, array &$out ): void {
+	private static function scan_url_authority( string $text, string $path, string $view, bool $spaced, array &$out ): void {
 		if ( 1 !== preg_match( '#^\s*(?|[a-z][a-z0-9+.\-]*://([^/?\#\r\n]*)|//(?!\s)([^/?\#\s]*))#i', $text, $m ) ) {
 			return;
 		}
 		$authority = $m[1];
+		if ( ! $spaced && false !== stripos( $authority, '%20' ) ) {
+			return;
+		}
 		// 1.4.0 第七次審查 X2：%5B、%5D（不分大小寫）一律擋：core/navigation-link 輸出前會整串 rawurldecode。
 		if ( 1 === preg_match( '/%5[bd]/i', $authority ) ) {
 			$out[] = self::finding( self::URL_TAG, self::URL_WHY, $authority, $path, $view );
@@ -613,35 +695,107 @@ final class YSShortcodeGuard {
 	 * @param int                               $start 這個字串的發現從 $out 的第幾個開始。
 	 * @param array<int, array<string, string>> $out   發現。
 	 */
-	private static function scan_output_url( string $text, string $path, int $depth, int $start, array &$out ): void {
+	private static function scan_output_url( string $text, string $decoded, string $path, int $depth, int $start, array &$out ): void {
 		$views = [ 'q' => self::esc_url_view( $text ) ];
 		if ( false !== strpos( $text, '%' ) ) {
 			$views['r'] = self::esc_url_view( rawurldecode( $text ) );
 		}
-		$single = 1 !== preg_match( '/[ \r\n]/', trim( $text ) );
-		foreach ( $views as $view => $one ) {
-			if ( $one === $text || ( 'r' === $view && $one === $views['q'] ) ) {
-				continue;
-			}
-			$have = [];
-			$url  = false;
-			foreach ( array_slice( $out, $start ) as $f ) {
-				$have[ $f['loose'] ] = ( $have[ $f['loose'] ] ?? 0 ) + 1;
-				$url                 = $url || self::URL_TAG === $f['tag'];
-			}
-			$tmp = [];
-			if ( $single && ! $url ) {
-				self::scan_url_authority( $one, $path, $view, $tmp );
-			}
-			self::scan_text( self::esc_url_output( $one ), $path, $view, $depth, $tmp );
-			foreach ( $tmp as $f ) {
-				if ( ( $have[ $f['loose'] ] ?? 0 ) > 0 ) {
-					--$have[ $f['loose'] ];
-					continue;
-				}
-				$out[] = $f;
+		// 1.4.0 補審 C：JetEngine 的網址設定（Dynamic Link 的 added_to_store_url、Maps Listing 的標記圖片）先 html_entity_decode 再 esc_url_raw：
+		// 解開後像網址的（有 scheme 或 // 開頭）也看。一般文字照字面寫的 &#x5B; 不會被解開，不看（不然「&#x5B;jet_engine …]」這種照字面顯示的寫法也被擋）。
+		if ( $decoded !== $text ) {
+			$one = self::esc_url_view( $decoded );
+			if ( 1 === preg_match( '#^(?:[a-z][a-z0-9+.\-]*:|//)#i', $one ) ) {
+				$views['h'] = $one;
 			}
 		}
+		$seen = [ $text => true ];
+		foreach ( $views as $view => $one ) {
+			if ( isset( $seen[ $one ] ) ) {
+				continue;
+			}
+			$seen[ $one ] = true;
+			$url          = [] !== array_filter( array_slice( $out, $start ), static fn( array $f ): bool => self::URL_TAG === $f['tag'] );
+			$tmp          = [];
+			if ( ! $url ) {
+				self::scan_url_authority( $one, $path, $view, false, $tmp );
+			}
+			// 1.4.0 補審 A：esc_url 顯示用（display）與存檔用（db）兩種輸出都看。
+			foreach ( self::esc_url_outputs( $one ) as $shown ) {
+				$found = [];
+				self::scan_text( $shown, $path, $view, $depth, $found );
+				$tmp = array_merge( $tmp, self::fresh_only( $found, $tmp ) );
+			}
+			$out = array_merge( $out, self::fresh_only( $tmp, array_slice( $out, $start ) ) );
+		}
+	}
+
+	/**
+	 * 字串有沒有 [、]、%5B、%5D。
+	 *
+	 * @param string $text 字串。
+	 */
+	private static function has_marks( string $text ): bool {
+		return false !== strpbrk( $text, '[]' ) || false !== stripos( $text, '%5b' ) || false !== stripos( $text, '%5d' );
+	}
+
+	/**
+	 * 1.4.0 第七次審查 X1：$found 裡跟 $have 已經有的（刪掉 esc_url 會刪的字元與空白後相同，loose）不一樣的；照數量比（多出來的算新的）。
+	 * 多看幾種樣子時不重複記：舊內容裡的短代碼不會因為多看幾種樣子而變多、塞滿上限。
+	 *
+	 * @param array<int, array<string, string>> $found 這次找到的。
+	 * @param array<int, array<string, string>> $have  已經有的。
+	 * @return array<int, array<string, string>>
+	 */
+	private static function fresh_only( array $found, array $have ): array {
+		$count = [];
+		foreach ( $have as $f ) {
+			$count[ $f['loose'] ] = ( $count[ $f['loose'] ] ?? 0 ) + 1;
+		}
+		$out = [];
+		foreach ( $found as $f ) {
+			if ( ( $count[ $f['loose'] ] ?? 0 ) > 0 ) {
+				--$count[ $f['loose'] ];
+				continue;
+			}
+			$out[] = $f;
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 補審 B：HTML 每個標籤的每個屬性，取 WP_HTML_Tag_Processor 解開實體後的值（HTML5 具名實體、十六進位實體都會解開）再整串看
+	 * （值像 JSON 時 scan_string 會再解一層，\u005b 也會變回 [）。Interactivity API 的 data-wp-context 在互動區塊輸出時就是這樣解開、
+	 * 經 data-wp-text／data-wp-bind 寫進頁面，再被 do_shortcode 執行；所以屬性裡照字面寫的 &#x5B;jet_engine 也擋。
+	 * 新出現的 data-wp-context 一律不收（核心區塊都是輸出時才加，存在內容裡的只有外掛或手寫的）。跟原文已經找到的一樣的不重複記。
+	 *
+	 * @param string                            $text  HTML。
+	 * @param string                            $path  鍵路徑。
+	 * @param int                               $depth 深度。
+	 * @param int                               $start 這個字串的發現從 $out 的第幾個開始。
+	 * @param array<int, array<string, string>> $out   發現。
+	 */
+	private static function scan_html_attrs( string $text, string $path, int $depth, int $start, array &$out ): void {
+		$p    = new \WP_HTML_Tag_Processor( $text );
+		$tmp  = [];
+		$tags = 0;
+		while ( $p->next_tag( [ 'tag_closers' => 'skip' ] ) ) {
+			if ( ++$tags > self::MAX_TAGS ) {
+				$tmp[] = self::finding( '?', 'HTML 標籤太多，沒辦法逐一檢查屬性', $text, $path, 'a' );
+				break;
+			}
+			foreach ( (array) $p->get_attribute_names_with_prefix( '' ) as $name ) {
+				$value = $p->get_attribute( (string) $name );
+				if ( 1 === preg_match( '/^data-wp-context(?:-|$)/', (string) $name ) ) {
+					$tmp[] = self::finding( self::CONTEXT_TAG, self::CONTEXT_WHY, $name . '=' . ( is_string( $value ) ? $value : '' ), $path, 'a' );
+				}
+				// 解開後有方括號、反斜線（JSON 的 \u005b）、%5B %5D，或像 JSON 的才看（一般網址、文字不用再看一次）。
+				if ( ! is_string( $value ) || '' === $value || 1 !== preg_match( '/[\[\]\\\\]|%5[bd]|^\s*[{"]/i', $value ) ) {
+					continue;
+				}
+				self::scan_string( $value, $path, $depth + 1, $tmp );
+			}
+		}
+		$out = array_merge( $out, self::fresh_only( $tmp, array_slice( $out, $start ) ) );
 	}
 
 	/**
@@ -666,23 +820,44 @@ final class YSShortcodeGuard {
 	 * （照 esc_url 用 wp_parse_url 拼回前段；解析不了時整串都換）。給名稱掃描看 href 真正的樣子。
 	 * 補 http:// 的條件比 esc_url（整串沒有冒號才補）寬：core/social-link 在開頭看不出 scheme 時就先補 https://
 	 * （「[jet^_engine=1 … post_id=1:2]@…」中間有冒號 esc_url 不補，social-link 會補）；補了帳號密碼段與主機的方括號才留著，比較保守。
+	 * 1.4.0 補審 A：回兩種輸出——存檔用（esc_url_raw，db）與顯示用（esc_url，display：先把 & 換成 &#038;、' 換成 &#039; 再拆前段，
+	 * 插進去的 # 會讓前段變短；前段在後面又出現時 WordPress 的 str_replace 會讓整段方括號都不編碼）。
 	 *
 	 * @param string $url esc_url_view() 之後的字串。
+	 * @return string[]
 	 */
-	private static function esc_url_output( string $url ): string {
+	private static function esc_url_outputs( string $url ): array {
 		if ( '' === $url || false === strpbrk( $url, '[]' ) ) {
-			return $url;
+			return [ $url ];
 		}
 		if ( 1 !== preg_match( '/^[a-z][a-z0-9+.\-]*:/i', $url ) && ! in_array( $url[0], [ '/', '#', '?' ], true ) && 1 !== preg_match( '/^[a-z0-9-]+?\.php/i', $url ) ) {
 			$url = 'http://' . $url;
 		}
+		$display = str_replace( [ '&amp;', "'" ], [ '&#038;', '&#039;' ], wp_kses_normalize_entities( $url ) );
+		$out     = [ self::encode_brackets( $url ) ];
+		if ( $display !== $url ) {
+			$out[] = self::encode_brackets( $display );
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * esc_url() 的方括號編碼（照 formatting.php：wp_parse_url 拼回前段，str_replace 拿掉前段後剩下的換成 %5B %5D，再 str_replace 換回去）。
+	 * 前段在整串出現兩次以上時當作整段沒有編碼（保守：WordPress 的 str_replace 會把每一個前段都拿掉，剩下的對不回原字串就整段不換）。
+	 *
+	 * @param string $url 字串。
+	 */
+	private static function encode_brackets( string $url ): string {
 		$parsed = wp_parse_url( $url );
 		$parsed = is_array( $parsed ) ? $parsed : [];
 		$front  = isset( $parsed['scheme'] ) ? $parsed['scheme'] . '://' : ( '/' === $url[0] ? '//' : '' );
 		$front .= (string) ( $parsed['user'] ?? '' ) . ( isset( $parsed['pass'] ) ? ':' . $parsed['pass'] : '' );
 		$front .= isset( $parsed['user'] ) || isset( $parsed['pass'] ) ? '@' : '';
 		$front .= (string) ( $parsed['host'] ?? '' ) . ( isset( $parsed['port'] ) ? ':' . $parsed['port'] : '' );
-		$dirty  = '' === $front ? $url : str_replace( $front, '', $url );
+		if ( '' !== $front && substr_count( $url, $front ) >= 2 ) {
+			return $url;
+		}
+		$dirty = '' === $front ? $url : str_replace( $front, '', $url );
 		return '' === $dirty ? $url : str_replace( $dirty, str_replace( [ '[', ']' ], [ '%5B', '%5D' ], $dirty ), $url );
 	}
 
@@ -826,7 +1001,7 @@ final class YSShortcodeGuard {
 			'open'  => $open ? '1' : '',
 			// 1.4.0 第七次審查 X1：刪掉 esc_url 會刪的字元與空白後的指紋（scan_output_url 拿來判斷是不是原文那幾種樣子已經找到的；
 			// 換行在 esc_url 是刪掉、空白是換成 %20，原文裡都是空白，所以空白也不算）。
-			'loose' => $tag . '|' . md5( str_ireplace( '%20', '', self::esc_url_view( $norm ) ) ),
+			'loose' => $tag . '|' . md5( str_ireplace( [ '%20', '&#038;', '&#039;', '&amp;' ], [ '', '&', "'", '&' ], self::esc_url_view( $norm ) ) ),
 		];
 	}
 
@@ -860,7 +1035,8 @@ final class YSShortcodeGuard {
 		$warnings = [];
 		if ( [] !== $legacy ) {
 			$only_url   = [] === array_filter( $legacy, static fn( array $f ): bool => self::URL_TAG !== $f['tag'] );
-			$warnings[] = $field . ( $only_url ? '：既有網址的帳號密碼段或主機有方括號' : '：既有內容含會讀資料的短代碼' ) . '（沒有變動，這次照收、沒有拿掉）：' . self::listing( $legacy ) . '。';
+			$only_ctx   = [] === array_filter( $legacy, static fn( array $f ): bool => self::CONTEXT_TAG !== $f['tag'] );
+			$warnings[] = $field . ( $only_url ? '：既有網址的帳號密碼段或主機有方括號' : ( $only_ctx ? '：既有內容有 Interactivity API 的 data-wp-context' : '：既有內容含會讀資料的短代碼' ) ) . '（沒有變動，這次照收、沒有拿掉）：' . self::listing( $legacy ) . '。';
 		}
 		if ( [] === $fresh ) {
 			return $warnings;
@@ -887,13 +1063,15 @@ final class YSShortcodeGuard {
 			}
 			$details[] = $item;
 		}
-		$blocks = [] !== array_filter( $fresh, static fn( array $f ): bool => 0 === strpos( $f['tag'], 'wp:' ) );
-		$urls   = [] !== array_filter( $fresh, static fn( array $f ): bool => self::URL_TAG === $f['tag'] );
+		$blocks  = [] !== array_filter( $fresh, static fn( array $f ): bool => 0 === strpos( $f['tag'], 'wp:' ) );
+		$urls    = [] !== array_filter( $fresh, static fn( array $f ): bool => self::URL_TAG === $f['tag'] );
+		$context = [] !== array_filter( $fresh, static fn( array $f ): bool => self::CONTEXT_TAG === $f['tag'] );
 		return new \WP_Error(
 			self::CODE,
-			$field . ( $blocks ? ' 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：' : ( $urls ? ' 有會讀資料的短代碼或帳號密碼段、主機有方括號的網址，沒有寫入：' : ' 有會讀資料的短代碼，沒有寫入：' ) ) . self::listing( $fresh ) . '。' . self::rule()
+			$field . ( $blocks ? ' 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：' : ( $urls ? ' 有會讀資料的短代碼或帳號密碼段、主機有方括號的網址，沒有寫入：' : ( $context ? ' 有會讀資料的短代碼或 Interactivity API 的 data-wp-context，沒有寫入：' : ' 有會讀資料的短代碼，沒有寫入：' ) ) ) . self::listing( $fresh ) . '。' . self::rule()
 				. ( $blocks ? 'JetEngine 的 Gutenberg 區塊（jet-engine/…）也不收新的：請用 Elementor 工具或 JetEngine 工具；頁面上原本就有、沒改屬性的照收。' : '' )
-				. ( $urls ? '網址的帳號密碼段與主機不能有 [ ]、%5B、%5D（IPv6 位址除外），用 esc_url 會刪的字元（" ^ { } ` 換行）拆開也一樣：esc_url 只會把路徑之後的方括號換成 %5B %5D。' : '' ),
+				. ( $urls ? '網址的帳號密碼段與主機不能有 [ ]、%5B、%5D（IPv6 位址除外），用 esc_url 會刪的字元（" ^ { } ` 換行）拆開也一樣：esc_url 只會把路徑之後的方括號換成 %5B %5D。' : '' )
+				. ( $context ? 'HTML 屬性 data-wp-context（Interactivity API 的資料）不收新的：核心區塊都是輸出時才加，不用寫進內容；HTML 屬性的值會解開實體（含 &#x5B;）再檢查。' : '' ),
 			[ 'details' => $details ]
 		);
 	}

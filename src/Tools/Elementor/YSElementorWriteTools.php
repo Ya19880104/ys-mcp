@@ -625,10 +625,16 @@ final class YSElementorWriteTools {
 		if ( [] !== $errors ) {
 			return YSElementorRules::to_error( $errors );
 		}
-		if ( ! $literal_ok ) {
-			$gate = self::literal_gate( [ $new ], YSElementorRules::literal_fingerprints( $tree ), $warnings );
-			if ( true !== $gate ) {
-				return $gate;
+		// 1.4.0 補審 E：一律過守門（以前允許寫死樣式時整個跳過，短代碼、資料來源設定也一起放行）；
+		// 寫死的顏色在上面已經照管理員設定處理、寫過警告，守門轉成的同一句警告不重複列。
+		$gate_warnings = [];
+		$gate          = self::literal_gate( [ $new ], YSElementorRules::literal_fingerprints( $tree ), $gate_warnings );
+		if ( true !== $gate ) {
+			return $gate;
+		}
+		foreach ( $gate_warnings as $one ) {
+			if ( ! $literal_ok || 0 !== strpos( $one, '（管理員已允許，照寫）' ) ) {
+				$warnings[] = $one;
 			}
 		}
 		YSElementorTree::apply_at(
@@ -845,6 +851,19 @@ final class YSElementorWriteTools {
 		if ( $count > self::MAX_INSERT_NODES ) {
 			return new \WP_Error( 'too_many_elements', '這個元素含 ' . $count . ' 個子元素，超過一次複製的上限 ' . self::MAX_INSERT_NODES . '。' );
 		}
+		// 1.4.0 補審 E：複製出來的元素也過守門。複本是同一頁原有元素一字不改的拷貝（只換 ID），算頁面上原本就有的：
+		// 短代碼指紋綁元素 ID，複本的換成新 ID 後一併放行（照收並警告）；寫死的樣式、資料來源設定的指紋不看 ID，本來就放行。
+		$warnings = [];
+		$allowed  = YSElementorRules::literal_fingerprints( $tree );
+		foreach ( YSElementorRules::literal_fingerprints( [ $copy ] ) as $fp => $where ) {
+			if ( 0 === strpos( (string) $fp, YSElementorRules::SHORTCODE_FP ) ) {
+				$allowed[ $fp ] = $where;
+			}
+		}
+		$gate = self::literal_gate( [ $copy ], $allowed, $warnings );
+		if ( true !== $gate ) {
+			return $gate;
+		}
 		$ok = YSElementorTree::insert_at( $tree, array_slice( $path, 0, -1 ), (int) end( $path ) + 1, $copy );
 		if ( true !== $ok ) {
 			return $ok;
@@ -861,7 +880,7 @@ final class YSElementorWriteTools {
 				'element_id' => (string) $node['id'],
 				'copy_id'    => (string) $copy['id'],
 				'new_ids'    => $new_ids,
-			]
+			] + ( [] !== $warnings ? [ 'warnings' => $warnings ] : [] )
 		);
 	}
 

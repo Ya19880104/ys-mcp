@@ -418,14 +418,24 @@ final class YSPostLifecycleTools {
 		}
 		// 自訂欄位（含精選圖片 _thumbnail_id、範本 _wp_page_template）。
 		$copied = 0;
+		$metas  = [];
 		foreach ( get_post_meta( $source->ID ) as $key => $values ) {
 			$key = (string) $key;
 			if ( in_array( $key, self::DUPLICATE_SKIP_META, true ) || 0 === strpos( $key, '_wp_trash_' ) ) {
 				continue;
 			}
 			foreach ( (array) $values as $value ) {
+				$metas[ $key ][] = maybe_unserialize( $value );
 				add_post_meta( $new_id, $key, wp_slash( maybe_unserialize( $value ) ) );
 				++$copied;
+			}
+		}
+		// 1.4.0 補審：複製的自訂欄位也跑會讀資料的短代碼檢查。跟內文、摘要一樣以原文為準（原文就有、原樣複製的只警告）：
+		// 參數一個字都沒變，複本讀到的跟原文一樣；擋下來反而不能複製用 ACF、Elementor 短代碼的頁面。
+		if ( [] !== $metas ) {
+			$meta_warn = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $metas, $metas, 'meta' );
+			if ( is_array( $meta_warn ) ) {
+				$copy_warnings = array_merge( $copy_warnings, $meta_warn );
 			}
 		}
 		$post = get_post( $new_id );
@@ -837,6 +847,7 @@ final class YSPostLifecycleTools {
 	 *
 	 * 0.3.0-beta.10：修訂版的標題、內文、摘要跟目前的比（YSHtmlGuard）：目前內容就有的不安全 HTML 只警告，
 	 * 修訂版裡有、目前沒有的（還原會重新放回去的）拒收。以前不查，舊修訂版裡的 ‹script› 可以經 MCP 還原回來。
+	 * 1.4.0 補審：修訂版的 meta（還原時一起寫回）也查會讀資料的短代碼。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array{post: \WP_Post, rev: \WP_Post, warnings: string[]}|\WP_Error
@@ -857,6 +868,22 @@ final class YSPostLifecycleTools {
 		$warnings = [];
 		foreach ( [ 'post_title' => 'title', 'post_content' => 'content', 'post_excerpt' => 'excerpt' ] as $column => $label ) {
 			$check = YSHtmlGuard::check_document( (string) $rev->{$column}, (string) $post->{$column}, '修訂版 #' . $rev->ID . ' 的 ' . $label );
+			if ( is_wp_error( $check ) ) {
+				return $check;
+			}
+			$warnings = array_merge( $warnings, $check );
+		}
+		// 1.4.0 補審：還原也會寫回修訂版存的 meta（wp_post_revision_meta_keys 登錄的鍵；ACF、Elementor 會把自己的欄位、_elementor_data 存在修訂版、
+		// 還原時寫回）。修訂版的 meta 跟目前的值比，檢查會讀資料的短代碼：目前就有的只警告，修訂版裡有、目前沒有的拒收。
+		$rev_meta = [];
+		$now_meta = [];
+		foreach ( get_post_meta( $rev->ID ) as $key => $values ) {
+			$key              = (string) $key;
+			$rev_meta[ $key ] = array_map( 'maybe_unserialize', (array) $values );
+			$now_meta[ $key ] = get_post_meta( $post->ID, $key, false );
+		}
+		if ( [] !== $rev_meta ) {
+			$check = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $rev_meta, $now_meta, '修訂版 #' . $rev->ID . ' 的 meta' );
 			if ( is_wp_error( $check ) ) {
 				return $check;
 			}

@@ -432,6 +432,8 @@ final class YSElementorRules {
 
 	/**
 	 * 是不是寫死的顏色值（#hex、rgb()、hsl()）。var(…) 與空字串不算。
+	 * 1.4.0 補審 E：rgb()／hsl() 要整串是合法的 CSS 顏色（三或四個數字，逗號或空白分隔，可以有 % 與角度單位、「/ 透明度」），
+	 * 以前只看開頭，「rgb([jet_engine …])」也算顏色，管理員允許寫死顏色時就寫得進去。
 	 *
 	 * @param mixed $value 值。
 	 */
@@ -440,7 +442,12 @@ final class YSElementorRules {
 			return false;
 		}
 		$value = trim( $value );
-		return 1 === preg_match( '/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value ) || 1 === preg_match( '/^(rgb|rgba|hsl|hsla)\s*\(/i', $value );
+		if ( 1 === preg_match( '/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value ) ) {
+			return true;
+		}
+		$n = '[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|rad|grad|turn)?';
+		return 1 === preg_match( '/^(?:rgba?|hsla?)\(\s*' . $n . '(?:\s*,\s*' . $n . '){2,3}\s*\)$/i', $value )
+			|| 1 === preg_match( '/^(?:rgba?|hsla?)\(\s*' . $n . '(?:\s+' . $n . '){2}(?:\s*\/\s*' . $n . ')?\s*\)$/i', $value );
 	}
 
 	/**
@@ -503,18 +510,14 @@ final class YSElementorRules {
 						$out[ 'color:' . strtolower( $color ) ] = [ 'id' => $id, 'key' => 'styles' ];
 					}
 				}
-				// 1.4.0：設定裡會讀資料的短代碼（文字編輯器、短代碼元件、按鈕文字…任何字串；YSShortcodeGuard）。指紋只看短代碼本身：
-				// 頁面上原本就有的同一個短代碼照收（換到別的元素也算原本的），新的拒收。
-				// 1.4.0 第三次審查：沒有閉合的開頭（「[acf」）不分後面接什麼指紋都一樣，頁面上有一個就不限數量照收不行：
-				// 這種指紋綁元素、設定路徑與第幾個，數量變多（或換到別的元素）就算新的。
-				$open = [];
+				// 1.4.0：設定裡會讀資料的短代碼（文字編輯器、短代碼元件、按鈕文字…任何字串；YSShortcodeGuard）：頁面上原本就有的照收，新的拒收。
+				// 1.4.0 補審 E：指紋一律綁元素 ID、設定路徑（清單的第幾項不算）與第幾個：以前只看短代碼本身，頁面上任何地方有一個，
+				// 就能把同一個短代碼寫進別的元素、別的設定（洗成舊的）。換到別的元素、同一個位置變多、複製元素都算新的。
+				$slots = [];
 				foreach ( \YangSheep\MCP\Security\YSShortcodeGuard::scan_value( $settings ) as $f ) {
-					$fp = self::SHORTCODE_FP . $f['sig'];
-					if ( '1' === ( $f['open'] ?? '' ) ) {
-						$slot          = $id . '|' . $f['path'] . '|' . $f['sig'];
-						$open[ $slot ] = ( $open[ $slot ] ?? 0 ) + 1;
-						$fp            = self::SHORTCODE_FP . 'open|' . $slot . '#' . $open[ $slot ];
-					}
+					$slot           = $id . '|' . $f['path'] . '|' . $f['sig'];
+					$slots[ $slot ] = ( $slots[ $slot ] ?? 0 ) + 1;
+					$fp             = self::SHORTCODE_FP . $slot . '#' . $slots[ $slot ];
 					$out[ $fp ] = [
 						'id'   => $id,
 						'key'  => '' !== $f['path'] ? $f['path'] : 'settings',

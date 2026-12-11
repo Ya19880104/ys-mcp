@@ -200,7 +200,11 @@ final class YSWooCouponTools {
 				return new \WP_Error( 'ys_mcp_bad_code', $creating ? '新增優惠券要給 code（最多 100 字）。' : 'code 不能空白。' );
 			}
 			// 1.4.0 第五次審查 F1：代碼也不收會讀資料的短代碼（代碼會出現在購物車、訂單、通知信；跟目前的代碼比）。
-			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $code, $creating ? null : $coupon->get_code( 'edit' ), 'code' );
+			// 1.4.0 補審：set_code 會再跑一次 wc_format_coupon_code（再解一次實體，&amp;#x5B; 兩次就變回 [），
+			// 看實際存進去的值，與它再解開實體的樣子。
+			$stored = wc_format_coupon_code( $code );
+			$shown  = static fn( string $one ): array => [ $one, html_entity_decode( $one, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ];
+			$sc     = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $shown( $stored ), $creating ? null : $shown( (string) $coupon->get_code( 'edit' ) ), 'code' );
 			if ( is_wp_error( $sc ) ) {
 				return $sc;
 			}

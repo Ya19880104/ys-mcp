@@ -45,6 +45,9 @@
 - 開頭就是短代碼名稱、before／after 接成短代碼的檢查，也看拿掉標籤、反斜線、實體之後的樣子。
 - JetEngine 的 Gutenberg 區塊（`jet-engine/` 開頭）經文章、區塊工具寫入時一律不收新的，請改用 Elementor 或 JetEngine 工具；本來就有、屬性沒改的照收並警告。
 - Rank Math 的 SEO 欄位與全站設定、文章與商品匯入的文字欄位（SKU、屬性、新分類名稱、圖片替代文字、`rank_math`）、退款原因、優惠券代碼、新使用者姓名、選單名稱、Blocksy 設定字串、YS CART 修改原因、UpdraftPlus 備份標籤、訂單改狀態附帶的備註，也檢查會讀資料的短代碼。存檔前會清理的網址（選單自訂網址、`navigation-link-add` 的網址、商品匯入的 `external_url`、canonical）看清理後要存的值；照原字串存、輸出時才 `esc_url` 的網址（區塊的 `url` 屬性、Elementor 連結、Blocksy 網址設定、區塊綁定讀的 meta）另外照 `esc_url` 輸出的樣子（刪掉 `"`、`<>`、`\`、`^`、反引號、`{}`、換行與控制字元，刪 `%0d`、`%0a`，`;//` 換成 `://`）與 `rawurldecode` 後的樣子（`core/navigation-link` 輸出前會解碼）再看一次。帳號密碼段或主機有 `[`、`]`、`%5B`、`%5D` 的網址一律擋（`esc_url` 只把路徑之後的方括號換成 `%5B`、`%5D`，帳號密碼段與主機原樣保留；IPv6 位址照收）。
+- 短代碼檢查再補：`esc_url` 顯示用的 `&` → `&#038;`、`'` → `&#039;` 轉換後的網址也看（前段在網址後面又出現一次時方括號不會被編碼）；HTML 屬性的值解開實體（十六進位、HTML5 具名實體、JSON 的 `\u005b`）後再檢查，Interactivity API 的 `data-wp-context` 不收新的（原本就有的照收並警告）；JetEngine Dynamic Link 的 `added_to_store_url`、Maps Listing 的標記圖片網址解開實體後再檢查；核心 `[caption]` 這類會原樣回傳包住內容的短代碼拆開名稱的寫法也擋；`blocksy-restore` 的快照值也檢查（目前沒有、只在快照裡的拒收）。
+- Elementor：`element-set-style` 在管理員允許寫死色碼時也照樣檢查短代碼與資料來源設定，寫死的顏色只收合法的 CSS 顏色（`#hex`、`rgb()`、`rgba()`、`hsl()`、`hsla()` 的數值寫法）；頁面上原本就有的短代碼綁元素與設定位置，搬到別的元素或設定都算新的（`ys_mcp_data_shortcode`）；`element-duplicate` 同一頁一字不改的複本照收並警告。
+- 寫入點補查會讀資料的短代碼：優惠券代碼看 `set_code` 再解一次實體後實際存的值（`&amp;#x5B;` 兩次解開就是 `[`）；`revision-restore` 一起寫回的修訂版 meta（ACF、Elementor 存在修訂版的欄位）有、目前沒有的拒收；`block-pattern-insert` 主題或外掛提供的 pattern 不看不安全 HTML，但新的會讀資料的短代碼拒收；`post-duplicate` 複製的自訂欄位以原文為準，原文就有的照收並警告。
 - `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
 - JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
 

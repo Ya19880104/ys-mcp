@@ -1222,12 +1222,16 @@ try {
 		}
 	);
 	$b9_try(
-		'[12] JSON 裡的網址：Interactivity API 的 data-wp-context 帶 javascript:、設定值是 JSON 字串帶 javascript: 都拒收；一般的 data-wp-context 照收',
+		'[12] JSON 裡的網址：Interactivity API 的 data-wp-context 帶 javascript:、設定值是 JSON 字串帶 javascript: 都拒收；一般的 data-wp-context 新寫的也不收（1.4.0 補審 B，ys_mcp_data_shortcode），原本就有、沒改的照收並警告',
 		static function () use ( $b9_doc, $b9_unsafe, $b9_json ) {
-			$a = $b9_doc( '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"url":"javascript:alert(1)"}' . "'" . '><a data-wp-bind--href="context.url">x</a></div>', '' );
-			$b = YSHtmlGuard::check_value( [ 'cfg' => '{"link":"javascript:alert(1)"}' ], null, 'value' );
-			$c = $b9_doc( '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"open":false,"url":"https://example.com/"}' . "'" . '>x</div>', '' );
-			return is_wp_error( $a ) && is_wp_error( $b ) && $b9_unsafe === $b->get_error_code() && [] === $c ? true : $b9_json( [ $a, $b, $c ] );
+			$a   = $b9_doc( '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"url":"javascript:alert(1)"}' . "'" . '><a data-wp-bind--href="context.url">x</a></div>', '' );
+			$b   = YSHtmlGuard::check_value( [ 'cfg' => '{"link":"javascript:alert(1)"}' ], null, 'value' );
+			$ctx = '<div data-wp-interactive="ysmcp03" data-wp-context=' . "'" . '{"open":false,"url":"https://example.com/"}' . "'" . '>x</div>';
+			$c   = $b9_doc( $ctx, '' );
+			$d   = $b9_doc( $ctx, $ctx );
+			$ok  = is_wp_error( $a ) && is_wp_error( $b ) && $b9_unsafe === $b->get_error_code()
+				&& is_wp_error( $c ) && \YangSheep\MCP\Security\YSShortcodeGuard::CODE === $c->get_error_code() && is_array( $d ) && [] !== $d;
+			return $ok ? true : $b9_json( [ $a, $b, $c, $d ] );
 		}
 	);
 	$b9_try(

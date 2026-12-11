@@ -44,7 +44,7 @@
   - `typography`：`{ "typography": "secondary" }`。鍵是字型群組前綴（`widget-schema` 裡群組名稱去掉 `_typography`）。套用 Kit 字型時會一併拿掉這個群組原本寫死的字型設定。
   - `spacing`：`{ "_padding": { "unit": "px", "top": "20", "right": "20", "bottom": "20", "left": "20", "isLinked": true } }`。單位只能是 px、em、rem、%、vw、vh。
   - `device`：`tablet`、`mobile` 會改對應裝置的控制項（自動加 `_tablet`、`_mobile`）；Kit 字型不分裝置。
-- 寫死的色碼、字型預設拒收（`literal_color_rejected`、`literal_font_rejected`）。需要新顏色或字型，請使用者到 Elementor「網站設定 → 全站顏色／全站字型」新增，再用 `kit-get` 拿 id。
+- 寫死的色碼、字型預設拒收（`literal_color_rejected`、`literal_font_rejected`）。需要新顏色或字型，請使用者到 Elementor「網站設定 → 全站顏色／全站字型」新增，再用 `kit-get` 拿 id。管理員允許寫死色碼時（`allow_literal`），也只收 `#hex`、`rgb()`、`rgba()`、`hsl()`、`hsla()` 的數值寫法。
 - 用 `element-insert` 或 `page-write` 寫新元素時，顏色字型也要寫成 Kit 參照：在 `settings.__globals__` 放 `"title_color": "globals/colors?id=primary"`、`"typography_typography": "globals/typography?id=secondary"`。
 - Elementor 4 的原子元件（`widgets-list` 的 `is_atomic: true`）樣式存在 styles／classes，這個工具包不改它的樣式。
 
@@ -84,6 +84,7 @@
 | `[widget_at_root]`、`[bad_parent]` | 元素放錯位置 | 照「元素結構」調整上層 |
 | `[unsafe_html]`、`[forbidden_setting]` | 有 script、style、事件屬性，或自訂 CSS、自訂屬性 | 拿掉；這些不開放 |
 | `[masked_value]` | 把讀到的遮蔽字串寫回 | 不要送那個欄位（沒送就不會改） |
+| `[ys_mcp_data_shortcode]` | 設定裡有會讀資料的短代碼（`[jet_engine]`、`[acf]`…）；頁面上原本就有的，搬到別的元素或設定也算新的 | 拿掉；要顯示欄位用動態標籤。原本就有的留在原元素、原設定照收（`element-duplicate` 整個複製照收並警告） |
 | `[dynamic_tag_rejected]` | 直接寫了新的 `__dynamic__` 字串 | 改用 `dynamic`（`element-set-content` 參數，或 insert／page-write 元素物件上的 `dynamic` 鍵）；原本就有的 `__dynamic__` 原樣帶回會保留 |
 | `dynamic_*` 開頭的錯誤 | 動態標籤沒過檢查（標籤不開放、控制項不支援、欄位不存在…） | 看指引 `elementor-dynamic` 的錯誤表 |
 | `datasource_*` 開頭的錯誤 | JetEngine Dynamic Field／Image／Link、Listing Grid 這類自己取資料的元件，資料來源設定沒過檢查（來源、callback、巨集、查詢不開放，欄位不存在…） | 看指引 `elementor-dynamic` 的「會自己取資料的元件」；原本就有的設定原樣帶回會保留 |
