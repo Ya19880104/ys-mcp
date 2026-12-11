@@ -1816,14 +1816,19 @@ try {
 	$left_a = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_title LIKE %s", $like ) ); // phpcs:ignore
 	$t_ok( '[11] 測試圖片已刪除（剩 ' . $left_a . '）', 0 === $left_a );
 	if ( $t_gid > 0 ) {
-		$g1 = YSCartTabTools::global_get( [] );
-		$gk = [];
+		$g1   = YSCartTabTools::global_get( [] );
+		$gk   = [];
+		$gdel = [ $t_gid ];
 		foreach ( (array) ( $g1['tabs'] ?? [] ) as $tab ) {
-			if ( 'g' . $t_gid !== (string) ( $tab['key'] ?? '' ) ) {
+			// 第 18 組「讀不回」測項沒換回時留下的列（標題有標記）一起刪，舊版對照跑完也不留。
+			$own = 0 === strpos( (string) ( $tab['label'] ?? '' ), 'ysmcp03 讀不回' ) && (int) ( $tab['id'] ?? 0 ) > 0;
+			if ( $own ) {
+				$gdel[] = (int) $tab['id'];
+			} elseif ( 'g' . $t_gid !== (string) ( $tab['key'] ?? '' ) ) {
 				$gk[] = [ 'key' => (string) $tab['key'] ];
 			}
 		}
-		$gd = YSCartTabTools::global_update( [ 'tabs' => $gk, 'delete' => [ $t_gid ], 'expected_hash' => (string) ( $g1['hash'] ?? '' ) ] );
+		$gd = YSCartTabTools::global_update( [ 'tabs' => $gk, 'delete' => array_values( array_unique( $gdel ) ), 'expected_hash' => (string) ( $g1['hash'] ?? '' ) ] );
 		$t_ok( '[11] 測試全域頁籤已刪除，全域頁籤表讀回和原值相同', ! is_wp_error( $gd ) && $t_gmd5() === $t_g0, $t_msg( $gd ) );
 	}
 	if ( $t_agent > 0 ) {
