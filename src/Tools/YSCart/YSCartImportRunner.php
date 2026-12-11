@@ -148,7 +148,7 @@ final class YSCartImportRunner {
 			$out['written'][] = $step;
 		}
 		if ( null !== $out['failed_step'] ) {
-			// 1.4.0 複審 D2 L5-2：YS CART 回報停在半路（可能已寫入）的那一步標 uncertain，不標 failed（failed＝這一列沒有寫入，AI 會直接重送）。
+			// 1.4.0 複審 D2 L5-2：YS CART 回報停在半路（可能已寫入）的那一步標 uncertain，不標 failed（failed＝這一列沒有寫入，呼叫端會直接重送）。
 			// 這一步本身寫了一部分（商品本體已存、子項目沒存好、前幾項庫存已調）也算 partial。
 			if ( $unsure ) {
 				$out['result'] = 'uncertain';

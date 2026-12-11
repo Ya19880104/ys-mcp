@@ -296,7 +296,7 @@ final class YSCartImportTools {
 					'media_ids'   => implode( ',', YSCartImportRunner::media_ids( (array) ( $r['media'] ?? [] ) ) ),
 				];
 			}
-			// 1.4.0 複審 D2 L5-2：有停在半路（可能已寫入）的列時不能說「沒有寫入任何商品」（AI 會整批重送）。
+			// 1.4.0 複審 D2 L5-2：有停在半路（可能已寫入）的列時不能說「沒有寫入任何商品」（呼叫端會整批重送）。
 			if ( $c['uncertain'] > 0 ) {
 				return new \WP_Error(
 					'ys_mcp_yscart_uncertain',

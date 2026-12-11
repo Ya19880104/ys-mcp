@@ -195,7 +195,7 @@ final class YSCartProductTools {
 	/**
 	 * 1.4.0 複審 D2 L5-7：新增商品時 YS CART 停在半路（form_halt()）：商品可能已經建立。導回網址有 id 就用它，沒有就找這次送出之後
 	 * 才出現的同 SKU（沒有 SKU 時同名稱）商品；找到就照存好的路徑讀回再檢查（有新的會讀資料的短代碼就整筆刪掉），
-	 * 再回 ys_mcp_yscart_uncertain 並帶商品 ID；找不到也回 ys_mcp_yscart_uncertain（不當成沒建立，AI 重送會多建一件）。
+	 * 再回 ys_mcp_yscart_uncertain 並帶商品 ID；找不到也回 ys_mcp_yscart_uncertain（不當成沒建立，呼叫端重送會多建一件）。
 	 *
 	 * @param array{saved: bool, part: string, text: string} $halt    form_halt()。
 	 * @param int                                             $id      導回網址的商品 ID（沒有＝0）。
