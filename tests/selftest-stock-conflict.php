@@ -2499,7 +2499,7 @@ $sc_try( '[J2] 品牌新增：YS CART 回「品牌儲存結果尚未確認」（
 		$n = $sc_x[ 'j2_' . $core . '_none' ];
 		$d = $r instanceof \WP_Error ? (array) $r->get_error_data() : [];
 		if ( ! $sc_unconfirmed( $r, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「新品牌」', 'yscart-admin-form-get（kind=brand，id=6）', '不要再建立一次' ] ) || 6 !== ( $d['id'] ?? null )
-			|| ! $sc_unconfirmed( $n, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '沒有比送出前新的品牌', 'yscart-brands-list（search 帶這次的名稱）', '不要再建立一次' ] ) || false !== strpos( $sc_dump( $n ), '#6' ) ) {
+			|| ! $sc_unconfirmed( $n, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '沒有比送出前新的品牌', 'yscart-brands-list（search 帶「新品牌」）', '不要再建立一次' ] ) || false !== strpos( $sc_dump( $n ), '#6' ) ) {
 			$ok = false;
 			$sc_say( $core . '：' . $sc_dump( $r ) . ' ／ ' . $sc_dump( $n ) );
 		}
@@ -2644,7 +2644,7 @@ $sc_try( '[J6] 品牌新增「儲存結果尚未確認」、送出前讀最大 I
 	foreach ( [ 'old', 'v305' ] as $core ) {
 		$n = $sc_x[ 'j6_none_' . $core ];
 		$w = $sc_x[ 'j6_wrote_' . $core ];
-		if ( ! $sc_unconfirmed( $n, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '送出前', '沒辦法判斷', 'yscart-brands-list（search 帶這次的名稱）', '不要再建立一次' ] )
+		if ( ! $sc_unconfirmed( $n, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '送出前', '沒辦法判斷', 'yscart-brands-list（search 帶「新品牌」）', '不要再建立一次' ] )
 			|| false !== strpos( $sc_dump( $n ), '比送出前新的' ) || false !== strpos( $sc_dump( $n ), '#5' ) || false !== strpos( $sc_dump( $n ), 'yscart-brand-save' ) || isset( $sc_edata( $n )['id'] )
 			|| ! $sc_brand_this( $w, [ '#5', '比送出前新的' ] ) ) {
 			$ok = false;
@@ -2658,7 +2658,7 @@ $sc_try( '[J7] 品牌新增「儲存結果尚未確認」、這次沒寫進去�
 	foreach ( [ 'old', 'v305' ] as $core ) {
 		$o = $sc_x[ 'j7_other_' . $core ];
 		$s = $sc_x[ 'j7_same_' . $core ];
-		if ( ! $sc_unconfirmed( $o, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「別人的品牌」', '名稱跟這次送的不同', 'yscart-brands-list（search 帶這次的名稱）' ] )
+		if ( ! $sc_unconfirmed( $o, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「別人的品牌」', '名稱跟這次送的不同', 'yscart-brands-list（search 帶「新品牌」）' ] )
 			|| false !== strpos( $sc_dump( $o ), '可能就是這次建立的' ) || false !== strpos( $sc_dump( $o ), 'yscart-brand-save' ) || isset( $sc_edata( $o )['id'] )
 			|| ! $sc_unconfirmed( $s, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '品牌 #6「新品牌」', '名稱跟這次送的一樣', '可能就是這次建立的', '也可能是別人同時建的', 'yscart-admin-form-get（kind=brand，id=6）', '不要再建立一次' ] )
 			|| false !== strpos( $sc_dump( $s ), 'yscart-brand-save' ) || isset( $sc_edata( $s )['id'] ) || 6 !== ( $sc_edata( $s )['candidate'] ?? null ) ) {
@@ -2697,7 +2697,7 @@ $sc_nonum = [
 		'name'  => 'brand_name',
 		'title' => 'name',
 		'keep'  => [ 5 => $sc_brand_row( 5, '既有品牌' ) ],
-		'tool'  => 'yscart-brands-list（search 帶這次的名稱）',
+		'tool'  => 'yscart-brands-list（search 帶「這次的名稱」）',
 		'edit'  => 'yscart-brand-save',
 		'tests' => [ 'clean', 'red', 'same', 'url' ],
 		'ided'  => static fn( int $id ): string => $sc_brand_form( $id, '這次的名稱' ),
@@ -2709,7 +2709,7 @@ $sc_nonum = [
 		'name'  => 'campaign_name',
 		'title' => 'campaign_name',
 		'keep'  => $GLOBALS['wpdb']->tables['wp_ys_ec_credit_campaigns'],
-		'tool'  => 'yscart-promotions-list（kind=credit_campaign，search 帶這次的名稱）',
+		'tool'  => 'yscart-promotions-list（kind=credit_campaign，search 帶「這次的名稱」）',
 		'edit'  => 'yscart-promotion-update',
 		'tests' => [ 'clean', 'red', 'same', 'url', 'zero' ],
 		'ided'  => static fn( int $id ): string => (string) preg_replace( '#^<html><body><div class="wrap">|</div></body></html>$#', '', str_replace( '<input type="hidden" name="_ys_ec_credit_campaign_nonce" value="n-cc">', '<input type="hidden" name="_ys_ec_credit_campaign_nonce" value="n-cc"><input type="hidden" name="campaign_id" value="' . $id . '">', $sc_cc_form( '這次的名稱', '' ) ) ),
@@ -2722,7 +2722,7 @@ $sc_nonum = [
 		'name'  => 'code',
 		'title' => 'code',
 		'keep'  => $GLOBALS['wpdb']->tables['wp_ys_ec_coupons'],
-		'tool'  => 'yscart-promotions-list（kind=coupon，search 帶這次的名稱）',
+		'tool'  => 'yscart-promotions-list（kind=coupon，search 帶「這次的名稱」）',
 		'edit'  => 'yscart-promotion-update',
 		'tests' => [ 'clean', 'same' ],
 		'ided'  => null,
@@ -2773,9 +2773,10 @@ $sc_nonum_go = static function ( string $core, string $kind, string $landing, bo
 				}
 				$sent->yes = true;
 				if ( 'zero' !== $landing && 'lost' !== $landing ) {
+					// YS CART 存名稱前用 sanitize_text_field() 整理（壓空白、去前後空白、< 轉義）。
 					$GLOBALS['wpdb']->tables[ $k['table'] ][ $new ] = [
 						'id'        => $new,
-						$k['title'] => $name,
+						$k['title'] => sanitize_text_field( $name ),
 					];
 				}
 				if ( null !== $other ) {
@@ -3091,7 +3092,7 @@ $sc_x['j13_cc_wrote']        = $sc_cc_url_go( true, -1, '這次的活動', '這�
 $sc_x['j13_cc_wrote_spaced'] = $sc_cc_url_go( true, -1, '春節 雙倍', '春節  雙倍' );
 $sc_try( '[J13] YS CART 說存好了但不一定寫進去：會員等級（3.0.2 以前一律印已儲存）資料表沒寫進去、讀寫一直失敗、沒送名稱都不回已建立，回 uncertain、下一步用列表找；品牌、優惠券資料表裡只有別人的那一筆也一樣；購物金活動（3.0.2 以前）網址上的 ID 讀回名稱對不上就不採用、導到的編輯頁也不看；對照：真的寫進去照舊', static function () use ( $sc_x, $sc_nonum, $sc_cc_old_id, $sc_unconfirmed, $sc_text_of, $sc_edata, $sc_dump, $sc_say ): bool {
 	$bad  = [];
-	$tier = 'yscart-promotions-list（kind=member_tier，search 帶這次的名稱）';
+	$tier = 'yscart-promotions-list（kind=member_tier，search 帶「這次的等級」）';
 	$none = static fn( $r, string $t ): bool => false === strpos( $t, '已建立，' ) && false === strpos( $t, '#' ) && false === strpos( $t, '既有' ) && [] === $sc_edata( $r );
 	$r    = $sc_x['j13_tier_lost'];
 	if ( ! ( $sc_unconfirmed( $r, [ '回了已儲存的提示', '讀回資料表確認不了這次的會員等級有寫進去', '沒有名稱是「這次的等級」的會員等級', '這次沒有拿到新紀錄的編號', $tier ] ) && $none( $r, $sc_text_of( $r ) ) ) ) {
@@ -3102,7 +3103,7 @@ $sc_try( '[J13] YS CART 說存好了但不一定寫進去：會員等級（3.0.2
 		$bad[] = '讀寫一直失敗＝' . $sc_dump( $r );
 	}
 	$r = $sc_x['j13_tier_noname'];
-	if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的會員等級有寫進去', '這次送出的欄位裡也沒有名稱', $tier ] ) && $none( $r, $sc_text_of( $r ) ) ) ) {
+	if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的會員等級有寫進去', '這次送出的欄位裡也沒有名稱', 'yscart-promotions-list（kind=member_tier，search 帶這次的名稱）' ] ) && $none( $r, $sc_text_of( $r ) ) ) ) {
 		$bad[] = '沒送名稱＝' . $sc_dump( $r );
 	}
 	$r = $sc_x['j13_tier_wrote'];
@@ -3126,7 +3127,7 @@ $sc_try( '[J13] YS CART 說存好了但不一定寫進去：會員等級（3.0.2
 	foreach ( [ 'old', 'v305' ] as $core ) {
 		[ $r, $new ] = $sc_x[ 'j13_lost_dupe_brand_' . $core ];
 		$d           = $sc_dump( $r );
-		if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的品牌有寫進去', '比送出前新的品牌沒有一筆名稱是「既有品牌」', $sc_nonum['brand']['tool'] ] )
+		if ( ! ( $sc_unconfirmed( $r, [ '讀回資料表確認不了這次的品牌有寫進去', '比送出前新的品牌沒有一筆名稱是「既有品牌」', 'yscart-brands-list（search 帶「既有品牌」）' ] )
 			&& false === strpos( $d, '#5' ) && false === strpos( $d, '#' . ( $new + 1 ) ) && false === strpos( $sc_text_of( $r ), '已建立，' ) ) ) {
 			$bad[] = $core . ' 送的名稱跟送出前就有的那一筆一樣＝' . $d;
 		}
@@ -3135,18 +3136,60 @@ $sc_try( '[J13] YS CART 說存好了但不一定寫進去：會員等級（3.0.2
 	if ( ! ( $r instanceof \WP_Error && 'ys_mcp_yscart_write_refused' === $r->get_error_code() && false !== strpos( $r->get_error_message(), 'YS CART 沒有建立購物金活動' ) ) ) {
 		$bad[] = '網址上的 ID 是不存在的那一筆＝' . $sc_dump( $r );
 	}
-	foreach ( [ 'j13_cc_old' => '讀回那一筆，沒有對上這次送的名稱', 'j13_cc_old_noname' => '這次送出的欄位裡沒有名稱，沒辦法核對那一筆', 'j13_cc_wrote_spaced' => '讀回那一筆，沒有對上這次送的名稱' ] as $key => $says ) {
+	foreach ( [ 'j13_cc_old' => [ '讀回那一筆，沒有對上這次送的名稱', 'search 帶「這次的活動」' ], 'j13_cc_old_noname' => [ '這次送出的欄位裡沒有名稱，沒辦法核對那一筆', 'search 帶這次的名稱' ] ] as $key => [ $says, $search ] ) {
 		[ $r, $new ] = $sc_x[ $key ];
 		$t           = $sc_text_of( $r );
-		$id          = 'j13_cc_wrote_spaced' === $key ? $new : $sc_cc_old_id;
-		if ( ! ( $sc_unconfirmed( $r, [ 'YS CART 導回的網址上帶的 ID 是 ' . $id . '，這版 YS CART 存檔不檢查有沒有寫進去，網址上的 ID 可能是舊的', $says, '不當成這次建立的', 'yscart-promotions-list（kind=credit_campaign，search 帶這次的名稱）' ] )
+		if ( ! ( $sc_unconfirmed( $r, [ 'YS CART 導回的網址上帶的 ID 是 ' . $sc_cc_old_id . '，這版 YS CART 存檔不檢查有沒有寫進去，網址上的 ID 可能是舊的', $says, '不當成這次建立的', 'yscart-promotions-list（kind=credit_campaign，' . $search . '）' ] )
 			&& false === strpos( $t, '已建立，' ) && false === strpos( $t, '週年慶加碼' ) && [] === $sc_edata( $r ) ) ) {
 			$bad[] = $key . '＝' . $sc_dump( $r );
 		}
 	}
-	[ $r, $new ] = $sc_x['j13_cc_wrote'];
-	if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && '這次的活動' === ( $r['record']['campaign_name'] ?? null ) && ! isset( $r['warnings'] ) ) ) {
-		$bad[] = '真的寫進去＝' . $sc_dump( $r );
+	// 真的寫進去：網址上的 ID 讀回名稱對得上就採用；送的名稱有連續空白、YS CART 存成整理後的也算對得上（兩邊都用 sanitize_text_field 整理）。
+	foreach ( [ 'j13_cc_wrote' => '這次的活動', 'j13_cc_wrote_spaced' => '春節 雙倍' ] as $key => $stored ) {
+		[ $r, $new ] = $sc_x[ $key ];
+		if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && $stored === ( $r['record']['campaign_name'] ?? null ) && ! isset( $r['warnings'] ) ) ) {
+			$bad[] = $key . ' 真的寫進去＝' . $sc_dump( $r );
+		}
+	}
+	if ( [] !== $bad ) {
+		$sc_say( implode( ' ／ ', $bad ) );
+	}
+	return [] === $bad;
+} );
+
+// J16：名稱比對都先用 sanitize_text_field() 整理送的名稱（跟 YS CART 存名稱的做法一樣）。核心版本不明（照舊版），品牌新增導回列表、
+// 網址和頁面上都沒有 ID、比送出前新的只有這次那一筆：送的名稱前後有空白、中間有連續空白、有 <，YS CART 存整理後的名稱，
+// 照名稱相符回已建立＋candidate，列表找的名稱用整理後的；不能因為字面不同就改回待核對。新舊兩版核心各跑一次。
+foreach ( [ 'old', 'v305' ] as $sc_core ) {
+	foreach ( [ 'trim' => ' 這次的名稱 ', 'gap' => '春節  雙倍', 'lt' => 'A < B' ] as $sc_key => $sc_name ) {
+		$sc_x[ 'j16_' . $sc_key . '_' . $sc_core ] = $sc_nonum_go( $sc_core, 'brand', 'clean', false, null, $sc_name );
+		// 品牌「儲存結果尚未確認」（重畫表單 brand_id=0）、這次那一筆用整理後的名稱存進去 #6。
+		$sc_x[ 'j16_unsure_' . $sc_key . '_' . $sc_core ] = $sc_brand_go(
+			$sc_core,
+			false,
+			static function ( string $name ) use ( $sc_brand_row ): int {
+				$GLOBALS['wpdb']->tables['wp_ys_ec_brands'][6] = $sc_brand_row( 6, sanitize_text_field( $name ) );
+				return 0;
+			},
+			[ 'brand_name' => $sc_name ]
+		);
+	}
+}
+$sc_try( '[J16] 名稱比對先用 sanitize_text_field() 整理送的名稱：前後空白、連續空白、< 被 YS CART 整理後存進去，照名稱相符回已建立＋candidate，列表找的名稱用整理後的；「儲存結果尚未確認」那條路也一樣（新舊兩版核心）', static function () use ( $sc_x, $sc_unconfirmed, $sc_edata, $sc_dump, $sc_say ): bool {
+	$bad = [];
+	foreach ( [ 'old', 'v305' ] as $core ) {
+		foreach ( [ 'trim' => '這次的名稱', 'gap' => '春節 雙倍', 'lt' => 'A &lt; B' ] as $key => $stored ) {
+			[ $r, $new ] = $sc_x[ 'j16_' . $key . '_' . $core ];
+			$w           = is_array( $r ) ? implode( ' ', (array) ( $r['warnings'] ?? [] ) ) : '';
+			if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && array_key_exists( 'id', $r ) && null === $r['id'] && $new === ( $r['candidate'] ?? null )
+				&& false !== strpos( $w, '品牌 #' . $new . '「' . $stored . '」' ) && false !== strpos( $w, 'yscart-brands-list（search 帶「' . $stored . '」）' ) ) ) {
+				$bad[] = $core . ' ' . $key . '＝' . $sc_dump( $r );
+			}
+			$u = $sc_x[ 'j16_unsure_' . $key . '_' . $core ];
+			if ( ! ( $sc_unconfirmed( $u, [ '品牌 #6「' . $stored . '」', '名稱跟這次送的一樣', 'yscart-admin-form-get（kind=brand，id=6）' ] ) && 6 === ( $sc_edata( $u )['candidate'] ?? null ) ) ) {
+				$bad[] = $core . ' 儲存結果尚未確認 ' . $key . '＝' . $sc_dump( $u );
+			}
+		}
 	}
 	if ( [] !== $bad ) {
 		$sc_say( implode( ' ／ ', $bad ) );
@@ -3202,8 +3245,8 @@ $sc_try( '[J10] 品牌新增，送出前讀得到最大 ID、送出後讀品牌�
 		$u = $sc_x[ 'j10_unsure_' . $core ];
 		$l = $sc_x[ 'j10_landed_' . $core ];
 		$n = static fn( $r ): bool => false === strpos( $sc_dump( $r ), '#5' ) && false === strpos( $sc_dump( $r ), '#6' ) && [] === $sc_edata( $r );
-		if ( ! $sc_unconfirmed( $u, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '送出後讀品牌的資料表找新的那一筆時，資料庫沒有正常回覆', 'yscart-brands-list（search 帶這次的名稱）', '不要再建立一次' ] ) || ! $n( $u )
-			|| ! $sc_unconfirmed( $l, [ '這次建立品牌已經送出', '讀品牌的資料表找新的那一筆時，資料庫沒有正常回覆', 'yscart-brands-list（search 帶這次的名稱）', '不要再建立一次' ] ) || ! $n( $l ) || false !== strpos( $sc_dump( $l ), 'YS CART：' ) ) {
+		if ( ! $sc_unconfirmed( $u, [ '（YS CART：' . $sc_brand_unconfirmed . '）', '送出後讀品牌的資料表找新的那一筆時，資料庫沒有正常回覆', 'yscart-brands-list（search 帶「新品牌」）', '不要再建立一次' ] ) || ! $n( $u )
+			|| ! $sc_unconfirmed( $l, [ '這次建立品牌已經送出', '讀品牌的資料表找新的那一筆時，資料庫沒有正常回覆', 'yscart-brands-list（search 帶「新品牌」）', '不要再建立一次' ] ) || ! $n( $l ) || false !== strpos( $sc_dump( $l ), 'YS CART：' ) ) {
 			$ok = false;
 			$sc_say( $core . '：' . $sc_dump( $u ) . ' ／ ' . $sc_dump( $l ) );
 		}
@@ -3296,7 +3339,7 @@ $sc_try( '[J11] 購物金活動新增，YS CART 3.0.2 回 warning 語氣的「�
 		$o = '#' . ( $sc_cc_new + 1 );
 		if ( ! $sc_unconfirmed( $w, [ '（YS CART：' . $sc_cc_unsure . '）', '購物金活動 #' . $sc_cc_new . '「這次的活動」', 'yscart-admin-form-get（kind=credit_campaign，id=' . $sc_cc_new . '）', '不要再建立一次', 'yscart-promotion-update（id=' . $sc_cc_new . '）' ] )
 			|| $sc_cc_new !== ( $sc_edata( $w )['id'] ?? null ) || false !== strpos( $sc_dump( $w ), $o ) || false !== strpos( $sc_dump( $w ), '別人建的' )
-			|| ! $sc_unconfirmed( $z, [ '（YS CART：' . $sc_cc_unsure . '）', '購物金活動 ' . $o . '「別人建的」', '名稱跟這次送的不同', 'yscart-promotions-list（kind=credit_campaign，search 帶這次的名稱）', '不要再建立一次' ] )
+			|| ! $sc_unconfirmed( $z, [ '（YS CART：' . $sc_cc_unsure . '）', '購物金活動 ' . $o . '「別人建的」', '名稱跟這次送的不同', 'yscart-promotions-list（kind=credit_campaign，search 帶「這次的活動」）', '不要再建立一次' ] )
 			|| false !== strpos( $sc_dump( $z ), '可能就是這次建立的' ) || false !== strpos( $sc_dump( $z ), 'yscart-promotion-update' ) || isset( $sc_edata( $z )['id'] ) ) {
 			$ok = false;
 			$sc_say( $core . '：' . $sc_dump( $w ) . ' ／ ' . $sc_dump( $z ) );
@@ -3464,7 +3507,7 @@ $sc_try( '[J4] 導頁之後讀回本身失敗（重開表單讀不到、讀資�
 		'j4_record_'   => [ $sc_cc_read, [ '修改購物金活動 #3', '讀回失敗', 'yscart-admin-form-get（kind=credit_campaign，id=3）', '已經是要的就不用再送' ] ],
 		'j4_settings_' => [ $sc_cs_read, [ '讀回失敗', 'yscart-settings-get（section=credit_settings）', '已經是要的就不用再送' ] ],
 		'j4_birthday_' => [ $sc_mb_read, [ '修改會員 #3 的生日', '讀回失敗', 'yscart-customer-get（customer_id=3）', '已經是要的就不用再送' ] ],
-		'j4_create_'   => [ $sc_cc_read, [ '建立購物金活動', '讀回失敗', 'yscart-promotions-list（kind=credit_campaign，search 帶這次的名稱）', '不要再建立一次' ] ],
+		'j4_create_'   => [ $sc_cc_read, [ '建立購物金活動', '讀回失敗', 'yscart-promotions-list（kind=credit_campaign，search 帶「新會員加碼」）', '不要再建立一次' ] ],
 	];
 	$ok = true;
 	foreach ( $want as $k => [ $red, $parts ] ) {
@@ -3523,22 +3566,29 @@ $sc_try( '[J5] 空表時建立品牌（MAX(id) 是 NULL、資料庫沒有回錯�
 } );
 
 // J14：核心 3.0.2 起購物金活動存檔會檢查有沒有寫進去，導回網址上的 ID 就是這次的那一筆，不再讀回核對名稱
-// （YS CART 存名稱時會整理空白，跟送的不一定一字不差）。定義核心版本之後收不回來，這一格要放在最後。
+// （YS CART 存名稱時會整理空白，跟送的不一定一字不差；送出後別人馬上改了名稱也一樣）。定義核心版本之後收不回來，這一格要放在最後。
 define( 'YS_ECOMMERCE_VERSION', '3.0.2' );
 $GLOBALS['wpdb']->tables['wp_ys_ec_credit_campaigns'] = $sc_cc_keep;
 $sc_x['j14_cc_wrote_spaced'] = $sc_cc_url_go( true, -1, '春節 雙倍', '春節  雙倍' );
-$sc_try( '[J14] 核心 3.0.2 的購物金活動新增：導回網址上帶這次的 ID、存成的名稱空白跟送的不同 → 照網址的 ID 回建立成功，不讀回核對名稱', static function () use ( $sc_x, $sc_dump, $sc_say ): bool {
-	[ $r, $new ] = $sc_x['j14_cc_wrote_spaced'];
-	$ok          = is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && '春節 雙倍' === ( $r['record']['campaign_name'] ?? null ) && ! isset( $r['warnings'] );
-	if ( ! $ok ) {
-		$sc_say( $sc_dump( $r ) );
+$sc_x['j14_cc_renamed']      = $sc_cc_url_go( true, -1, '別人改過的名稱', '這次的活動' );
+$sc_try( '[J14] 核心 3.0.2 的購物金活動新增：導回網址上帶這次的 ID、存成的名稱空白跟送的不同、或讀回時已經被別人改名 → 照網址的 ID 回建立成功，不讀回核對名稱、不加名稱的警告', static function () use ( $sc_x, $sc_dump, $sc_say ): bool {
+	$bad = [];
+	foreach ( [ 'j14_cc_wrote_spaced' => '春節 雙倍', 'j14_cc_renamed' => '別人改過的名稱' ] as $key => $stored ) {
+		[ $r, $new ] = $sc_x[ $key ];
+		if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && $new === ( $r['id'] ?? null ) && $stored === ( $r['record']['campaign_name'] ?? null ) && ! isset( $r['warnings'] ) ) ) {
+			$bad[] = $key . '＝' . $sc_dump( $r );
+		}
 	}
-	return $ok;
+	if ( [] !== $bad ) {
+		$sc_say( implode( ' ／ ', $bad ) );
+	}
+	return [] === $bad;
 } );
 // J15（接在 J14 後面，核心版本是 3.0.2）：核心 3.0.2 起存好才導回 saved=1。導回網址是 saved=1（不帶 id）、送出前讀得到最大 ID、
-// 比送出前新的剛好一筆、名稱相符時，那一筆只能是這次的，照它回建立成功、帶 id。任一條件不成立照舊：
-// 新的兩筆以上（別人也建了，名稱不同、相同各一）、送出前讀最大 ID 失敗、沒導頁（優惠券同一頁成功提示）、導回網址沒有 saved=1（購物金活動列表）、
-// 網址帶 id=0、新的那一筆名稱不同（這次的沒寫進去）。新舊兩版核心各跑一次。
+// 比送出前新的剛好一筆時，那一筆只能是這次的，照它回建立成功、帶 id，不比名稱（YS CART 存名稱前會整理）；存的名稱跟送的不同時 warnings 寫出存的名稱。
+// 任一條件不成立照舊：新的兩筆以上（別人也建了，名稱不同、相同各一）、送出前讀最大 ID 失敗、沒導頁（優惠券同一頁成功提示）、
+// 導回網址沒有 saved=1（購物金活動列表）、網址帶 id=0。saved=1 是 YS CART 確認寫進去，不再用名稱讀資料表擋已建立（送出前讀最大 ID 失敗那格）。
+// 送的名稱有連續空白、前後空白、< 時，YS CART 存整理後的名稱。新舊兩版核心各跑一次。
 foreach ( [ 'old', 'v305' ] as $sc_core ) {
 	foreach ( $sc_nonum as $sc_kind => $sc_k ) {
 		$GLOBALS['wpdb']->tables[ $sc_k['table'] ] = $sc_k['keep'];
@@ -3550,9 +3600,14 @@ foreach ( [ 'old', 'v305' ] as $sc_core ) {
 	$sc_x[ 'j15_coupon_' . $sc_core ]  = $sc_nonum_go( $sc_core, 'coupon', 'clean', false, null );
 	$sc_x[ 'j15_cc_list_' . $sc_core ] = $sc_nonum_go( $sc_core, 'credit_campaign', 'clean', false, null );
 	$sc_x[ 'j15_cc_zero_' . $sc_core ] = $sc_nonum_go( $sc_core, 'credit_campaign', 'zero', false, '這次的名稱' );
-	$sc_x[ 'j15_lost_' . $sc_core ]    = $sc_nonum_go( $sc_core, 'brand', 'lost', false );
+	$sc_x[ 'j15_lost_' . $sc_core ]       = $sc_nonum_go( $sc_core, 'brand', 'lost', false );
+	$sc_x[ 'j15_lost_nomax_' . $sc_core ] = $sc_nonum_go( $sc_core, 'brand', 'lost', true );
+	$sc_x[ 'j15_gap_' . $sc_core ]         = $sc_nonum_go( $sc_core, 'brand', 'clean', false, null, '春節  雙倍' );
+	$sc_x[ 'j15_gap_nomax_' . $sc_core ]   = $sc_nonum_go( $sc_core, 'brand', 'clean', true, null, '春節  雙倍' );
+	$sc_x[ 'j15_lt_' . $sc_core ]         = $sc_nonum_go( $sc_core, 'brand', 'clean', false, null, 'A < B' );
+	$sc_x[ 'j15_trim_' . $sc_core ]       = $sc_nonum_go( $sc_core, 'brand', 'clean', false, null, ' 這次的名稱 ' );
 }
-$sc_try( '[J15] 核心 3.0.2 的新增：導回 saved=1、送出前讀得到最大 ID、比送出前新的剛好一筆、名稱相符 → 那一筆就是這次的，回建立成功帶 id；新的兩筆以上、送出前讀最大 ID 失敗、沒導頁、沒有 saved=1、網址 id=0、名稱不同時照舊不帶 id（新舊兩版核心）', static function () use ( $sc_x, $sc_text_of, $sc_dump, $sc_say ): bool {
+$sc_try( '[J15] 核心 3.0.2 的新增：導回 saved=1、送出前讀得到最大 ID、比送出前新的剛好一筆 → 那一筆就是這次的，回建立成功帶 id，不比名稱、存的名稱不同時寫出來；新的兩筆以上、送出前讀最大 ID 失敗、沒導頁、沒有 saved=1、網址 id=0 時照舊不帶 id，saved=1 時不因讀不到名稱改回待核對（新舊兩版核心）', static function () use ( $sc_x, $sc_text_of, $sc_dump, $sc_say ): bool {
 	$bad     = [];
 	$no_id   = static fn( $r ): bool => is_array( $r ) && true === ( $r['created'] ?? null ) && array_key_exists( 'id', $r ) && null === $r['id'] && array_key_exists( 'record', $r ) && null === $r['record'];
 	foreach ( [ 'old', 'v305' ] as $core ) {
@@ -3582,9 +3637,21 @@ $sc_try( '[J15] 核心 3.0.2 的新增：導回 saved=1、送出前讀得到最�
 		if ( ! ( $r instanceof \WP_Error && 'ys_mcp_yscart_uncertain' === $r->get_error_code() && false !== strpos( $sc_text_of( $r ), '網址上帶的 ID 是 0' ) && ! isset( ( (array) $r->get_error_data() )['id'] ) ) ) {
 			$bad[] = $core . ' 網址 id=0＝' . $sc_dump( $r );
 		}
-		[ $r, $new ] = $sc_x[ 'j15_lost_' . $core ];
-		if ( ! ( $r instanceof \WP_Error && 'ys_mcp_yscart_uncertain' === $r->get_error_code() && false === strpos( $sc_dump( $r ), '"id":' ) ) ) {
-			$bad[] = $core . ' 新的那一筆名稱不同＝' . $sc_dump( $r );
+		// 剛好一筆、存的名稱跟送的不同（含整理後才相同的、只差前後空白的）：照那一筆帶 id，warnings 只有一行，寫出存的名稱。
+		foreach ( [ 'lost' => [ 1, '別人建的' ], 'gap' => [ 0, '春節 雙倍' ], 'lt' => [ 0, 'A &lt; B' ], 'trim' => [ 0, '這次的名稱' ] ] as $key => [ $plus, $stored ] ) {
+			[ $r, $new ] = $sc_x[ 'j15_' . $key . '_' . $core ];
+			$says        = is_array( $r ) && [ '核心存的名稱是『' . $stored . '』' ] === ( $r['warnings'] ?? null );
+			if ( ! ( is_array( $r ) && true === ( $r['created'] ?? null ) && $new + $plus === ( $r['id'] ?? null ) && $stored === ( $r['record']['name'] ?? null ) && ! isset( $r['candidate'] ) && $says ) ) {
+				$bad[] = $core . ' 剛好一筆、名稱 ' . $key . '＝' . $sc_dump( $r );
+			}
+		}
+		// saved=1、送出前讀最大 ID 失敗：照「已建立，但沒拿到編號」，讀不到這次的名稱也不改回待核對；列表找的名稱用整理後的。
+		foreach ( [ 'lost_nomax' => 'search 帶「這次的名稱」', 'gap_nomax' => 'search 帶「春節 雙倍」' ] as $key => $search ) {
+			[ $r, $new ] = $sc_x[ 'j15_' . $key . '_' . $core ];
+			$w           = is_array( $r ) ? implode( ' ', (array) ( $r['warnings'] ?? [] ) ) : '';
+			if ( ! ( $no_id( $r ) && ! isset( $r['candidate'] ) && false !== strpos( $w, '已建立，但這次沒有拿到新紀錄的編號' ) && false !== strpos( $w, 'yscart-brands-list（' . $search . '）' ) && false === strpos( $w, '再送一次' ) ) ) {
+				$bad[] = $core . ' ' . $key . '＝' . $sc_dump( $r );
+			}
 		}
 	}
 	if ( [] !== $bad ) {

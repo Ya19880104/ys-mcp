@@ -134,6 +134,45 @@ namespace {
 	}
 
 	/**
+	 * 跟 WordPress 的 sanitize_text_field() 同一套整理（_sanitize_text_fields，不留換行）：
+	 * 不成標籤的 < 轉成 &lt;、拿掉標籤、連續空白（含 tab、換行）壓成一個、去掉前後空白、拿掉 % 加兩位十六進位。
+	 *
+	 * @param mixed $str 字串。
+	 */
+	function sanitize_text_field( $str ): string {
+		$filtered = (string) $str;
+		if ( str_contains( $filtered, '<' ) ) {
+			$filtered = (string) preg_replace_callback( '%<[^>]*?((?=<)|>|$)%', static fn( array $m ): string => str_contains( $m[0], '>' ) ? $m[0] : htmlspecialchars( $m[0], ENT_QUOTES, 'UTF-8', false ), $filtered );
+			$filtered = str_replace( "<\n", "&lt;\n", strip_tags( $filtered ) );
+		}
+		$filtered = trim( (string) preg_replace( '/[\r\n\t ]+/', ' ', $filtered ) );
+		$found    = false;
+		while ( preg_match( '/%[a-f0-9]{2}/i', $filtered, $match ) ) {
+			$filtered = str_replace( $match[0], '', $filtered );
+			$found    = true;
+		}
+		return $found ? trim( (string) preg_replace( '/ +/', ' ', $filtered ) ) : $filtered;
+	}
+
+	/**
+	 * 這裡送的名稱只有純文字（例：「A < B」），短代碼檢查只拿它當另一種樣子比對；原樣回傳。
+	 *
+	 * @param mixed $data 文字。
+	 */
+	function wp_kses_post( $data ): string {
+		return (string) $data;
+	}
+
+	/**
+	 * 跟 sanitize_text_field() 一樣、但保留換行（這裡只給短代碼檢查當另一種樣子比對）。
+	 *
+	 * @param mixed $str 字串。
+	 */
+	function sanitize_textarea_field( $str ): string {
+		return implode( "\n", array_map( 'sanitize_text_field', explode( "\n", (string) $str ) ) );
+	}
+
+	/**
 	 * @param string $path 路徑。
 	 */
 	function home_url( $path = '' ): string {
