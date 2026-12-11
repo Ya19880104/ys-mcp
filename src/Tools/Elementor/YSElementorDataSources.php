@@ -63,6 +63,8 @@ final class YSElementorDataSources {
 		'inject_alternative_items', 'injection_items',
 		// 1.4.0 補審 C：Maps Listing 的標記圖片網址（JetEngine 先 html_entity_decode 再 esc_url_raw，見 entity_url）。
 		'marker_image', 'user_location_marker_image',
+		// 1.4.0 複審 C：地圖叢集的自訂圖片（leaflet；每列 cluster_image 一樣先解開實體再清理）。
+		'marker_cluster_images',
 	];
 
 	/** 其他元件的資料來源設定（簽名只看這些鍵；開關也算，打開會讓下層設定生效）。 */
@@ -131,6 +133,11 @@ final class YSElementorDataSources {
 			'marker_image'              => 'm',
 		],
 		'nested_templates' => [ 'template' => 's' ],
+		// 1.4.0 複審 C：地圖叢集的自訂圖片（cluster_image 是媒體物件或網址，見 entity_url）。
+		'marker_cluster_images' => [
+			'cluster_image' => 'm',
+			'cluster_width' => 's',
+		],
 		// 1.4.0 第四次審查：Listing Injections 的每一列（item＝插入的 listing 範本 ID）。
 		'injection_items'  => [
 			'item'                => 's',
@@ -722,6 +729,8 @@ final class YSElementorDataSources {
 	 * url-shemes-manager.php sanitize_attribute_url；Maps Listing 的標記圖片：render.php sanitize_marker_image_url）：
 	 * 實體寫的方括號（&#x5B;、&lsqb;）解開後才出現在帳號密碼段或主機，esc_url_raw 不編碼，輸出後被當短代碼執行。
 	 * 解開實體後的樣子跑一次短代碼檢查（含帳號密碼段與主機）；這兩個設定裡照字面寫的 &#x5B; 不算跳脫。
+	 * 1.4.0 複審 C：沒有 scheme 的（相對網址）JetEngine 先補「/」再 esc_url_raw、清完再拿掉「/」；值本身是「/」開頭時補完變成「//」
+	 * 開頭的協定相對網址，「//[…]@主機/」的帳號密碼段方括號 esc_url 不編碼。補「/」後的樣子與實際 esc_url_raw 清完的值也一起看。
 	 *
 	 * @param YSElementorDataSourceCheck $v     檢查器。
 	 * @param string                     $path  設定。
@@ -733,7 +742,13 @@ final class YSElementorDataSources {
 			return;
 		}
 		$decoded = trim( html_entity_decode( $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-		$found   = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $decoded, null, $path );
+		$views   = [ $decoded ];
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9+.-]*:/i', $decoded ) ) {
+			$clean   = (string) esc_url_raw( '/' . $decoded, wp_allowed_protocols() );
+			$views[] = '/' . $decoded;
+			$views[] = 0 === strpos( $clean, '/' ) ? (string) substr( $clean, 1 ) : $clean;
+		}
+		$found = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( array_values( array_unique( $views ) ), null, $path );
 		if ( is_wp_error( $found ) ) {
 			$v->add( $path, \YangSheep\MCP\Security\YSShortcodeGuard::CODE, '網址解開 HTML 實體後有會讀資料的短代碼，或帳號密碼段、主機有方括號（JetEngine 先解開實體再清理網址，&#x5B; 這類實體會變回 [；這個設定不能用實體跳脫）：' . mb_substr( $found->get_error_message(), 0, 300 ) );
 		}
@@ -931,6 +946,10 @@ final class YSElementorDataSources {
 		// 1.4.0 補審 C：標記圖片網址（解開實體後再清理）。
 		foreach ( self::MEDIA_KEYS as $key ) {
 			self::entity_url( $v, $key, $v->get( $key ) );
+		}
+		// 1.4.0 複審 C：地圖叢集的自訂圖片（render.php 一樣經 sanitize_marker_image_url）。
+		foreach ( $v->items( 'marker_cluster_images' ) as $i => $item ) {
+			self::entity_url( $v, "marker_cluster_images[{$i}].cluster_image", $item['cluster_image'] ?? null );
 		}
 	}
 

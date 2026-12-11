@@ -742,6 +742,20 @@ final class YSBlocksyWriteTools {
 				$details
 			);
 		}
+		// 1.4.0 複審 D：實際存下的選項再檢查一次會讀資料的短代碼（發布時經過 Blocksy 與核心的清理、其他外掛的存檔 filter）；
+		// 基準是發布前的快照。有新的就跟發布內容對不上一樣自動換回快照。
+		$recheck = self::recheck_published( $backup );
+		if ( null !== $recheck ) {
+			$loaded = YSAppearanceState::load( $backup );
+			$bad    = is_wp_error( $loaded ) ? $names : YSAppearanceState::write_back( $loaded['options'] );
+			YSCustomizerContext::after_save();
+			YSAppearanceState::record_after( $backup, $keys );
+			return new \WP_Error(
+				$recheck->get_error_code(),
+				$recheck->get_error_message() . ( [] === $bad ? '已自動還原成發布前的快照 #' . $backup . '，站上跟發布前一樣。' : '自動還原時這些選項跟快照對不上：' . implode( '、', $bad ) . '，請用 blocksy-restore 還原快照 #' . $backup . '（full=true）。' ),
+				$recheck->get_error_data()
+			);
+		}
 		YSContentBackups::prune( 0, YSAppearanceState::MODEL, $backup );
 		return [
 			'published'      => true,
@@ -853,6 +867,26 @@ final class YSBlocksyWriteTools {
 			'kind'    => $kind,
 			'manager' => $manager,
 		];
+	}
+
+	/**
+	 * 1.4.0 複審 D：發布後，快照裡每個選項目前存的值跟快照（發布前）比，有沒有新的會讀資料的短代碼（YSShortcodeGuard::recheck_stored）。
+	 *
+	 * @param int $backup 發布前的快照 ID。
+	 */
+	private static function recheck_published( int $backup ): ?\WP_Error {
+		$loaded = YSAppearanceState::load( $backup );
+		if ( is_wp_error( $loaded ) ) {
+			return null;
+		}
+		$before = [];
+		$now    = [];
+		foreach ( $loaded['options'] as $name => $entry ) {
+			$raw             = YSAppearanceState::raw( (string) $name );
+			$before[ $name ] = ! empty( $entry['exists'] ) ? maybe_unserialize( (string) $entry['raw'] ) : null;
+			$now[ $name ]    = null === $raw ? null : maybe_unserialize( $raw );
+		}
+		return \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $now, $before, null, 'Blocksy 設定（發布後讀回）' );
 	}
 
 	/**

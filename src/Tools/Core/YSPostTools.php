@@ -648,6 +648,11 @@ final class YSPostTools {
 			return $post_id;
 		}
 		$post_id = (int) $post_id;
+		// 1.4.0 複審 D：實際存下的內容、標題、摘要再檢查一次會讀資料的短代碼（kses 拿掉標籤之後才拼出來的），有就整篇刪掉。
+		$recheck = YSContentWriter::recheck_shortcodes( $post_id, $postarr, null );
+		if ( null !== $recheck ) {
+			return $recheck;
+		}
 
 		$extra = self::apply_relations( $post_id, $input );
 		if ( is_wp_error( $extra ) ) {
@@ -815,9 +820,24 @@ final class YSPostTools {
 			if ( isset( $postarr['post_date'] ) ) {
 				$postarr['edit_date'] = true;
 			}
-			$updated = wp_update_post( wp_slash( $postarr ), true );
+			$rev_before = $revision_id > 0 ? $revision_id : YSContentWriter::latest_revision( $post->ID );
+			$updated    = wp_update_post( wp_slash( $postarr ), true );
 			if ( is_wp_error( $updated ) ) {
 				return $updated;
+			}
+			// 1.4.0 複審 D：實際存下的再檢查一次會讀資料的短代碼（kses 拿掉標籤之後才拼出來的），有就換回寫入前的值。
+			$recheck = YSContentWriter::recheck_shortcodes(
+				$post->ID,
+				$postarr,
+				[
+					'post_content' => (string) $post->post_content,
+					'post_title'   => (string) $post->post_title,
+					'post_excerpt' => (string) $post->post_excerpt,
+				],
+				$rev_before
+			);
+			if ( null !== $recheck ) {
+				return $recheck;
 			}
 		}
 

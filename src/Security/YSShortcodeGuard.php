@@ -81,7 +81,15 @@ final class YSShortcodeGuard {
 		. '經 data-wp-text、data-wp-bind 寫進頁面，接著執行短代碼；MCP 不收新的（頁面上原本就有、沒改的照收）';
 
 	/** 1.4.0 補審 B：一段 HTML 最多看幾個標籤的屬性。 */
-	private const MAX_TAGS = 5000;
+	private const MAX_TAGS = 50000;
+
+	/** 1.4.0 複審 D：kses 切標籤的寫法（同 wp_kses_split）與 kses_view() 最多記幾個不會被改的標籤。 */
+	private const KSES_TOKEN      = '%<!--.*?(?:-->|$)|<[^>]*(?:>|$)|>%s';
+	private const KSES_STABLE_MAX = 20000;
+
+	/** 1.4.0 複審 D：edge_views() 固定點最多幾輪、最多幾個樣子。 */
+	private const VIEW_ROUNDS = 3;
+	private const VIEW_MAX    = 40;
 
 	/** 遞迴上限。 */
 	private const MAX_DEPTH = 24;
@@ -94,6 +102,9 @@ final class YSShortcodeGuard {
 
 	/** 這次掃描的短代碼名稱 => 原因（scan 開頭算一次）。 */
 	private static array $names = [];
+
+	/** @var array<string, true> 1.4.0 複審 D：整段 kses 不會改的文字裡出現過的標籤（kses_view 用；同一個請求裡有效）。 */
+	private static $kses_stable = [];
 
 	/** @var array{0: string, 1: array<string, string>}|null edge_views() 上一次的文字與結果。 */
 	private static ?array $views_memo = null;
@@ -169,6 +180,64 @@ final class YSShortcodeGuard {
 			}
 		}
 		return self::check_value( $new, [] === $olds ? null : $olds, $field );
+	}
+
+	/**
+	 * 1.4.0 複審 D：存完讀回實際存進資料庫的值，再檢查一次（共用）。存檔時第三方會再過濾——綁定帳號沒有 unfiltered_html 時
+	 * Elementor 的 kses_post_deep、文章的 kses、JetEngine 欄位的清理、Blocksy 設定的清理、其他外掛的存檔 filter——過濾後才拼出來的
+	 * 短代碼，寫入前看送出的值不一定看得到（過濾的組合會變，看過濾後樣子的檢查追不完）；這裡看的是實際存的值，以後新的變形也擋得到。
+	 * 基準：寫入前的資料庫值，加上寫入前已經檢查過、照收的那份（例：複製含舊短代碼的元素，舊的照收並警告）；同一個發現取兩邊比較多的
+	 * 數量，多出來的算新的。存的就是送出的那份時不用再看。有新的回 WP_Error（ys_mcp_data_shortcode），呼叫端還原，訊息後面自己補怎麼還原的。
+	 *
+	 * @param mixed  $stored   存完讀回的值。
+	 * @param mixed  $before   寫入前的資料庫值（新建時 null）。
+	 * @param mixed  $intended 送出、寫入前已經檢查過的值（沒有時 null）。
+	 * @param string $field    訊息裡的欄位名。
+	 */
+	public static function recheck_stored( $stored, $before, $intended, string $field ): ?\WP_Error {
+		if ( $stored === $intended ) {
+			return null;
+		}
+		$found = self::scan_value( $stored );
+		if ( [] === $found ) {
+			return null;
+		}
+		$pool = [];
+		foreach ( [ $before, $intended ] as $side ) {
+			$count = [];
+			foreach ( null === $side ? [] : self::scan_value( $side ) as $f ) {
+				$count[ $f['key'] ] = ( $count[ $f['key'] ] ?? 0 ) + 1;
+			}
+			foreach ( $count as $key => $n ) {
+				$pool[ $key ] = max( $pool[ $key ] ?? 0, $n );
+			}
+		}
+		$fresh = [];
+		foreach ( $found as $f ) {
+			if ( ( $pool[ $f['key'] ] ?? 0 ) > 0 ) {
+				--$pool[ $f['key'] ];
+				continue;
+			}
+			$fresh[] = $f;
+		}
+		if ( [] === $fresh ) {
+			return null;
+		}
+		$details = [];
+		foreach ( array_slice( $fresh, 0, 20 ) as $f ) {
+			$details[] = [
+				'kind'      => 'shortcode',
+				'field'     => $field,
+				'shortcode' => $f['tag'],
+				'message'   => mb_substr( self::describe_one( $f ), 0, 200 ),
+			] + ( '' !== $f['path'] ? [ 'path' => mb_substr( $f['path'], 0, 120 ) ] : [] );
+		}
+		return new \WP_Error(
+			self::CODE,
+			$field . '：存檔時經過 WordPress、Elementor 或其他外掛的過濾（例如綁定帳號沒有 unfiltered_html，拿掉了某些標籤），實際存下的值出現了送出時沒有的會讀資料的短代碼：'
+				. self::listing( $fresh ) . '。' . self::rule(),
+			[ 'details' => $details ]
+		);
 	}
 
 	/**
@@ -329,8 +398,13 @@ final class YSShortcodeGuard {
 			self::scan_text( $text, $path, 'o', $depth, $out );
 			// 1.4.0 複審 C：先檢查後過濾——存檔或輸出前被過濾掉的東西可以把名稱拆開（[jet<x></x>_engine …] 過 wp_kses_post 就是
 			// [jet_engine …]）；過濾後的幾種樣子也看。
-			foreach ( self::filtered_views( $text ) as $view => $filtered ) {
-				self::scan_text( $filtered, $path, $view, $depth, $out );
+			// 1.4.0 複審 D：過濾後的樣子找到的，跟這個字串已經找到的（原文、前面幾種樣子）同一個短代碼就不重複記，
+			// 鍵也不分是哪一種樣子找到的（都記成 f）：舊內容裡的短代碼不會因為新內容多了一種樣子（例如多了一個標籤、反斜線、
+			// 包裝短代碼，樣子的組合跟著變）而被當成新的。
+			foreach ( self::filtered_views( $text ) as $filtered ) {
+				$tmp = [];
+				self::scan_text( $filtered, $path, 'f', $depth, $tmp );
+				$out = array_merge( $out, self::fresh_only( $tmp, array_slice( $out, $start ) ) );
 			}
 		}
 		// 1.4.0 第七次審查 X1、X2：存原值、輸出時才 esc_url 的網址（區塊的 url 屬性、Elementor 連結、Blocksy 網址鍵、區塊綁定的 meta）。
@@ -403,53 +477,129 @@ final class YSShortcodeGuard {
 	 * 1.4.0 補審 D：站上註冊的其他短代碼（不是被拒的）換成它包住的內容（w）、換成空字串（w0）之後的樣子：核心 [caption] 沒有 caption／width
 	 * 時原樣回傳包住的內容，「[jet[caption]_engine …][/caption]」第一輪跑完就是 [jet_engine …]，Elementor 文字編輯器跑一輪、
 	 * 頁面輸出再跑一輪就執行；回空字串的（例 id 不存在的 [elementor-template]）一樣能把名稱的兩段接起來。
+	 * 1.4.0 複審 D：這些步驟可以接著發生（存檔的 kses 拿掉標籤之後，包裝短代碼才露出來、才拆得開），所以做成有上限的固定點：
+	 * 每個新樣子都再套一次每一步（拆包裝時重新找這個樣子裡的短代碼名稱），直到不再出現新的樣子，最多 VIEW_ROUNDS 輪、VIEW_MAX 個。
+	 * 代號是步驟依序接起來（例 kw＝先 wp_kses_post 再拆包裝），跟以前的 ke、kc、kce 同一套寫法。
 	 *
 	 * @param string $text 文字。
 	 * @return array<string, string>
 	 */
 	private static function edge_views( string $text ): array {
-		$out    = [ 'o' => $text ];
-		$filter = 1 === preg_match( '/[<%&\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text );
-		$others = self::other_tags( $text );
-		if ( ! $filter && [] === $others ) {
-			return $out;
-		}
 		// scan_string() 對同一段文字先 scan_lead() 再 filtered_views()：記住上一次的結果，wp_kses_post 不用跑兩次。
 		if ( null !== self::$views_memo && self::$views_memo[0] === $text ) {
 			return self::$views_memo[1];
 		}
-		$views = [];
-		if ( $filter ) {
-			$kses  = (string) wp_kses_post( $text );
-			$slash = stripcslashes( $text );
-			$kc    = stripcslashes( $kses );
-			$views = [
-				'k'   => $kses,
-				't'   => strip_tags( $text ), // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
-				'x'   => sanitize_textarea_field( $text ),
-				'u'   => stripslashes( $text ),
-				'e'   => self::unescape_brackets( $text ),
-				'c'   => $slash,
-				'ce'  => self::unescape_brackets( $slash ),
-				'ke'  => self::unescape_brackets( $kses ),
-				'kc'  => $kc,
-				'kce' => self::unescape_brackets( $kc ),
-			];
-		}
-		if ( [] !== $others ) {
-			$views['w']  = self::unwrap( $text, $others, true );
-			$views['w0'] = self::unwrap( $text, $others, false );
-		}
-		$seen = [ $text => true ];
-		foreach ( $views as $view => $one ) {
-			if ( isset( $seen[ $one ] ) ) {
-				continue;
+		$out      = [ 'o' => $text ];
+		$seen     = [ $text => true ];
+		$frontier = [ '' => $text ];
+		for ( $round = 0; $round < self::VIEW_ROUNDS && [] !== $frontier; $round++ ) {
+			$next = [];
+			foreach ( $frontier as $name => $one ) {
+				foreach ( self::view_steps( $one, (string) $name ) as $step => $result ) {
+					if ( isset( $seen[ $result ] ) ) {
+						continue;
+					}
+					if ( count( $out ) > self::VIEW_MAX ) {
+						break 3;
+					}
+					$seen[ $result ]       = true;
+					$out[ $name . $step ]  = $result;
+					$next[ $name . $step ] = $result;
+				}
 			}
-			$seen[ $one ] = true;
-			$out[ $view ] = $one;
+			$frontier = $next;
 		}
 		self::$views_memo = [ $text, $out ];
 		return $out;
+	}
+
+	/**
+	 * edge_views() 的一步：一段文字套每一種過濾或拆包裝之後的樣子（跟這段文字一樣的不回）。只算可能有變化的
+	 * （沒有 <、>、%、&、反斜線、控制字元不用過濾，沒有反斜線不用拿跳脫、沒有 &# 不用換實體、沒有其他已註冊的短代碼不用拆包裝），
+	 * 同一步不連續套兩次。
+	 * - k：wp_kses_post；t：strip_tags；x：sanitize_textarea_field；u：stripslashes；c：stripcslashes；e：&#91;／&#93; 換回括號；
+	 * - w：其他已註冊短代碼換成包住的內容；z：換成空字串（以前叫 w0）。
+	 *
+	 * @param string $text 文字。
+	 * @param string $from 這段文字是哪幾步來的（同一步不連續套）。
+	 * @return array<string, string>
+	 */
+	private static function view_steps( string $text, string $from ): array {
+		$last   = '' === $from ? '' : substr( $from, -1 );
+		$steps  = [];
+		$filter = 1 === preg_match( '/[<>%&\\\\\x00-\x08\x0B\x0C\x0E-\x1F]/', $text );
+		if ( $filter && 'k' !== $last ) {
+			$steps['k'] = static fn( string $s ): string => self::kses_view( $s );
+		}
+		if ( $filter && 't' !== $last ) {
+			$steps['t'] = static fn( string $s ): string => strip_tags( $s ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- 要的是單純拿掉標籤（不 trim、不拿掉 script 內容）。
+		}
+		if ( $filter && 'x' !== $last ) {
+			$steps['x'] = static fn( string $s ): string => sanitize_textarea_field( $s );
+		}
+		if ( false !== strpos( $text, '\\' ) ) {
+			if ( 'u' !== $last ) {
+				$steps['u'] = static fn( string $s ): string => stripslashes( $s );
+			}
+			if ( 'c' !== $last ) {
+				$steps['c'] = static fn( string $s ): string => stripcslashes( $s );
+			}
+		}
+		if ( false !== strpos( $text, '&#' ) && 'e' !== $last ) {
+			$steps['e'] = static fn( string $s ): string => self::unescape_brackets( $s );
+		}
+		$others = self::other_tags( $text );
+		if ( [] !== $others ) {
+			$steps['w'] = static fn( string $s ): string => self::unwrap( $s, $others, true );
+			$steps['z'] = static fn( string $s ): string => self::unwrap( $s, $others, false );
+		}
+		$out = [];
+		foreach ( $steps as $step => $fn ) {
+			$result = $fn( $text );
+			if ( $result !== $text ) {
+				$out[ $step ] = $result;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.4.0 複審 D：固定點裡的 wp_kses_post。kses 逐個標籤（含 HTML 註解、區塊註解、單獨的 >）處理：一段文字的每個標籤都在之前
+	 * 整段 kses 不會改的文字裡出現過（記在 $kses_stable），又沒有 kses 會整段刪的東西（控制字元、\0、&{…}）時，kses 對它只會換實體寫法
+	 * （不刪字、不產生方括號），直接當作沒變、不再跑（大內容每次 kses 約 0.1 秒，固定點裡會跑很多次）。
+	 * pre_kses 只有核心的 wp_pre_kses_less_than、wp_pre_kses_block_attributes 時才這樣省；有其他外掛的就每次都跑。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function kses_view( string $text ): string {
+		$tokens = null;
+		if ( self::kses_core_only() && 1 !== preg_match( '/[\x00-\x08\x0B\x0C\x0E-\x1F]|\\\\+0|&\s*\{/', $text ) && false !== preg_match_all( self::KSES_TOKEN, $text, $m ) ) {
+			$tokens = array_keys( array_flip( $m[0] ) );
+			if ( [] === array_diff_key( array_flip( $tokens ), self::$kses_stable ) ) {
+				return $text;
+			}
+		}
+		$out = (string) wp_kses_post( $text );
+		if ( $out === $text && null !== $tokens && count( self::$kses_stable ) < self::KSES_STABLE_MAX ) {
+			self::$kses_stable += array_fill_keys( $tokens, true );
+		}
+		return $out;
+	}
+
+	/** pre_kses 只有核心的兩個 callback（kses_view 才能逐個標籤省）。 */
+	private static function kses_core_only(): bool {
+		global $wp_filter;
+		if ( ! isset( $wp_filter['pre_kses'] ) || ! $wp_filter['pre_kses'] instanceof \WP_Hook ) {
+			return true;
+		}
+		foreach ( $wp_filter['pre_kses']->callbacks as $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				if ( ! is_string( $callback['function'] ?? null ) || ! in_array( $callback['function'], [ 'wp_pre_kses_less_than', 'wp_pre_kses_block_attributes' ], true ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**

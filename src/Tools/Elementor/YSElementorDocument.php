@@ -221,6 +221,15 @@ final class YSElementorDocument {
 		if ( ! $document ) {
 			return new \WP_Error( 'document_unavailable', 'Elementor 無法把這篇當成可編輯的文件開啟，沒有存檔。' );
 		}
+		// 1.4.0 複審 D：存檔前最新的修訂版本（存完讀回再檢查不過時，刪掉這次存檔產生的修訂版本）。
+		$rev_mark = wp_get_post_revisions(
+			$post_id,
+			[
+				'numberposts' => 1,
+				'fields'      => 'ids',
+			]
+		);
+		$rev_mark = [] === $rev_mark ? 0 : (int) reset( $rev_mark );
 		try {
 			$ok = $document->save( [ 'elements' => $tree ] ); // 只傳 elements：傳 settings 會整包覆蓋頁面設定。
 		} catch ( \Throwable $e ) {
@@ -250,6 +259,15 @@ final class YSElementorDocument {
 		if ( $want !== $got || [] !== $miss ) {
 			self::restore( $post_id, $snapshot );
 			return new \WP_Error( 'verify_failed', '存檔後讀回的元素數（' . $got . '）跟送出的（' . $want . '）不一樣' . ( [] !== $miss ? '，少了 ' . implode( '、', array_slice( $miss, 0, 10 ) ) : '' ) . '（Elementor 會丟掉不認得的元素）。已還原成改之前的版本。' );
+		}
+		// 1.4.0 複審 D：實際存下的值再檢查一次會讀資料的短代碼（綁定帳號沒有 unfiltered_html 時 Elementor 存檔跑 kses_post_deep，
+		// 拿掉標籤之後才拼出來的；其他外掛的 elementor/document/before_save 也可能改資料）。基準是寫入前的資料庫值與送出的樹。
+		$before_tree = '' !== $snapshot ? json_decode( $snapshot, true ) : null;
+		$recheck     = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $fresh, is_array( $before_tree ) ? $before_tree : null, $tree, 'Elementor 元素資料' );
+		if ( null !== $recheck ) {
+			self::restore( $post_id, $snapshot );
+			self::undo_side_effects( $post, $rev_mark );
+			return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . '已還原成改之前的版本。', $recheck->get_error_data() );
 		}
 
 		// 重產 CSS。
@@ -299,6 +317,33 @@ final class YSElementorDocument {
 			}
 		}
 		wp_cache_delete( $post_id, 'post_meta' );
+	}
+
+	/**
+	 * 1.4.0 複審 D：存完讀回再檢查不過時，連 Elementor 存檔順手改的也換回：文章內容（Elementor 把元件的純文字存進 post_content，
+	 * 文字編輯器是原文、含短代碼；RSS、關掉 Elementor 時會輸出）直接寫回資料庫的舊值，並刪掉這次存檔產生的修訂版本
+	 * （修訂版本帶著過濾後的元素資料，從 Elementor 的修訂紀錄套用就又寫回去）。
+	 *
+	 * @param \WP_Post $post     寫入前的文章。
+	 * @param int      $rev_mark 存檔前最新的修訂版本 ID。
+	 */
+	private static function undo_side_effects( \WP_Post $post, int $rev_mark ): void {
+		global $wpdb;
+		$post_id = (int) $post->ID;
+		$wpdb->update( $wpdb->posts, [ 'post_content' => (string) $post->post_content ], [ 'ID' => $post_id ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		clean_post_cache( $post_id );
+		$revisions = wp_get_post_revisions(
+			$post_id,
+			[
+				'numberposts' => 10,
+				'fields'      => 'ids',
+			]
+		);
+		foreach ( is_array( $revisions ) ? $revisions : [] as $rev ) {
+			if ( (int) $rev > $rev_mark ) {
+				wp_delete_post_revision( (int) $rev );
+			}
+		}
 	}
 
 	/**

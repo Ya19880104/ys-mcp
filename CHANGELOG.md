@@ -48,6 +48,9 @@
 - 短代碼檢查再補：`esc_url` 顯示用的 `&` → `&#038;`、`'` → `&#039;` 轉換後的網址也看（前段在網址後面又出現一次時方括號不會被編碼）；HTML 屬性的值解開實體（十六進位、HTML5 具名實體、JSON 的 `\u005b`）後再檢查，Interactivity API 的 `data-wp-context` 不收新的（原本就有的照收並警告）；JetEngine Dynamic Link 的 `added_to_store_url`、Maps Listing 的標記圖片網址解開實體後再檢查；核心 `[caption]` 這類會原樣回傳包住內容的短代碼拆開名稱的寫法也擋；`blocksy-restore` 的快照值也檢查（目前沒有、只在快照裡的拒收）。
 - Elementor：`element-set-style` 在管理員允許寫死色碼時也照樣檢查短代碼與資料來源設定，寫死的顏色只收合法的 CSS 顏色（`#hex`、`rgb()`、`rgba()`、`hsl()`、`hsla()` 的數值寫法）；頁面上原本就有的短代碼綁元素與設定位置，搬到別的元素或設定都算新的（`ys_mcp_data_shortcode`）；`element-duplicate` 同一頁一字不改的複本照收並警告。
 - 寫入點補查會讀資料的短代碼：優惠券代碼看 `set_code` 再解一次實體後實際存的值（`&amp;#x5B;` 兩次解開就是 `[`）；`revision-restore` 一起寫回的修訂版 meta（ACF、Elementor 存在修訂版的欄位）有、目前沒有的拒收；`block-pattern-insert` 主題或外掛提供的 pattern 不看不安全 HTML，但新的會讀資料的短代碼拒收；`post-duplicate` 複製的自訂欄位以原文為準，原文就有的照收並警告。
+- 短代碼檢查改成有上限的固定點：每一種過濾後的樣子（kses、拿掉標籤、拿掉反斜線、實體換回括號）都再套一次每一種過濾，並重新找裡面已註冊的包裝短代碼拆開，直到不再出現新的樣子（最多 3 輪、40 種）；名稱中間同時插 kses 會刪的標籤與無屬性的 `[caption]`、或包裝短代碼自己的名稱也用標籤拆開的寫法都擋（`ys_mcp_data_shortcode`）。過濾後的樣子找到、原文就有的同一個短代碼不重複記，舊內容多了一種樣子也不會被當成新的。
+- 存完讀回再檢查：Elementor 元素資料、文章的內容標題摘要（`post-create`、`post-update`、區塊工具）、JetEngine CCT 資料、Blocksy 自訂器發布，存完讀回實際存進資料庫的值再檢查一次會讀資料的短代碼（跟寫入前的值與送出的值比），存檔時被過濾（例如綁定帳號沒有 `unfiltered_html`）後才拼出來的就還原並回 `ys_mcp_data_shortcode`；新建的文章整篇刪掉，Elementor 存檔順手寫進文章內容的純文字也換回、這次存檔產生的修訂版本刪掉。
+- JetEngine 相對網址：`added_to_store_url`、Maps Listing 的標記圖片也看補 `/` 再清理後的樣子（`/` 開頭的值會變成 `//` 協定相對網址，帳號密碼段的方括號不編碼）；地圖叢集圖片（`marker_cluster_images[].cluster_image`）一樣解開實體再檢查。HTML 屬性檢查的標籤上限從 5,000 提高到 50,000。
 - `post-meta-update`、`rest-request` 不能直接寫 `_elementor_` 開頭的 meta（`ys_mcp_meta_builder_owned`），也不能寫 `_ys_mcp_` 開頭的 meta。
 - JetEngine Calendar、Multi-day Calendar、Maps Listing 自己的設定納入資料來源規則；Query Builder 的 WooCommerce 商品查詢只收已發布、可見的商品；Listing Grid 的範本要已發布或綁定帳號能編輯；Elementor 官方 `update-page-settings` 寫 JetEngine listing 範本設定前照同一套規則檢查。
 

@@ -4529,6 +4529,249 @@ try {
 			}
 		}
 	);
+
+	/* ───── 24 複審：D 過濾與拆包裝的組合（固定點）、存完讀回再檢查；C 相對網址、地圖叢集圖片；HTML 屬性標籤上限 ───── */
+	$z_tail = 'component=meta_field post_id=1 field=ysmcp03_140e_x]';
+	$z_bad  = [
+		// 存檔的 kses 拿掉 <x></x> 之後才是 [jet[caption]_engine …][/caption]，[caption] 再原樣回傳包住的內容就是 [jet_engine …]。
+		'D wk'      => '<p>[jet<x></x>[caption]_engine ' . $z_tail . '[/caption]</p>',
+		// 包裝短代碼自己的名稱也用會被刪的標籤拆開：原文找不到 [caption]，kses 之後才找得到。
+		'D kw'      => '<p>[jet[cap<x></x>tion]_engine ' . $z_tail . '[/cap<x></x>tion]</p>',
+		'D kw acf'  => 'ysmcp03 [ac<x></x>[cap<b></b>tion]f field="ysmcp03_140e_x" post_id="option"][/caption]',
+		// 反斜線＋包裝：拿掉反斜線之後才是 [caption]。
+		'D uw'      => 'ysmcp03 [jet[cap\\tion]_engine ' . $z_tail . '[/cap\\tion]',
+	];
+	$e_try(
+		'[24] D YSShortcodeGuard 固定點：kses 拿掉標籤後才露出的包裝短代碼、包裝短代碼名稱本身被標籤或反斜線拆開 → 拒收（舊版只對原文拆包裝）；一般的 [caption]、照字面的 &#x5B; 照收',
+		static function () use ( $g_sc, $g_code, $z_bad ) {
+			$bad = [];
+			foreach ( $z_bad as $label => $value ) {
+				$r = YSShortcodeGuard::check_value( $value, null, 'v' );
+				if ( ! $g_sc( $r ) ) {
+					$bad[] = [ $label, $g_code( $r ) ];
+				}
+			}
+			foreach (
+				[
+					'<p>[caption]<b>ysmcp03</b>[/caption] [cap<x></x>tion]ysmcp03[/caption] [jet<x></x>x]</p>',
+					'<p>照字面 &#x5B;jet<x></x>_engine component=option] \\ysmcp03 [caption]x[/caption]</p>',
+				] as $ok
+			) {
+				$r = YSShortcodeGuard::check_value( $ok, null, 'v' );
+				if ( [] !== $r ) {
+					$bad[] = [ 'ok', $ok, $g_code( $r ) ];
+				}
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[24] D 舊內容的短代碼不因新內容多了過濾後的樣子（加了反斜線、標籤、包裝短代碼）變成新的：照收並警告（舊版多出的樣子算新的、拒收）',
+		static function () use ( $g_code ) {
+			$old = '<!-- wp:paragraph --><p>ysmcp03 舊 [acf field="ysmcp03_140e_old" post_id="option"]</p><!-- /wp:paragraph -->';
+			$new = $old . '<!-- wp:paragraph --><p>ysmcp03 加 \\d &amp; <b>粗</b> [caption]x[/caption]</p><!-- /wp:paragraph -->';
+			$r   = YSShortcodeGuard::check_document( $new, $old, 'content' );
+			return is_array( $r ) && [] !== $r && false !== strpos( implode( "\n", $r ), '既有內容含會讀資料的短代碼' ) ? true : $g_code( $r );
+		}
+	);
+	$e_try(
+		'[24] D 共用的存完讀回再檢查（YSShortcodeGuard::recheck_stored）：存下的值有寫入前與送出的都沒有的 → ys_mcp_data_shortcode；跟送出的一樣、複本數量不超過送出的照收',
+		static function () use ( $g_sc, $g_code ) {
+			$bad   = [];
+			$sc    = '[acf field="ysmcp03_140e_x" post_id="option"]';
+			$check = [ YSShortcodeGuard::class, 'recheck_stored' ];
+			$r     = $check( [ 'a' => 'ysmcp03 ' . $sc ], [ 'a' => 'ysmcp03' ], [ 'a' => 'ysmcp03 [acfysmcp03cut field="ysmcp03_140e_x" post_id="option"]' ], 'v' );
+			if ( ! $g_sc( $r ) ) {
+				$bad[] = [ 'fresh', $g_code( $r ) ];
+			}
+			$r = $check( [ 'a' => 'ysmcp03 ' . $sc . $sc ], [ 'a' => 'ysmcp03 ' . $sc ], [ 'a' => 'ysmcp03 ' . $sc . $sc ], 'v' );
+			if ( null !== $r ) {
+				$bad[] = [ 'copies', $g_code( $r ) ];
+			}
+			$r = $check( [ 'a' => 'ysmcp03 ' . $sc . $sc . $sc ], [ 'a' => 'ysmcp03 ' . $sc ], [ 'a' => 'ysmcp03 ' . $sc . $sc ], 'v' );
+			if ( ! $g_sc( $r ) ) {
+				$bad[] = [ 'more copies', $g_code( $r ) ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	// 模擬綁定帳號沒有 unfiltered_html（Elementor 存檔跑 kses_post_deep、文章存檔跑 kses）；只在這幾項裡開著。
+	$z_no_unf = static fn( $caps, $cap ) => 'unfiltered_html' === $cap ? [ 'do_not_allow' ] : $caps;
+	// 模擬第三方外掛存檔時改資料：把 ysmcp03cut 拿掉（寫入前的檢查看不到這種轉換，只有讀回實際存的值才看得到）。
+	$z_cut = static fn( $value ) => is_string( $value ) ? str_replace( 'ysmcp03cut', '', $value ) : $value;
+	$e_try(
+		'[24] D Elementor：綁定帳號沒有 unfiltered_html 時文字編輯器寫 [jet<x></x>[caption]_engine …][/caption]、[jet[cap<x></x>tion]_engine …] → ys_mcp_data_shortcode、頁面沒動（舊版存進去就是 [jet[caption]_engine …]）',
+		static function () use ( $e15ins, $e15w, $e_json, $z_bad, $z_no_unf ) {
+			$out = [];
+			add_filter( 'map_meta_cap', $z_no_unf, 10, 2 );
+			try {
+				foreach ( [ 'D wk', 'D kw' ] as $label ) {
+					[ $r, $same ] = $e15ins( $e15w( 'text-editor', [ 'editor' => $z_bad[ $label ] ] ) );
+					if ( ! $r['error'] || YSShortcodeGuard::CODE !== $r['code'] || ! $same ) {
+						$out[] = [ $label, 'written' => ! $same, $r['code'], mb_substr( $r['text'], 0, 200 ) ];
+					}
+				}
+			} finally {
+				remove_filter( 'map_meta_cap', $z_no_unf, 10 );
+			}
+			return [] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[24] D Elementor 存完讀回：存檔時被其他外掛改成會讀資料的短代碼（sanitize_post_meta__elementor_data）→ 還原、ys_mcp_data_shortcode、頁面沒動；Elementor 順手寫進文章內容的純文字換回舊值、這次存檔產生的修訂版本刪掉（舊版寫進去）',
+		static function () use ( $e15ins, $e15w, $e_json, $z_cut, $e14p, $wpdb ) {
+			// Elementor 用 register_meta 註冊了這個 meta 時，WordPress 只跑「_for_文章類型」那個 filter。
+			$hooks   = [ 'sanitize_post_meta__elementor_data', 'sanitize_post_meta__elementor_data_for_' . get_post_type( $e14p ) ];
+			$content = (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_content FROM {$wpdb->posts} WHERE ID = %d", $e14p ) ); // phpcs:ignore WordPress.DB
+			foreach ( $hooks as $hook ) {
+				add_filter( $hook, $z_cut );
+			}
+			try {
+				[ $r, $same ] = $e15ins( $e15w( 'text-editor', [ 'editor' => '<p>ysmcp03 [jetysmcp03cut_engine component=meta_field post_id=1 field=ysmcp03_140e_x]</p>' ] ) );
+			} finally {
+				foreach ( $hooks as $hook ) {
+					remove_filter( $hook, $z_cut );
+				}
+			}
+			$now  = (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_content FROM {$wpdb->posts} WHERE ID = %d", $e14p ) ); // phpcs:ignore WordPress.DB
+			$revs = (int) $wpdb->get_var( // phpcs:ignore WordPress.DB
+				$wpdb->prepare(
+					"SELECT COUNT(*) FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = '_elementor_data' WHERE p.post_parent = %d AND p.post_type = 'revision' AND ( p.post_content LIKE %s OR m.meta_value LIKE %s )",
+					$e14p,
+					'%[jet_engine component=meta_field%',
+					'%[jet_engine component=meta_field%'
+				)
+			);
+			return $r['error'] && YSShortcodeGuard::CODE === $r['code'] && $same && $now === $content && 0 === $revs ? true : $e_json( [ 'written' => ! $same, 'content_same' => $now === $content, 'bad_revisions' => $revs, $r['code'], mb_substr( $r['text'], 0, 200 ) ] );
+		}
+	);
+	$e_try(
+		'[24] D post-create／post-update 存完讀回：存檔時被改成會讀資料的短代碼（content_save_pre）→ 新建的整篇刪掉、修改的內容換回原值並刪掉那份修訂版本，ys_mcp_data_shortcode（舊版寫進去）',
+		static function () use ( $e_json, &$e_posts, $wpdb, $e_new_post, $z_cut ) {
+			$out   = [];
+			$title = 'ysmcp03-140e 24 讀回';
+			$body  = '<!-- wp:paragraph --><p>ysmcp03 [acfysmcp03cut field="ysmcp03_140e_x" post_id="option"]</p><!-- /wp:paragraph -->';
+			$pid   = $e_new_post( [ 'post_title' => 'ysmcp03-140e 24 改', 'post_content' => '<!-- wp:paragraph --><p>ysmcp03 原文</p><!-- /wp:paragraph -->' ] );
+			$keep  = (string) get_post_field( 'post_content', $pid );
+			add_filter( 'content_save_pre', $z_cut, 99 );
+			try {
+				$c = \YangSheep\MCP\Tools\Core\YSPostTools::create_post( [ 'post_type' => 'page', 'title' => $title, 'content' => $body ] );
+				$u = \YangSheep\MCP\Tools\Core\YSPostTools::update_post( [ 'post_id' => $pid, 'content' => $body ] );
+			} finally {
+				remove_filter( 'content_save_pre', $z_cut, 99 );
+			}
+			$made = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_title = %s", $title ) ) ); // phpcs:ignore WordPress.DB
+			foreach ( $made as $id ) {
+				$e_posts[] = $id; // 舊版建立了也要清掉。
+			}
+			if ( ! is_wp_error( $c ) || YSShortcodeGuard::CODE !== $c->get_error_code() || [] !== $made ) {
+				$out[] = [ 'create', is_wp_error( $c ) ? $c->get_error_code() : 'created', $made ];
+			}
+			clean_post_cache( $pid );
+			$now  = (string) get_post_field( 'post_content', $pid );
+			$revs = 0;
+			foreach ( wp_get_post_revisions( $pid ) as $rev ) {
+				if ( false !== strpos( (string) $rev->post_content, '[acf field=' ) ) {
+					++$revs;
+				}
+			}
+			if ( ! is_wp_error( $u ) || YSShortcodeGuard::CODE !== $u->get_error_code() || $now !== $keep || 0 !== $revs ) {
+				$out[] = [ 'update', is_wp_error( $u ) ? $u->get_error_code() : 'written', 'same' => $now === $keep, 'revisions' => $revs ];
+			}
+			return [] === $out ? true : $e_json( $out );
+		}
+	);
+	$e_try(
+		'[24] D JetEngine CCT 存完讀回：存檔時被改成會讀資料的短代碼（sanitize-field-value filter）→ 剛新增的那筆刪掉、ys_mcp_data_shortcode（舊版寫進去）',
+		static function () use ( $e_json, $wpdb, $z_cut ) {
+			$module = '\Jet_Engine\Modules\Custom_Content_Types\Module';
+			if ( ! function_exists( 'jet_engine' ) || ! class_exists( $module ) || 'active' !== \YangSheep\MCP\Tools\JetEngine\YSJetEnv::cct_state() ) {
+				return [ 'skip' => 'JetEngine 的 CCT 模組沒開' ];
+			}
+			$mgr = $module::instance()->manager;
+			if ( ! class_exists( '\Jet_Engine\Modules\Custom_Content_Types\Factory' ) ) {
+				// 網站上還沒有任何 CCT 時 JetEngine 不載入這幾個類別。
+				require_once $module::instance()->module_path( 'single-item-factory.php' );
+				require_once $module::instance()->module_path( 'factory.php' );
+				require_once $module::instance()->module_path( 'type-pages.php' );
+			}
+			$slug = 'ysmcp03_140e_' . strtolower( wp_generate_password( 4, false, false ) );
+			$tc   = new \Jet_Engine\Modules\Custom_Content_Types\Factory(
+				[
+					'slug'                => $slug,
+					'name'                => 'ysmcp03-140e 類型',
+					'capability'          => 'manage_options',
+					'has_single'          => false,
+					'rest_get_enabled'    => false,
+					'rest_put_enabled'    => false,
+					'rest_post_enabled'   => false,
+					'rest_delete_enabled' => false,
+				],
+				[ [ 'title' => '標題', 'name' => 'title', 'object_type' => 'field', 'type' => 'text' ] ],
+				0
+			);
+			$tc->db->create_table();
+			$mgr->register_instance( $slug, $tc );
+			$table = (string) $tc->db->table();
+			$hook  = 'jet-engine/custom-content-types/update-item/sanitize-field-value';
+			try {
+				add_filter( $hook, $z_cut );
+				try {
+					$r = \YangSheep\MCP\Tools\JetEngine\YSJetCctTools::save( [ 'cct' => $slug, 'status' => 'draft', 'fields' => [ 'title' => 'ysmcp03-140e [acfysmcp03cut field="ysmcp03_140e_x" post_id="option"]' ] ] );
+				} finally {
+					remove_filter( $hook, $z_cut );
+				}
+				$rows = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}`" ); // phpcs:ignore WordPress.DB
+				return is_wp_error( $r ) && YSShortcodeGuard::CODE === $r->get_error_code() && 0 === $rows ? true : $e_json( [ is_wp_error( $r ) ? $r->get_error_code() : 'saved', 'rows' => $rows ] );
+			} finally {
+				$tc->db->drop_table();
+				$mgr->register_instance( $slug, null );
+			}
+		}
+	);
+	$e_try(
+		'[24] C JetEngine 相對網址補「/」再清理：added_to_store_url、標記圖片寫「/[jet^_engine=1 …]@example.com/」（補完是 // 協定相對網址，帳號密碼段的方括號不編碼）、地圖叢集圖片寫實體方括號 → ys_mcp_data_shortcode；一般相對路徑、叢集一般圖片照收',
+		static function () use ( $y_tail, $h_nb, $y_bad ) {
+			$bad  = [];
+			$rel  = '/[jet^_engine=1' . $h_nb . $y_tail . '@example.com/';
+			$code = static function ( array $errors ): array {
+				return array_values( array_unique( array_map( static fn( array $e ): string => (string) $e['code'], $errors ) ) );
+			};
+			$runs = [
+				'added_to_store rel' => [ 'jet-listing-dynamic-link', [ 'added_to_store_url' => $rel ] ],
+				'marker_image rel'   => [ 'jet-engine-maps-listing', [ 'marker_image' => [ 'url' => $rel, 'id' => '' ] ] ],
+				'cluster_image'      => [ 'jet-engine-maps-listing', [ 'marker_cluster_images' => [ [ 'cluster_image' => [ 'url' => $y_bad['C hex'], 'id' => '' ], 'cluster_width' => '40' ] ] ] ],
+				'cluster_image rel'  => [ 'jet-engine-maps-listing', [ 'marker_cluster_images' => [ [ 'cluster_image' => $rel ] ] ] ],
+			];
+			foreach ( $runs as $label => [ $widget, $settings ] ) {
+				$codes = $code( \YangSheep\MCP\Tools\Elementor\YSElementorDataSources::check( $widget, $settings, 'y24' ) );
+				if ( ! in_array( YSShortcodeGuard::CODE, $codes, true ) ) {
+					$bad[] = [ $label, $codes ];
+				}
+			}
+			$ok = [
+				'marker_image'          => [ 'url' => '/wp-content/uploads/ysmcp03.png', 'id' => '' ],
+				'marker_cluster_images' => [ [ 'cluster_image' => [ 'url' => 'https://example.com/ysmcp03.png', 'id' => '' ], 'cluster_width' => '40' ], [ 'cluster_image' => '/ysmcp03/?a[]=1' ] ],
+			];
+			$codes = $code( \YangSheep\MCP\Tools\Elementor\YSElementorDataSources::check( 'jet-engine-maps-listing', $ok, 'y24' ) );
+			if ( [] !== $codes ) {
+				$bad[] = [ 'ok', $codes ];
+			}
+			$codes = $code( \YangSheep\MCP\Tools\Elementor\YSElementorDataSources::check( 'jet-listing-dynamic-link', [ 'added_to_store_url' => 'ysmcp03/a?b=[1]' ], 'y24' ) );
+			if ( [] !== $codes ) {
+				$bad[] = [ 'ok link', $codes ];
+			}
+			return [] === $bad ? true : (string) wp_json_encode( $bad, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$e_try(
+		'[24] HTML 屬性檢查的標籤上限：6,000 個標籤的內容改一段 → 照收（舊版超過 5,000 就整份拒收）',
+		static function () use ( $g_code ) {
+			$old = '<p>ysmcp03 &amp; ' . str_repeat( '<b>a</b>', 6000 ) . '</p>';
+			$r   = YSShortcodeGuard::check_document( $old . '<p>加</p>', $old, 'content' );
+			return [] === $r ? true : $g_code( $r );
+		}
+	);
 } catch ( \Throwable $e ) {
 	$e_check( '執行中斷（例外 ' . get_class( $e ) . '：' . mb_substr( $e->getMessage(), 0, 300 ) . ' @' . basename( $e->getFile() ) . ':' . $e->getLine() . '）', false );
 } finally {

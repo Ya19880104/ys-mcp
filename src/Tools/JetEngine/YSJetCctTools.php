@@ -611,6 +611,13 @@ final class YSJetCctTools {
 				sprintf( '存完讀回的值跟預期不一樣（%s），可能有別的外掛在儲存時改了資料。%s', implode( '、', $bad ), $undo )
 			);
 		}
+		// 1.4.0 複審 D：實際存下的整筆（JetEngine 存檔會把所有欄位重跑一次清理，item-to-update 也可能改）再檢查一次會讀資料的短代碼；
+		// 基準是寫入前的那筆與送出的欄位。有新的就跟讀回不一致一樣還原。
+		$recheck = \YangSheep\MCP\Security\YSShortcodeGuard::recheck_stored( $after, $plan['before'], $plan['submit'], sprintf( '內容類型「%s」的資料', $plan['slug'] ) );
+		if ( null !== $recheck ) {
+			$undo = self::undo( $plan, $id );
+			return new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $undo, $recheck->get_error_data() );
+		}
 		return [
 			'action' => $create ? 'created' : 'updated',
 			'cct'    => $plan['slug'],
