@@ -542,15 +542,14 @@ final class YSCartTabTools {
 			return $result;
 		}
 		$query = $result['query'];
-		if ( '' !== (string) ( $query['ys_ec_children_failed'] ?? '' ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 回報商品已存，但這部分沒有存好：' . sanitize_key( (string) $query['ys_ec_children_failed'] ) . '（tabs＝頁籤）。請用 yscart-product-tabs-get 核對。' );
-		}
 		if ( '1' !== (string) ( $query['updated'] ?? '' ) || $id !== (int) ( $query['id'] ?? 0 ) ) {
-			$text = YSCartAdmin::first_text( $result['notices'], [ 'danger', 'warning', 'info' ] );
-			if ( false !== strpos( $text, '還不確定' ) ) {
-				// 1.4.0 複審 D2 L5：可能已經寫入：先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定。
-				return self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報寫入結果還不確定：' . $text . ' 請先用 yscart-product-tabs-get 核對，不要直接再送一次。' );
+			// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（頁籤有未儲存的部分〔導回帶 ys_ec_children_failed〕、「商品已儲存，但…還不確定」、
+			// 「提交結果待確認」）：頁籤可能已經寫了一部分。先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定，不當成拒絕。
+			$halt = YSCartProductTools::form_halt( $result );
+			if ( null !== $halt ) {
+				return self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get' );
 			}
+			$text = YSCartAdmin::first_text( $result['notices'], [ 'danger', 'warning', 'info' ] );
 			return YSCartFormOps::failure( $result['notices'], '修改商品頁籤' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . ( '' !== $text ? '（YS CART：' . $text . '）' : '' ) );
 		}
 		// 1.4.0 複審 D1：實際存下的頁籤再檢查一次會讀資料的短代碼，有就換回寫入前的頁籤。
@@ -716,7 +715,7 @@ final class YSCartTabTools {
 			return '已換回寫入前的頁籤（讀回核對過）。' . $purge;
 		}
 		if ( is_wp_error( $res ) && 'ys_mcp_conflict' === $res->get_error_code() ) {
-			return '沒有換回：存完之後這件商品的頁籤又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-product-tabs-get 重讀確認，必要時到 YS CART 後台處理。' . $purge;
+			return '沒有換回頁籤：存完之後這件商品的頁籤又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-product-tabs-get 重讀確認，必要時到 YS CART 後台處理。' . $purge;
 		}
 		return '換回寫入前的頁籤沒有成功' . ( is_wp_error( $res ) ? '（' . $res->get_error_message() . '）' : '（讀回跟寫入前不同）' ) . '，請立刻用 yscart-product-tabs-get 核對，到 YS CART 後台改回去。' . $purge;
 	}
@@ -731,7 +730,7 @@ final class YSCartTabTools {
 	 */
 	private static function undo_global( array $prior, $after ): string {
 		if ( is_wp_error( $after ) ) {
-			return '存完讀不回後台表單，沒有還原，請立刻用 yscart-global-tabs-get 核對，到 YS CART 後台改回去。';
+			return '沒有換回全站頁籤：存完讀不回後台表單，請立刻用 yscart-global-tabs-get 核對，到 YS CART 後台改回去。';
 		}
 		$by_id = [];
 		$kinds = [];
@@ -802,7 +801,7 @@ final class YSCartTabTools {
 			return '已換回寫入前的全站頁籤（這次新增的列已刪掉，讀回核對過）。' . $note . $purge;
 		}
 		if ( is_wp_error( $res ) && 'ys_mcp_conflict' === $res->get_error_code() ) {
-			return '沒有換回：存完之後全站頁籤又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-global-tabs-get 重讀確認，必要時到 YS CART 後台處理。' . $purge;
+			return '沒有換回全站頁籤：存完之後全站頁籤又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-global-tabs-get 重讀確認，必要時到 YS CART 後台處理。' . $purge;
 		}
 		return '換回寫入前的全站頁籤沒有成功' . ( is_wp_error( $res ) ? '（' . $res->get_error_message() . '）' : '（讀回跟寫入前不同）' ) . '，請立刻用 yscart-global-tabs-get 核對，到 YS CART 後台改回去。' . $note . $purge;
 	}

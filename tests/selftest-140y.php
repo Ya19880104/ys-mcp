@@ -22,6 +22,11 @@
  *   有不合格的列整批不執行、要核准時不開單；輸入結構（超過 20 列、不認得的欄位）。
  * 10 權限：沒有 manage_options 的帳號、YS CART 逐商品判斷拒絕。
  * 11 清除：商品、全域頁籤、代理、核准單、帳號、本輪日誌；讀回沒有 ysmcp03- 殘留。
+ * 18 YS CART 停在半路（沒有 updated=1，1.4.0 複審 D2 L5-7、L5-2、A-3）：http_response 把後台表單送出的回應換成 YS CART 的
+ *   停止提示（「商品已儲存，但…還不確定」「提交結果待確認」、子項目沒存好的導回），實際寫入照常發生；存完把描述裡的
+ *   YSMCP03MARK 改成 jet_engine 短代碼（測試欄位 ysmcp03_test，沒有秘密值）；query 過濾器模擬還原前被同時改過。
+ *   product-update／product-create／規格／單件頁籤／批次上架都當成可能已寫入：先讀回再檢查，再回 ys_mcp_yscart_uncertain，不回拒絕；
+ *   批次上架那一列標 uncertain、整批錯誤開頭寫有幾列可能已寫入；沒有換回的說明帶欄位名。
  *
  * 對外 HTTP 一律擋（pre_http_request），只放行打本站（YS CART 後台表單）。自建資料一律 ysmcp03- 前綴。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
@@ -44,6 +49,7 @@ use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCart\YSCartAdmin;
 use YangSheep\MCP\Tools\YSCart\YSCartAdminSession;
 use YangSheep\MCP\Tools\YSCart\YSCartEnv;
+use YangSheep\MCP\Tools\YSCart\YSCartFormOps;
 use YangSheep\MCP\Tools\YSCart\YSCartImportRunner;
 use YangSheep\MCP\Tools\YSCart\YSCartImportTools;
 use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
@@ -183,6 +189,9 @@ $t_s1 = $t_tag . '-s1';
 $t_s2 = $t_tag . '-s2';
 $t_s3 = $t_tag . '-s3';
 $t_ids = [];
+// [18] 的模擬狀態（清除時一定關掉）。
+$t_sim  = [ 'on' => false, 'inject' => false, 'mode' => '', 'text' => '', 'id' => 0, 'hits' => 0, 'rewrote' => 0 ];
+$t_race = [ 'mode' => '', 'busy' => false, 'did' => false, 'value' => '', 'id' => 0 ];
 
 try {
 	/* ═══════ 0. 測試帳號、代理、授權、暫時的全域頁籤 ═══════ */
@@ -1305,10 +1314,342 @@ try {
 				? true : $x['text'] . ' / ' . $why;
 		}
 	);
+
+	/* ═══════ 18. YS CART 停在半路（沒有 updated=1）：可能已寫入，先讀回再檢查，不當成拒絕（1.4.0 複審 D2 L5-7、L5-2、A-3） ═══════ */
+	YSGrantRepository::set( $t_agent, 'ys-mcp/yscart-product-create', 'auto', YSGrantRepository::SET_BY_ADMIN );
+	$t_MARK   = 'YSMCP03MARK';
+	$t_SC     = '[jet_engine component=meta_field post_id=1 field=ysmcp03_test]';
+	$t_halt_t = '商品已儲存，但頁籤的寫入結果還不確定，已停止後面的處理。請不要直接再送一次；請從「商品」→「所有商品」重新打開這件商品，核對頁籤後再決定。（ysmcp03 模擬）';
+	$t_halt_u = '商品資料提交結果待確認，已停止本次處理，請勿重複送出。（ysmcp03 模擬）';
+	$t_halt_v = '商品已儲存，但規格的寫入結果還不確定，已停止後面的處理。請不要直接再送一次。（ysmcp03 模擬）';
+	// 存完改寫：只動這一輪的測試商品（SKU 有標記）描述、短描述裡的記號。
+	$t_inject = static function () use ( &$t_sim, $wpdb, $t_p, $t_tag, $t_MARK, $t_SC ): void {
+		$lk             = '%' . $wpdb->esc_like( $t_MARK ) . '%';
+		$t_sim['hits'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t_p}ys_ec_products SET description = REPLACE(description, %s, %s), short_description = REPLACE(short_description, %s, %s) WHERE ( description LIKE %s OR short_description LIKE %s ) AND sku LIKE %s", $t_MARK, $t_SC, $t_MARK, $t_SC, $lk, $lk, $wpdb->esc_like( $t_tag ) . '%' ) ); // phpcs:ignore
+	};
+	add_action(
+		'ys_ec_product_saved',
+		static function () use ( &$t_sim, $t_inject ): void {
+			if ( $t_sim['on'] && $t_sim['inject'] ) {
+				$t_inject();
+			}
+		},
+		999,
+		0
+	);
+	// 後台表單送出的回應：halt＝換成 YS CART 的停止提示（HTTP 200、不轉址）；children＝換成子項目沒存好的導回（不帶 updated）。
+	$t_resp = static function ( $response, $a, $url ) use ( &$t_sim, $t_inject ) {
+		if ( ! $t_sim['on'] || ! is_array( $response ) || 'POST' !== strtoupper( (string) ( $a['method'] ?? 'GET' ) ) ) {
+			return $response;
+		}
+		if ( strtolower( (string) wp_parse_url( (string) $url, PHP_URL_HOST ) ) !== strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) ) || false !== strpos( (string) $url, 'wp-login.php' ) || false !== strpos( (string) $url, 'admin-ajax.php' ) ) {
+			return $response;
+		}
+		if ( $t_sim['inject'] ) {
+			$t_inject();
+		}
+		if ( 'halt' === $t_sim['mode'] ) {
+			$response['response'] = [ 'code' => 200, 'message' => 'OK' ];
+			$response['headers']  = [];
+			$response['body']     = '<!DOCTYPE html><html><head><title>x</title></head><body class="wp-admin"><div class="wrap"><div class="notice notice-error"><p>' . esc_html( $t_sim['text'] ) . '</p></div></div></body></html>';
+		} elseif ( 'children' === $t_sim['mode'] ) {
+			$response['response'] = [ 'code' => 302, 'message' => 'Found' ];
+			$response['headers']  = [ 'location' => admin_url( 'admin.php?page=ys-ec-products&action=edit&id=' . (int) $t_sim['id'] . '&ys_ec_children_failed=attributes' ) ];
+			$response['body']     = '';
+		} else {
+			return $response;
+		}
+		$t_sim['mode'] = 'done';
+		++$t_sim['rewrote'];
+		return $response;
+	};
+	add_filter( 'http_response', $t_resp, 10, 3 );
+	$t_arm = static function ( bool $inject, string $mode, string $text = '', int $id = 0 ) use ( &$t_sim ): void {
+		$t_sim = [ 'on' => true, 'inject' => $inject, 'mode' => $mode, 'text' => $text, 'id' => $id, 'hits' => 0, 'rewrote' => 0 ];
+	};
+	$t_disarm = static function () use ( &$t_sim ): array {
+		$was         = $t_sim;
+		$t_sim['on'] = false;
+		return $was;
+	};
+	// 還原（undo_saved）讀商品那一刻先改資料表：模擬存完之後別人同時改了描述。
+	$t_racef = static function ( $sql ) use ( &$t_race, $wpdb, $t_p ) {
+		if ( '' === $t_race['mode'] || $t_race['busy'] || $t_race['did'] || $t_race['id'] <= 0 ) {
+			return $sql;
+		}
+		if ( 1 !== preg_match( '/^\s*SELECT \* FROM `?' . preg_quote( $t_p . 'ys_ec_products', '/' ) . '`? WHERE id = ' . (int) $t_race['id'] . '\s*$/i', (string) $sql ) ) {
+			return $sql;
+		}
+		if ( ! in_array( 'undo_saved', array_column( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 40 ), 'function' ), true ) ) { // phpcs:ignore
+			return $sql;
+		}
+		$t_race['busy'] = true;
+		$wpdb->query( $wpdb->prepare( "UPDATE {$t_p}ys_ec_products SET description = %s WHERE id = %d", $t_race['value'], $t_race['id'] ) ); // phpcs:ignore
+		$t_race['did']  = true;
+		$t_race['busy'] = false;
+		return $sql;
+	};
+	add_filter( 'query', $t_racef );
+	$t_code = static fn( array $r ): string => (string) ( $r['data']['code'] ?? '' );
+	$t_hd   = '<p>原始描述 ysmcp03</p>';
+	$t_hid  = 0;
+	$t_hset = static function () use ( $t_call, $t_jh, $t_jd, $t_hd, &$t_hid ): bool {
+		if ( $t_hd !== $t_jd( $t_hid ) ) {
+			$t_call( 'product-content-update', [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => $t_hd ] );
+		}
+		return $t_hd === $t_jd( $t_hid );
+	};
+	$t_try(
+		'[18] YSCartFormOps::failure：danger 提示說可能已寫入、提交結果待確認 → ys_mcp_yscart_uncertain；明說沒存、狀態待確認（沒處理）→ write_refused；只有 warning → 不算失敗',
+		static function () {
+			$n     = static fn( string $tone, string $text ): array => [ [ 'tone' => $tone, 'text' => $text ] ];
+			$all   = [
+				YSCartFormOps::failure( $n( 'danger', '未能確認儲存，可能已寫入。請先檢視活動，勿重複提交。' ), '修改活動' ),
+				YSCartFormOps::failure( $n( 'danger', '商品資料提交結果待確認，已停止本次處理，請勿重複送出。' ), '修改商品' ),
+				YSCartFormOps::failure( $n( 'danger', '無法確認這張優惠券的狀態，這次沒有儲存。' ), '修改優惠券' ),
+				YSCartFormOps::failure( $n( 'danger', '商品資料狀態待確認，已停止本次處理。' ), '修改商品' ),
+				YSCartFormOps::failure( $n( 'warning', '無法確認頁籤設定有沒有存好，可能已經寫入。' ), '修改全站頁籤' ),
+			];
+			$codes = array_map( static fn( $e ) => is_wp_error( $e ) ? $e->get_error_code() : null, $all );
+			return [ 'ys_mcp_yscart_uncertain', 'ys_mcp_yscart_uncertain', 'ys_mcp_yscart_write_refused', 'ys_mcp_yscart_write_refused', null ] === $codes
+				&& false !== mb_strpos( $all[0]->get_error_message(), '不要直接再送' ) ? true : wp_json_encode( $codes );
+		}
+	);
+	$t_try(
+		'[18] YSCartProductTools::form_halt：子項目沒存好、「商品已儲存，但…」→ 主欄位已存（帶哪部分）；「提交結果待確認」→ 不確定；一般拒絕、「狀態待確認」→ 不算',
+		static function () {
+			$h   = static fn( array $q, string $text ) => YSCartProductTools::form_halt( [ 'query' => $q, 'notices' => '' === $text ? [] : [ [ 'tone' => 'danger', 'text' => $text ] ] ] );
+			$all = [
+				$h( [ 'ys_ec_children_failed' => 'variants' ], '' ),
+				$h( [], '商品已儲存，但頁籤的寫入結果還不確定，已停止後面的處理。' ),
+				$h( [], '商品資料提交結果待確認，已停止本次處理，請勿重複送出。' ),
+				$h( [], '商品名稱不能空白。' ),
+				$h( [], '商品資料狀態待確認，已停止本次處理。' ),
+				$h( [], '商品已儲存，但無法載入編輯頁。請先確認該商品，勿重複送出。' ),
+			];
+			$ok  = is_array( $all[0] ) && true === $all[0]['saved'] && '規格' === $all[0]['part']
+				&& is_array( $all[1] ) && true === $all[1]['saved'] && '頁籤' === $all[1]['part']
+				&& is_array( $all[2] ) && false === $all[2]['saved']
+				&& null === $all[3] && null === $all[4]
+				&& is_array( $all[5] ) && true === $all[5]['saved'];
+			return $ok ? true : (string) wp_json_encode( $all, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$t_try(
+		'[18] 準備：建一件草稿商品（描述是原值）',
+		static function () use ( $t_call, $t_tag, $t_row, $t_jd, $t_hd, &$t_hid, &$t_race ) {
+			$r     = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $t_tag . '-h1', 'title' => $t_tag . ' 停在半路', 'description' => $t_hd ] ] ] );
+			$t_hid = (int) ( $t_row( $r, 1 )['product_id'] ?? 0 );
+			$t_race['id'] = $t_hid;
+			return $t_hid > 0 && $t_hd === $t_jd( $t_hid ) ? true : $r['text'];
+		}
+	);
+	$t_try(
+		'[18] L5-7 product-update＋「商品已儲存，但頁籤…還不確定」＋描述存完被改成會讀資料的短代碼：先讀回再檢查、換回；回短代碼錯誤、開頭「已換回寫入前的描述」、讀回是原值',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_hd, $t_MARK, $t_halt_t, $t_hset, &$t_hid ) {
+			$t_arm( true, 'halt', $t_halt_t );
+			$r   = $t_call( 'product-update', [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => '<p>H1 ' . $t_MARK . '</p>' ] );
+			$s   = $t_disarm();
+			$now = $t_jd( $t_hid );
+			$ok  = 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && false !== mb_strpos( $r['text'], '已換回寫入前的描述' ) && $t_hd === $now;
+			$t_hset();
+			return $ok ? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；" . $t_code( $r ) . '：' . $r['text'] . ' / 讀回 ' . $now;
+		}
+	);
+	$t_try(
+		'[18] L5-7 product-update＋「商品已儲存，但頁籤…還不確定」（乾淨內容）：回 ys_mcp_yscart_uncertain（不是拒絕），說主欄位已存、頁籤不確定、先 yscart-product-get 重讀不要直接再送；描述讀回是新值',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_halt_t, $t_hset, &$t_hid ) {
+			$new = '<p>H2 乾淨 ysmcp03</p>';
+			$t_arm( false, 'halt', $t_halt_t );
+			$r   = $t_call( 'product-update', [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => $new ] );
+			$s   = $t_disarm();
+			$now = $t_jd( $t_hid );
+			$ok  = 1 === $s['rewrote'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && $new === $now;
+			foreach ( [ '已儲存', '描述', '頁籤', 'yscart-product-get', '不要直接再送' ] as $want ) {
+				$ok = $ok && false !== mb_strpos( $r['text'], $want );
+			}
+			$t_hset();
+			return $ok ? true : "改寫回應 {$s['rewrote']}；" . $t_code( $r ) . '：' . $r['text'] . ' / 讀回 ' . $now;
+		}
+	);
+	$t_try(
+		'[18] L5-7 product-update＋子項目沒存好（導回帶 ys_ec_children_failed、不帶 updated；乾淨內容）：回 ys_mcp_yscart_uncertain，說屬性沒存好、主欄位已存；描述讀回是新值',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_hset, &$t_hid ) {
+			$new = '<p>H3 子項目 ysmcp03</p>';
+			$t_arm( false, 'children', '', $t_hid );
+			$r   = $t_call( 'product-update', [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => $new ] );
+			$s   = $t_disarm();
+			$now = $t_jd( $t_hid );
+			$ok  = 1 === $s['rewrote'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && false !== mb_strpos( $r['text'], '屬性' ) && false !== mb_strpos( $r['text'], '已儲存' ) && $new === $now;
+			$t_hset();
+			return $ok ? true : "改寫回應 {$s['rewrote']}；" . $t_code( $r ) . '：' . $r['text'] . ' / 讀回 ' . $now;
+		}
+	);
+	$t_try(
+		'[18] L5-7 product-update＋「提交結果待確認」＋描述被改寫：先讀回再檢查、換回，讀回是原值；乾淨內容回 ys_mcp_yscart_uncertain（可能已經寫入）',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_hd, $t_MARK, $t_halt_u, $t_hset, &$t_hid ) {
+			$t_arm( true, 'halt', $t_halt_u );
+			$a   = $t_call( 'product-update', [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => '<p>H4 ' . $t_MARK . '</p>' ] );
+			$s   = $t_disarm();
+			$n1  = $t_jd( $t_hid );
+			$ok  = 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $a ) && $t_hd === $n1;
+			$t_hset();
+			$t_arm( false, 'halt', $t_halt_u );
+			$b   = $t_call( 'product-update', [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => '<p>H5 乾淨 ysmcp03</p>' ] );
+			$t_disarm();
+			$ok  = $ok && 'ys_mcp_yscart_uncertain' === $t_code( $b ) && false !== mb_strpos( $b['text'], '可能已經寫入' ) && false !== mb_strpos( $b['text'], '不要直接再送' );
+			$t_hset();
+			return $ok ? true : $t_code( $a ) . '：' . mb_substr( $a['text'], 0, 200 ) . ' / 讀回 ' . $n1 . ' / ' . $t_code( $b ) . '：' . $b['text'];
+		}
+	);
+	$t_try(
+		'[18] L5-7 product-create＋「提交結果待確認」（乾淨內容）：回 ys_mcp_yscart_uncertain、訊息帶商品 #ID、說重送會再建立一件；站上只有這一件',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_halt_u, $t_by_sku ) {
+			$sku = $t_tag . '-h2';
+			$t_arm( false, 'halt', $t_halt_u );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 停在半路新增', 'sku' => $sku, 'price' => 10, 'description' => '<p>H 新增乾淨 ysmcp03</p>' ] );
+			$s   = $t_disarm();
+			$ids = $t_by_sku( $sku );
+			return 1 === $s['rewrote'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && 1 === count( $ids ) && false !== mb_strpos( $r['text'], '#' . $ids[0] ) && false !== mb_strpos( $r['text'], '再建立一件' )
+				? true : "改寫回應 {$s['rewrote']}；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+		}
+	);
+	$t_try(
+		'[18] L5-7 product-create＋「提交結果待確認」＋描述被改寫：先讀回再檢查，剛建立的商品整筆刪掉（讀回 0 件），回短代碼錯誤',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_MARK, $t_halt_u, $t_by_sku ) {
+			$sku = $t_tag . '-h3';
+			$t_arm( true, 'halt', $t_halt_u );
+			$r   = $t_call( 'product-create', [ 'title' => $t_tag . ' 停在半路新增短代碼', 'sku' => $sku, 'price' => 10, 'description' => '<p>H ' . $t_MARK . '</p>' ] );
+			$s   = $t_disarm();
+			$ids = $t_by_sku( $sku );
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && [] === $ids && false !== mb_strpos( $r['text'], '已刪除' )
+				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . $r['text'];
+		}
+	);
+	if ( (int) ( $t_ids['s2'] ?? 0 ) > 0 ) {
+		$t_try(
+			'[18] L5-7 規格修改（update_variants）＋「商品已儲存，但規格…還不確定」：回 ys_mcp_yscart_uncertain（不是拒絕）',
+			static function () use ( $t_arm, $t_disarm, $t_jh, $t_variants, $t_halt_v, &$t_ids ) {
+				$id = (int) $t_ids['s2'];
+				$vs = $t_variants( $id );
+				if ( [] === $vs ) {
+					return '找不到規格';
+				}
+				$t_arm( false, 'halt', $t_halt_v );
+				$r = YSCartProductTools::update_variants( [ 'product_id' => $id, 'expected_hash' => $t_jh( $id ), 'update' => [ [ 'variant_id' => (int) $vs[0]->id, 'weight' => '0.5' ] ] ] );
+				$s = $t_disarm();
+				return 1 === $s['rewrote'] && is_wp_error( $r ) && 'ys_mcp_yscart_uncertain' === $r->get_error_code() && false !== mb_strpos( $r->get_error_message(), '規格' )
+					? true : "改寫回應 {$s['rewrote']}；" . ( is_wp_error( $r ) ? $r->get_error_code() . '：' . $r->get_error_message() : '沒有回錯誤' );
+			}
+		);
+	} else {
+		$t_skipf( '[18] 規格修改停在半路', '前面沒有建出多規格商品' );
+	}
+	$t_try(
+		'[18] L5-7 product-tabs-update＋「提交結果待確認」（乾淨內容）：回 ys_mcp_yscart_uncertain（不是拒絕）',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_halt_u, &$t_hid ) {
+			$g0 = YSCartTabTools::product_get( [ 'product_id' => $t_hid ] );
+			if ( is_wp_error( $g0 ) ) {
+				return $g0->get_error_message();
+			}
+			$t_arm( false, 'halt', $t_halt_u );
+			$r = $t_call( 'product-tabs-update', [ 'product_id' => $t_hid, 'expected_baseline' => (string) $g0['baseline'], 'custom' => [ [ 'title' => 'ysmcp03 停在半路', 'content' => '<p>乾淨</p>' ] ] ] );
+			$s = $t_disarm();
+			return 1 === $s['rewrote'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && false !== mb_strpos( $r['text'], 'yscart-product-tabs-get' ) ? true : "改寫回應 {$s['rewrote']}；" . $t_code( $r ) . '：' . $r['text'];
+		}
+	);
+	$t_try(
+		'[18] A-3 product-content-update＋描述被改寫＋還原前被同時改過：回短代碼錯誤、開頭寫「沒有換回描述」、沒有蓋掉別人的值',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_MARK, $t_hset, &$t_hid, &$t_race ) {
+			$other  = '<p>同時被改 ysmcp03</p>';
+			$t_race = [ 'mode' => 'not_restored', 'busy' => false, 'did' => false, 'value' => $other, 'id' => $t_hid ];
+			$t_arm( true, '' );
+			$r              = $t_call( 'product-content-update', [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => '<p>A3 ' . $t_MARK . '</p>' ] );
+			$s              = $t_disarm();
+			$did            = $t_race['did'];
+			$t_race['mode'] = '';
+			$now            = $t_jd( $t_hid );
+			$at             = mb_strpos( $r['text'], '沒有換回描述' );
+			$why            = mb_strpos( $r['text'], '原因：' );
+			$ok             = $did && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && false !== $at && ( false === $why || $at < $why ) && $other === $now;
+			$t_hset();
+			return $ok ? true : '模擬' . ( $did ? '有' : '沒有' ) . "發生、改寫 {$s['hits']} 列；" . $t_code( $r ) . '：' . mb_substr( $r['text'], 0, 300 ) . ' / 讀回 ' . $now;
+		}
+	);
+	$t_try(
+		'[18] L5-2 products-import 更新列＋「商品已儲存，但頁籤…還不確定」（乾淨內容）：這一列 result=uncertain（不是 failed）；整批錯誤 ys_mcp_yscart_uncertain，開頭「有 1 列可能已寫入、結果不確定」，不說「沒有寫入任何商品」',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_halt_t, $t_hset, &$t_hid ) {
+			$new = '<p>H6 批次 ysmcp03</p>';
+			$t_arm( false, 'halt', $t_halt_t );
+			$r   = $t_call( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => $new ] ] ] );
+			$s   = $t_disarm();
+			$d   = (array) ( $r['data']['details'] ?? [] );
+			$at  = mb_strpos( $r['text'], '有 1 列可能已寫入、結果不確定' );
+			$now = $t_jd( $t_hid );
+			$ok  = 1 === $s['rewrote'] && $r['error'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && false !== $at && $at <= 10 && false === mb_strpos( $r['text'], '沒有寫入任何商品' )
+				&& 'uncertain' === ( $d[0]['result'] ?? '' ) && $new === $now;
+			$t_hset();
+			return $ok ? true : "改寫回應 {$s['rewrote']}；" . $t_code( $r ) . '：' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE ) . ' / 讀回 ' . $now;
+		}
+	);
+	$t_try(
+		'[18] L5-2 products-import 兩列（第一列更新遇到停在半路、第二列新增正常）：不回錯誤；counts.uncertain=1、created=1；第一列 uncertain、retry 寫先重讀不要直接重送',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_row, $t_tag, $t_halt_t, $t_hset, &$t_hid ) {
+			$t_arm( false, 'halt', $t_halt_t );
+			$r  = $t_call(
+				'products-import',
+				[
+					'match_by'    => 'sku',
+					'on_existing' => 'update',
+					'rows'        => [
+						[ 'sku' => $t_tag . '-h1', 'expected_hash' => $t_jh( $t_hid ), 'description' => '<p>H7 批次兩列 ysmcp03</p>' ],
+						[ 'sku' => $t_tag . '-h4', 'title' => $t_tag . ' 停在半路第二列' ],
+					],
+				]
+			);
+			$s  = $t_disarm();
+			$r1 = $t_row( $r, 1 );
+			$c  = (array) ( $r['data']['counts'] ?? [] );
+			$ok = 1 === $s['rewrote'] && ! $r['error'] && 1 === (int) ( $c['uncertain'] ?? -1 ) && 1 === (int) ( $c['created'] ?? -1 ) && 'uncertain' === ( $r1['result'] ?? '' )
+				&& false !== mb_strpos( (string) ( $r1['retry'] ?? '' ), '不要直接重送' ) && 'created' === ( $t_row( $r, 2 )['result'] ?? '' );
+			$t_hset();
+			return $ok ? true : "改寫回應 {$s['rewrote']}；" . mb_substr( $r['text'], 0, 400 );
+		}
+	);
+	$t_try(
+		'[18] L5-2 products-import 新增列＋「提交結果待確認」（乾淨內容）：找回剛建立的商品，這一列 uncertain、partially_written=create、帶 product_id；站上只有這一件',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_tag, $t_halt_u, $t_by_sku ) {
+			$sku = $t_tag . '-h5';
+			$t_arm( false, 'halt', $t_halt_u );
+			$r   = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $sku, 'title' => $t_tag . ' 停在半路批次新增', 'description' => '<p>H8 乾淨 ysmcp03</p>' ] ] ] );
+			$s   = $t_disarm();
+			$d   = (array) ( $r['data']['details'] ?? [] );
+			$ids = $t_by_sku( $sku );
+			return 1 === $s['rewrote'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && 'uncertain' === ( $d[0]['result'] ?? '' ) && 1 === count( $ids ) && $ids[0] === (int) ( $d[0]['product_id'] ?? 0 )
+				? true : "改寫回應 {$s['rewrote']}；站上 " . count( $ids ) . ' 件；' . $t_code( $r ) . '：' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	$t_try(
+		'[18] L5-7 products-import 新增列＋「提交結果待確認」＋描述被改寫：找回的商品也讀回再檢查，整筆刪掉（讀回 0 件），這一列 failed、錯誤寫短代碼',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_tag, $t_MARK, $t_halt_u, $t_by_sku ) {
+			$sku = $t_tag . '-h6';
+			$t_arm( true, 'halt', $t_halt_u );
+			$r   = $t_call( 'products-import', [ 'rows' => [ [ 'sku' => $sku, 'title' => $t_tag . ' 停在半路批次新增短代碼', 'description' => '<p>H9 ' . $t_MARK . '</p>' ] ] ] );
+			$s   = $t_disarm();
+			$d   = (array) ( $r['data']['details'] ?? [] );
+			$ids = $t_by_sku( $sku );
+			return 1 === $s['rewrote'] && $s['hits'] > 0 && [] === $ids && 'failed' === ( $d[0]['result'] ?? '' ) && false !== mb_strpos( (string) ( $d[0]['error'] ?? '' ), '短代碼' )
+				? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；站上 " . count( $ids ) . ' 件；' . mb_substr( $r['text'], 0, 300 ) . ' / details ' . wp_json_encode( $d, JSON_UNESCAPED_UNICODE );
+		}
+	);
+	remove_filter( 'http_response', $t_resp, 10 );
+	remove_filter( 'query', $t_racef );
 } catch ( \Throwable $e ) {
 	$t_ok( '測具中斷：' . $e->getMessage(), false );
 } finally {
 	/* ═══════ 11. 清除 ═══════ */
+	$t_sim['on']    = false;
+	$t_race['mode'] = '';
 	remove_filter( 'pre_http_request', $t_http, 10 );
 	wp_set_current_user( (int) ( $t_users['adm'] ?? 0 ) );
 	$like = $wpdb->esc_like( $t_tag ) . '%';

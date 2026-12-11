@@ -401,13 +401,15 @@ final class YSCartWriteTools {
 	 * @return string 給 AI 的說明。
 	 */
 	private static function undo_saved( int $id, array $before, array $stored, object $row ): string {
-		$now = YSProduct::find( $id );
+		// 1.4.0 複審 D2 A-3：沒有換回的說明也帶欄位名（描述、短描述），放在最前面（訊息截斷時也看得到）。
+		$labels = self::field_labels( array_keys( $before ) );
+		$now    = YSProduct::find( $id );
 		if ( ! $now ) {
-			return '讀不回這個商品，沒有還原，請立刻到 YS CART 後台確認。';
+			return '沒有換回' . $labels . '：讀不回這個商品，請立刻到 YS CART 後台確認' . $labels . '。';
 		}
 		foreach ( $stored as $field => $value ) {
 			if ( (string) ( $now->{$field} ?? '' ) !== $value ) {
-				return '沒有換回：存完之後這個商品又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-product-get 重讀確認，必要時到 YS CART 後台處理。';
+				return '沒有換回' . $labels . '：存完之後這個商品又被改過（可能有人同時在改），為了不蓋掉別人的修改沒有動。請立刻用 yscart-product-get 重讀確認' . $labels . '，必要時到 YS CART 後台處理。';
 			}
 		}
 		$saved = self::save( $id, $before );

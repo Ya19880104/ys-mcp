@@ -63,12 +63,13 @@ final class YSCartImportRunner {
 			$results[] = $out;
 		}
 		$counts = [
-			'created' => 0,
-			'updated' => 0,
-			'skipped' => 0,
-			'partial' => 0,
-			'failed'  => 0,
-			'not_run' => 0,
+			'created'   => 0,
+			'updated'   => 0,
+			'skipped'   => 0,
+			'partial'   => 0,
+			'uncertain' => 0,
+			'failed'    => 0,
+			'not_run'   => 0,
 		];
 		$retry  = [];
 		foreach ( $results as $r ) {
@@ -80,7 +81,8 @@ final class YSCartImportRunner {
 		$out = [
 			'results' => $results,
 			'counts'  => $counts,
-			'note'    => '逐列執行：一列失敗不影響其他列；partial 的列前面的步驟已寫入（written），從 failed_step 那一步起沒有寫入，不會自動還原。要補做請重新預覽後只送那幾列。',
+			'note'    => '逐列執行：一列失敗不影響其他列；partial 的列前面的步驟已寫入（written），從 failed_step 那一步起沒有寫入，不會自動還原。要補做請重新預覽後只送那幾列。'
+				. 'uncertain 的列 failed_step 那一步可能已經寫入、結果不確定（YS CART 停在半路），先用 yscart-product-get 重讀核對，不要直接重送。',
 		];
 		if ( [] !== $retry ) {
 			$out['retry'] = implode( ' ', $retry );
@@ -126,6 +128,7 @@ final class YSCartImportRunner {
 			return $out;
 		}
 		$creating = 'create' === $plan['action'];
+		$unsure   = false;
 		foreach ( $plan['steps'] as $step ) {
 			$done = self::step( $step, $plan, $out, $deadline );
 			if ( true !== $done ) {
@@ -139,17 +142,26 @@ final class YSCartImportRunner {
 				}
 				$out['failed_step'] = $step;
 				$out['error']       = $done->get_error_message();
+				$unsure             = 'ys_mcp_yscart_uncertain' === $done->get_error_code();
 				break;
 			}
 			$out['written'][] = $step;
 		}
 		if ( null !== $out['failed_step'] ) {
+			// 1.4.0 複審 D2 L5-2：YS CART 回報結果不確定（可能已寫入）的那一步標 uncertain，不標 failed（failed＝這一列沒有寫入，AI 會直接重送）。
 			// 這一步本身寫了一部分（商品本體已存、子項目沒存好、前幾項庫存已調）也算 partial。
-			$out['result'] = [] === $out['written'] && null === $out['partially_written'] ? 'failed' : 'partial';
+			if ( $unsure ) {
+				$out['result'] = 'uncertain';
+			} else {
+				$out['result'] = [] === $out['written'] && null === $out['partially_written'] ? 'failed' : 'partial';
+			}
 		} else {
 			$out['result'] = $creating ? 'created' : 'updated';
 		}
 		$retry = [];
+		if ( 'uncertain' === $out['result'] ) {
+			$retry[] = $out['failed_step'] . ' 這一步可能已經寫入、結果不確定：先用 yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) . ( null !== $out['product_id'] ? '（商品 #' . (int) $out['product_id'] . '）' : '' ) . ' 重讀核對，不要直接重送這一列。';
+		}
 		if ( $creating && '' === (string) $plan['sku'] && null !== $out['product_id'] ) {
 			$retry[] = '這一列沒有 SKU，已建立商品 #' . (int) $out['product_id'] . '；不要再送這一列（沒有 SKU 對不到，重送會再建立一件）。';
 		}
@@ -293,8 +305,12 @@ final class YSCartImportRunner {
 		}
 		$id = (int) ( $res['query']['id'] ?? 0 );
 		if ( ! YSCartProductTools::created_ok( $res['query'] ) || $id <= 0 ) {
-			$fail = YSCartFormOps::failure( $res['notices'], '新增商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立商品（沒有回到編輯頁）。' . self::hint( $res['notices'] ) );
-			return self::maybe_created( $plan, $out, $fail, $since );
+			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（商品可能已建立）回結果不確定，不當成拒絕。
+			$halt = YSCartProductTools::form_halt( $res );
+			$fail = null !== $halt
+				? YSCartProductTools::halt_error( $halt, '新增商品', 'yscart-product-get' )
+				: ( YSCartFormOps::failure( $res['notices'], '新增商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立商品（沒有回到編輯頁）。' . self::hint( $res['notices'] ) ) );
+			return self::maybe_created( $plan, $out, $fail, $since, $id );
 		}
 		$out['product_id'] = $id;
 		$recheck           = self::recheck_row( $plan, $out, null );
@@ -347,14 +363,18 @@ final class YSCartImportRunner {
 			return $res;
 		}
 		if ( '1' !== ( $res['query']['updated'] ?? '' ) || $id !== (int) ( $res['query']['id'] ?? 0 ) ) {
-			$text = YSCartAdmin::first_text( $res['notices'], [ 'danger', 'warning', 'info' ] );
-			if ( false !== strpos( $text, '還不確定' ) ) {
-				// 1.4.0 複審 D2 L5：可能已經寫入：先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定。
+			// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（子項目沒存好、「商品已儲存，但…」、「提交結果待確認」）：可能已經寫入，
+			// 先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定（這一列標 uncertain，不是 failed）。
+			$halt = YSCartProductTools::form_halt( $res );
+			if ( null !== $halt ) {
 				$recheck = self::recheck_row( $plan, $out, $prior ? $prior : null );
 				if ( null !== $recheck ) {
 					return $recheck;
 				}
-				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報寫入結果還不確定：' . $text . ' 請先用 yscart-product-get 與 yscart-product-tabs-get 核對，不要直接再送一次。' );
+				if ( $halt['saved'] ) {
+					$out['partially_written'] = 'update';
+				}
+				return YSCartProductTools::halt_error( $halt, '修改商品', 'yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) );
 			}
 			return YSCartFormOps::failure( $res['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::hint( $res['notices'] ) );
 		}
@@ -520,19 +540,25 @@ final class YSCartImportRunner {
 	}
 
 	/**
-	 * 新增那一步回錯誤時，再查一次：商品其實建立了（例如送出後連線中斷）就照實回報（partial、partially_written=create）。
+	 * 新增那一步回錯誤時，再查一次：商品其實建立了（例如送出後連線中斷、YS CART 停在半路）就照實回報
+	 * （uncertain、partially_written=create）。1.4.0 複審 D2 L5-7：找到的商品照存好的路徑讀回再檢查（有新的會讀資料的短代碼就整筆刪掉）。
 	 *
 	 * @param array<string, mixed>     $plan  計畫。
 	 * @param array<string, mixed>     $out   結果。
 	 * @param \WP_Error                $err   錯誤。
 	 * @param array{0:int, 1:string}   $since 送出前的最大商品 ID 與時間（YS CART 的 created_at 同一個時區）。
+	 * @param int                      $hint  導回網址的商品 ID（YS CART 子項目沒存好時導回編輯頁；沒有＝0）。
 	 * @return true|\WP_Error
 	 */
-	private static function maybe_created( array $plan, array &$out, \WP_Error $err, array $since ) {
-		$id = self::find_created( (string) $plan['sku'], (string) $plan['title'], $since[0], $since[1] );
+	private static function maybe_created( array $plan, array &$out, \WP_Error $err, array $since, int $hint = 0 ) {
+		$id = $hint > $since[0] ? $hint : self::find_created( (string) $plan['sku'], (string) $plan['title'], $since[0], $since[1] );
 		if ( null !== $id ) {
-			$out['product_id']        = $id;
-			$out['warnings'][]        = '新增那一步回報失敗，但送出之後站上出現了同樣' . ( '' !== (string) $plan['sku'] ? ' SKU 與' : '' ) . '名稱的商品 #' . $id . '（可能已建立），請用 yscart-product-get 核對，不要直接重送這一列。';
+			$out['product_id'] = $id;
+			$recheck           = self::recheck_row( $plan, $out, null );
+			if ( null !== $recheck ) {
+				return $recheck;
+			}
+			$out['warnings'][]        = '新增那一步沒有正常完成，但送出之後站上出現了同樣' . ( '' !== (string) $plan['sku'] ? ' SKU 與' : '' ) . '名稱的商品 #' . $id . '（可能已建立），請用 yscart-product-get 核對，不要直接重送這一列。';
 			$out['partially_written'] = 'create';
 			return new \WP_Error( 'ys_mcp_yscart_uncertain', $err->get_error_message() );
 		}
@@ -571,9 +597,9 @@ final class YSCartImportRunner {
 	}
 
 	/**
-	 * 現在的最大商品 ID（含垃圾桶）。
+	 * 現在的最大商品 ID（含垃圾桶）。product-create 停在半路時找回商品也用。
 	 */
-	private static function max_product_id(): int {
+	public static function max_product_id(): int {
 		global $wpdb;
 		$table = $wpdb->prefix . 'ys_ec_products';
 		return (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名來自 YS CART

@@ -1054,7 +1054,7 @@ final class YSCartPack extends YSAbstractPack {
 		];
 		$t['products-import']         = [
 			'label'         => '批次上架商品',
-			'description'   => '一次新增或更新最多 ' . YSCartImportPlanner::MAX_ROWS . ' 件 YS CART 商品，每列一件：欄位、價格、庫存、規格、圖片、分類、商品頁籤（tabs），status=publish 建立後上架。match_by 用 sku（預設）或 id 對既有商品，on_existing 決定對到時略過（預設）或更新；更新的列要帶 expected_hash（有 tabs 再帶 tabs.expected_baseline）。先用 yscart-products-import-preview 看結果。規則和單件工具相同：fields 白名單、描述與頁籤 HTML 檢查；有列會上架或更新到不是草稿的商品就要核准，改既有商品的價格或規格只限網站管理員核准。有任何一列不合格整批不執行；執行時逐列寫入，一列失敗不影響其他列，結果逐列列出 result（created、updated、skipped、partial、failed、not_run）、written（已寫入的步驟）與 failed_step。',
+			'description'   => '一次新增或更新最多 ' . YSCartImportPlanner::MAX_ROWS . ' 件 YS CART 商品，每列一件：欄位、價格、庫存、規格、圖片、分類、商品頁籤（tabs），status=publish 建立後上架。match_by 用 sku（預設）或 id 對既有商品，on_existing 決定對到時略過（預設）或更新；更新的列要帶 expected_hash（有 tabs 再帶 tabs.expected_baseline）。先用 yscart-products-import-preview 看結果。規則和單件工具相同：fields 白名單、描述與頁籤 HTML 檢查；有列會上架或更新到不是草稿的商品就要核准，改既有商品的價格或規格只限網站管理員核准。有任何一列不合格整批不執行；執行時逐列寫入，一列失敗不影響其他列，結果逐列列出 result（created、updated、skipped、partial、uncertain、failed、not_run）、written（已寫入的步驟）與 failed_step；uncertain＝那一步可能已經寫入，先重讀核對，不要直接重送。',
 			'risk'          => YSAbilityPolicy::RISK_WRITE,
 			'capability'    => 'manage_options',
 			'input_schema'  => $import,

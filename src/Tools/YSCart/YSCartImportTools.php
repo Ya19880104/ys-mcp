@@ -257,7 +257,8 @@ final class YSCartImportTools {
 
 	/**
 	 * yscart-products-import：拿整批的鎖後逐列寫入。
-	 * 全部列都沒有寫入（都失敗或沒執行）時回錯誤，逐列的 result、error、已處理的圖片放在錯誤的 details；其他情況回逐列結果。
+	 * 沒有寫好的列（都失敗、沒執行或結果不確定）時回錯誤，逐列的 result、error、已處理的圖片放在錯誤的 details；其他情況回逐列結果。
+	 * 有結果不確定（uncertain）的列時錯誤碼是 ys_mcp_yscart_uncertain，開頭寫有幾列可能已寫入（不說「沒有寫入任何商品」）。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
@@ -277,7 +278,7 @@ final class YSCartImportTools {
 			YSDbLock::release( $lock );
 		}
 		$c = $res['counts'];
-		if ( 0 === $c['created'] + $c['updated'] + $c['skipped'] + $c['partial'] && $c['failed'] + $c['not_run'] > 0 ) {
+		if ( 0 === $c['created'] + $c['updated'] + $c['skipped'] + $c['partial'] && $c['failed'] + $c['not_run'] + $c['uncertain'] > 0 ) {
 			$errs    = [];
 			$details = [];
 			foreach ( $res['results'] as $r ) {
@@ -294,6 +295,16 @@ final class YSCartImportTools {
 					'error'       => $e,
 					'media_ids'   => implode( ',', YSCartImportRunner::media_ids( (array) ( $r['media'] ?? [] ) ) ),
 				];
+			}
+			// 1.4.0 複審 D2 L5-2：有結果不確定（可能已寫入）的列時不能說「沒有寫入任何商品」（AI 會整批重送）。
+			if ( $c['uncertain'] > 0 ) {
+				return new \WP_Error(
+					'ys_mcp_yscart_uncertain',
+					'有 ' . $c['uncertain'] . ' 列可能已寫入、結果不確定，請先用 yscart-product-get 重讀核對，不要直接重送這幾列；'
+						. ( $c['failed'] + $c['not_run'] > 0 ? '另外 ' . ( $c['failed'] + $c['not_run'] ) . ' 列沒有寫入。' : '' )
+						. '（逐列 result 與原因見 details；media_ids 是已經下載進媒體庫的圖片，重送時直接用）：' . implode( '；', array_slice( $errs, 0, 6 ) ),
+					[ 'details' => $details ]
+				);
 			}
 			return new \WP_Error(
 				'ys_mcp_yscart_import_failed',
