@@ -59,7 +59,7 @@ $ys_mcp_shot = static function ( string $file, string $alt, string $caption ): v
 	echo '<figcaption class="ysca-field__hint">' . esc_html( $caption ) . '</figcaption></figure>';
 };
 $ys_mcp_list_link = '<a href="' . esc_url( (string) $ys_mcp_g['connections_url'] ) . '">我的連線</a>';
-$ys_mcp_gpt_note  = 'ChatGPT 畫面可能更新，以實際畫面為準。';
+$ys_mcp_gpt_note  = '圖上橘色圓圈的數字是步驟編號。ChatGPT 畫面可能更新，以實際畫面為準。';
 ?>
 <div class="ys-mcp-guide" data-ys-mcp-guide>
 	<div class="ysca-segmented ys-mcp-guide__tabs" role="tablist" aria-label="選擇 AI 用戶端" data-ys-mcp-guide-tabs>
@@ -97,7 +97,7 @@ $ys_mcp_gpt_note  = 'ChatGPT 畫面可能更新，以實際畫面為準。';
 				</li>
 				<li>
 					在這個網站登入，授權頁的「要連到哪個代理」選你在「<?php echo $ys_mcp_list_link; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?>」建立的連線，按「允許連線」，就會回到 ChatGPT。
-					<?php $ys_mcp_shot( 'consent-page.png', '這個網站的授權頁：上面列出客戶端、授權後回到的網址、要求的權限範圍與你的帳號；「要連到哪個代理」選你建立的連線，最下面按「允許連線」', '授權頁示意（網站名稱、帳號與連線名稱依你的網站而定）。' ); ?>
+					<?php $ys_mcp_shot( 'consent-page.png', '這個網站的授權頁：上面列出客戶端、授權後回到的網址、要求的權限範圍與你的帳號；「要連到哪個代理」選你建立的連線，最下面按「允許連線」', '授權頁示意：橘框是這一步要選、要按的地方（網站名稱、帳號與連線名稱依你的網站而定）。' ); ?>
 				</li>
 			</ol>
 			<div class="ys-admin-note">
