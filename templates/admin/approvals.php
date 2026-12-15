@@ -42,6 +42,8 @@ $ys_mcp_filters = [
 ];
 $ys_mcp_current = '' === $ys_mcp['status'] ? 'all' : $ys_mcp['status'];
 $ys_mcp_rows    = $ys_mcp['result']['rows'];
+// 1.4.1：有「要注意」標示的單，提醒直接列在摘要下面（最多三則），不用點「查看內容」。
+$ys_mcp_warns = YSApprovalRepository::list_warnings( array_column( array_filter( $ys_mcp_rows, static fn( $r ) => ! empty( $r['preview_alert'] ) ), 'id' ) );
 // 操作者能不能管理每張單綁定的帳號（同一個帳號只算一次）。
 $ys_mcp_can   = [];
 $ys_mcp_actor = get_current_user_id();
@@ -155,6 +157,17 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 									<?php if ( '' !== (string) $ys_mcp_row['preview_summary'] ) : ?>
 										<?php echo YSApprovalPreview::clampable( (string) $ys_mcp_row['preview_summary'], 'ys-mcp-approval-summary' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape（逐字顯示） ?>
 									<?php endif; ?>
+									<?php $ys_mcp_warn = $ys_mcp_warns[ $ys_mcp_id ] ?? []; ?>
+									<?php if ( [] !== $ys_mcp_warn ) : ?>
+										<ul class="ys-mcp-approval-warnings">
+											<?php foreach ( array_slice( $ys_mcp_warn, 0, 3 ) as $ys_mcp_w ) : ?>
+												<li><?php echo YSApprovalPreview::esc_literal( $ys_mcp_w ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape（逐字顯示） ?></li>
+											<?php endforeach; ?>
+											<?php if ( count( $ys_mcp_warn ) > 3 ) : ?>
+												<li class="ysca-field__hint">還有 <?php echo esc_html( (string) ( count( $ys_mcp_warn ) - 3 ) ); ?> 則提醒，在「查看內容」裡。</li>
+											<?php endif; ?>
+										</ul>
+									<?php endif; ?>
 									<?php // 1.2.2：展開的內容放在這列下面、橫跨整張表的一列（ys-mcp-detail-row），不擠在內容欄裡。 ?>
 									<details class="ys-mcp-preview" data-ys-mcp-detail="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-ys-mcp-detail-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_detail' ); ?>" data-ys-mcp-detail-row="<?php echo esc_attr( 'ys-mcp-detail-' . $ys_mcp_id ); ?>">
 										<summary aria-controls="<?php echo esc_attr( 'ys-mcp-detail-' . $ys_mcp_id ); ?>">查看內容（<?php echo esc_html( size_format( $ys_mcp_bytes, $ys_mcp_bytes >= KB_IN_BYTES ? 1 : 0 ) ); ?>）</summary>
@@ -205,7 +218,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 								<?php elseif ( $ys_mcp_ok_reject || $ys_mcp_ok_approve ) : ?>
 									<div class="ys-mcp-decide">
 										<?php if ( '' !== $ys_mcp_note ) : ?><small><?php echo esc_html( $ys_mcp_note ); ?></small><?php endif; ?>
-										<?php if ( $ys_mcp_ok_approve ) : ?><button type="button" class="ysca-btn ysca-btn--sm ysca-btn--primary" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="approve" data-confirm="<?php echo esc_attr( ( $ys_mcp_complete ? '' : '這張單的內容預覽不完整，你沒看到全部參數。' ) . ( $ys_mcp_is_masked ? '這張單的內容有遮蔽，有部分參數你看不到原文。' : '' ) . ( $ys_mcp_alert ? '這張單有要注意的項目（展開「查看內容」看紅色提示）。' : '' ) . '核准 #' . $ys_mcp_id . '？核准後 AI 重送就會執行。' ); ?>">核准</button><?php endif; ?>
+										<?php if ( $ys_mcp_ok_approve ) : ?><button type="button" class="ysca-btn ysca-btn--sm ysca-btn--primary" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="approve" data-confirm="<?php echo esc_attr( ( $ys_mcp_complete ? '' : '這張單的內容預覽不完整，你沒看到全部參數。' ) . ( $ys_mcp_is_masked ? '這張單的內容有遮蔽，有部分參數你看不到原文。' : '' ) . ( $ys_mcp_alert ? '這張單有要注意的項目（看內容欄的提醒，完整內容在「查看內容」）。' : '' ) . '核准 #' . $ys_mcp_id . '？核准後 AI 重送就會執行。' ); ?>">核准</button><?php endif; ?>
 										<?php if ( $ys_mcp_ok_reject ) : ?><button type="button" class="ysca-btn ysca-btn--sm ysca-btn--danger" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="reject" data-ys-mcp-prompt="拒絕的原因（選填，AI 重送時會看到）">拒絕</button><?php endif; ?>
 										<span class="ys-mcp-status" data-ys-mcp-status role="status" aria-live="polite"></span>
 									</div>

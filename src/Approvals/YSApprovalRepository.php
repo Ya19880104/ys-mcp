@@ -399,6 +399,30 @@ final class YSApprovalRepository {
 		];
 	}
 
+	/**
+	 * 1.4.1：核准列表直接列出提醒（human_preview 的 warnings）。只讀傳進來、有「要注意」標示的單。
+	 *
+	 * @param int[] $ids 這一頁的核准單 ID。
+	 * @return array<int, string[]> 核准單 ID → 提醒（全部，畫面自己決定顯示幾則）。
+	 */
+	public static function list_warnings( array $ids ): array {
+		global $wpdb;
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+		if ( [] === $ids ) {
+			return [];
+		}
+		$in   = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT id, human_preview FROM ' . self::table() . ' WHERE preview_alert = 1 AND id IN (' . $in . ')', ...$ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- 表名固定、ID 都是 placeholder
+		$out  = [];
+		foreach ( is_array( $rows ) ? $rows : [] as $row ) {
+			$preview = YSApprovalPreview::decode( (string) $row['human_preview'] );
+			if ( null !== $preview && [] !== $preview['warnings'] ) {
+				$out[ (int) $row['id'] ] = array_values( array_map( 'strval', $preview['warnings'] ) );
+			}
+		}
+		return $out;
+	}
+
 	/** 把過期還沒處理的單標成 expired。 */
 	public static function expire_stale(): int {
 		global $wpdb;

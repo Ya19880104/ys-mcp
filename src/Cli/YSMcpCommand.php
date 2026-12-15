@@ -140,7 +140,12 @@ final class YSMcpCommand {
 				$this->need_id( $id );
 				$this->check( YSAgentRepository::can_manage_agent( get_current_user_id(), $id ) );
 				$before = YSAgentRepository::find( $id );
-				$this->check( YSAgentRepository::delete( $id ) );
+				$result = YSAgentRepository::delete( $id );
+				// 1.4.1：啟用中的代理不能刪，錯誤訊息附上可以直接執行的下一步指令（自動化腳本好接）。
+				if ( is_wp_error( $result ) && 'ys_mcp_agent_active' === $result->get_error_code() ) {
+					\WP_CLI::error( $result->get_error_message() . "撤銷：wp ys-mcp agent revoke {$id}；停用：wp ys-mcp agent disable {$id}" );
+				}
+				$this->check( $result );
 				if ( $before ) {
 					YSAgentAudit::record( YSAgentAudit::DELETED, $before, get_current_user_id(), YSAgentAudit::VIA_CLI, '刪除（連同授權；稽核紀錄保留）' );
 				}

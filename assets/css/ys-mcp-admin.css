@@ -388,6 +388,19 @@ code.ys-mcp-nowrap {
 	overflow-wrap: anywhere;
 }
 
+/* 1.4.1：要注意的單，提醒直接列在摘要下面（一般文字，不加色） */
+.ys-mcp-approval-warnings {
+	margin: 4px 0 4px 1.2em;
+	padding: 0;
+	list-style: disc;
+	max-width: 520px;
+	overflow-wrap: anywhere;
+}
+
+.ys-mcp-approval-warnings li {
+	margin: 2px 0;
+}
+
 .ys-mcp-detail {
 	max-width: 640px;
 }
