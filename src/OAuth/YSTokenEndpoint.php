@@ -182,7 +182,7 @@ final class YSTokenEndpoint {
 			]
 		);
 		if ( null === $pair ) {
-			return self::error( 'server_error', '權杖無法建立，請稍後再試。', 500 );
+			return self::error( 'server_error', '權杖寫入資料庫失敗，這次沒有發出權杖；授權碼已經用掉，請重新授權。', 500 );
 		}
 		// 發完再確認：兌換的同時有人重用這個授權碼，就把剛發的也撤銷。
 		if ( YSCodeRepository::is_reused( (int) $row['id'] ) ) {
@@ -253,18 +253,18 @@ final class YSTokenEndpoint {
 			$successor = YSOAuthCrypto::generate( YSOAuthCrypto::REFRESH_PREFIX );
 			$spent     = YSTokenRepository::spend( (int) $row['id'], YSOAuthCrypto::hash( $successor ) );
 			if ( false === $spent ) {
-				return self::error( 'server_error', '換發失敗，請稍後再試。', 500 );
+				return self::error( 'server_error', '換發時寫入資料庫失敗，這次沒有發出新的權杖。請用同一個 refresh token 再換一次；換不到就重新授權。', 500 );
 			}
 			if ( 1 === $spent ) {
 				$pair = YSTokenRepository::issue( self::grant_from( $row, (int) $row['id'] ), $successor );
 				if ( null === $pair ) {
 					YSTokenRepository::unspend( (int) $row['id'] );
-					return self::error( 'server_error', '換發失敗，請稍後再試。', 500 );
+					return self::error( 'server_error', '換發時寫入資料庫失敗，這次沒有發出新的權杖。請用同一個 refresh token 再換一次；換不到就重新授權。', 500 );
 				}
 				if ( ! hash_equals( YSTokenRepository::successor_hash( (int) $row['id'] ), YSOAuthCrypto::hash( $successor ) ) ) {
 					// 寫入期間被重試接手：這組作廢，只留一組活的。
 					YSTokenRepository::revoke_pair( (int) $pair['id'] );
-					return self::error( 'temporarily_unavailable', '同一個 refresh token 正在換發，請稍後再試。', 503 );
+					return self::error( 'temporarily_unavailable', '同一個 refresh token 同時有另一個換發請求，這次沒有發出可用的權杖。請用同一個 refresh token 再換一次。', 503 );
 				}
 				return self::issued( $pair, $row, $client, '以 refresh token 輪替發放' );
 			}
@@ -303,21 +303,21 @@ final class YSTokenEndpoint {
 		$successor = YSOAuthCrypto::generate( YSOAuthCrypto::REFRESH_PREFIX );
 		$claimed   = YSTokenRepository::claim_retry( (int) $row['id'], $previous, YSOAuthCrypto::hash( $successor ) );
 		if ( false === $claimed ) {
-			return self::error( 'server_error', '換發失敗，請稍後再試。', 500 );
+			return self::error( 'server_error', '換發時寫入資料庫失敗，這次沒有發出新的權杖。請用同一個 refresh token 再換一次；換不到就重新授權。', 500 );
 		}
 		if ( 0 === $claimed ) {
-			return self::error( 'temporarily_unavailable', '同一個 refresh token 正在換發，請稍後再試。', 503 );
+			return self::error( 'temporarily_unavailable', '同一個 refresh token 同時有另一個換發請求，這次沒有發出可用的權杖。請用同一個 refresh token 再換一次。', 503 );
 		}
 		if ( '' !== $previous ) {
 			YSTokenRepository::mark_replaced( $previous );
 		}
 		$pair = YSTokenRepository::issue( self::grant_from( $row, (int) $row['id'] ), $successor );
 		if ( null === $pair ) {
-			return self::error( 'server_error', '換發失敗，請稍後再試。', 500 );
+			return self::error( 'server_error', '換發時寫入資料庫失敗，這次沒有發出新的權杖。請用同一個 refresh token 再換一次；換不到就重新授權。', 500 );
 		}
 		if ( ! hash_equals( YSTokenRepository::successor_hash( (int) $row['id'] ), YSOAuthCrypto::hash( $successor ) ) ) {
 			YSTokenRepository::revoke_pair( (int) $pair['id'] );
-			return self::error( 'temporarily_unavailable', '同一個 refresh token 正在換發，請稍後再試。', 503 );
+			return self::error( 'temporarily_unavailable', '同一個 refresh token 同時有另一個換發請求，這次沒有發出可用的權杖。請用同一個 refresh token 再換一次。', 503 );
 		}
 		return self::issued( $pair, $row, $client, '寬限期內重送同一個 refresh token（視為回應遺失的重試），換發新的一組並作廢前一組' );
 	}

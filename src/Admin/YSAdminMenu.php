@@ -934,7 +934,7 @@ final class YSAdminMenu {
 			$out .= '<p class="ys-mcp-detail__note">參數太長、太深或太多，下面的完整參數有部分沒辦法顯示（被截斷或整段遮蔽）。看不到完整內容就不要核准。</p>';
 		}
 		if ( $masked ) {
-			$out .= '<p class="ys-mcp-detail__note">內容有遮蔽：下面的完整參數有部分換成了 <code>[ys-mcp-masked: …]</code>（像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串），你看不到原文。不確定裡面是什麼就不要核准。</p>';
+			$out .= '<p class="ys-mcp-detail__note">內容有遮蔽：下面的完整參數有部分換成了 <code>[ys-mcp-masked: …]</code>（像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串），你看不到原文。核准前先確認被遮蔽的是什麼值（例如問這張單綁定帳號的使用者）；確認不了就不要核准。</p>';
 		}
 		$out .= '<pre class="ys-mcp-pre">' . YSApprovalPreview::esc_literal( $preview ) . '</pre>';
 		return $out;

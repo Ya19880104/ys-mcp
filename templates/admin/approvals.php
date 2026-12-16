@@ -81,7 +81,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 <?php endif; ?>
 <?php if ( [] !== $ys_mcp_masked ) : ?>
 	<div class="ys-admin-note ys-admin-note--error" role="alert">
-		<p><strong>注意：<?php echo esc_html( implode( '、', $ys_mcp_masked ) ); ?> 的內容有遮蔽。</strong>參數裡有像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串，核准頁只顯示遮蔽字串、看不到原文。不確定裡面是什麼就不要核准。</p>
+		<p><strong>注意：<?php echo esc_html( implode( '、', $ys_mcp_masked ) ); ?> 的內容有遮蔽。</strong>參數裡有像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串，核准頁只顯示遮蔽字串、看不到原文。核准前先確認被遮蔽的是什麼值（例如問這張單綁定帳號的使用者）；確認不了就不要核准。</p>
 	</div>
 <?php endif; ?>
 <section class="ysca-card">

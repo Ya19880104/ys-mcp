@@ -78,7 +78,7 @@ final class YSWooImportWriter {
 		if ( '' !== $tag ) {
 			$part = YSWooImportPartial::begin( $tag );
 			if ( '' === $part ) {
-				$out['errors'][] = self::busy( '這一列正在由另一個請求寫入，請稍後再試。' );
+				$out['errors'][] = self::busy( '這一列正在由另一個請求寫入，這次沒有寫。等那個請求跑完再送這一列。' );
 				return $out;
 			}
 		}

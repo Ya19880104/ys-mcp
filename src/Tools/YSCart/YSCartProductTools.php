@@ -94,6 +94,12 @@ final class YSCartProductTools {
 		'no_credit'           => 'no_credit',
 	];
 
+	/** product-stock-update 一次能加減的上限（delta 的範圍是正負這個數；庫存沒有套用時的下一步也照這個範圍建議）。 */
+	public const STOCK_DELTA_MAX = 100000;
+
+	/** product-stock-update 的 mode=set 能設的最大數量（quantity 的上限）。 */
+	public const STOCK_QUANTITY_MAX = 10000000;
+
 	/** 一次最多幾個規格。 */
 	private const MAX_VARIANTS = 100;
 
@@ -161,7 +167,7 @@ final class YSCartProductTools {
 		);
 		if ( is_wp_error( $result ) ) {
 			// 1.4.0 複審 D2：送出後連線中斷這類錯誤（submit_form 回錯誤）時商品可能已經建立：比照批次上架找回這次建立的商品，
-			// 找到就讀回再檢查並回結果不確定（帶商品 ID）；找不到才回原來的錯誤（送出前就出錯的也找不到）。
+			// 找到就讀回再檢查並回 ys_mcp_yscart_uncertain（帶商品 ID）；找不到才回原來的錯誤（送出前就出錯的也找不到）。
 			$found = YSCartImportRunner::find_created( (string) ( $changes['sku'] ?? '' ), (string) ( $changes['title'] ?? '' ), $since[0], $since[1] );
 			return null === $found ? $result : self::create_found( $found, $changes, '但這次送出沒有拿到 YS CART 的結果（' . mb_substr( $result->get_error_message(), 0, 120 ) . '）。', false );
 		}
@@ -189,7 +195,7 @@ final class YSCartProductTools {
 	/**
 	 * 1.4.0 複審 D2 L5-7：新增商品時 YS CART 停在半路（form_halt()）：商品可能已經建立。導回網址有 id 就用它，沒有就找這次送出之後
 	 * 才出現的同 SKU（沒有 SKU 時同名稱）商品；找到就照存好的路徑讀回再檢查（有新的會讀資料的短代碼就整筆刪掉），
-	 * 再回結果不確定並帶商品 ID；找不到也回結果不確定（不當成沒建立，AI 重送會多建一件）。
+	 * 再回 ys_mcp_yscart_uncertain 並帶商品 ID；找不到也回 ys_mcp_yscart_uncertain（不當成沒建立，呼叫端重送會多建一件）。
 	 *
 	 * @param array{saved: bool, part: string, text: string} $halt    form_halt()。
 	 * @param int                                             $id      導回網址的商品 ID（沒有＝0）。
@@ -207,12 +213,12 @@ final class YSCartProductTools {
 			$e = self::halt_error( $halt, '新增商品', 'yscart-products-list（用' . ( '' !== $sku ? ' SKU' : '名稱' ) . '搜尋）' );
 			return new \WP_Error( $e->get_error_code(), $e->get_error_message() . '送出之後還找不到這件新商品，但可能已經建立；重送前先搜尋，避免多建一件。' );
 		}
-		return self::create_found( $id, $changes, '但 YS CART 停在半路（' . mb_substr( $halt['text'], 0, 160 ) . '），' . ( $halt['saved'] ? ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好或結果不確定。' : '結果待確認。' ), $own );
+		return self::create_found( $id, $changes, '但 YS CART 停在半路（' . mb_substr( $halt['text'], 0, 160 ) . '），' . ( $halt['saved'] ? ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好，或停在半路沒有寫完。' : '結果待確認。' ), $own );
 	}
 
 	/**
 	 * 新增商品沒有正常完成、但找到這次建立的商品：照存好的路徑讀回再檢查（有新的會讀資料的短代碼就整筆刪掉，回那個錯誤），
-	 * 沒有就回結果不確定並帶商品 ID（create_halted() 與送出後連線中斷共用）。
+	 * 沒有就回 ys_mcp_yscart_uncertain 並帶商品 ID（create_halted() 與送出後連線中斷共用）。
 	 *
 	 * @param int                  $id      找到的商品 ID。
 	 * @param array<string, mixed> $changes 送出的欄位。
@@ -344,7 +350,7 @@ final class YSCartProductTools {
 		}
 		$halt = null;
 		if ( '1' !== ( $result['query']['updated'] ?? '' ) || $id !== (int) ( $result['query']['id'] ?? 0 ) ) {
-			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（商品本體可能已經存了）不當成拒絕：下面照存好的路徑先讀回再檢查，再回結果不確定。
+			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（商品本體可能已經存了）不當成拒絕：下面照存好的路徑先讀回再檢查，再回 ys_mcp_yscart_uncertain。
 			$halt = self::form_halt( $result );
 			if ( null === $halt ) {
 				return YSCartFormOps::failure( $result['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::notice_hint( $result['notices'] ) );
@@ -361,18 +367,31 @@ final class YSCartProductTools {
 		if ( null !== $recheck ) {
 			$rest = array_diff( array_keys( $changes ), array_keys( $old ) );
 			$tail = ( [] === $rest && [] === $media ? '' : '這次其他欄位（' . implode( '、', array_slice( array_merge( $rest, [] === $media ? [] : [ 'image／gallery' ] ), 0, 10 ) ) . '）的修改' . ( null === $halt ? '已經存了' : '可能已經存了' ) . '，沒有還原，請用 yscart-product-get 確認。' )
-				. ( null === $halt ? '' : 'YS CART 這次送出停在半路（' . mb_substr( $halt['text'], 0, 60 ) . '），其他部分的結果不確定，請先重讀核對，不要直接再送一次。' );
+				. ( null === $halt ? '' : 'YS CART 這次送出停在半路（' . mb_substr( $halt['text'], 0, 60 ) . '），其他部分可能只寫了一部分，請先重讀核對，不要直接再送一次。' );
 			return '' === $tail ? $recheck : new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $tail, $recheck->get_error_data() );
 		}
 		if ( null !== $halt ) {
 			return self::halt_error( $halt, '修改商品', 'yscart-product-get（頁籤用 yscart-product-tabs-get）' );
 		}
-		$payload             = self::payload( $id );
-		$payload['changed']  = array_keys( $changes );
-		$payload['readback'] = YSCartDescriptionReadback::apply( is_array( $result['readback'] ?? null ) ? $result['readback'] : null, $id, $changes ); // 描述看資料庫（表單顯示值不準）。
+		$payload = self::payload( $id );
+		// YS CART 3.0.5 起，庫存可能為了不蓋掉存檔期間的訂單扣量而沒有套用（其他欄位照存）：不算失敗、不重送，另外回報。
+		$stock               = self::stock_unapplied( $changes, $result['query'], (string) ( $result['html'] ?? '' ), isset( $payload['stock_qty'] ) ? (int) $payload['stock_qty'] : null );
+		$payload['changed']  = null === $stock ? array_keys( $changes ) : array_values( array_diff( array_keys( $changes ), [ 'stock_qty' ] ) );
+		$readback            = YSCartDescriptionReadback::apply( is_array( $result['readback'] ?? null ) ? $result['readback'] : null, $id, $changes ); // 描述看資料庫（表單顯示值不準）。
+		$payload['readback'] = null === $stock || ! is_array( $readback ) ? $readback : self::readback_without_stock( $readback );
 		$payload['warnings'] = array_merge( (array) ( $plan['warnings'] ?? [] ), self::redirect_warnings( $result['query'] ) );
 		$payload['media']    = self::media_report( $media );
-		self::log( $id, '修改商品', [ 'fields' => array_keys( $changes ) ] );
+		$log                 = [ 'fields' => $payload['changed'] ];
+		if ( null !== $stock ) {
+			$stock['message']         = self::stock_message( $stock['message'], $payload['changed'], array_keys( $payload['media'] ), (array) $payload['readback'] );
+			$payload['warnings'][]    = $stock['message'];
+			$payload['stock']         = $stock;
+			$log['stock_not_applied'] = [
+				'requested' => $stock['requested'],
+				'current'   => $stock['current'],
+			];
+		}
+		self::log( $id, '修改商品', $log );
 		return $payload;
 	}
 
@@ -1529,7 +1548,7 @@ final class YSCartProductTools {
 				if ( is_wp_error( $next ) ) {
 					return $next;
 				}
-				$bad = YSCartAdmin::access_problem( $next );
+				$bad = YSCartAdmin::access_problem( $next, true );
 				if ( null !== $bad ) {
 					return $bad;
 				}
@@ -1576,11 +1595,11 @@ final class YSCartProductTools {
 
 	/**
 	 * 1.4.0 複審 D2 L5-7：商品表單送出後沒有回到「已儲存」（沒有 updated=1／created=1），但 YS CART 說商品可能已經存了（純函式）：
-	 * 子項目沒存好（導回帶 ys_ec_children_failed，不帶 updated）、「商品已儲存，但…」（頁籤等寫入結果還不確定、無法載入編輯頁）、
+	 * 子項目沒存好（導回帶 ys_ec_children_failed，不帶 updated）、「商品已儲存，但…」（頁籤等可能只寫了一部分、無法載入編輯頁）、
 	 * 「提交結果待確認」這類停在半路的提示。這些不能當成拒絕（AI 看到拒絕會直接重送）：呼叫端先讀回再檢查，再回 halt_error()。
 	 *
 	 * @param array<string, mixed> $result YSCartFormOps::submit_form() 的結果（query、notices）。
-	 * @return array{saved: bool, part: string, text: string}|null saved＝商品本體（名稱、描述等主欄位）已存；part＝沒存好或不確定的部分；
+	 * @return array{saved: bool, part: string, text: string}|null saved＝商品本體（名稱、描述等主欄位）已存；part＝沒存好或可能只寫了一部分的部分；
 	 *                                                              null＝YS CART 沒說可能已寫入（照拒絕處理）。
 	 */
 	public static function form_halt( array $result ): ?array {
@@ -1621,7 +1640,7 @@ final class YSCartProductTools {
 	];
 
 	/**
-	 * 1.4.0 複審 D2 L5-7：form_halt() 的情況回 ys_mcp_yscart_uncertain（純函式）：說清楚哪些已經存了、哪部分不確定、先重讀不要直接重送。
+	 * 1.4.0 複審 D2 L5-7：form_halt() 的情況回 ys_mcp_yscart_uncertain（純函式）：說清楚哪些已經存了、哪部分可能只寫了一部分、先重讀不要直接重送。
 	 *
 	 * @param array{saved: bool, part: string, text: string} $halt   form_halt()。
 	 * @param string                                          $what   做什麼（新增商品、修改商品、修改規格、修改商品頁籤）。
@@ -1629,7 +1648,7 @@ final class YSCartProductTools {
 	 */
 	public static function halt_error( array $halt, string $what, string $reread ): \WP_Error {
 		$head = $halt['saved']
-			? 'YS CART 回報這次' . $what . '時商品本體（名稱、描述等主欄位）已儲存，但' . ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好或寫入結果不確定'
+			? 'YS CART 回報這次' . $what . '時商品本體（名稱、描述等主欄位）已儲存，但' . ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好，或停在半路沒有寫完'
 			: 'YS CART 回報這次' . $what . '的結果待確認（可能已經寫入，也可能沒有）';
 		return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '（YS CART：' . mb_substr( $halt['text'], 0, 160 ) . '）。請先用 ' . $reread . ' 重讀核對，不要直接再送一次。' );
 	}
@@ -1704,6 +1723,128 @@ final class YSCartProductTools {
 			$out[] = '多溫層外掛的提示：' . $query['ys_mt_notice'];
 		}
 		return $out;
+	}
+
+	/**
+	 * 這次要設的商品庫存有沒有套用（純函式）。
+	 *
+	 * YS CART 3.0.5 起，後台存檔改成條件式寫入庫存：開表單之後庫存被訂單或其他人改過，就不蓋掉、其他欄位照存，
+	 * 轉址帶 ys_ec_stock_conflict（表單沒有開表單時的庫存時帶 ys_ec_stock_unapplied），編輯頁出 data-ys-ec-stock-conflict 的紅字。
+	 * 這次有要設庫存、看得到上面任何一個訊號、而且現在的庫存不是要設的值，才算「沒有套用」，回現在的庫存與下一步；
+	 * 其他情況回 null，照原本的讀回比對（舊版沒有這些訊號，行為不變）。
+	 * 轉址上的規格代碼（ys_ec_variant_stock_*）不算訊號；但 YS CART 的規格紅字跟商品紅字用同一個 data-ys-ec-stock-conflict 屬性，
+	 * 所以編輯頁有規格紅字時也會收進 yscart_notes、也算訊號（判斷仍以商品本身現在的庫存是不是要設的值為準）。
+	 * 商品修改送回的規格庫存跟載入值相同，YS CART 不會寫、也不會出規格紅字，實際上碰不到這個情況。
+	 * message 只講庫存；其他欄位存了沒有由 stock_message() 照讀回結果補在前面。
+	 * 只回報、不重送：自動重送會蓋掉存檔期間的訂單扣量，要不要再設由呼叫端依最新的值決定。
+	 *
+	 * @param array<string, mixed>  $changes 這次送出的欄位。
+	 * @param array<string, string> $query   存檔後轉址的參數。
+	 * @param string                $html    轉址後的編輯頁。
+	 * @param int|null              $current 現在的庫存（讀不到給 null）。
+	 * @return array{applied:bool, requested:int, current:int|null, message:string, next_step:string, yscart_notes:string[]}|null
+	 */
+	public static function stock_unapplied( array $changes, array $query, string $html, ?int $current ): ?array {
+		if ( ! array_key_exists( 'stock_qty', $changes ) ) {
+			return null;
+		}
+		$requested = (int) $changes['stock_qty'];
+		$notes     = YSCartAdmin::stock_notes( $html );
+		$signal    = '' !== (string) ( $query['ys_ec_stock_conflict'] ?? '' ) || '' !== (string) ( $query['ys_ec_stock_unapplied'] ?? '' ) || [] !== $notes;
+		if ( ! $signal || $current === $requested ) {
+			return null;
+		}
+		$now = null === $current ? '讀不到現在的庫存' : "現在的庫存是 {$current}";
+		return [
+			'applied'      => false,
+			'requested'    => $requested,
+			'current'      => $current,
+			'message'      => "庫存沒有套用。YS CART 為了不蓋掉存檔期間被訂單或其他人改過的庫存，保留了現在的值：{$now}（這次要設的是 {$requested}）。",
+			'next_step'    => self::stock_next_step( $requested, $current ),
+			'yscart_notes' => $notes,
+		];
+	}
+
+	/**
+	 * 庫存沒有套用時的完整說明（純函式）：先照讀回結果講其他欄位，再接庫存那一句。
+	 *
+	 * 扣掉庫存之後沒有送其他欄位、也沒有圖片，就只講庫存。讀回一致才說已存；有不一致時列出沒存進去的欄位；
+	 * 讀回失敗或沒有讀回結果時，照事實說還沒讀回，接著給下一步（用 yscart-admin-form-get 讀後台表單比對）；
+	 * 讀回失敗的原文留在 readback.differs，不放進這句。圖片不在讀回比對裡，只說已送出。
+	 *
+	 * @param string               $stock_text stock_unapplied() 的 message（只講庫存）。
+	 * @param string[]             $fields     這次送出、扣掉 stock_qty 之後的欄位。
+	 * @param string[]             $media      這次送出的圖片（image、gallery）。
+	 * @param array<string, mixed> $readback   扣掉庫存之後的讀回結果。
+	 */
+	public static function stock_message( string $stock_text, array $fields, array $media, array $readback ): string {
+		if ( [] === $fields && [] === $media ) {
+			return $stock_text;
+		}
+		$next    = '請用 yscart-admin-form-get（kind=product、id＝這次的 product_id）讀一次這個商品的後台表單，比對要改的欄位。';
+		$differs = array_map( 'strval', (array) ( $readback['differs'] ?? [] ) );
+		foreach ( $differs as $d ) {
+			if ( 0 === strpos( $d, '讀回失敗' ) ) {
+				return '這次存檔後讀不到商品編輯頁，其他欄位的結果還沒讀回（原因在 readback.differs）。' . $next . $stock_text;
+			}
+		}
+		if ( [] !== $differs ) {
+			return '其他欄位有沒存進去的：' . implode( '、', $differs ) . '（讀回跟送出的不一樣）；' . $stock_text;
+		}
+		if ( true !== ( $readback['verified'] ?? null ) ) {
+			return '其他欄位已送出，這次沒有讀回結果。' . $next . $stock_text;
+		}
+		$parts = [];
+		if ( [] !== $fields ) {
+			$parts[] = '其他欄位已存（讀回一致）';
+		}
+		if ( [] !== $media ) {
+			$parts[] = '圖片已送出（讀回不比對圖片）';
+		}
+		return implode( '，', $parts ) . '；' . $stock_text;
+	}
+
+	/**
+	 * 庫存沒有套用時的下一步：用最新的庫存值重新送一次（純函式）。
+	 *
+	 * 只建議 product-update、product-stock-update 參數範圍內的值；超出範圍時請到 YS CART 後台改。
+	 *
+	 * @param int      $requested 這次要設的值（-1＝不管理庫存）。
+	 * @param int|null $current   現在的庫存（讀不到是 null）。
+	 */
+	private static function stock_next_step( int $requested, ?int $current ): string {
+		if ( null === $current ) {
+			return '先用 yscart-product-get 重讀現在的庫存；還是要改的話，再依最新的值重新送一次。';
+		}
+		if ( -1 === $requested ) {
+			return '還是要停止管理庫存的話：先用 yscart-product-get 重讀（拿新的 expected_hash），再用 yscart-product-update（manage_stock=false）重新送一次。';
+		}
+		if ( -1 === $current ) {
+			return "還是要開始管理庫存的話：先用 yscart-product-get 重讀（拿新的 expected_hash），再用 yscart-product-update（manage_stock=true、initial_stock={$requested}）重新送一次。";
+		}
+		if ( $current < -1 ) {
+			$delta = $requested - $current;
+			if ( $delta > self::STOCK_DELTA_MAX ) {
+				return "庫存現在是負數（{$current}），要設成 {$requested} 得加 {$delta}，超過 yscart-product-stock-update 一次最多加減 " . self::STOCK_DELTA_MAX . ' 的範圍；還是要改的話，請到 YS CART 後台的商品編輯頁改庫存。';
+			}
+			return "庫存現在是負數（{$current}）；還是要設成 {$requested} 的話，用 yscart-product-stock-update（mode=adjust、delta={$delta}）以最新的庫存重新送一次（mode=set 的 expected_stock 不收負數）。";
+		}
+		if ( $requested > self::STOCK_QUANTITY_MAX ) {
+			return "庫存已經在管理中；要設的 {$requested} 超過 yscart-product-stock-update 能設的上限 " . self::STOCK_QUANTITY_MAX . '；還是要改的話，請到 YS CART 後台的商品編輯頁改庫存。';
+		}
+		return "庫存已經在管理中；還是要設成 {$requested} 的話，用 yscart-product-stock-update（mode=set、quantity={$requested}、expected_stock={$current}）以最新的庫存重新送一次。";
+	}
+
+	/**
+	 * 讀回結果拿掉庫存那一欄的不一致（庫存沒有套用時另外在 stock 回報）；其他欄位照原本的比對。
+	 *
+	 * @param array{verified:bool, stored:array<string, mixed>, differs:string[]} $readback 讀回結果。
+	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[]}
+	 */
+	private static function readback_without_stock( array $readback ): array {
+		$readback['differs']  = array_values( array_diff( $readback['differs'], [ 'stock_qty' ] ) );
+		$readback['verified'] = [] === $readback['differs'];
+		return $readback;
 	}
 
 	/**

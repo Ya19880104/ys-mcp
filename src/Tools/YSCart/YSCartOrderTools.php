@@ -263,7 +263,7 @@ final class YSCartOrderTools {
 		}
 		$after = self::fresh( $id );
 		if ( 'cancelled' !== (string) ( $after->status ?? '' ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已取消，但讀回訂單狀態是 ' . YSCartEnv::status_label( (string) ( $after->status ?? '' ) ) . '；請先重讀確認，不要重送。' );
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已取消，但讀回訂單狀態是 ' . YSCartEnv::status_label( (string) ( $after->status ?? '' ) ) . '。請先用 yscart-order-get 重讀：已取消就不用再送；還是待付款再送一次；變成其他狀態就不要再送，把狀態告訴使用者。' );
 		}
 		YSCartFormOps::log( "YS MCP 取消代碼訂單 #{$id}（先向 PayUni 查詢）", [ 'order_id' => $id, 'from' => (string) $o->status, 'kind' => (string) ( $data['kind'] ?? '' ) ] );
 		$lines = array_values( array_filter( (array) ( $data['lines'] ?? [] ), 'is_string' ) );

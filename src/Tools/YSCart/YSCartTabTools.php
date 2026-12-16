@@ -50,6 +50,9 @@ final class YSCartTabTools {
 	/** 商店設定的表單（每個分頁共用 id；是不是商品頁籤分頁另外核）。 */
 	public const GLOBAL_MATCH = [ 'id' => 'ys-ec-settings-form' ];
 
+	/** 全站頁籤送出後讀不到結果時的下一步：改既有的頁籤先讀再比；新增的頁籤先找剛建立的那一個，找到就不要再用 new 送。 */
+	public const GLOBAL_NEXT = '請用 yscart-global-tabs-get 讀一次目前的設定（會拿到新的 hash），比對這次要改的頁籤：改既有的頁籤，已經是要的就不用再送；這次新增的頁籤（key: "new"），先看清單裡有沒有剛建立的那一個（同名），有就不要再用 new 送一次。還沒改到的，用新的 hash 再送一次。';
+
 	/** YS CART 的上限（YSProductTabState）。 */
 	public const MAX_GLOBAL = 30;
 
@@ -278,29 +281,46 @@ final class YSCartTabTools {
 					return $res;
 				}
 				$after = YSCartAdmin::load_form( $s, self::GLOBAL_PATH, self::GLOBAL_MATCH );
-				$res['after'] = is_wp_error( $after ) ? $after : self::form_global_rows( $after['form'] );
+				// 重開的頁面讀不到設定（read_failed）或不是商品頁籤分頁：當成讀不到，不當成讀回 0 列。
+				$problem      = is_wp_error( $after ) ? $after : self::global_form_problem( $after['form'] );
+				$res['after'] = null !== $problem ? $problem : self::form_global_rows( $after['form'] );
 				return $res;
 			}
 		);
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		$fail = YSCartFormOps::failure( $result['notices'], '儲存全站商品頁籤' );
+		// 送出的回應頁本身讀不到頁籤設定（YS CART 同一個請求先存再畫頁，畫頁時讀不到全域表就只印一句錯誤、表單只剩 read_failed 標記）：
+		// 那句說的是這一頁讀不到，不是這次被拒。不走 failure()，改看重開設定頁的讀回：一致照成功回、讀不到回 uncertain、
+		// 沒有存檔成功的提示又讀回不同回沒存。
+		$unreadable = self::page_unreadable( $result );
+		$fail       = $unreadable ? null : YSCartFormOps::failure( $result['notices'], '儲存全站商品頁籤' );
 		if ( null !== $fail ) {
 			return $fail;
 		}
-		// 1.4.0 複審 D2 L5：可能已經寫入（YS CART 無法確認、或送出後讀不回表單）時，也先讀資料表再檢查一次，有新的就換回再回結果不確定。
+		// 1.4.0 複審 D2 L5：可能已經寫入（YS CART 回報資料庫沒有正常回覆、或送出後讀不回表單）時，也先讀資料表再檢查一次，
+		// 有新的就換回再回錯誤；沒有再照讀回寫結果。
 		$prior = is_wp_error( $prior ) ? (array) ( $used['current'] ?? [] ) : $prior;
-		if ( self::has_unconfirmed( $result['notices'] ) ) {
-			return self::global_recheck( $prior, $used, $result['after'] ) ?? new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 無法確認頁籤設定有沒有存好（可能已經寫入）。請先用 yscart-global-tabs-get 核對，不要直接再送一次。' );
-		}
+		// YS CART 回「儲存時資料庫沒有正常回覆」（store_unknown）：送出後已經重開設定頁，先比讀回再寫結果。
+		$unconfirmed = self::has_unconfirmed( (string) ( $result['html'] ?? '' ), $result['notices'] );
 		if ( is_wp_error( $result['after'] ) ) {
-			return self::global_recheck( $prior, $used, $result['after'] ) ?? new \WP_Error( 'ys_mcp_yscart_uncertain', '送出後讀回失敗：' . $result['after']->get_error_message() . ' 請先用 yscart-global-tabs-get 核對，不要重送。' );
+			$recheck = self::global_recheck( $prior, $used, $result['after'] );
+			if ( null !== $recheck ) {
+				return $recheck;
+			}
+			if ( $unconfirmed ) {
+				return self::global_unconfirmed( $result['after'], null );
+			}
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', '這次的全站頁籤設定已經送出，送出後重開設定頁讀不到：' . $result['after']->get_error_message() . ' ' . self::GLOBAL_NEXT );
 		}
 		$check   = self::verify_global( (array) $used['rows'], $result['after'] );
+		$same    = $unconfirmed ? self::global_unconfirmed( $result['after'], $check ) : '';
+		if ( is_wp_error( $same ) ) {
+			return self::global_recheck( $prior, $used, $result['after'] ) ?? $same;
+		}
 		$success = YSCartAdmin::has_tone( $result['notices'], 'success' );
-		if ( ! $check['verified'] && ! $success && $check['structural'] ) {
-			$hint = YSCartAdmin::first_text( $result['notices'], [ 'warning', 'info', 'neutral' ] );
+		if ( ! $check['verified'] && ! $success && ( $check['structural'] || $unreadable ) ) {
+			$hint = YSCartAdmin::first_text( $result['notices'], $unreadable ? [ 'danger', 'warning', 'info', 'neutral' ] : [ 'warning', 'info', 'neutral' ] );
 			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改（讀回的頁籤和送出的不同）' . ( '' !== $hint ? '（YS CART：' . $hint . '）' : '' ) . '。請用 yscart-global-tabs-get 重讀。' );
 		}
 		// 1.4.0 複審 D1：實際存下的頁籤標題、內容再檢查一次會讀資料的短代碼（YS CART 存檔依綁定帳號權限過濾之後才拼出來的）。
@@ -329,6 +349,12 @@ final class YSCartTabTools {
 			// 0.4.0 合併主線：計畫的警告（舊內容本來就有的不安全 HTML、被 WordPress 過濾調整過）也回給 AI。
 			'warnings' => array_values( (array) ( $used['warnings'] ?? [] ) ),
 		];
+		if ( '' !== $same ) {
+			$out['warnings'][] = $same;
+		}
+		if ( $unreadable ) {
+			$out['warnings'][] = '送出後的回應頁讀不到頁籤設定（YS CART：' . YSCartAdmin::first_text( $result['notices'], [ 'danger' ] ) . '），這次的結果是照重開設定頁讀回的內容判斷的。';
+		}
 		if ( ! $check['verified'] ) {
 			$out['warning'] = '讀回後有地方和送出的不同（YS CART 可能過濾或正規化了）：' . implode( '；', array_slice( $check['differs'], 0, 8 ) ) . '。';
 		}
@@ -542,15 +568,26 @@ final class YSCartTabTools {
 			return $result;
 		}
 		$query = $result['query'];
+		$same = '';
 		if ( '1' !== (string) ( $query['updated'] ?? '' ) || $id !== (int) ( $query['id'] ?? 0 ) ) {
-			// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（頁籤有未儲存的部分〔導回帶 ys_ec_children_failed〕、「商品已儲存，但…還不確定」、
-			// 「提交結果待確認」）：頁籤可能已經寫了一部分。先讀回再檢查（有新的會讀資料的短代碼就換回），再回結果不確定，不當成拒絕。
+			// 沒有回到存檔成功頁：先讀回再寫結果。YS CART 3.0.5 起中止處理的說明是紅字段落（不在提示框裡），一起給。
 			$halt = YSCartProductTools::form_halt( $result );
+			$seen = self::product_unsaved( $result['notices'], YSCartAdmin::danger_lines( (string) ( $result['html'] ?? '' ) ), $baseline, self::state_baseline( $plan ), self::product_read( $id ) );
 			if ( null !== $halt ) {
-				return self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get' );
+				// 1.4.0 複審 D2 L5、L5-7：YS CART 停在半路（頁籤有未儲存的部分〔導回帶 ys_ec_children_failed〕、「商品已儲存，但…」、
+				// 「提交結果待確認」）：頁籤可能已經寫了一部分。先讀回再檢查（有新的會讀資料的短代碼就換回），再回 ys_mcp_yscart_uncertain，
+				// 不當成拒絕、也不照成功回。讀回跟送出前、跟這次要的都不同（或讀不到）時，照讀回的事實寫。
+				$recheck = self::recheck_product_tabs( $id, $prep['state'], $plan );
+				if ( null !== $recheck ) {
+					return $recheck;
+				}
+				return is_wp_error( $seen ) && 'ys_mcp_yscart_uncertain' === $seen->get_error_code() ? $seen : YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get' );
 			}
-			$text = YSCartAdmin::first_text( $result['notices'], [ 'danger', 'warning', 'info' ] );
-			return YSCartFormOps::failure( $result['notices'], '修改商品頁籤' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . ( '' !== $text ? '（YS CART：' . $text . '）' : '' ) );
+			// 讀回還是送出前的內容就是沒存（不用再檢查）；其他情況頁籤可能已經寫了，先照上面再檢查一次再回。
+			$same = $seen;
+			if ( is_wp_error( $same ) ) {
+				return 'ys_mcp_yscart_write_refused' === $same->get_error_code() ? $same : ( self::recheck_product_tabs( $id, $prep['state'], $plan ) ?? $same );
+			}
 		}
 		// 1.4.0 複審 D1：實際存下的頁籤再檢查一次會讀資料的短代碼，有就換回寫入前的頁籤。
 		$recheck = self::recheck_product_tabs( $id, $prep['state'], $plan );
@@ -577,6 +614,9 @@ final class YSCartTabTools {
 			// 0.4.0 合併主線：計畫的警告（舊內容本來就有的不安全 HTML、被 WordPress 過濾調整過）放在 YS CART 的提示前面。
 			'warnings'   => array_values( array_merge( (array) ( $plan['warnings'] ?? [] ), YSCartProductTools::redirect_warnings( $query ) ) ),
 		];
+		if ( '' !== $same ) {
+			$out['warnings'][] = $same;
+		}
 		if ( ! $verified ) {
 			$out['warning'] = is_wp_error( $after )
 				? '已儲存，但讀回失敗：' . $after->get_error_message() . ' 請用 yscart-product-tabs-get 核對。'
@@ -612,7 +652,7 @@ final class YSCartTabTools {
 	}
 
 	/**
-	 * 1.4.0 複審 D2：全站頁籤存完讀回再檢查（資料表裡的列；也用在 YS CART 回報結果不確定、送出後讀不回表單的時候）。
+	 * 1.4.0 複審 D2：全站頁籤存完讀回再檢查（資料表裡的列；也用在 YS CART 回報資料庫沒有正常回覆、送出後讀不回表單的時候）。
 	 * 有新的會讀資料的短代碼就換回寫入前的列，回錯誤；沒有、或讀不到資料表回 null。
 	 *
 	 * @param array<int, array<string, mixed>>           $prior 寫入前的列。
@@ -630,7 +670,7 @@ final class YSCartTabTools {
 		}
 		$unread = false;
 		$error  = \YangSheep\MCP\Security\YSShortcodeGuard::with_outcome( $recheck, self::undo_global( $prior, $after, $stored, $unread ) );
-		// 1.4.0 複審 D2 低項：表單讀不回、沒有寫回時，寫進去的內容可能還在：回結果不確定（訊息一樣把沒有換回放在最前面）。
+		// 1.4.0 複審 D2 低項：表單讀不回、沒有寫回時，寫進去的內容可能還在：回 ys_mcp_yscart_uncertain（訊息一樣把沒有換回放在最前面）。
 		return $unread ? new \WP_Error( 'ys_mcp_yscart_uncertain', $error->get_error_message(), $error->get_error_data() ) : $error;
 	}
 
@@ -731,7 +771,7 @@ final class YSCartTabTools {
 	 * 開關、順序；這次新增的列刪掉；這次刪掉的列沒辦法復原（id 已經沒了）。讀回核對，清整站的頁面快取。
 	 *
 	 * 1.4.0 複審 D2 低項：送出後讀不回表單（$after 是錯誤）時現在再讀一次，表單上的列跟存完從資料表讀到的一致，才當成這次存完的列
-	 * 寫回寫入前的快照；不一致不動（可能有人同時在改）；再讀也讀不回就不寫，$unread 設 true（呼叫端回結果不確定）。
+	 * 寫回寫入前的快照；不一致不動（可能有人同時在改）；再讀也讀不回就不寫，$unread 設 true（呼叫端回 ys_mcp_yscart_uncertain）。
 	 *
 	 * @param array<int, array<string, mixed>>           $prior  寫入前的列。
 	 * @param array<int, array<string, mixed>>|\WP_Error $after  這次存完從表單讀回的列。
@@ -1106,7 +1146,7 @@ final class YSCartTabTools {
 	 *
 	 * @param array<string, mixed> $state      admin_state() 的 custom、globals、desc。
 	 * @param array<string, mixed> $input      custom（整組取代）、globals（gid → {mode, title, content, active}）、description_active。
-	 * @param int[]                $global_ids 這個站的全域頁籤 id（一般與未知 apply_to 的列）。
+	 * @param int[]                $global_ids 這個站的全域頁籤 id（一般與 apply_to 不認得的列）。
 	 * @return array{custom: array<int, array{title:string,content:string,active:int}>, globals: array<int, array<string, mixed>>, desc: int, warnings: string[]}|\WP_Error
 	 */
 	public static function plan_product( array $state, array $input, array $global_ids ) {
@@ -1347,7 +1387,7 @@ final class YSCartTabTools {
 	/**
 	 * 全域表的列 → 後台表單會送出的列（純函式；照 YSGlobalTabsSettingsPage::render() 的規則）：
 	 * 位置順序照 YSProductTabState::positions()；範本不列；標題空白的全域頁籤不列；沒有標記列時固定兩列的 id 是 0；
-	 * 商品描述的 active 是全站開關；未知 apply_to 的列送 apply_to=all、active=0；標題與內容過 text()；分類由小到大、去重。
+	 * 商品描述的 active 是全站開關；apply_to 不認得的列送 apply_to=all、active=0；標題與內容過 text()；分類由小到大、去重。
 	 *
 	 * @param array<int, array<string, mixed>> $global_rows YSProductTabRepository::global_rows()。
 	 * @return array<int, array{key:string,id:int,type:string,title:string,content:string,apply_to:string,active:int,categories:int[]}>
@@ -1419,6 +1459,19 @@ final class YSCartTabTools {
 			return new \WP_Error( 'ys_mcp_yscart_form_missing', '商店設定裡找不到「商品頁籤」分頁（這個版本的 YS CART 介面不同，或分頁沒有開）。' );
 		}
 		return null;
+	}
+
+	/**
+	 * 送出的回應頁本身讀不到頁籤設定（純函式）：回應頁的設定表單上有 ys_ec_global_tabs_read_failed=1。
+	 * YS CART 存設定是同一個請求先存再畫頁，畫頁時讀不到全域表就只印一句錯誤（3.0.5 起是紅字段落，以前是提示框）。
+	 *
+	 * 回應頁上的表單本身解析不了（YSCartForm 回錯誤）時看不到標記，回 false，照一般流程走（讀回照樣會比）。
+	 *
+	 * @param array<string, mixed> $result submit_form() 的結果（html、final_url）。
+	 */
+	public static function page_unreadable( array $result ): bool {
+		$form = YSCartForm::from_html( (string) ( $result['html'] ?? '' ), (string) ( $result['final_url'] ?? '' ), self::GLOBAL_MATCH );
+		return $form instanceof YSCartForm && '1' === (string) $form->value( 'ys_ec_global_tabs_read_failed' );
 	}
 
 	/**
@@ -1600,18 +1653,86 @@ final class YSCartTabTools {
 		];
 	}
 
+	/** YS CART 全站頁籤存檔「資料庫沒有正常回覆」那則提示的元素 id（add_settings_error 的代碼 ys_ec_global_tabs_store_unknown；3.0.2 起都一樣）。 */
+	public const UNCONFIRMED_NOTICE_ID = 'setting-error-ys_ec_global_tabs_store_unknown';
+
 	/**
-	 * 提示裡有沒有「無法確認有沒有存好」。
+	 * 全站頁籤存檔時 YS CART 是不是回了「資料庫沒有正常回覆」（純函式）。
+	 * 認提示的代碼（WordPress settings_errors() 輸出的元素 id），不靠句子；
+	 * 提示被別的外掛重畫、拿掉 id 時，再認 YS CART 新舊兩版的句子（3.0.5 以前與 3.0.5 起）。
 	 *
-	 * @param array<int, array{tone:string,text:string}> $notices 提示。
+	 * @param string                                     $html    送出後的頁面。
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
 	 */
-	private static function has_unconfirmed( array $notices ): bool {
+	public static function has_unconfirmed( string $html, array $notices ): bool {
+		if ( false !== strpos( $html, self::UNCONFIRMED_NOTICE_ID ) ) {
+			$dom   = YSCartForm::dom( $html );
+			$nodes = null !== $dom ? ( new \DOMXPath( $dom ) )->query( '//*[@id="' . self::UNCONFIRMED_NOTICE_ID . '"]' ) : false;
+			if ( false !== $nodes && $nodes->length > 0 ) {
+				return true;
+			}
+		}
 		foreach ( $notices as $n ) {
-			if ( false !== strpos( $n['text'], '無法確認頁籤設定有沒有存好' ) ) {
+			$text = (string) ( $n['text'] ?? '' );
+			if ( false !== strpos( $text, '頁籤設定有沒有存好' ) || false !== strpos( $text, '儲存頁籤設定時資料庫沒有正常回覆' ) ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * 全站頁籤存檔時 YS CART 回「資料庫沒有正常回覆」，照送出後重開設定頁讀回的結果寫（純函式）。
+	 * 重開設定頁是另一個請求，讀到的是資料庫裡已經存著的設定，所以讀回一致就是存好了。
+	 *
+	 * @param array<int, array<string, mixed>>|\WP_Error                              $after 讀回的列，或讀回失敗。
+	 * @param array{verified:bool, structural:bool, differs:string[], new_ids:int[]}|null $check verify_global() 的結果（讀回失敗時 null）。
+	 * @return \WP_Error|string 讀回一致：加進 warnings 的說明；其他：回給呼叫端的錯誤。
+	 */
+	public static function global_unconfirmed( $after, ?array $check ) {
+		$head = 'YS CART 回報儲存頁籤設定時資料庫沒有正常回覆；';
+		if ( is_wp_error( $after ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '送出後重開設定頁也讀不到：' . $after->get_error_message() . ' ' . self::GLOBAL_NEXT );
+		}
+		if ( null !== $check && true === $check['verified'] ) {
+			return $head . '送出後重開設定頁讀回，全站頁籤跟這次送出的一致。';
+		}
+		$differs = null !== $check ? array_slice( (array) $check['differs'], 0, 8 ) : [];
+		return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '送出後重開設定頁讀回，跟這次送出的不同：' . implode( '；', $differs ) . '。請用 yscart-global-tabs-get 讀目前的設定（會拿到新的 hash），確認後再把還要改的部分送一次。' );
+	}
+
+	/**
+	 * 商品頁籤送出後沒有回到存檔成功頁（沒有 updated=1），照讀回的頁籤寫結果（純函式）。
+	 * 不比對 YS CART 的句子：中止處理（例如寫入時資料庫沒有正常回覆）、一般拒絕都先看讀回。
+	 * - 讀回還是送出前的內容：這次沒存進去（write_refused）。這次要的跟送出前一樣時也算這種。
+	 * - 讀回已經是這次要的：回說明字串，照成功回、說明放進 warnings。
+	 * - 讀回跟兩者都不同、或讀不到：照事實與下一步（uncertain）。
+	 * YS CART 的說明：提示框（3.0.5 以前的中止處理、一般拒絕）優先，沒有才用紅字段落（3.0.5 起）。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 * @param string[]                                   $lines   送出後頁面上的紅字段落（YSCartAdmin::danger_lines()）。
+	 * @param string                                     $before  送出前的 baseline。
+	 * @param string                                     $want    這次要的 baseline。
+	 * @param array<string, mixed>|\WP_Error             $after   product_read() 的結果。
+	 * @return \WP_Error|string
+	 */
+	public static function product_unsaved( array $notices, array $lines, string $before, string $want, $after ) {
+		$text = YSCartAdmin::first_text( $notices, [ 'danger', 'warning', 'info' ] );
+		if ( '' === $text ) {
+			$text = implode( ' ', array_map( 'strval', $lines ) );
+		}
+		$said = '' !== $text ? '（YS CART：' . $text . '）' : '';
+		if ( is_wp_error( $after ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 這次沒有回到存檔成功的頁面' . $said . '。存完再讀這件商品的頁籤時讀不到：' . $after->get_error_message() . ' 請用 yscart-product-tabs-get 讀一次，比對這次要改的頁籤：已經是要的就不用再送；不是的話用新的 baseline 再送一次。' );
+		}
+		$now = (string) ( $after['state']['baseline'] ?? '' );
+		if ( hash_equals( $before, $now ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有存進這次的頁籤修改' . $said . '。讀回這件商品的頁籤，還是送出前的內容；要再改請先用 yscart-product-tabs-get 重讀，拿新的 baseline。' );
+		}
+		if ( hash_equals( $want, $now ) ) {
+			return 'YS CART 這次沒有回到存檔成功的頁面' . $said . '；讀回這件商品的頁籤，已經是這次送出的內容。';
+		}
+		return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 這次沒有回到存檔成功的頁面' . $said . '。讀回這件商品的頁籤，跟送出前、跟這次要的都不同（可能有人同時在改這件商品）。請用 yscart-product-tabs-get 讀目前的頁籤，確認後再決定要不要再送。' );
 	}
 
 	/**
@@ -1650,7 +1771,7 @@ final class YSCartTabTools {
 	}
 
 	/**
-	 * 全域頁籤表（讀不到回 null）：全部列、一般全域頁籤列（含未知 apply_to）與它們的 id，照位置順序。
+	 * 全域頁籤表（讀不到回 null）：全部列、一般全域頁籤列（含不認得的 apply_to）與它們的 id，照位置順序。
 	 *
 	 * @return array{global_rows: array<int, array<string, mixed>>, globals: array<int, array<string, mixed>>, global_ids: int[]}|null
 	 */

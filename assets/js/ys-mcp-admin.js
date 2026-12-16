@@ -280,7 +280,7 @@
 		}
 	}
 
-	// 金鑰視窗（重新產生、產生金鑰；系統設定的建立代理、快速建立、專用帳號精靈）。用戶端不確定：分頁只留用金鑰的。
+	// 金鑰視窗（重新產生、產生金鑰；系統設定的建立代理、快速建立、專用帳號精靈）。這幾個入口沒有指定用戶端：分頁留所有能用金鑰連線的，說明只留金鑰段。
 	function showKeyModal( data, opener, opts ) {
 		var modal = document.querySelector( '[data-ys-mcp-modal="key"]' );
 		if ( ! modal || ! data || ! data.key ) {

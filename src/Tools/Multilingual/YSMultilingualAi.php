@@ -394,7 +394,7 @@ final class YSMultilingualAi {
 		$language = $plan['language'];
 		$lock     = self::lock_name( $post_id, $language );
 		if ( ! self::acquire_lock( $lock ) ) {
-			return new \WP_Error( 'ai_running', '這一頁的這個語言已經有一個 AI 翻譯在執行中，請稍後再試。' );
+			return new \WP_Error( 'ai_running', '這一頁的這個語言已經有一個翻譯在執行中，這次沒有開始新的翻譯。等那一個跑完再送一次。' );
 		}
 		// 拿到鎖之後立刻進 try（last030）：後面任何一行拋例外，finally 都會放鎖、清掉 $held（不然同一請求再也拿不到、別的連線要等連線結束）。
 		try {

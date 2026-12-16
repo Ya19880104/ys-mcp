@@ -186,7 +186,7 @@ final class YSCartShippingTools {
 		}
 		$after = self::current();
 		if ( is_wp_error( $after ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已儲存，但讀回自訂物流失敗：' . $after->get_error_message() . ' 請先用 yscart-custom-shipping-list 確認，不要重送。' );
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已儲存，但讀回自訂物流失敗：' . $after->get_error_message() . ' 請先用 yscart-custom-shipping-list 讀，比對：已經是要的就不用再送；不是的話用新的 hash 再送一次。' );
 		}
 		$warnings = array_values( (array) ( $plan['warnings'] ?? [] ) );
 		if ( count( $after['methods'] ) !== count( $plan['methods'] ) ) {
@@ -406,7 +406,14 @@ final class YSCartShippingTools {
 	 * @param \Throwable $e 例外。
 	 */
 	public static function read_exception( \Throwable $e ): \WP_Error {
-		return \YangSheep\MCP\Security\YSErrorSanitizer::from_exception( 'ys_mcp_yscart_uncertain', '讀取自訂物流時 YS CART 發生錯誤，結果不確定；請網站管理員到後台確認。', '讀取 YS CART 自訂物流', $e );
+		return \YangSheep\MCP\Security\YSErrorSanitizer::from_exception( 'ys_mcp_yscart_uncertain', '讀取自訂物流時 YS CART 丟出例外，這次沒有讀到自訂物流（例外的內容記在伺服器的錯誤紀錄）。請再用 yscart-custom-shipping-list 讀一次；一直出現請網站管理員看伺服器的錯誤紀錄。', '讀取 YS CART 自訂物流', $e );
+	}
+
+	/**
+	 * 設定表裡的自訂物流原始資料讀不到（資料庫回了錯誤）：看不到後台列表以外的列，整份取代就不送。
+	 */
+	public static function raw_read_failed(): \WP_Error {
+		return new \WP_Error( 'ys_mcp_yscart_uncertain', '讀 YS CART 設定表裡的自訂物流原始資料時資料庫回了錯誤，看不到後台列表以外的列；整份取代要先知道這些列，讀不到時不送出修改。請再用 yscart-custom-shipping-list 讀一次；一直出現請網站管理員檢查資料庫。' );
 	}
 
 	/**
@@ -429,7 +436,7 @@ final class YSCartShippingTools {
 		$table  = $wpdb->prefix . $prefix . 'settings';
 		$json   = $wpdb->get_var( $wpdb->prepare( "SELECT setting_value FROM {$table} WHERE setting_key = %s", 'ys_ec_custom_shipping_methods' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery
 		if ( '' !== (string) $wpdb->last_error ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', '讀不到 YS CART 設定表裡的自訂物流原始資料，無法確認整份取代會不會刪到後台看不到的列；這次不處理。' );
+			return self::raw_read_failed();
 		}
 		$raw = null === $json ? [] : json_decode( (string) $json, true );
 		return [

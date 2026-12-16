@@ -108,7 +108,7 @@ final class YSRegistrationEndpoint {
 		$ip = self::ip_bucket( YSIpMatcher::client_ip() );
 		YSClientRepository::purge_stale();
 		if ( YSClientRepository::count_recent_from_ip( $ip ) >= YSClientRepository::MAX_PER_IP_PER_HOUR ) {
-			return self::error( 'temporarily_unavailable', '這個來源註冊太多次，請稍後再試。', 429 );
+			return self::error( 'temporarily_unavailable', '這個來源一小時內已經註冊 ' . YSClientRepository::MAX_PER_IP_PER_HOUR . ' 次（上限），這次沒有註冊。請改用已經註冊好的客戶端，或等一小時後再註冊。', 429 );
 		}
 		if ( YSClientRepository::count() >= YSClientRepository::MAX_CLIENTS ) {
 			YSClientRepository::purge_stale( HOUR_IN_SECONDS );
@@ -119,7 +119,7 @@ final class YSRegistrationEndpoint {
 
 		$client_id = YSClientRepository::create( $name, $clean_uris, $grant_types, $ip );
 		if ( null === $client_id ) {
-			return self::error( 'server_error', '客戶端註冊失敗，請稍後再試。', 500 );
+			return self::error( 'server_error', '客戶端資料寫入資料庫失敗，這次沒有註冊。請再送一次註冊。', 500 );
 		}
 
 		$response = new \WP_REST_Response(

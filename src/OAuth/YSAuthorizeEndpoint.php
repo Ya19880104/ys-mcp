@@ -179,7 +179,7 @@ final class YSAuthorizeEndpoint {
 			]
 		);
 		if ( null === $code ) {
-			self::redirect_error( $p, 'server_error', '授權碼無法建立，請稍後再試。' );
+			self::redirect_error( $p, 'server_error', '授權碼寫入資料庫失敗，這次沒有完成授權。請重新開始授權。' );
 		}
 
 		YSOAuthAudit::record(

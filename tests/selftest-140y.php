@@ -1628,6 +1628,22 @@ try {
 		$t_skipf( '[18] 規格修改停在半路', '前面沒有建出多規格商品' );
 	}
 	$t_try(
+		'[18] product-tabs-update＋「商品已儲存，但頁籤…還不確定」＋頁籤內容存完被改成會讀資料的短代碼：停在半路也先讀回再檢查、換回；回短代碼錯誤、帶「已換回寫入前的頁籤」、baseline 讀回跟寫入前相同',
+		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_MARK, $t_halt_t, &$t_hid ) {
+			$g0 = YSCartTabTools::product_get( [ 'product_id' => $t_hid ] );
+			if ( is_wp_error( $g0 ) ) {
+				return $g0->get_error_message();
+			}
+			$t_arm( true, 'halt', $t_halt_t );
+			$r  = $t_call( 'product-tabs-update', [ 'product_id' => $t_hid, 'expected_baseline' => (string) $g0['baseline'], 'custom' => [ [ 'title' => 'ysmcp03 頁籤停在半路', 'content' => '<p>頁籤 ' . $t_MARK . '</p>' ] ] ] );
+			$s  = $t_disarm();
+			$g1 = YSCartTabTools::product_get( [ 'product_id' => $t_hid ] );
+			$b1 = is_wp_error( $g1 ) ? $g1->get_error_message() : (string) $g1['baseline'];
+			$ok = 1 === $s['rewrote'] && $s['hits'] > 0 && 'ys_mcp_data_shortcode' === $t_code( $r ) && false !== mb_strpos( $r['text'], '已換回寫入前的頁籤' ) && (string) $g0['baseline'] === $b1;
+			return $ok ? true : "改寫回應 {$s['rewrote']}、改寫 {$s['hits']} 列；" . $t_code( $r ) . '：' . mb_substr( $r['text'], 0, 300 ) . ' / baseline ' . $g0['baseline'] . ' → ' . $b1;
+		}
+	);
+	$t_try(
 		'[18] L5-7 product-tabs-update＋「提交結果待確認」（乾淨內容）：回 ys_mcp_yscart_uncertain（不是拒絕）',
 		static function () use ( $t_call, $t_arm, $t_disarm, $t_code, $t_halt_u, &$t_hid ) {
 			$g0 = YSCartTabTools::product_get( [ 'product_id' => $t_hid ] );
@@ -1659,14 +1675,14 @@ try {
 		}
 	);
 	$t_try(
-		'[18] L5-2 products-import 更新列＋「商品已儲存，但頁籤…還不確定」（乾淨內容）：這一列 result=uncertain（不是 failed）；整批錯誤 ys_mcp_yscart_uncertain，開頭「有 1 列可能已寫入、結果不確定」，不說「沒有寫入任何商品」',
+		'[18] L5-2 products-import 更新列＋「商品已儲存，但頁籤…還不確定」（乾淨內容）：這一列 result=uncertain（不是 failed）；整批錯誤 ys_mcp_yscart_uncertain，開頭「有 1 列可能已寫入（YS CART 停在半路）」，不說「沒有寫入任何商品」',
 		static function () use ( $t_call, $t_arm, $t_disarm, $t_jh, $t_jd, $t_code, $t_halt_t, $t_hset, &$t_hid ) {
 			$new = '<p>H6 批次 ysmcp03</p>';
 			$t_arm( false, 'halt', $t_halt_t );
 			$r   = $t_call( 'products-import', [ 'match_by' => 'id', 'on_existing' => 'update', 'rows' => [ [ 'product_id' => $t_hid, 'expected_hash' => $t_jh( $t_hid ), 'description' => $new ] ] ] );
 			$s   = $t_disarm();
 			$d   = (array) ( $r['data']['details'] ?? [] );
-			$at  = mb_strpos( $r['text'], '有 1 列可能已寫入、結果不確定' );
+			$at  = mb_strpos( $r['text'], '有 1 列可能已寫入（YS CART 停在半路）' );
 			$now = $t_jd( $t_hid );
 			$ok  = 1 === $s['rewrote'] && $r['error'] && 'ys_mcp_yscart_uncertain' === $t_code( $r ) && false !== $at && $at <= 10 && false === mb_strpos( $r['text'], '沒有寫入任何商品' )
 				&& 'uncertain' === ( $d[0]['result'] ?? '' ) && $new === $now;

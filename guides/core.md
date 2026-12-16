@@ -74,7 +74,7 @@
 |------|------|------|
 | `media-list`／`media-get` | 列、讀 | get 會列出被哪些文章當精選圖片。 |
 | `media-upload` | 上傳 base64 | `filename`（含副檔名）＋`data`。MCP 請求上限約 1 MB，大檔用 sideload。 |
-| `media-sideload` | 從公開網址下載 | 只收 http／https；內部網路位址一律拒絕；實際連線位址和檢查時不同（DNS rebinding）會拒收。回「無法確認實際連到哪個位址」時（伺服器不是 cURL 或走代理），改用 `media-upload`。 |
+| `media-sideload` | 從公開網址下載 | 只收 http／https；內部網路位址一律拒絕；實際連線位址和檢查時不同（DNS rebinding）會拒收。回 `ys_mcp_fetch_unverified` 時（伺服器不是 cURL 或走代理，看不到實際連到的位址），改用 `media-upload`。 |
 | `media-update` | 改 alt、標題、說明、描述 | 只改送來的欄位。 |
 | `media-delete` | 永久刪除檔案與所有尺寸 | 預設要核准；預覽列出用到它的文章。 |
 

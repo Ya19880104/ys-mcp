@@ -48,7 +48,7 @@ final class YSCartRest {
 			$response = rest_do_request( $request );
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：yscart REST 例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			return self::fail( 500, 'rest_exception', 'YS CART 處理時發生錯誤，結果不確定；請先重讀確認，不要重送。' );
+			return self::fail( 500, 'rest_exception', 'YS CART 處理這次請求時丟出例外（內容記在伺服器的錯誤紀錄）' );
 		}
 		$status = (int) $response->get_status();
 		$server = rest_get_server();
@@ -79,6 +79,9 @@ final class YSCartRest {
 	/**
 	 * 把 YS CART 的失敗轉成給 AI 的 WP_Error。
 	 *
+	 * 5xx：請求送到了、回應裡沒有處理結果。這裡不知道呼叫端做的是修改、新增還是讀取，三種的下一步都寫：
+	 * 修改先讀再決定要不要再送；新增、複製先在列表找剛建立的那一筆（YSCartAdmin::CREATE_NEXT）；讀取直接再讀。
+	 *
 	 * @param array{status:int, ok:bool, data:mixed, message:string, code:string} $res  回應。
 	 * @param string                                                             $what 做什麼。
 	 */
@@ -88,7 +91,7 @@ final class YSCartRest {
 			return new \WP_Error( 'ys_mcp_forbidden', "YS CART 不允許綁定的帳號{$what}：{$msg}" );
 		}
 		if ( $res['status'] >= 500 ) {
-			return new \WP_Error( 'ys_mcp_yscart_uncertain', "YS CART {$what}時發生錯誤（{$msg}），結果不確定；請先重讀確認，不要重送。" );
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', "YS CART {$what}時回了錯誤（HTTP {$res['status']}：{$msg}），回應裡沒有處理結果。這次是修改的話，請先用對應的讀取工具讀一次，確認有沒有改到：已經改到就不用再送，沒有再送一次。" . YSCartAdmin::CREATE_NEXT . '只是讀取的話，直接再讀一次。' );
 		}
 		return new \WP_Error( 'ys_mcp_yscart_write_refused', "YS CART 拒絕了這次{$what}：{$msg}" . ( '' !== $res['code'] ? "（{$res['code']}）" : '' ) );
 	}

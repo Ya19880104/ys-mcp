@@ -412,7 +412,7 @@ final class YSMediaUploader {
 			if ( ! $check['own'] && class_exists( '\WP_HTTP_Proxy' ) ) {
 				$proxy = new \WP_HTTP_Proxy();
 				if ( $proxy->is_enabled() && $proxy->send_through_proxy( $url ) ) {
-					return new \WP_Error( 'ys_mcp_fetch_unverified', '這個網站的對外連線走代理伺服器（WP_PROXY_HOST），無法確認實際連到哪個位址，為了安全不從網址下載；請改用 media-upload（base64）上傳。' );
+					return new \WP_Error( 'ys_mcp_fetch_unverified', '這個網站的對外連線走代理伺服器（WP_PROXY_HOST），看不到實際連到的位址，為了安全不從網址下載；請改用 media-upload（base64）上傳。' );
 				}
 			}
 			$tmp = wp_tempnam( self::filename_from_url( $url ) );
@@ -464,7 +464,7 @@ final class YSMediaUploader {
 			if ( ! $check['own'] ) {
 				if ( ! $curl || null === $connected ) {
 					wp_delete_file( $tmp );
-					return new \WP_Error( 'ys_mcp_fetch_unverified', '這台伺服器的對外連線沒有走 cURL（或沒有回報實際連線位址），無法確認連到的是不是剛檢查過的公開位址，為了安全不從網址下載；請改用 media-upload（base64）上傳。' );
+					return new \WP_Error( 'ys_mcp_fetch_unverified', '這台伺服器的對外連線沒有走 cURL（或沒有回報實際連線位址），核對不到連到的是不是剛檢查過的公開位址，為了安全不從網址下載；請改用 media-upload（base64）上傳。' );
 				}
 				if ( ! self::connected_ip_ok( $connected, $check['ips'] ) ) {
 					wp_delete_file( $tmp );

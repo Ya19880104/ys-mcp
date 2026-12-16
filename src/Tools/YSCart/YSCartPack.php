@@ -264,7 +264,7 @@ final class YSCartPack extends YSAbstractPack {
 		if ( YSCartEnv::product_writes_available() ) {
 			$tools['product-content-update'] = [
 				'label'        => '修改商品描述',
-				'description'  => '修改一個 YS CART 商品的描述（HTML）或短描述（純文字），只改送來的欄位。先用 yscart-product-get 取得 hash 再送 expected_hash；讀取之後商品被改過就會拒絕。描述不收 script、style 標籤、iframe、事件屬性、javascript: 網址。回「結果不確定」時不要重送，先重讀。',
+				'description'  => '修改一個 YS CART 商品的描述（HTML）或短描述（純文字），只改送來的欄位。先用 yscart-product-get 取得 hash 再送 expected_hash；讀取之後商品被改過就會拒絕。描述不收 script、style 標籤、iframe、事件屬性、javascript: 網址。回 ys_mcp_yscart_uncertain（送出了、還沒讀回結果）時先用 yscart-product-get 重讀，比對要改的欄位，已經是要的就不用再送。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'manage_options',
 				'idempotent'   => true,
@@ -504,7 +504,7 @@ final class YSCartPack extends YSAbstractPack {
 				[
 					'product_id'    => $pid,
 					'expected_hash' => $hash,
-					'manage_stock'  => [ 'type' => 'boolean', 'description' => 'true＝開始管理庫存（要給 initial_stock）；false＝不管理（-1）。' ],
+					'manage_stock'  => [ 'type' => 'boolean', 'description' => 'true＝開始管理庫存（要給 initial_stock）；false＝不管理（-1）。YS CART 3.0.5 起，開表單後庫存被訂單或別人改過時會保留現在的庫存、其他欄位照存：回 stock（applied=false、current、next_step），不算失敗，不要自動重送。' ],
 					'initial_stock' => [ 'type' => 'integer', 'minimum' => 0 ],
 				] + $typed,
 				[ 'product_id', 'expected_hash' ]
@@ -544,8 +544,8 @@ final class YSCartPack extends YSAbstractPack {
 					'product_id'     => $pid,
 					'variant_id'     => [ 'type' => 'integer', 'minimum' => 1 ],
 					'mode'           => [ 'type' => 'string', 'enum' => [ 'adjust', 'set' ], 'default' => 'adjust' ],
-					'delta'          => [ 'type' => 'integer', 'minimum' => -100000, 'maximum' => 100000 ],
-					'quantity'       => [ 'type' => 'integer', 'minimum' => 0, 'maximum' => 10000000 ],
+					'delta'          => [ 'type' => 'integer', 'minimum' => -YSCartProductTools::STOCK_DELTA_MAX, 'maximum' => YSCartProductTools::STOCK_DELTA_MAX ],
+					'quantity'       => [ 'type' => 'integer', 'minimum' => 0, 'maximum' => YSCartProductTools::STOCK_QUANTITY_MAX ],
 					'expected_stock' => [ 'type' => 'integer', 'minimum' => 0 ],
 				],
 				[ 'product_id' ]
