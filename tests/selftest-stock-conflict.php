@@ -3353,6 +3353,117 @@ $sc_try( '[J11] 購物金活動新增，YS CART 3.0.2 回 warning 語氣的「�
 	return $ok;
 } );
 
+// J18、J19（1.4.1）：YS CART 3.0.5 正式版把「未能確認儲存，可能已寫入」改寫成紅字段落「寫入時資料庫沒有正常回覆。…」。
+// 這句要當成可能已經寫入（先找這次建立的那一筆），不能當成被拒（呼叫端看到被拒會再建立一次）。
+$sc_cc_305 = '寫入時資料庫沒有正常回覆。請到活動列表看活動現在的內容：已經是你要的就不用再做；不是的話，改好再儲存或再刪除一次。';
+foreach ( [ 'wrote', 'none' ] as $sc_case ) {
+	YSCartAdminSession::script(
+		[ 'id' => 0 ],
+		[
+			'get'  => static function ( string $url ) use ( $sc_cc_form ): array {
+				unset( $url );
+				return [
+					'code'     => 200,
+					'body'     => str_replace( '<div class="wrap">', '<div class="wrap">' . YSCartAdminSession::PAGE_NOISE, $sc_cc_form( '', '' ) ),
+					'location' => '',
+				];
+			},
+			'post' => static function ( string $url, array $pairs ) use ( $sc_case, $sc_cc_form, $sc_cc_305, $sc_cc_new ): array {
+				unset( $url );
+				$name = '';
+				foreach ( $pairs as [ $n, $v ] ) {
+					if ( 'campaign_name' === $n ) {
+						$name = (string) $v;
+					}
+				}
+				$table = &$GLOBALS['wpdb']->tables['wp_ys_ec_credit_campaigns'];
+				if ( 'wrote' === $sc_case ) {
+					$table[ $sc_cc_new ] = [
+						'id'            => $sc_cc_new,
+						'campaign_name' => $name,
+						'is_active'     => 0,
+					];
+				}
+				$red  = '<p class="text-danger mb-0">' . $sc_cc_305 . '</p>';
+				$form = str_replace(
+					'<input type="hidden" name="_ys_ec_credit_campaign_nonce" value="n-cc">',
+					'<input type="hidden" name="_ys_ec_credit_campaign_nonce" value="n-cc"><input type="hidden" name="campaign_id" value="' . ( 'wrote' === $sc_case ? $sc_cc_new : 0 ) . '">',
+					$sc_cc_form( $name, '3' )
+				);
+				return [
+					'code'     => 200,
+					'body'     => str_replace( '<div class="wrap">', '<div class="wrap">' . YSCartAdminSession::PAGE_NOISE . $red, $form ),
+					'location' => '',
+				];
+			},
+		]
+	);
+	$sc_x[ 'j16_' . $sc_case ] = $sc_call(
+		YSCartRecordTools::class,
+		'create',
+		[
+			'kind'   => 'credit_campaign',
+			'fields' => [
+				'campaign_name' => '這次的活動',
+				'multiplier'    => '3',
+			],
+		]
+	);
+	$GLOBALS['wpdb']->tables['wp_ys_ec_credit_campaigns'] = $sc_cc_keep;
+}
+$sc_try( '[J18] 購物金活動新增，YS CART 3.0.5 回紅字段落「寫入時資料庫沒有正常回覆」→ 回 uncertain、不回被拒；重畫的表單上有這次的 campaign_id 就寫那一筆、叫呼叫端先讀它；這次沒寫進去時不帶 id、不叫呼叫端改哪一筆，都叫呼叫端不要再建立一次', static function () use ( $sc_x, $sc_unconfirmed, $sc_cc_305, $sc_cc_new, $sc_edata, $sc_dump, $sc_say ): bool {
+	$w = $sc_x['j16_wrote'];
+	$z = $sc_x['j16_none'];
+	$ok = $sc_unconfirmed( $w, [ '（YS CART：' . $sc_cc_305 . '）', '購物金活動 #' . $sc_cc_new . '「這次的活動」', 'yscart-admin-form-get（kind=credit_campaign，id=' . $sc_cc_new . '）', '不要再建立一次' ] )
+		&& $sc_cc_new === ( $sc_edata( $w )['id'] ?? null )
+		&& $sc_unconfirmed( $z, [ '（YS CART：' . $sc_cc_305 . '）', '不要再建立一次' ] )
+		&& ! isset( $sc_edata( $z )['id'] ) && false === strpos( $sc_dump( $z ), 'yscart-promotion-update' );
+	if ( ! $ok ) {
+		$sc_say( $sc_dump( $w ) . ' ／ ' . $sc_dump( $z ) );
+	}
+	return $ok;
+} );
+$sc_try( '[J19] 3.0.5 的「資料庫沒有正常回覆」各句（加價購、購物金事件規則、會員等級、折扣活動、分類、商品、優惠券與折扣活動刪除停在半路）都算可能已經寫入；同一句明說這次沒有變更、沒有建立、沒有送出的不算；以前的說法照舊', static function () use ( $sc_say ): bool {
+	$yes = [
+		'寫入時資料庫沒有正常回覆。請到活動列表看活動現在的內容：已經是你要的就不用再做；不是的話，改好再儲存或再刪除一次。',
+		'儲存時資料庫沒有正常回覆。請重新整理頁面看這條規則現在的內容：已經是你要的就不用再存；不是的話，改好再儲存。',
+		'儲存等級時資料庫沒有正常回覆。請到等級列表看這個等級：已經是你要的就不用再存；不是的話，打開它改好再儲存。',
+		'儲存時資料庫沒有正常回覆。請到折扣活動列表看這個活動與它的規則：已經是你要的就不用再存；不是的話，再改一次。',
+		'寫入分類資料時資料庫沒有正常回覆，已停止處理。請到分類列表看這個分類現在的內容；跟你要的不一樣，再操作一次。',
+		'寫入商品資料時資料庫沒有正常回覆，已停止處理。',
+		'刪除優惠券 #12 時資料庫沒有正常回覆，已停止處理。請重新整理頁面看它還在不在；',
+		'刪除下一個活動時資料庫沒有正常回覆，已停止處理。請重新整理頁面看它還在不在；',
+		'未能確認儲存，可能已寫入。請先檢視活動，勿重複提交。',
+		'品牌儲存結果尚未確認，請檢查資料後再重試。',
+	];
+	$no  = [
+		'取得訂閱處理權時資料庫沒有正常回覆，這次沒有變更。請重新整理頁面再操作。',
+		'取得訂閱處理權時資料庫沒有正常回覆，這次沒有建立訂單。請重新整理頁面再操作。',
+		'讀取這筆訂單的優惠資料時資料庫沒有正常回覆，這次沒有送出付款。請重新整理頁面，再付款一次。',
+		'活動不存在，未建立替代活動。',
+		'儲存失敗，請保留草稿並檢查活動。',
+	];
+	$bad = [];
+	foreach ( $yes as $t ) {
+		if ( ! YSCartFormOps::is_uncertain_text( $t ) ) {
+			$bad[] = '應算：' . $t;
+		}
+		$f = YSCartFormOps::failure( [ [ 'tone' => 'danger', 'text' => $t ] ], '建立' );
+		if ( ! $f instanceof \WP_Error || 'ys_mcp_yscart_uncertain' !== $f->get_error_code() ) {
+			$bad[] = 'failure() 沒回 uncertain：' . $t;
+		}
+	}
+	foreach ( $no as $t ) {
+		if ( YSCartFormOps::is_uncertain_text( $t ) ) {
+			$bad[] = '不應算：' . $t;
+		}
+	}
+	if ( [] !== $bad ) {
+		$sc_say( implode( ' ／ ', $bad ) );
+	}
+	return [] === $bad;
+} );
+
 // J4：導頁之後讀回本身失敗。
 foreach ( [ 'red', 'plain' ] as $sc_page ) {
 	// J4a：購物金活動修改，存好導回列表；重開編輯頁讀不到表單。

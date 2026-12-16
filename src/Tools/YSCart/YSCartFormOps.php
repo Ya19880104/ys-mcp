@@ -288,8 +288,15 @@ final class YSCartFormOps {
 	/**
 	 * YS CART 後台說「可能已經寫入」、要另外核對的用語（1.4.0 複審 D2 L5-7；比對 YS CART 印出來的原文）。明說沒有存的（確認不了而且說未儲存、或「沒有變更」）不算。
 	 * 「儲存結果尚未確認」：品牌存完讀回對不上時同一頁重畫的那一句（YSBrandAdmin，新增時資料可能已經寫進去）。
+	 * 1.4.1：YS CART 3.0.5 起，這些情況一律改寫成「…時資料庫沒有正常回覆」（購物金活動、加價購活動、購物金事件規則、
+	 * 會員等級、折扣活動、分類、商品，以及優惠券與折扣活動的刪除停在半路），要先讀回核對，不能當成被拒。
 	 */
-	public const UNCERTAIN_MARKERS = [ '還不確定', '結果待確認', '可能已寫入', '可能已經寫入', '未能確認儲存', '儲存結果尚未確認' ];
+	public const UNCERTAIN_MARKERS = [ '還不確定', '結果待確認', '可能已寫入', '可能已經寫入', '未能確認儲存', '儲存結果尚未確認', '資料庫沒有正常回覆' ];
+
+	/**
+	 * 1.4.1：同一句裡明說這次什麼都沒做的（例：「取得訂閱處理權時資料庫沒有正常回覆，這次沒有變更」），不算可能已經寫入。
+	 */
+	public const NOT_WRITTEN_MARKERS = [ '這次沒有變更', '這次沒有建立', '這次沒有送出' ];
 
 	/**
 	 * 這句提示是不是在說「可能已經寫入、要另外核對」（純函式）。
@@ -297,6 +304,11 @@ final class YSCartFormOps {
 	 * @param string $text 提示文字。
 	 */
 	public static function is_uncertain_text( string $text ): bool {
+		foreach ( self::NOT_WRITTEN_MARKERS as $marker ) {
+			if ( false !== strpos( $text, $marker ) ) {
+				return false;
+			}
+		}
 		foreach ( self::UNCERTAIN_MARKERS as $marker ) {
 			if ( false !== strpos( $text, $marker ) ) {
 				return true;
