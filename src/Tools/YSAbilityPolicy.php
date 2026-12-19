@@ -128,15 +128,15 @@ final class YSAbilityPolicy {
 	 * 這幾種情況當成破壞性、一定要核准（授權設自動也一樣）。
 	 */
 	public const KNOWN_RISK_NOTES = [
-		'elementor/manage-elements'   => 'operations 裡有 delete（刪除元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員在核准佇列核准（「我的核准單」不能核准）。',
-		'elementor/build-composition' => 'mode 是 replace_children（先刪掉 parent_id 底下原有的元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員在核准佇列核准（「我的核准單」不能核准）。',
+		'elementor/manage-elements'   => 'operations 裡有 delete（刪除元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員核准（不是網站管理員的人在「我的核准單」不能核准）。',
+		'elementor/build-composition' => 'mode 是 replace_children（先刪掉 parent_id 底下原有的元素），或目標是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員核准（不是網站管理員的人在「我的核准單」不能核准）。',
 	];
 
 	/**
 	 * 1.2.0 審查：其他帶文章 ID 的 Elementor 官方寫入工具（update-page-settings、manage-site-parts…）的條件說明。
 	 * 判斷在 known_risk_when()，哪些工具適用看 known_risk_applies()。
 	 */
-	public const ELEMENTOR_SITE_PART_NOTE = '指到的文章（post_id 這類參數）是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員在核准佇列核准（「我的核准單」不能核准）。';
+	public const ELEMENTOR_SITE_PART_NOTE = '指到的文章（post_id 這類參數）是全站區塊（Elementor 範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，以及元件、浮動按鈕；修訂版看它的原文）時，當成破壞性操作，一定要網站管理員核准（不是網站管理員的人在「我的核准單」不能核准）。';
 
 	/** 風險顯示文字。 */
 	public const RISK_LABELS = [

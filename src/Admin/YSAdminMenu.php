@@ -666,7 +666,7 @@ final class YSAdminMenu {
 	}
 
 	/**
-	 * 核准佇列的資料（user_id > 0＝只列這個帳號的單）。
+	 * 核准單列表的資料（主控台＝全站；user_id > 0＝只列這個帳號的單，給「我的核准單」）。
 	 *
 	 * @param int $user_id 帳號。
 	 * @return array<string, mixed>

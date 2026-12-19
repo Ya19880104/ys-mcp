@@ -426,7 +426,7 @@ final class YSToolCaller {
 			return '';
 		}
 		// 1.4.0 第四次審查 C：系統依「不用核准」代為核准的單（核准者記成綁定帳號本人）不能拿來執行升級成破壞性的呼叫，
-		// 不管綁定帳號是不是網站管理員：升級的呼叫一定要有人在核准佇列親自核准。
+		// 不管綁定帳號是不是網站管理員：升級的呼叫一定要有網站管理員親自核准。
 		if ( YSApprovalPreview::by_rule( $row ) ) {
 			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次的輸入算破壞性操作（{$escalation}），要網站管理員親自核准，所以沒有執行、核准單也沒有消耗。"
 				. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。';
@@ -709,7 +709,7 @@ final class YSToolCaller {
 		}
 
 		if ( YSApprovalRepository::count_pending_for_agent( $agent_id ) >= YSApprovalRepository::MAX_PENDING_PER_AGENT ) {
-			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_queue_full', '這個代理待核准的單太多了（上限 ' . YSApprovalRepository::MAX_PENDING_PER_AGENT . ' 張），請管理員先處理核准佇列。' );
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_queue_full', '這個代理待核准的單太多了（上限 ' . YSApprovalRepository::MAX_PENDING_PER_AGENT . ' 張），請管理員先到「MCP 主控台 → 核准單」處理。' );
 		}
 
 		// 核准頁要看得到完整內容（遮蔽過秘密、不截斷；請求本身已限制 1 MB）。

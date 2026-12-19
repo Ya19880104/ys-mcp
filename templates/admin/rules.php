@@ -15,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
 $ys_mcp_policy = $ys_mcp['policy'];
 ?>
 <section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title">核准規則</h3><p class="ysca-card__sub">AI 用到「要核准」的工具時會先建核准單。這裡決定各角色的核准單由誰核准：「自己核准」＝本人在「連線 AI 助理 → 我的核准單」就能核准；「只有管理員能核准」＝本人只能拒絕，核准要由管理員在「核准佇列」處理，而且這些人的破壞性工具不能改成自動；「不用核准（直接執行）」＝這個角色的 AI 呼叫直接執行、不開核准單（授權設「要核准」的與破壞性工具也一樣），每一筆照樣記在稽核紀錄，標「依核准規則不用核准」。一個人有多個角色時取最寬的：不用核准 ＞ 自己核准 ＞ 只有管理員能核准。</p></div></div>
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title">核准規則</h3><p class="ysca-card__sub">AI 用到「要核准」的工具時會先建核准單。這裡決定各角色的核准單由誰核准：「自己核准」＝本人在「連線 AI 助理 → 我的核准單」就能核准；「只有管理員能核准」＝本人只能拒絕，核准要由網站管理員在「MCP 主控台 → 核准單」處理，而且這些人的破壞性工具不能改成自動；「不用核准（直接執行）」＝這個角色的 AI 呼叫直接執行、不開核准單（授權設「要核准」的與破壞性工具也一樣），每一筆照樣記在稽核紀錄，標「依核准規則不用核准」。一個人有多個角色時取最寬的：不用核准 ＞ 自己核准 ＞ 只有管理員能核准。</p></div></div>
 	<div class="ysca-card__body">
 		<form data-ys-mcp-form="ys_mcp_rules_save">
 			<div class="ys-admin-table-frame">

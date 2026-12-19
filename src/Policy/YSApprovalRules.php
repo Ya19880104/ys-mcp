@@ -9,7 +9,7 @@
  *   YSToolCaller 依 rule_outcome() 決定，稽核標 NONE_NOTE）。例外照樣開單：「永遠要核准」的工具與依輸入判成破壞性的呼叫
  *  （動到金額或清掉資料、做了還原不了，只限網站管理員核准），以及寫入原始 HTML 的呼叫（本人可以核准）。
  *   這一次要先備份資料庫（YSPreBackup）時，系統代為核准（核准單 decided_by＝本人），備份完成才執行。
- * - 管理員在「MCP 系統設定 → 核准佇列」仍可核准全站的單（沿用 YSAgentRepository::can_manage）。
+ * - 網站管理員在「MCP 主控台 → 核准單」可核准全站的單（沿用 YSAgentRepository::can_manage；1.4.3 起系統設定沒有核准佇列）。
  * - 只有管理員能核准的人：個人頁的破壞性工具鎖在「要核准」，不能自己改成自動（YSConnectAjax）；
  *   執行時也再檢查一次（YSToolCaller::approval_locked：授權不是管理員設的就一律要核准）。
  * - 「永遠要核准」清單裡的工具（YSAbilityPolicy::is_always_approval）一律只有管理員能核准，本人一律不能核准（admin_only_ability）。
@@ -149,7 +149,7 @@ final class YSApprovalRules {
 	/**
 	 * 1.2.0：這張單為什麼只有網站管理員能核准（不是的話回空字串）：工具在「永遠要核准」清單，或這次的輸入被判成破壞性
 	 *（YSToolCaller::input_escalation，例：Elementor 刪元素、改頁首；原因存在核准單預覽，YSApprovalPreview::escalation）。
-	 * 我的核准單、MCP 主控台、核准列表、AI 收到的訊息都用這個判斷；系統設定的核准佇列（網站管理員）與 WP-CLI（有主機權限的人）照舊可以核准。
+	 * 我的核准單、MCP 主控台、核准列表、AI 收到的訊息都用這個判斷；網站管理員（1.4.3 起在任何核准頁）與 WP-CLI（有主機權限的人）照舊可以核准。
 	 *
 	 * @param array<string, mixed> $row 核准單（整列或列表的列，至少 id、ability）。
 	 */

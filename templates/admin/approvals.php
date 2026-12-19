@@ -87,7 +87,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 	</div>
 <?php endif; ?>
 <section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php echo esc_html( $ys_mcp_own ? '我的核准單' : ( $ys_mcp_console ? '核准單' : '核准佇列' ) ); ?></h3><p class="ysca-card__sub"><?php echo esc_html( $ys_mcp_own ? '你的 AI 呼叫「要核准」的工具時會在這裡建單。' : 'AI 呼叫「要核准」的工具時會在這裡建單。' ); ?>核准後 AI 要用完全相同的參數加上核准單號重送才會執行，每張單只能用一次；超過有效時間就失效。</p></div></div>
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php echo esc_html( $ys_mcp_own ? '我的核准單' : ( $ys_mcp_console ? '核准單' : '核准單' ) ); ?></h3><p class="ysca-card__sub"><?php echo esc_html( $ys_mcp_own ? '你的 AI 呼叫「要核准」的工具時會在這裡建單。' : 'AI 呼叫「要核准」的工具時會在這裡建單。' ); ?>核准後 AI 要用完全相同的參數加上核准單號重送才會執行，每張單只能用一次；超過有效時間就失效。</p></div></div>
 	<div class="ysca-card__body">
 		<?php if ( ! $ys_mcp_self ) : ?>
 			<div class="ys-admin-note ys-admin-note--warning"><p>你的角色設定為「只有管理員能核准」：你可以看內容、拒絕自己的單；核准要請網站管理員在「MCP 主控台 → 核准單」處理。</p></div>

@@ -108,7 +108,7 @@ final class YSToolCatalog {
 			$description .= "\n\n（" . $confirm . '依網站的核准規則，這個帳號的呼叫不用核准、直接執行（不會建立核准單）。';
 			if ( null !== YSAbilityPolicy::risk_when( $ability ) ) {
 				$known        = YSAbilityPolicy::known_risk_applies( $ability ) ? YSAbilityPolicy::known_risk_note( $ability->get_name() ) : '';
-				$description .= '例外：' . ( '' !== $known ? $known : '依這次呼叫的內容算破壞性操作時，一定要網站管理員在核准佇列核准。' ) . '需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
+				$description .= '例外：' . ( '' !== $known ? $known : '依這次呼叫的內容算破壞性操作時，一定要網站管理員核准。' ) . '需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
 			} elseif ( YSPreBackup::plan( $ability, $risk )['required'] ) {
 				$description .= '執行前網站會先用 UpdraftPlus 備份資料庫：備份還在跑時回 approval_backup_running 與核准單號（系統已代為核准），稍等用完全相同的參數加上 ' . self::APPROVAL_ARG . ' 重送。）';
 			} else {
@@ -129,7 +129,7 @@ final class YSToolCatalog {
 		} elseif ( null !== YSAbilityPolicy::risk_when( $ability ) ) {
 			// 1.2.0：依輸入升級風險（Elementor 刪元素、替換子元素、改全站區塊…）：條件寫出來（說明不是我們寫的）。
 			$known        = YSAbilityPolicy::known_risk_applies( $ability ) ? YSAbilityPolicy::known_risk_note( $ability->get_name() ) : '';
-			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況算破壞性操作、一定要網站管理員在核准佇列核准：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
+			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況算破壞性操作、一定要網站管理員核准：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
 		} elseif ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ) {
 			// 授權存「自動」，但綁定帳號依核准規則不能自己核准時，執行時照樣要核准（YSToolCaller::approval_locked）。
 			$description .= "\n\n（" . $confirm . '依網站的核准規則，也可能需要網站管理員核准：需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
