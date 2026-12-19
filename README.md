@@ -2,14 +2,14 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.4.1（變更見 `CHANGELOG.md`）
+- 版本：1.4.2（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
 ## 安裝
 
 1. 後台「外掛 → 安裝外掛 → 上傳外掛」，選 `ys-mcp.zip`（根目錄是 `ys-mcp/`），安裝後啟用。
-2. 後台出現「YS 工具箱 → MCP 系統設定」（站長用：總覽、存取政策、核准規則、全站連線、快速建立、核准佇列、稽核紀錄、OAuth 與進階設定、主控台存取）、頂層選單「連線 AI 助理」（被存取政策允許的人自己用：我的連線、連線說明、我的核准單、我的使用紀錄）與「YS 工具箱 → MCP 主控台」（全站總表：總覽、全部連線、帳號、使用紀錄、核准單；預設只有網站管理員，其他人在「主控台存取」指定；網站管理員在「YS 工具箱」底下看到它；被指定的非管理員開不了 YS 工具箱首頁，沒有 YS 工具箱的站也一樣，選單放在頂層，名稱一樣是 MCP 主控台）。
+2. 後台出現「YS 工具箱 → MCP 系統設定」（站長用：總覽、存取政策、核准規則、全站連線、快速建立、核准佇列、稽核紀錄、OAuth 與進階設定、主控台存取）、頂層選單「連線 AI 助理」（被存取政策允許的人自己用：我的連線、連線說明、我的核准單、我的使用紀錄）與頂層選單「MCP 主控台」（全站總表：總覽、全部連線、帳號、使用紀錄、核准單；預設只有網站管理員，其他人在「主控台存取」指定；放在「連線 AI 助理」下面，有待核准的單時選單旁顯示數字）。
 3. 在「存取政策」決定哪些角色、哪些人可以用 MCP 與各自的權限上限（預設只有管理員、上限全部）。
 4. 站長要快速開一個給自己用：「快速建立 → 最高權限 MCP」；其他人在「連線 AI 助理 → 我的連線」自己建立、勾工具，再照下一節連線。
 
@@ -88,7 +88,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - **REST 路由授權**：給 `rest-request` 工具用（呼叫沒有專屬工具的外掛 REST API）。授權單位是「方法類別＋路由前綴」：GET＝讀、POST＝寫（含 PUT、PATCH）、DELETE＝刪除；授權 `/wp/v2/posts` 也涵蓋 `/wp/v2/posts/{id}`，最長的前綴優先。預設全部不授權；DELETE 預設要核准。在代理頁的「REST 路由授權」卡片依 namespace 分組、可搜尋，或用 `wp ys-mcp route-grant`。YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、oEmbed、`/wp/v2/settings`、JWT、應用程式密碼、自動儲存永遠不能授權；YS CART 的 API 金鑰、站台鎖、後台再驗證身分、匯出與下載（匯出入、背景匯出、會員／訂單／訂閱匯出、報表 CSV 匯出、多溫層支援匯出）、主機資訊、Webhook 外送紀錄、選單權限、顧客與訂閱的卡片路由也永遠不能授權（連 GET）；`/wp/v2/users`、`plugins`、`themes`、`font-collections`、`widgets`、`sidebars` 只能 GET（小工具的寫入改用 `widgets-changeset-draft`，1.1.0 起）；路徑含 install、activate、refund、payment、checkout、password、token、secret 等字的路由不能用寫入方法。filter `ys_mcp_rest_route_blocked` 只能再加封鎖。
 - **稽核**：每次工具呼叫寫一筆（秘密先遮蔽），OAuth 授權與權杖事件也寫；代理的建立、改設定、授權、重新產生金鑰、停用／啟用、撤銷、刪除（後台、連線 AI 助理、WP-CLI、MCP 主控台）各寫一筆，記操作者、不記金鑰（`agent_*`）；在 MCP 主控台核准、拒絕核准單也各寫一筆（`agent_approval_approved`、`agent_approval_rejected`，帶核准單號）；保留天數可設。
 - **全站連線**（「MCP 系統設定 → 全站連線」）：全站的代理可依狀態、搜尋、綁定帳號篩選，每頁 30 筆；勾選後可批次停用、啟用、撤銷、刪除（每個照單一操作的規則與綁定規則逐一處理、各寫稽核紀錄，一次最多 200 個），另有「刪除全部已撤銷」。
-- **MCP 主控台**（「YS 工具箱 → MCP 主控台」）：全站連線、綁定帳號、使用紀錄（可匯出 CSV，只有畫面上的欄位、不含參數）、核准單的總表。存取分兩級，在「MCP 系統設定 → 主控台存取」勾角色或搜尋加人（存在 `ys_mcp_settings` 的 `console_access`，多站每站各自一份；只有 `manage_options` 能改）：
+- **MCP 主控台**（側欄頂層「MCP 主控台」，在「連線 AI 助理」下面；有待核准的單時選單旁顯示數字）：全站連線、綁定帳號、使用紀錄（可匯出 CSV，只有畫面上的欄位、不含參數）、核准單的總表。存取分兩級，在「MCP 系統設定 → 主控台存取」勾角色或搜尋加人（存在 `ys_mcp_settings` 的 `console_access`，多站每站各自一份；只有 `manage_options` 能改）：
   - 檢視：只能看。
   - 管理：另外可以停用、啟用、撤銷連線，核准、拒絕核准單。
   - 網站管理員一律是管理，規則和系統設定相同。其他管理級只能動「涵蓋」得到的帳號（對方的能力自己都有）；網站管理員、WP-CLI 或系統停用的連線不能重新啟用；「永遠要核准」的工具不能核准；自己的單照自己角色的核准規則。
@@ -470,7 +470,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 | `src/Guides/` + `guides/` | 給 AI 的指引（prompts、resources、guide-get） |
 | `src/Admin/` + `templates/admin/` | 後台「YS 工具箱 → MCP 系統設定」，寫入一律 admin-ajax（nonce＋manage_options） |
 | `src/Admin/YSConnect*` + `templates/connect/` | 頂層選單「連線 AI 助理」，寫入一律 admin-ajax（nonce＋ys_mcp_connect＋只能動自己的） |
-| `src/Admin/YSConsole*` + `templates/console/` + `templates/admin/console-access.php` | 「YS 工具箱 → MCP 主控台」（`YSConsolePage`：選單、分頁資料、CSV）與它的 admin-ajax（`YSConsoleAjax`：nonce＋主控台等級＋涵蓋規則）；系統設定的「主控台存取」分頁。使用紀錄與核准單沿用 `templates/admin/audit.php`、`approvals.php`（`ctx` 是 `console`） |
+| `src/Admin/YSConsole*` + `templates/console/` + `templates/admin/console-access.php` | 側欄頂層「MCP 主控台」（`YSConsolePage`：選單、分頁資料、CSV）與它的 admin-ajax（`YSConsoleAjax`：nonce＋主控台等級＋涵蓋規則）；系統設定的「主控台存取」分頁。使用紀錄與核准單沿用 `templates/admin/audit.php`、`approvals.php`（`ctx` 是 `console`） |
 | `src/Policy/` | 存取政策、權限範圍與預設組合、核准規則、舊版設定的政策遷移、MCP 主控台的存取等級與動作規則（`YSConsoleAccess`） |
 | `src/Cli/` | `wp ys-mcp …` |
 | `src/Database/` | 資料表建立與升級、設定、快取表（`YSCacheStore`）、舊版 wp_options 列的升級清理、解除安裝清理 |

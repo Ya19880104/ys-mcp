@@ -21,7 +21,7 @@ $ys_mcp_levels = [
 ];
 ?>
 <section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title">被指定的人會看到什麼</h3><p class="ysca-card__sub">「<a href="<?php echo esc_url( YSConsolePage::url() ); ?>">MCP 主控台</a>」（網站管理員在側欄「YS 工具箱 → MCP 主控台」；被指定的其他人開不了 YS 工具箱首頁，選單放在頂層，名稱一樣是 MCP 主控台）是全站 MCP 的總表。網站管理員（有 manage_options 的帳號）一律可以用；其他人要在下面指定。</p></div></div>
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title">被指定的人會看到什麼</h3><p class="ysca-card__sub">「<a href="<?php echo esc_url( YSConsolePage::url() ); ?>">MCP 主控台</a>」（在側欄「連線 AI 助理」下面；有待核准的單時選單旁顯示數字）是全站 MCP 的總表。網站管理員（有 manage_options 的帳號）一律可以用；其他人要在下面指定。</p></div></div>
 	<div class="ysca-card__body ys-admin-stack">
 		<div class="ys-admin-note ys-admin-note--warning">
 			<p><strong>檢視與管理兩級都看得到：</strong></p>

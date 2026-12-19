@@ -1,11 +1,11 @@
 <?php
 /**
- * YS MCP 0.4.0-beta.5 自我測試：MCP 主控台移到 YS 工具箱底下、主控台效能（批次與先分頁）、總覽統計卡、後台樣式回到中央。
+ * YS MCP 0.4.0-beta.5 自我測試：MCP 主控台選單位置、主控台效能（批次與先分頁）、總覽統計卡、後台樣式回到中央。
+ * 1.4.2 起主控台一律放側欄頂層（站主在工具箱裡找不到核准單），第 1、5 段的預期跟著改；新行為（待核准數）見 selftest-142.php。
  *
  * 用法（DEV）：wp eval-file <外掛目錄>/tests/selftest-040b5.php --user=<管理員>
  * 涵蓋（編號＝測項分組）：
- * 1 選單：工具箱在、管理員→主控台是工具箱子選單、緊接在「MCP 系統設定」後面、不在頂層；工具箱不在→退回頂層（位置 58.5）；
- *   被指定檢視級的編輯開不了工具箱首頁→頂層（實測工具箱會連到別的外掛的外部連結）、沒被指定的編輯沒有；
+ * 1 選單：工具箱在不在、管理員或被指定檢視級的編輯，主控台都在頂層（位置 58.5）、不在任何子選單；沒被指定的編輯沒有；
  *   最後用 WordPress 自己的 wp-admin/menu.php 跑一次檢視級編輯的完整選單流程（真的 Hub client 工具箱＋整理器、YS MCP 三個選單）：
  *   側欄有頂層主控台、user_can_access_admin_page() 放行、工具箱底下沒有主控台、沒有系統設定。
  * 2 效能：全部連線、帳號兩個分頁的輸出跟 0.4.0-beta.4 的算法（本檔內的參照實作）逐筆相同（各種篩選、排序、分頁）；
@@ -13,7 +13,7 @@
  * 3 總覽統計卡：一排四張；標題不是連結；每張後方一個箭頭連結（中央按鈕元件 ysca-btn--ghost ysca-btn--icon-sm、aria-label 寫要去哪）；
  *   六個數字都還在（啟用中、被拒寫在卡片第二行）。
  * 4 樣式：ys-mcp-admin.css 不再自己加粗（600／700）、不用 --wp-admin-theme-color 與寫死的 #3858e9；內附中央樣式跟 YS Admin Menu 內附的一樣（有裝才比）。
- * 5 文字：README、主控台類別說明、主控台存取說明寫「YS 工具箱 → MCP 主控台」，不再寫頂層選單；工具箱底下的麵包屑是「YS 工具箱」。
+ * 5 文字：README、主控台類別說明、主控台存取說明不再寫「YS 工具箱 → MCP 主控台」；麵包屑是「YS MCP」。
  * V 版本與文件。
  * 自建資料一律 ysmcp03-b5t- 前綴（帳號、連線、OAuth 權杖列）；console_access 設定先備份原始列、結束逐列還原；結束時讀回沒有殘留。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。紅的那輪（還沒修）新行為不存在時記 FAIL，不中斷整個檔。
@@ -142,20 +142,23 @@ try {
 
 	/* ───────────── 1 選單 ───────────── */
 	$b5_try(
-		'[1] 工具箱在：管理員看到主控台在工具箱底下、緊接在「MCP 系統設定」後面，頂層沒有主控台；hook 名稱讓樣式照樣載入',
+		'[1] 工具箱在：管理員看到的主控台也在頂層（位置 58.5），工具箱底下沒有主控台；hook 名稱讓樣式照樣載入',
 		static function () use ( $b5_reset_menu, $b5_fake_toolbox, $b5_sub_slugs, $b5_top_slugs, $b5_admin, $b5_json ) {
 			wp_set_current_user( $b5_admin );
 			$b5_reset_menu();
 			$b5_fake_toolbox();
 			YSAdminMenu::register_menu();
-			add_submenu_page( 'ys-toolbox', 'ysmcp03 後註冊', 'ysmcp03 後註冊', 'manage_options', 'ysmcp03-b5t-later', '__return_null' );
 			YSConsolePage::register_menu();
+			$pos = null;
+			foreach ( (array) $GLOBALS['menu'] as $p => $item ) {
+				if ( YSConsolePage::PAGE_SLUG === ( $item[2] ?? '' ) ) {
+					$pos = (string) $p;
+				}
+			}
 			$subs = $b5_sub_slugs( 'ys-toolbox' );
-			$at   = array_search( 'ys-mcp', $subs, true );
-			$ok   = false !== $at && ( $subs[ $at + 1 ] ?? '' ) === YSConsolePage::PAGE_SLUG && ! in_array( YSConsolePage::PAGE_SLUG, $b5_top_slugs(), true );
-			$hook = get_plugin_page_hookname( YSConsolePage::PAGE_SLUG, 'ys-toolbox' );
-			$ok   = $ok && false !== strpos( $hook, '_page_' . YSConsolePage::PAGE_SLUG ) && YSConsolePage::under_toolbox();
-			return $ok ? true : $b5_json( [ 'subs' => $subs, 'top' => $b5_top_slugs(), 'hook' => $hook ] );
+			$hook = get_plugin_page_hookname( YSConsolePage::PAGE_SLUG, '' );
+			$ok   = '58.5' === $pos && in_array( 'ys-mcp', $subs, true ) && ! in_array( YSConsolePage::PAGE_SLUG, $subs, true ) && false !== strpos( $hook, '_page_' . YSConsolePage::PAGE_SLUG );
+			return $ok ? true : $b5_json( [ 'subs' => $subs, 'top' => $b5_top_slugs(), 'pos' => $pos, 'hook' => $hook ] );
 		}
 	);
 	$b5_try(
@@ -177,7 +180,7 @@ try {
 					$in_sub = $in_sub || YSConsolePage::PAGE_SLUG === ( $item[2] ?? '' );
 				}
 			}
-			return '58.5' === $pos && ! $in_sub && ! YSConsolePage::under_toolbox() ? true : $b5_json( [ 'top' => $b5_top_slugs(), 'pos' => $pos, 'in_sub' => $in_sub ] );
+			return '58.5' === $pos && ! $in_sub ? true : $b5_json( [ 'top' => $b5_top_slugs(), 'pos' => $pos, 'in_sub' => $in_sub ] );
 		}
 	);
 	$b5_try(
@@ -196,9 +199,9 @@ try {
 						$top = (string) $item[1] . '@' . $pos;
 					}
 				}
-				$got[ $k ] = [ $top, in_array( YSConsolePage::PAGE_SLUG, $b5_sub_slugs( 'ys-toolbox' ), true ), YSConsolePage::under_toolbox() ];
+				$got[ $k ] = [ $top, in_array( YSConsolePage::PAGE_SLUG, $b5_sub_slugs( 'ys-toolbox' ), true ) ];
 			}
-			return [ YSConsoleAccess::CAP_VIEW . '@58.5', false, false ] === $got['viewer'] && [ '', false, false ] === $got['none'] ? true : $b5_json( $got );
+			return [ YSConsoleAccess::CAP_VIEW . '@58.5', false ] === $got['viewer'] && [ '', false ] === $got['none'] ? true : $b5_json( $got );
 		}
 	);
 
@@ -587,7 +590,7 @@ try {
 
 	/* ───────────── 5 文字 ───────────── */
 	$b5_try(
-		'[5] README、主控台類別說明、主控台存取說明寫「YS 工具箱 → MCP 主控台」，不再寫頂層選單「MCP 主控台」；工具箱底下的麵包屑是「YS 工具箱」',
+		'[5] README、主控台類別說明、主控台存取說明不再寫「YS 工具箱 → MCP 主控台」；工具箱在的時候麵包屑也是「YS MCP」',
 		static function () use ( $b5_read, $b5_reset_menu, $b5_fake_toolbox, $b5_admin, $b5_json ) {
 			$readme = $b5_read( 'README.md' );
 			$class  = $b5_read( 'src/Admin/YSConsolePage.php' );
@@ -595,11 +598,11 @@ try {
 			$need   = 'YS 工具箱 → MCP 主控台';
 			$miss   = [];
 			foreach ( [ 'README' => $readme, 'YSConsolePage' => $class, 'console-access' => $tpl ] as $k => $body ) {
-				if ( false === strpos( $body, $need ) ) {
-					$miss[] = $k . ' 沒寫';
+				if ( '' === $body ) {
+					$miss[] = $k . ' 讀不到';
 				}
-				if ( 1 === preg_match( '/頂層(選單)?「MCP 主控台」/u', $body ) ) {
-					$miss[] = $k . ' 還寫頂層';
+				if ( false !== strpos( $body, $need ) ) {
+					$miss[] = $k . ' 還寫工具箱';
 				}
 			}
 			wp_set_current_user( $b5_admin );
@@ -614,8 +617,8 @@ try {
 			ob_start();
 			YSConsolePage::render();
 			$html = (string) ob_get_clean();
-			if ( 1 !== preg_match( '/ysca-page-head[\s\S]{0,600}YS 工具箱[\s\S]{0,400}MCP 主控台/u', $html ) ) {
-				$miss[] = '麵包屑不是 YS 工具箱';
+			if ( 1 !== preg_match( '/ysca-page-head[\s\S]{0,600}YS MCP[\s\S]{0,400}MCP 主控台/u', $html ) || 1 === preg_match( '/ysca-page-head[\s\S]{0,600}YS 工具箱/u', $html ) ) {
+				$miss[] = '麵包屑不是 YS MCP';
 			}
 			return [] === $miss ? true : $b5_json( $miss );
 		}

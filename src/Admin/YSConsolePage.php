@@ -2,8 +2,8 @@
 /**
  * MCP 主控台（0.4.0-beta.1）：全站的 MCP 連線、綁定帳號、使用紀錄與核准單，給「MCP 系統設定 → 主控台存取」指定的人看
  *
- * - 選單（0.4.0-beta.5）：「YS 工具箱 → MCP 主控台」（緊接在 MCP 系統設定後面；沒有工具箱、或這個人開不了工具箱首頁時退回頂層），
- *   只有 ys_mcp_console_view 的人看得到（YSConsoleAccess；網站管理員一律有）。
+ * - 選單（1.4.2）：側欄頂層「MCP 主控台」（位置 58.5，緊接在「連線 AI 助理」後面），不再放進 YS 工具箱；
+ *   有待核准的單時選單名稱旁掛數字。只有 ys_mcp_console_view 的人看得到（YSConsoleAccess；網站管理員一律有）。
  * - 全部連線、帳號（0.4.0-beta.5）：先用便宜的欄位篩選、排序、分頁，只替這一頁的列算工具數與 OAuth 連線數（一次查完）；
  *   依「工具數」排序時才替全部篩選後的列算（同樣一次查完）。數字與 0.4.0-beta.4 逐筆相同。
  * - 分頁：總覽、全部連線（含單一連線詳情）、帳號、使用紀錄（沿用 templates/admin/audit.php）、核准單（沿用 templates/admin/approvals.php）。
@@ -92,9 +92,6 @@ final class YSConsolePage {
 	/** 本頁的 hook suffix。 */
 	private static string $hook = '';
 
-	/** 選單掛在 YS 工具箱底下（register_menu 設定）。 */
-	private static bool $under_toolbox = false;
-
 	/** 主檔呼叫：動態能力、刪帳號或移出本站時清設定；後台再掛選單、樣式、AJAX、CSV。 */
 	public static function boot(): void {
 		add_filter( 'user_has_cap', [ YSConsoleAccess::class, 'filter_user_has_cap' ], 10, 4 );
@@ -112,44 +109,20 @@ final class YSConsolePage {
 	}
 
 	/**
-	 * admin_menu（0.4.0-beta.5）：只有看得到主控台的人有選單。
-	 * YS 工具箱在（Hub client 在 priority 20 建立）、而且這個人開得了工具箱首頁，就掛成工具箱的子選單，緊接在「MCP 系統設定」後面
-	 * （系統設定在 26 註冊；找不到它就放最後）；工具箱不在、或開不了工具箱首頁的人（被指定的非管理員），退回頂層（位置 58.5）。
-	 * 權限一律是 ys_mcp_console_view（selftest-040b5 第 1 段）。
+	 * admin_menu（1.4.2）：只有看得到主控台的人有選單，一律放在側欄頂層（位置 58.5，緊接在「連線 AI 助理」後面）。
+	 * 0.4.0-beta.5～1.4.1 放在 YS 工具箱底下，站主找不到核准單，所以移出來；有待核准的單時選單名稱旁掛 WordPress 的數字圓點。
+	 * 權限一律是 ys_mcp_console_view。
 	 */
 	public static function register_menu(): void {
-		global $menu, $submenu;
-		self::$under_toolbox = false;
 		if ( ! current_user_can( YSConsoleAccess::CAP_VIEW ) ) {
 			return;
 		}
-		$toolbox = false;
-		foreach ( (array) $menu as $item ) {
-			if ( is_array( $item ) && YSAdminMenu::TOOLBOX_SLUG === ( $item[2] ?? '' ) ) {
-				// 只有開得了工具箱首頁的人（Hub client 用 manage_options）才掛進工具箱。開不了的人（被指定的非管理員），
-				// WordPress 會把工具箱連到工具箱子選單清單的第一項；那一項由其他外掛與選單設定決定（實測：測試站
-				// 上檢視級編輯的工具箱連到「聯絡我們」外部網址），所以這些人的主控台照舊放在頂層選單。
-				$toolbox = current_user_can( (string) ( $item[1] ?? 'manage_options' ) );
-				break;
-			}
+		$pending = YSApprovalRepository::count_pending();
+		$label   = self::TITLE;
+		if ( $pending > 0 ) {
+			$label .= ' <span class="awaiting-mod count-' . (int) $pending . '"><span class="pending-count">' . esc_html( number_format_i18n( $pending ) ) . '</span></span>';
 		}
-		if ( $toolbox ) {
-			$slugs    = array_values( array_map( static fn( $item ): string => is_array( $item ) ? (string) ( $item[2] ?? '' ) : '', (array) ( $submenu[ YSAdminMenu::TOOLBOX_SLUG ] ?? [] ) ) );
-			$at       = array_search( YSAdminMenu::PAGE_SLUG, $slugs, true );
-			$position = false === $at ? null : (int) $at + 1;
-			$hook     = add_submenu_page( YSAdminMenu::TOOLBOX_SLUG, self::TITLE, self::TITLE, YSConsoleAccess::CAP_VIEW, self::PAGE_SLUG, [ self::class, 'render' ], $position );
-			if ( false !== $hook ) {
-				self::$hook          = (string) $hook;
-				self::$under_toolbox = true;
-				return;
-			}
-		}
-		self::$hook = (string) add_menu_page( self::TITLE, self::TITLE, YSConsoleAccess::CAP_VIEW, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-visibility', self::POSITION );
-	}
-
-	/** 這次請求主控台是不是掛在 YS 工具箱底下（麵包屑用）。 */
-	public static function under_toolbox(): bool {
-		return self::$under_toolbox;
+		self::$hook = (string) add_menu_page( self::TITLE, $label, YSConsoleAccess::CAP_VIEW, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-visibility', self::POSITION );
 	}
 
 	/**
@@ -180,7 +153,7 @@ final class YSConsolePage {
 		}
 		$level = YSConsoleAccess::level( $me );
 
-		echo YSAdminMenu::page_open( self::TITLE, '全站的 MCP 連線、綁定的帳號、使用紀錄與核准單。誰能開這一頁，由網站管理員在「MCP 系統設定 → 主控台存取」指定。', self::$under_toolbox ? 'YS 工具箱' : 'YS MCP' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
+		echo YSAdminMenu::page_open( self::TITLE, '全站的 MCP 連線、綁定的帳號、使用紀錄與核准單。誰能開這一頁，由網站管理員在「MCP 系統設定 → 主控台存取」指定。', 'YS MCP' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
 		echo self::tabs_nav( $tab ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
 		if ( YSConsoleAccess::VIEW === $level ) {
 			echo '<div class="ys-admin-note ys-admin-note--info"><p>你的主控台權限：<strong>檢視</strong>。可以看全部連線、帳號、使用紀錄與核准單，不能停用、撤銷連線或核准單。</p></div>';
