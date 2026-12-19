@@ -428,8 +428,8 @@ final class YSToolCaller {
 		// 1.4.0 第四次審查 C：系統依「不用核准」代為核准的單（核准者記成綁定帳號本人）不能拿來執行升級成破壞性的呼叫，
 		// 不管綁定帳號是不是網站管理員：升級的呼叫一定要有人在核准佇列親自核准。
 		if ( YSApprovalPreview::by_rule( $row ) ) {
-			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次的輸入算破壞性操作（{$escalation}），要網站管理員在核准佇列親自核准，所以沒有執行、核准單也沒有消耗。"
-				. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准。';
+			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次的輸入算破壞性操作（{$escalation}），要網站管理員親自核准，所以沒有執行、核准單也沒有消耗。"
+				. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。';
 		}
 		if ( YSApprovalRules::admin_only_row( $row ) ) {
 			return '';
@@ -439,7 +439,7 @@ final class YSToolCaller {
 			return '';
 		}
 		return "核准單 #{$approval_id} 開的時候不是只限網站管理員核准的單，但這次的輸入算破壞性操作（{$escalation}），要網站管理員核准，所以沒有執行、核准單也沒有消耗。"
-			. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准。';
+			. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。';
 	}
 
 	/**
@@ -743,8 +743,8 @@ final class YSToolCaller {
 		$text = "這個操作需要核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
 			. ( '' !== $escalation ? '這次的輸入算破壞性操作（' . $escalation . '）。' : '' )
 			. ( '' === $escalation && YSApprovalRules::can_self_approve_ability( (int) $user_id, (string) $name )
-				? '請告訴使用者：到 WordPress 後台「連線 AI 助理 → 我的核准單」核准。'
-				: '這張單只有網站管理員能核准，請告訴使用者：請網站管理員到 WordPress 後台「YS 工具箱 → MCP 系統設定 → 核准佇列」核准（「我的核准單」不能核准這張單）。' )
+				? '請告訴使用者：到 WordPress 後台' . \YangSheep\MCP\Admin\YSApprovalRoute::place( (int) $user_id ) . '核准。'
+				: '這張單只有網站管理員能核准，請告訴使用者：請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准（不是網站管理員的人在「我的核准單」只能拒絕）。' )
 			. '核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$new_id}。"
 			. ( $plan['required'] ? '核准後網站會先用 UpdraftPlus 備份資料庫，備份完成才執行；重送時備份還在跑會回 approval_backup_running，稍等再用同樣參數重送。' : '' );
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [

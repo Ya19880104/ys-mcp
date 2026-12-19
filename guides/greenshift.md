@@ -164,4 +164,4 @@ GreenShift 的編輯器與前台只讀 `gspb_global_settings` 的 `global_classe
 | `class_unused`（警告） | local 類別存了但沒有區塊用 | 在區塊 `className` 加上它 |
 | `shrink_blocked` | 整頁替換會刪掉大半區塊 | 確認真的要刪，再加 `allow_shrink: true` |
 | `kses_stripped` | WordPress 存檔時改掉了部分內容（常見 svg），工具已還原 | 換成圖片或請管理員處理 |
-| 核准單號 | 這次呼叫要核准（授權設要核准，或破壞性工具） | 告訴使用者單號和回傳訊息寫的核准地方（「我的核准單」或管理員的核准佇列），核准後用相同參數加 `_ys_approval_id` 重送 |
+| 核准單號 | 這次呼叫要核准（授權設要核准，或破壞性工具） | 告訴使用者單號和回傳訊息寫的核准地方（「我的核准單」或「MCP 主控台 → 核准單」），核准後用相同參數加 `_ys_approval_id` 重送 |

@@ -436,14 +436,16 @@ final class YSConnectAjax {
 		$id       = self::post_int( 'approval_id' );
 		$decision = self::post_text( 'decision' );
 		$row      = self::own_approval( $id, $me );
+		// 1.4.3：網站管理員在「我的核准單」也能核准自己的任何單（跟核准佇列、主控台同一套規則：網站管理員什麼單都能核准）。
+		$site_admin = YSConsoleAccess::is_site_admin( $me );
 		if ( 'approve' === $decision ) {
-			if ( ! YSApprovalRules::can_self_approve( $me ) ) {
-				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', '你的角色設定為「只有管理員能核准」，請網站管理員到「MCP 系統設定 → 核准佇列」核准。' ), 403 );
+			if ( ! $site_admin && ! YSApprovalRules::can_self_approve( $me ) ) {
+				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', '你的角色設定為「只有管理員能核准」，請網站管理員到「MCP 主控台 → 核准單」核准。' ), 403 );
 			}
 			// 1.2.0：工具在「永遠要核准」清單，或這張單依輸入算破壞性（例：Elementor 刪元素、改頁首）：只有網站管理員能核准。
-			$admin_only = YSApprovalRules::admin_only_why( $row );
+			$admin_only = $site_admin ? '' : YSApprovalRules::admin_only_why( $row );
 			if ( '' !== $admin_only ) {
-				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', $admin_only . '，一律由網站管理員到「MCP 系統設定 → 核准佇列」核准，不能自己核准。' ), 403 );
+				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', $admin_only . '，只有網站管理員能核准，請網站管理員到「MCP 主控台 → 核准單」核准。' ), 403 );
 			}
 			$ok = YSApprovalRepository::approve( $id, $me, (int) YSSettings::get( 'approval_ttl_hours' ) );
 			$ok ? wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' . \YangSheep\MCP\Approvals\YSPreBackup::approved_message( $id ) ] )
@@ -451,8 +453,8 @@ final class YSConnectAjax {
 		}
 		// 1.1.0：重試執行前備份——和核准同樣的規則（核准規則允許、不是「永遠要核准」的工具）。
 		if ( 'retry_backup' === $decision ) {
-			if ( ! YSApprovalRules::can_self_approve( $me ) || '' !== YSApprovalRules::admin_only_why( $row ) ) {
-				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', '這張單要由網站管理員到「MCP 系統設定 → 核准佇列」重試備份。' ), 403 );
+			if ( ! $site_admin && ( ! YSApprovalRules::can_self_approve( $me ) || '' !== YSApprovalRules::admin_only_why( $row ) ) ) {
+				self::fail( new \WP_Error( 'ys_mcp_self_approve_denied', '這張單要由網站管理員到「MCP 主控台 → 核准單」重試備份。' ), 403 );
 			}
 			YSAdminAjax::send_retry( $id );
 		}

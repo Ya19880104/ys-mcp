@@ -50,7 +50,7 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 			<?php endif; ?>
 		</p>
 		<?php if ( ! empty( $ys_mcp['lock'] ) ) : ?>
-			<p>你的角色設定為「只有管理員能核准」：破壞性工具一律要核准，核准單由網站管理員在「MCP 系統設定 → 核准佇列」處理。</p>
+			<p>你的角色設定為「只有管理員能核准」：破壞性工具一律要核准，核准單由網站管理員在「MCP 主控台 → 核准單」處理。</p>
 		<?php endif; ?>
 		<?php if ( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
 			<p><?php echo esc_html( ( $ys_mcp_is_admin ? '綁定帳號' : '你' ) . '的核准規則是「' . YSApprovalRules::LABELS[ YSApprovalRules::NONE ] . '」：工具設「要核准」也直接執行、不開核准單（每一筆記在稽核紀錄）；「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。' ); ?></p>

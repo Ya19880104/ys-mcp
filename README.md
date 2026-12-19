@@ -2,14 +2,14 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.4.2（變更見 `CHANGELOG.md`）
+- 版本：1.4.3（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
 ## 安裝
 
 1. 後台「外掛 → 安裝外掛 → 上傳外掛」，選 `ys-mcp.zip`（根目錄是 `ys-mcp/`），安裝後啟用。
-2. 後台出現「YS 工具箱 → MCP 系統設定」（站長用：總覽、存取政策、核准規則、全站連線、快速建立、核准佇列、稽核紀錄、OAuth 與進階設定、主控台存取）、頂層選單「連線 AI 助理」（被存取政策允許的人自己用：我的連線、連線說明、我的核准單、我的使用紀錄）與頂層選單「MCP 主控台」（全站總表：總覽、全部連線、帳號、使用紀錄、核准單；預設只有網站管理員，其他人在「主控台存取」指定；放在「連線 AI 助理」下面，有待核准的單時選單旁顯示數字）。
+2. 後台出現「YS 工具箱 → MCP 系統設定」（站長用：總覽、存取政策、核准規則、全站連線、快速建立、稽核紀錄、OAuth 與進階設定、主控台存取）、頂層選單「連線 AI 助理」（被存取政策允許的人自己用：我的連線、連線說明、我的核准單、我的使用紀錄；能在主控台核准的人沒有「我的核准單」）與頂層選單「MCP 主控台」（全站總表：總覽、全部連線、帳號、使用紀錄、核准單；預設只有網站管理員，其他人在「主控台存取」指定；核准單統一在這裡核准；兩個選單預設排在「控制台」後面，有待核准的單時選單旁顯示數字）。
 3. 在「存取政策」決定哪些角色、哪些人可以用 MCP 與各自的權限上限（預設只有管理員、上限全部）。
 4. 站長要快速開一個給自己用：「快速建立 → 最高權限 MCP」；其他人在「連線 AI 助理 → 我的連線」自己建立、勾工具，再照下一節連線。
 
@@ -84,7 +84,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - **專用帳號**：「快速建立 → 專用帳號精靈」替 AI 建帳號：角色 `ys_mcp_assistant`（只有 read），依權限範圍把最小能力加在帳號本身；`manage_options`、`edit_users`、`promote_users`、`unfiltered_html`、`install_plugins`、`edit_plugins`、`edit_files` 等一律不給。帳號不能登入、不能重設密碼、沒有應用程式密碼，信箱是不能收信的 `@ys-mcp-assistant.invalid`。快速建立與精靈可以在「OAuth 與進階設定」關掉。
 - **綁定規則**：操作者要能 `edit_user` 對方、對方是超級管理員時操作者也要是、對方有的能力操作者都要有，才能把代理綁給他；管理既有代理（改設定、改授權、停用、撤銷、刪除、撤銷 OAuth、核准或拒絕它的核准單）也是同一套規則。WP-CLI 帶 `--user` 時照那個帳號檢查，沒帶視為主機管理者。
 - **授權**：預設為空，逐一勾選。每個工具有風險等級（讀取、寫入、破壞性），模式是「自動」或「要核准」；破壞性預設要核准。
-- **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號（核准規則是「不用核准」的帳號例外，見上面）。管理員在核准佇列看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
+- **核准**：要核准的呼叫會先驗證輸入（不合法直接回錯誤、不開單），通過才開核准單，回給 AI 單號（核准規則是「不用核准」的帳號例外，見上面）。網站管理員在「MCP 主控台 → 核准單」看摘要、點開看預覽表格與完整參數後核准或拒絕；AI 用完全相同的參數加 `_ys_approval_id` 重送才會執行，每張單只能用一次、會過期。參數裡有被遮蔽的值時核准頁標紅「內容有遮蔽」；會寄給顧客的工具（例如給顧客的訂單筆記）有遮蔽值時直接拒絕、不開單。
 - **REST 路由授權**：給 `rest-request` 工具用（呼叫沒有專屬工具的外掛 REST API）。授權單位是「方法類別＋路由前綴」：GET＝讀、POST＝寫（含 PUT、PATCH）、DELETE＝刪除；授權 `/wp/v2/posts` 也涵蓋 `/wp/v2/posts/{id}`，最長的前綴優先。預設全部不授權；DELETE 預設要核准。在代理頁的「REST 路由授權」卡片依 namespace 分組、可搜尋，或用 `wp ys-mcp route-grant`。YS MCP 自己、Abilities API、其他 MCP 伺服器、`/batch`、oEmbed、`/wp/v2/settings`、JWT、應用程式密碼、自動儲存永遠不能授權；YS CART 的 API 金鑰、站台鎖、後台再驗證身分、匯出與下載（匯出入、背景匯出、會員／訂單／訂閱匯出、報表 CSV 匯出、多溫層支援匯出）、主機資訊、Webhook 外送紀錄、選單權限、顧客與訂閱的卡片路由也永遠不能授權（連 GET）；`/wp/v2/users`、`plugins`、`themes`、`font-collections`、`widgets`、`sidebars` 只能 GET（小工具的寫入改用 `widgets-changeset-draft`，1.1.0 起）；路徑含 install、activate、refund、payment、checkout、password、token、secret 等字的路由不能用寫入方法。filter `ys_mcp_rest_route_blocked` 只能再加封鎖。
 - **稽核**：每次工具呼叫寫一筆（秘密先遮蔽），OAuth 授權與權杖事件也寫；代理的建立、改設定、授權、重新產生金鑰、停用／啟用、撤銷、刪除（後台、連線 AI 助理、WP-CLI、MCP 主控台）各寫一筆，記操作者、不記金鑰（`agent_*`）；在 MCP 主控台核准、拒絕核准單也各寫一筆（`agent_approval_approved`、`agent_approval_rejected`，帶核准單號）；保留天數可設。
 - **全站連線**（「MCP 系統設定 → 全站連線」）：全站的代理可依狀態、搜尋、綁定帳號篩選，每頁 30 筆；勾選後可批次停用、啟用、撤銷、刪除（每個照單一操作的規則與綁定規則逐一處理、各寫稽核紀錄，一次最多 200 個），另有「刪除全部已撤銷」。
@@ -108,7 +108,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - `ys-mcp/woocommerce-order-status-update`
 - `ys-mcp/woocommerce-order-refund-create`
 - WooCommerce 官方：`woocommerce/order-update-status`（比照 `ys-mcp/woocommerce-order-status-update`）
-- Elementor 官方（1.2.0）：`elementor/publish-document`、`elementor/manage-revisions`、`elementor/manage-classes`、`elementor/manage-global-variable`、`elementor/manage-default-styles`、`elementor/manage-component`、`elementor/manage-experiments`、`elementor/clear-cache`、`elementor/upload-media`、`elementor/request-media-upload`、`elementor/enable-agent-ready`、`elementor/create-preview-link`（不用登入就能看的預覽連結）、`elementor/get-system-info`（主機與外掛資訊）、`elementor/reorder-classes`（改全域類別的優先順序）、`elementor/manage-site-parts`、`elementor/manage-form-submissions`（Elementor 標唯讀、說明卻寫會刪除或覆寫，見下面「Elementor 官方 abilities」）。這些只有網站管理員能在核准佇列核准
+- Elementor 官方（1.2.0）：`elementor/publish-document`、`elementor/manage-revisions`、`elementor/manage-classes`、`elementor/manage-global-variable`、`elementor/manage-default-styles`、`elementor/manage-component`、`elementor/manage-experiments`、`elementor/clear-cache`、`elementor/upload-media`、`elementor/request-media-upload`、`elementor/enable-agent-ready`、`elementor/create-preview-link`（不用登入就能看的預覽連結）、`elementor/get-system-info`（主機與外掛資訊）、`elementor/reorder-classes`（改全域類別的優先順序）、`elementor/manage-site-parts`、`elementor/manage-form-submissions`（Elementor 標唯讀、說明卻寫會刪除或覆寫，見下面「Elementor 官方 abilities」）。這些只有網站管理員能核准
 - 帳號：`ys-mcp/user-create`、`ys-mcp/user-role-update`、`ys-mcp/user-password-reset-send`
 - 外掛與主題：`ys-mcp/plugin-activate`、`ys-mcp/plugin-deactivate`、`ys-mcp/plugin-update`、`ys-mcp/theme-activate`、`ys-mcp/theme-update`
 - 排程事件：`ys-mcp/cron-event-run`
@@ -125,7 +125,7 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 「OAuth 與進階設定」的「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開（UpdraftPlus 啟用時預設打開；設定存在 `ys_mcp_settings`）時，要核准的破壞性工具（含永遠要核准的工具）：
 
 - 建單時核准單預覽第一列寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」。沒有 UpdraftPlus 時破壞性工具的核准單改寫「這是破壞性操作，建議先備份資料庫。」，設定頁顯示「未安裝」並說明可以安裝。
-- 人按核准時（系統設定、我的核准單、MCP 主控台、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；UpdraftPlus 自己有含資料庫的備份正在跑（排程或別人按的）就追蹤那一個、不再疊一個；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。同一時間只有一個請求能決定派工（資料庫鎖），拿不到鎖的不派工，下次重送再開始。
+- 人按核准時（MCP 主控台、我的核准單、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；UpdraftPlus 自己有含資料庫的備份正在跑（排程或別人按的）就追蹤那一個、不再疊一個；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。同一時間只有一個請求能決定派工（資料庫鎖），拿不到鎖的不派工，下次重送再開始。
 - 備份在 WP-Cron 的行程裡跑，不佔請求：UpdraftPlus 的備份在呼叫它的行程裡跑完、中途不能中止、出錯時會結束行程，大的資料庫要好幾分鐘，放在 MCP 請求裡會讓 AI 客戶端逾時。排隊等網站排程開始最多等「備份逾時」的時間（至少 5 分鐘）；網站關掉 WP-Cron 時，設定卡提醒主機系統排程的間隔要短於這個時間。
 - AI 帶核准單號重送時，消耗核准單之前先看備份（讀寫分離時讀主庫）：好了就執行，稽核紀錄寫備份的工作 ID；還在跑就在請求裡最多等 20 秒（filter `ys_mcp_pre_backup_wait_seconds`，0～25），還沒好回 `approval_backup_running`、核准單不消耗；失敗或逾時（預設 30 分鐘，5～240）回 `approval_backup_failed`、不執行，核准單列表標「備份失敗」寫原因，按「重試備份」（或 `wp ys-mcp approval retry-backup <id>`）重新開始。消耗核准單的條件本身也包含備份狀態：先讀到「待核准」、讀完人才按核准的重送一樣回 `approval_backup_running`，不會沒備份就執行。
 - 執行時再看一次備份還算不算數：引用來的備份要在引用時間內（從執行當下往回算；0＝一律重新備份），為這張單新做的備份在引用時間或 60 分鐘（取長的）內。超過就重新備份一次。設定在等待中被關掉時不再等，稽核記「設定已關閉」。
@@ -266,10 +266,10 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
   - `woocommerce/order-update-status` 永遠要核准（見上面「永遠要核准」）。
   - 條件核准（ability 沒有自己宣告 `ys_approval_when` 時套用，只會更嚴）：`woocommerce/order-add-note` 的 `customer_note` 為真（照 WooCommerce 的 `(bool)` 轉型，字串 `"false"` 也算）、`woocommerce/product-create` 沒帶 `status`（WooCommerce 預設直接上架）或 `status` 不是 `draft`／`pending`／`private`、`woocommerce/product-update` 有 `regular_price`／`sale_price` 或 `status` 改成 `draft`／`pending`／`private` 以外、`woocommerce/product-delete` 的 `force` 為真。工具說明會寫出條件。
 - **Elementor 官方 abilities（Elementor 4.4 起打開它的 MCP 時註冊，1.2.0）**：
-  - 永遠要核准、只有網站管理員能在核准佇列核准的 16 支：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`（改全域類別的優先順序＝全站樣式）、`manage-site-parts`、`manage-form-submissions`。
+  - 永遠要核准、只有網站管理員能核准的 16 支：`publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`（改全域類別的優先順序＝全站樣式）、`manage-site-parts`、`manage-form-submissions`。
   - annotations 跟說明對不上的照說明調嚴：Elementor 4.4.2 把 `manage-site-parts`（說明寫能 create、update、delete 頁首頁尾等全站區塊）與 `manage-form-submissions`（說明寫能 `trash`、`update_values` 覆寫表單送出資料）標成 `readonly: true`，YS MCP 當成破壞性（`RISK_OVERRIDES`，只升不降），工具說明寫出原因。沒裝 Elementor Pro 時 `manage-site-parts` 只回升級說明，照樣要核准。
   - 依輸入升級成破壞性、一定要核准（授權設自動也一樣，核准單記破壞性）：`elementor/manage-elements` 的 operations 有 `delete`、`elementor/build-composition` 的 `mode` 是 `replace_children`，以及所有帶文章 ID 的 Elementor 官方寫入工具（`post_id`、`source_post_id`、`operations[].post_id`、`revision_id`、`component_id`／`component_ids`；例 `update-page-settings`、`manage-site-parts`、`manage-revisions`、`manage-component`）的目標是全站區塊（文章類型 `elementor_library`〔頁首、頁尾、單篇與彙整範本、彈出視窗、Kit…〕、`elementor_component`、`e-floating-buttons`、`e_global_class`、`e_default_style`；修訂版與自動儲存先對回原文；filter `ys_mcp_elementor_site_part_post_types` 只能再加）。唯讀工具（例 `get-page-structure`）不升級。一般的 update、move、duplicate、`append` 照授權設定。工具說明會寫出條件。
-  - 依輸入升級成破壞性的單只有網站管理員能在「MCP 系統設定 → 核准佇列」（或有主機權限的人用 WP-CLI）核准，跟「永遠要核准」一樣：「我的核准單」與 MCP 主控台不能核准，本來就是破壞性的工具（例 `update-page-settings` 改頁首）也一樣。核准單預覽最前面的紅色警示寫出原因（例「operations 第 2 項是 delete（刪除元素）」「post_id 的目標 #12 是全站區塊（Elementor 範本庫（header））」），列表標「要注意」，AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單（例：開單後目標變成全站區塊），不是網站管理員核准的就拒絕（`approval_invalid`，核准單不消耗），也不沿用，要重新開單。
+  - 依輸入升級成破壞性的單只有網站管理員能核准（在「MCP 主控台 → 核准單」，或有主機權限的人用 WP-CLI），跟「永遠要核准」一樣：不是網站管理員的人在「我的核准單」或主控台都不能核准，本來就是破壞性的工具（例 `update-page-settings` 改頁首）也一樣。核准單預覽最前面的紅色警示寫出原因（例「operations 第 2 項是 delete（刪除元素）」「post_id 的目標 #12 是全站區塊（Elementor 範本庫（header））」），列表標「要注意」，AI 收到的訊息也寫原因。開單時不算、重送時才算破壞性的單（例：開單後目標變成全站區塊），不是網站管理員核准的就拒絕（`approval_invalid`，核准單不消耗），也不沿用，要重新開單。
   - 整數 ID 參數（schema 是 `integer` 或 `integer` 陣列、參數名是 `id`、`…_id`、`…_ids`，含 `operations[]` 裡的）只收正整數或純數字字串（例 `12`、`"12"`），非唯讀工具才檢查：WordPress 的 schema 驗證放行 `"12.0"`、`12.0`、`" 12"`、`"+12"`、`"1.2e1"`，Elementor 執行時用 `(int)`／`absint()` 轉成 12（`-12` 用 `absint()` 也是 12），YS MCP 的全站區塊判斷與 `edit_post` 預檢就對不上它實際改的那篇。不合的回 `invalid_input`，不開核准單、不執行。
   - 帶文章 ID 的寫入（`post_id`、`source_post_id`、`operations[].post_id`）先查綁定帳號對那篇的 `edit_post`：沒有或文章不存在就拒絕（`forbidden`），不開核准單、不執行。Elementor 自己的權限檢查只看 `edit_posts`，逐篇的檢查在執行裡面。
   - `publish-document` 會把綁定帳號的自動儲存（待發布內容）整份搬回正式版，不比時間。自動儲存比正式版舊（正式版之後又被改過）時拒絕（`elementor_stale_autosave`），開單前與核准後重送時都檢查，請使用者到 Elementor 編輯器自己處理。

@@ -224,7 +224,7 @@ final class YSApprovalPreview {
 			];
 		}
 		$reason = self::cut( self::one_line( $reason ), 300 );
-		array_unshift( $preview['warnings'], '依這次的輸入算破壞性操作：' . $reason . '。這張單只有網站管理員能在「MCP 系統設定 → 核准佇列」核准，「我的核准單」不能核准。' );
+		array_unshift( $preview['warnings'], '依這次的輸入算破壞性操作：' . $reason . '。這張單只有網站管理員能核准。' );
 		if ( '' === (string) $preview['summary'] ) {
 			$preview['summary'] = self::cut( '破壞性操作：' . $reason, self::MAX_SUMMARY );
 		}

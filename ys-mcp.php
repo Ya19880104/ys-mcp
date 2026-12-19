@@ -3,7 +3,7 @@
  * Plugin Name: YS MCP
  * Plugin URI:  https://yangsheep.com.tw
  * Description: 站內 MCP 伺服器 — 讓 Claude、ChatGPT、Codex、Cursor 等 AI 客戶端透過代理金鑰或 OAuth 操作網站；預設什麼都不開，逐一授權工具、破壞性操作進核准佇列、每次呼叫寫稽核紀錄。
- * Version:     1.4.2
+ * Version:     1.4.3
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 /* ──────────────────────────────────────────────
  * 常數定義
  * ────────────────────────────────────────────── */
-define( 'YS_MCP_VERSION', '1.4.2' );
+define( 'YS_MCP_VERSION', '1.4.3' );
 define( 'YS_MCP_PLUGIN_FILE', __FILE__ );
 define( 'YS_MCP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_MCP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -213,8 +213,10 @@ add_action( \YangSheep\MCP\Approvals\YSApprovalRepository::APPROVED_ACTION, [ \Y
 if ( is_admin() ) {
 	add_filter( 'ys_toolbox_plugins', [ \YangSheep\MCP\Admin\YSAdminMenu::class, 'register_toolbox_card' ] );
 	add_action( 'admin_menu', [ \YangSheep\MCP\Admin\YSAdminMenu::class, 'register_menu' ], 26 );
-	// 頂層「連線 AI 助理」：只有被存取政策允許的人看得到（位置 58，YS 工具箱之後）。
+	// 頂層「連線 AI 助理」：只有被存取政策允許的人看得到（1.4.3 起位置 2.1，控制台之後；主控台 2.2）。
 	add_action( 'admin_menu', [ \YangSheep\MCP\Admin\YSConnectPage::class, 'register_menu' ], 26 );
+	// 1.4.3：核准統一在 MCP 主控台；舊的核准佇列、主控台管理者的「我的核准單」網址轉過去。
+	add_action( 'admin_init', [ \YangSheep\MCP\Admin\YSApprovalRoute::class, 'redirect_old_tabs' ] );
 	add_action( 'admin_enqueue_scripts', [ \YangSheep\MCP\Admin\YSAdminUi::class, 'register_styles' ], 1 );
 	add_action( 'admin_enqueue_scripts', [ \YangSheep\MCP\Admin\YSAdminMenu::class, 'enqueue_assets' ] );
 	add_action( 'admin_enqueue_scripts', [ \YangSheep\MCP\Admin\YSConnectPage::class, 'enqueue_assets' ] );

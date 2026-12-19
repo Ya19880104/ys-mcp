@@ -2,7 +2,8 @@
 /**
  * MCP 主控台（0.4.0-beta.1）：全站的 MCP 連線、綁定帳號、使用紀錄與核准單，給「MCP 系統設定 → 主控台存取」指定的人看
  *
- * - 選單（1.4.2）：側欄頂層「MCP 主控台」（位置 58.5，緊接在「連線 AI 助理」後面），不再放進 YS 工具箱；
+ * - 選單（1.4.2）：側欄頂層「MCP 主控台」（1.4.3 起位置 2.2：控制台、「連線 AI 助理」之後），不再放進 YS 工具箱；
+ *   1.4.3 起核准統一在這裡（系統設定沒有核准佇列；能在這裡核准的人沒有「我的核准單」，YSApprovalRoute）；
  *   有待核准的單時選單名稱旁掛數字。只有 ys_mcp_console_view 的人看得到（YSConsoleAccess；網站管理員一律有）。
  * - 全部連線、帳號（0.4.0-beta.5）：先用便宜的欄位篩選、排序、分頁，只替這一頁的列算工具數與 OAuth 連線數（一次查完）；
  *   依「工具數」排序時才替全部篩選後的列算（同樣一次查完）。數字與 0.4.0-beta.4 逐筆相同。
@@ -47,8 +48,8 @@ final class YSConsolePage {
 	public const CSV_ACTION = 'ys_mcp_console_audit_csv';
 	public const CSV_NONCE  = 'ys_mcp_console_csv';
 
-	/** 選單位置（「連線 AI 助理」58 之後）。 */
-	public const POSITION = '58.5';
+	/** 選單位置（1.4.3）：控制台（2）、「連線 AI 助理」（2.1）之後。 */
+	public const POSITION = '2.2';
 
 	/** 分頁。 */
 	public const TABS = [
@@ -109,7 +110,7 @@ final class YSConsolePage {
 	}
 
 	/**
-	 * admin_menu（1.4.2）：只有看得到主控台的人有選單，一律放在側欄頂層（位置 58.5，緊接在「連線 AI 助理」後面）。
+	 * admin_menu（1.4.2）：只有看得到主控台的人有選單，一律放在側欄頂層（1.4.3 起位置 2.2，控制台與「連線 AI 助理」之後）。
 	 * 0.4.0-beta.5～1.4.1 放在 YS 工具箱底下，站主找不到核准單，所以移出來；有待核准的單時選單名稱旁掛 WordPress 的數字圓點。
 	 * 權限一律是 ys_mcp_console_view。
 	 */

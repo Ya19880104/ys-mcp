@@ -1,6 +1,6 @@
 <?php
 /**
- * 核准佇列（系統設定：全站；連線 AI 助理的「我的核准單」：只有綁自己的單）
+ * 核准單列表（1.4.3：MCP 主控台的核准單＝全站；連線 AI 助理的「我的核准單」＝只有綁自己的單，給開不了主控台核准的人）
  *
  * ctx＝connect 時：網址用個人頁、動作走 ys_mcp_connect_*；核准要核准規則允許（自己核准），拒絕自己的單一律可以。
  * 列表只放摘要（工具包給的一行說明、要注意標記、參數大小）；完整參數與預覽表格在展開時用 AJAX（ys_mcp_approval_detail）讀。
@@ -31,7 +31,9 @@ $ys_mcp_own     = 'connect' === ( $ys_mcp['ctx'] ?? '' );
 $ys_mcp_console = 'console' === ( $ys_mcp['ctx'] ?? '' );
 $ys_mcp_slug    = $ys_mcp_own ? YSConnectPage::PAGE_SLUG : ( $ys_mcp_console ? YSConsolePage::PAGE_SLUG : YSAdminMenu::PAGE_SLUG );
 $ys_mcp_pre     = $ys_mcp_own ? 'ys_mcp_connect_' : ( $ys_mcp_console ? 'ys_mcp_console_' : 'ys_mcp_' );
-$ys_mcp_self    = ! $ys_mcp_own || ! empty( $ys_mcp['self_approve'] );
+// 1.4.3：網站管理員在三個核准頁都能核准任何單；「我的核准單」只對其他人套核准規則與「只限網站管理員」。
+$ys_mcp_admin   = $ys_mcp_own && YSConsoleAccess::is_site_admin( get_current_user_id() );
+$ys_mcp_self    = ! $ys_mcp_own || $ys_mcp_admin || ! empty( $ys_mcp['self_approve'] );
 $ys_mcp_filters = [
 	YSApprovalRepository::STATUS_PENDING  => '待核准',
 	YSApprovalRepository::STATUS_APPROVED => '已核准、待使用',
@@ -88,7 +90,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php echo esc_html( $ys_mcp_own ? '我的核准單' : ( $ys_mcp_console ? '核准單' : '核准佇列' ) ); ?></h3><p class="ysca-card__sub"><?php echo esc_html( $ys_mcp_own ? '你的 AI 呼叫「要核准」的工具時會在這裡建單。' : 'AI 呼叫「要核准」的工具時會在這裡建單。' ); ?>核准後 AI 要用完全相同的參數加上核准單號重送才會執行，每張單只能用一次；超過有效時間就失效。</p></div></div>
 	<div class="ysca-card__body">
 		<?php if ( ! $ys_mcp_self ) : ?>
-			<div class="ys-admin-note ys-admin-note--warning"><p>你的角色設定為「只有管理員能核准」：你可以看內容、拒絕自己的單；核准要請網站管理員在「MCP 系統設定 → 核准佇列」處理。</p></div>
+			<div class="ys-admin-note ys-admin-note--warning"><p>你的角色設定為「只有管理員能核准」：你可以看內容、拒絕自己的單；核准要請網站管理員在「MCP 主控台 → 核准單」處理。</p></div>
 		<?php endif; ?>
 		<?php if ( $ys_mcp_own && YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
 			<p class="ysca-field__hint">依核准規則：<?php echo esc_html( YSApprovalRules::LABELS[ YSApprovalRules::NONE ] ); ?>。你的 AI 呼叫大多直接執行、不會在這裡建單；這裡只會出現「永遠要核准」的工具與依輸入算破壞性的呼叫（要網站管理員核准）、寫入原始 HTML 的呼叫（你可以核准），以及系統為了先備份資料庫代為核准的單。</p>
@@ -202,7 +204,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 							} else {
 								$ys_mcp_ok_reject  = $ys_mcp_pending && $ys_mcp_manage;
 								// 1.2.0：「永遠要核准」的工具，或依輸入算破壞性的單（列表欄位 ys_admin_only），個人頁只能拒絕。
-								$ys_mcp_admin_only = $ys_mcp_own && YSApprovalRules::admin_only_row( $ys_mcp_row );
+								$ys_mcp_admin_only = $ys_mcp_own && ! $ys_mcp_admin && YSApprovalRules::admin_only_row( $ys_mcp_row );
 								$ys_mcp_ok_approve = $ys_mcp_ok_reject && $ys_mcp_self && ! $ys_mcp_admin_only;
 								$ys_mcp_note       = $ys_mcp_ok_reject && $ys_mcp_self && $ys_mcp_admin_only ? '這張單一律由網站管理員核准。' : '';
 								$ys_mcp_ok_retry   = $ys_mcp_bk['retry'] && $ys_mcp_manage && $ys_mcp_self && ! $ys_mcp_admin_only;

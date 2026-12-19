@@ -5,7 +5,7 @@
  *
  * 用法（DEV）：wp eval-file <外掛目錄>/tests/selftest-040b5.php --user=<管理員>
  * 涵蓋（編號＝測項分組）：
- * 1 選單：工具箱在不在、管理員或被指定檢視級的編輯，主控台都在頂層（位置 58.5）、不在任何子選單；沒被指定的編輯沒有；
+ * 1 選單：工具箱在不在、管理員或被指定檢視級的編輯，主控台都在頂層（位置 2.2）、不在任何子選單；沒被指定的編輯沒有；
  *   最後用 WordPress 自己的 wp-admin/menu.php 跑一次檢視級編輯的完整選單流程（真的 Hub client 工具箱＋整理器、YS MCP 三個選單）：
  *   側欄有頂層主控台、user_can_access_admin_page() 放行、工具箱底下沒有主控台、沒有系統設定。
  * 2 效能：全部連線、帳號兩個分頁的輸出跟 0.4.0-beta.4 的算法（本檔內的參照實作）逐筆相同（各種篩選、排序、分頁）；
@@ -142,7 +142,7 @@ try {
 
 	/* ───────────── 1 選單 ───────────── */
 	$b5_try(
-		'[1] 工具箱在：管理員看到的主控台也在頂層（位置 58.5），工具箱底下沒有主控台；hook 名稱讓樣式照樣載入',
+		'[1] 工具箱在：管理員看到的主控台也在頂層（位置 2.2），工具箱底下沒有主控台；hook 名稱讓樣式照樣載入',
 		static function () use ( $b5_reset_menu, $b5_fake_toolbox, $b5_sub_slugs, $b5_top_slugs, $b5_admin, $b5_json ) {
 			wp_set_current_user( $b5_admin );
 			$b5_reset_menu();
@@ -157,12 +157,12 @@ try {
 			}
 			$subs = $b5_sub_slugs( 'ys-toolbox' );
 			$hook = get_plugin_page_hookname( YSConsolePage::PAGE_SLUG, '' );
-			$ok   = '58.5' === $pos && in_array( 'ys-mcp', $subs, true ) && ! in_array( YSConsolePage::PAGE_SLUG, $subs, true ) && false !== strpos( $hook, '_page_' . YSConsolePage::PAGE_SLUG );
+			$ok   = '2.2' === $pos && in_array( 'ys-mcp', $subs, true ) && ! in_array( YSConsolePage::PAGE_SLUG, $subs, true ) && false !== strpos( $hook, '_page_' . YSConsolePage::PAGE_SLUG );
 			return $ok ? true : $b5_json( [ 'subs' => $subs, 'top' => $b5_top_slugs(), 'pos' => $pos, 'hook' => $hook ] );
 		}
 	);
 	$b5_try(
-		'[1] 工具箱不在：主控台退回頂層（位置 58.5），不是任何子選單',
+		'[1] 工具箱不在：主控台退回頂層（位置 2.2），不是任何子選單',
 		static function () use ( $b5_reset_menu, $b5_top_slugs, $b5_admin, $b5_json ) {
 			wp_set_current_user( $b5_admin );
 			$b5_reset_menu();
@@ -180,7 +180,7 @@ try {
 					$in_sub = $in_sub || YSConsolePage::PAGE_SLUG === ( $item[2] ?? '' );
 				}
 			}
-			return '58.5' === $pos && ! $in_sub ? true : $b5_json( [ 'top' => $b5_top_slugs(), 'pos' => $pos, 'in_sub' => $in_sub ] );
+			return '2.2' === $pos && ! $in_sub ? true : $b5_json( [ 'top' => $b5_top_slugs(), 'pos' => $pos, 'in_sub' => $in_sub ] );
 		}
 	);
 	$b5_try(
@@ -201,7 +201,7 @@ try {
 				}
 				$got[ $k ] = [ $top, in_array( YSConsolePage::PAGE_SLUG, $b5_sub_slugs( 'ys-toolbox' ), true ) ];
 			}
-			return [ YSConsoleAccess::CAP_VIEW . '@58.5', false ] === $got['viewer'] && [ '', false ] === $got['none'] ? true : $b5_json( $got );
+			return [ YSConsoleAccess::CAP_VIEW . '@2.2', false ] === $got['viewer'] && [ '', false ] === $got['none'] ? true : $b5_json( $got );
 		}
 	);
 

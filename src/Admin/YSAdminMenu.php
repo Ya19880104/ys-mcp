@@ -2,7 +2,7 @@
 /**
  * 後台頁：YS 工具箱 → MCP 系統設定（0.2.0-beta.2 起；原「YS MCP」）
  *
- * 分頁（?tab=）：總覽、存取政策、核准規則、全站連線、快速建立、核准佇列、稽核紀錄、SKILLS、模組註冊（0.3.0-beta.1，唯讀＋操作說明）、
+ * 分頁（?tab=）：總覽、存取政策、核准規則、全站連線、快速建立、稽核紀錄（1.4.3 起核准佇列移到 MCP 主控台的核准單）、SKILLS、模組註冊（0.3.0-beta.1，唯讀＋操作說明）、
  * OAuth 與進階設定。全部需要 manage_options。
  * 舊網址 tab=agents 視同 tab=connections（舊測試、舊訊息不壞）。快速建立關閉時那個分頁不出現。
  * 頁面只讀資料與輸出（一律 escape）；寫入一律走 YSAdminAjax（nonce＋manage_options）。
@@ -59,7 +59,6 @@ final class YSAdminMenu {
 		'rules'       => '核准規則',
 		'connections' => '全站連線',
 		'quick'       => '快速建立',
-		'approvals'   => '核准佇列',
 		'audit'       => '稽核紀錄',
 		'skills'      => 'SKILLS',
 		'modules'     => '模組註冊',
@@ -236,7 +235,7 @@ final class YSAdminMenu {
 			$tab = 'overview';
 		}
 
-		echo self::page_open( self::TITLE, '管理誰可以用 MCP、各自的權限上限與核准規則，以及全站的連線、核准單與稽核紀錄。個人的連線由各人在「連線 AI 助理」自己管理。', 'YS 工具箱' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
+		echo self::page_open( self::TITLE, '管理誰可以用 MCP、各自的權限上限與核准規則，以及全站的連線與稽核紀錄。核准單統一在「MCP 主控台 → 核准單」核准；個人的連線由各人在「連線 AI 助理」自己管理。', 'YS 工具箱' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
 		echo self::tabs_nav( $tab, $tabs ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- tabs_nav 已 escape
 
 		if ( ! function_exists( 'wp_register_ability' ) ) {
@@ -406,9 +405,6 @@ final class YSAdminMenu {
 					'can_users' => current_user_can( 'create_users' ),
 					'guide'     => self::guide_data(),
 				];
-
-			case 'approvals':
-				return self::approvals_data( 0 );
 
 			case 'audit':
 				return self::audit_data( 0 );
@@ -1163,7 +1159,8 @@ final class YSAdminMenu {
 			'codex'            => self::codex_guide(),
 			'settings_url'     => current_user_can( self::CAPABILITY ) ? self::url( 'settings' ) : '',
 			'connections_url'  => YSConnectPage::url( 'connections' ),
-			'approvals_url'    => YSConnectPage::url( 'approvals' ),
+			'approvals_url'    => YSApprovalRoute::uses_console( get_current_user_id() ) ? YSConsolePage::url( 'approvals' ) : YSConnectPage::url( 'approvals' ),
+			'approvals_label'  => YSApprovalRoute::uses_console( get_current_user_id() ) ? 'MCP 主控台 → 核准單' : '我的核准單',
 		];
 	}
 

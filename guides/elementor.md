@@ -92,7 +92,7 @@
 | 「已還原」 | 存檔後讀回不對，已自動還原 | 重新 `page-read` 確認，必要時請使用者在編輯器處理 |
 | 「這頁有比正式版新的待發布內容」 | 有官方工具或編輯器留下、還沒發布的改動，現在改正式版會被之後的發布蓋掉 | 要保留就用 `elementor__publish-document` 發布（要核准），不要的話請使用者在 Elementor 編輯器捨棄未發布的變更；處理完再 `page-read` |
 | 「這份待發布內容是 某某（使用者 #N）留下的」 | 別人留下的待發布內容：`publish-document` 只發布綁定帳號自己的，綁定帳號也捨棄不了 | 請使用者聯絡那個人，請他到 Elementor 編輯器打開這頁發布或捨棄；處理完再 `page-read` |
-| 「已送出核准單 #N」 | 刪除、整頁替換要核准 | 請使用者到後台「連線 AI 助理 → 我的核准單」核准（只有管理員能核准的帳號，由管理員在「YS 工具箱 → MCP 系統設定 → 核准佇列」核准），用完全相同的參數加 `_ys_approval_id` 再呼叫 |
+| 「已送出核准單 #N」 | 刪除、整頁替換要核准 | 請使用者到後台「連線 AI 助理 → 我的核准單」核准（只有管理員能核准的帳號，由網站管理員在「MCP 主控台 → 核准單」核准），用完全相同的參數加 `_ys_approval_id` 再呼叫 |
 
 ## Elementor 官方工具（V4 頁面）
 
@@ -101,23 +101,23 @@ Elementor 4.4 起打開它的 MCP 時，官方能力會以 `elementor__<名稱>`
 - **先讀資源**：`elementor__list-resources` 列出資源，再用 `elementor__read-resource` 帶 `uri` 讀。開工前建議讀這 7 份：`elementor://global-classes`（全域類別）、`elementor://global-variables`（全域變數）、`elementor://interactions/schema`、`elementor://dynamic-tags`、`elementor://variables/tools/manage-global-variable-guide`、`elementor://style/best-practices`、`elementor://wordpress/best-practices`。這些是唯讀的，不用核准。
 - **讀結構**：`elementor__get-page-structure`（`post_id`）、`elementor__list-widget-schemas`、`elementor__get-widget-schemas`。
 - **改頁面**：`elementor__build-composition`（加一段結構）、`elementor__manage-elements`（update／move／duplicate／delete）。
-- **已發布的頁面改完要發布**：官方工具改已發布（或私密）的頁面時，改動先存成待發布內容，前台還是舊的；要用 `elementor__publish-document` 發布。發布一律要網站管理員在「YS 工具箱 → MCP 系統設定 → 核准佇列」核准（「我的核准單」不能核准）。待發布內容還在的時候，YS 的 `ys-mcp__elementor-*` 寫入工具會拒絕這一頁。
+- **已發布的頁面改完要發布**：官方工具改已發布（或私密）的頁面時，改動先存成待發布內容，前台還是舊的；要用 `elementor__publish-document` 發布。發布一律要網站管理員核准（在「MCP 主控台 → 核准單」；不是網站管理員的人在「我的核准單」不能核准）。待發布內容還在的時候，YS 的 `ys-mcp__elementor-*` 寫入工具會拒絕這一頁。
 - **預覽**：`elementor__create-preview-link` 產生的連結不用登入就能看、5 分鐘後失效；給使用者看完就好，不要貼到公開的地方。這個工具一律要網站管理員核准。
 
 要核准的情況（經 YS MCP 呼叫時）：
 
 | 情況 | 處理 |
 |------|------|
-| `manage-elements` 的 operations 有 `delete` | 破壞性，一定要核准，而且只有網站管理員能在核准佇列核准（「我的核准單」不能核准） |
-| `build-composition` 用 `mode: replace_children` | 破壞性（會先刪掉 parent_id 底下原有的元素），只有網站管理員能在核准佇列核准 |
-| 寫入工具（例 `update-page-settings`、`manage-elements`、`build-composition`、`manage-revisions`、`manage-component`）指到的文章是全站區塊（範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，元件、浮動按鈕；修訂版看它的原文） | 破壞性，只有網站管理員能在核准佇列核准 |
-| `publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`、`manage-site-parts`、`manage-form-submissions` | 一律要核准，而且只有網站管理員能在核准佇列核准。`manage-site-parts`（改頁首頁尾等全站區塊）、`manage-form-submissions`（會把表單資料移到垃圾桶、覆寫欄位值）Elementor 標唯讀，YS MCP 照說明當破壞性 |
+| `manage-elements` 的 operations 有 `delete` | 破壞性，一定要核准，而且只有網站管理員能核准（不是網站管理員的人在「我的核准單」不能核准） |
+| `build-composition` 用 `mode: replace_children` | 破壞性（會先刪掉 parent_id 底下原有的元素），只有網站管理員能核准 |
+| 寫入工具（例 `update-page-settings`、`manage-elements`、`build-composition`、`manage-revisions`、`manage-component`）指到的文章是全站區塊（範本庫的頁首、頁尾、單篇與彙整範本、彈出視窗、Kit，元件、浮動按鈕；修訂版看它的原文） | 破壞性，只有網站管理員能核准 |
+| `publish-document`、`manage-revisions`、`manage-classes`、`manage-global-variable`、`manage-default-styles`、`manage-component`、`manage-experiments`、`clear-cache`、`upload-media`、`request-media-upload`、`enable-agent-ready`、`create-preview-link`、`get-system-info`、`reorder-classes`、`manage-site-parts`、`manage-form-submissions` | 一律要核准，而且只有網站管理員能核准。`manage-site-parts`（改頁首頁尾等全站區塊）、`manage-form-submissions`（會把表單資料移到垃圾桶、覆寫欄位值）Elementor 標唯讀，YS MCP 照說明當破壞性 |
 | 一般的 `manage-elements` update／move／duplicate、`build-composition` 用 `append` | 照授權設定（設自動就直接執行） |
 
 - 文章 ID 這類參數（`post_id`、`component_id`、`revision_id`、`operations[].post_id`…）一律用正整數（例 `12` 或 `"12"`）。`"12.0"`、`" 12"`、`"+12"`、`1.2e1`、`0`、負數都回 `invalid_input`，不會開核准單：Elementor 會把它們轉成別的數字，YS MCP 判斷不了要改的是哪一篇。
 - 帶 `post_id` 的寫入：綁定的帳號不能編輯那一篇（或文章不存在）時直接拒絕，不會開核准單。
 - `publish-document` 回 `elementor_stale_autosave`：綁定帳號的待發布內容比正式版舊（正式版之後又被改過），發布會把較新的改動蓋掉，所以沒有執行、也沒有開核准單（核准後重送也會再檢查）。請使用者到 Elementor 編輯器打開這頁，確認要留哪個版本後自己發布或捨棄；不要重送。
-- 回「只有網站管理員能核准」時，請使用者請網站管理員到「YS 工具箱 → MCP 系統設定 → 核准佇列」核准；「我的核准單」不能核准這種單。
+- 回「只有網站管理員能核准」時，請使用者請網站管理員到「MCP 主控台 → 核准單」核准；不是網站管理員的人在「我的核准單」不能核准這種單。
 - 工具回 `status: error`（整批都沒套用）時，YS MCP 回錯誤，不要當成已經成功；`partial_error` 是部分成功，照回傳的 results 看哪些沒套用。
 - 網站開了 YS MCP 的「單一入口模式」時，Elementor 的 `/elementor/mcp`、`mcp-proxy`、`mcp-media-upload` 端點與 `/wp-abilities/…/run` 都停用，只能經 YS MCP 用這些工具；`request-media-upload` 給的上傳網址也就不能用，圖片改用 `upload-media` 帶 `source_url`，或 YS MCP 的媒體工具。
 

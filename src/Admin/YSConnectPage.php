@@ -34,8 +34,8 @@ final class YSConnectPage {
 	/** AJAX nonce action。 */
 	public const NONCE_ACTION = 'ys_mcp_connect';
 
-	/** 選單位置：YS 工具箱 56 之後、分隔線 59 之前。 */
-	public const POSITION = 58;
+	/** 選單位置（1.4.3）：控制台（2）之後，MCP 主控台（2.2）之前。 */
+	public const POSITION = '2.1';
 
 	/** 每人最多幾個代理（不含已撤銷）。 */
 	public const MAX_AGENTS = 20;
@@ -127,6 +127,20 @@ final class YSConnectPage {
 		];
 	}
 
+	/**
+	 * 這個人看得到的分頁（1.4.3）：開得了主控台核准的人（網站管理員、主控台管理級）沒有「我的核准單」，統一在 MCP 主控台核准。
+	 *
+	 * @param int $user_id 使用者 ID。
+	 * @return array<string, string>
+	 */
+	public static function tabs( int $user_id ): array {
+		$tabs = self::TABS;
+		if ( YSApprovalRoute::uses_console( $user_id ) ) {
+			unset( $tabs['approvals'] );
+		}
+		return $tabs;
+	}
+
 	/** admin_menu：只有被政策允許的人才看得到。 */
 	public static function register_menu(): void {
 		if ( ! current_user_can( YSAccessPolicy::CAP ) ) {
@@ -165,13 +179,14 @@ final class YSConnectPage {
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只讀分頁參數
 		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'connections';
-		if ( ! isset( self::TABS[ $tab ] ) ) {
+		$tabs = self::tabs( $me );
+		if ( ! isset( $tabs[ $tab ] ) ) {
 			$tab = 'connections';
 		}
 		$pending = YSApprovalRepository::paginate( YSApprovalRepository::STATUS_PENDING, 1, 1, $me )['total'];
 
 		echo YSAdminMenu::page_open( self::TITLE, '用 Claude、ChatGPT、Codex、Cursor 等 AI 連到這個網站，替你處理網站上的工作。這裡管理你自己的連線：AI 只能用你勾選的工具，不會超過網站給你的權限上限與你帳號本身的權限。', self::TITLE ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
-		echo YSAdminMenu::tabs_nav( $tab, self::TABS, self::PAGE_SLUG, (int) $pending, 'approvals' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
+		echo YSAdminMenu::tabs_nav( $tab, $tabs, self::PAGE_SLUG, (int) $pending, 'approvals' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
 
 		$data     = self::data_for( $tab, $me );
 		$template = $tab;

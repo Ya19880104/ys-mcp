@@ -1,6 +1,6 @@
 <?php
 /**
- * 連線 AI 助理：我的核准單（共用系統設定的核准佇列模板，ctx＝connect）
+ * 連線 AI 助理：我的核准單（共用 templates/admin/approvals.php，ctx＝connect；能在主控台核准的人沒有這一頁）
  *
  * @package YangSheep\MCP
  *
