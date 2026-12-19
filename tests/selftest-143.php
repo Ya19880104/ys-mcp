@@ -116,11 +116,12 @@ $t_redirect = static function ( array $get, int $uid ): string {
 	wp_set_current_user( $uid );
 	$_GET = $get;
 	$to   = '';
+	// 最先接（別的外掛的 wp_redirect 篩選之前），記下 YS MCP 要轉去的網址就停。
 	$hook = static function ( $location ) use ( &$to ) {
 		$to = (string) $location;
 		throw new \RuntimeException( 'ysmcp03-redirect' );
 	};
-	add_filter( 'wp_redirect', $hook, PHP_INT_MAX );
+	add_filter( 'wp_redirect', $hook, PHP_INT_MIN );
 	try {
 		YSApprovalRoute::redirect_old_tabs();
 	} catch ( \RuntimeException $e ) {
@@ -128,7 +129,7 @@ $t_redirect = static function ( array $get, int $uid ): string {
 			throw $e;
 		}
 	} finally {
-		remove_filter( 'wp_redirect', $hook, PHP_INT_MAX );
+		remove_filter( 'wp_redirect', $hook, PHP_INT_MIN );
 	}
 	return $to;
 };

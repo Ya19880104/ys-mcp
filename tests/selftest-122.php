@@ -186,9 +186,14 @@ try {
 		],
 		1
 	);
-	$html = $t_render( [ 'tab' => 'approvals', 'status' => 'pending' ] );
+	// 1.4.3：核准佇列移到 MCP 主控台的核准單分頁。
+	$_GET = [ 'page' => \YangSheep\MCP\Admin\YSConsolePage::PAGE_SLUG, 'tab' => 'approvals', 'status' => 'pending' ]; // phpcs:ignore WordPress.Security.NonceVerification
+	ob_start();
+	\YangSheep\MCP\Admin\YSConsolePage::render();
+	$html = (string) ob_get_clean();
+	$_GET = []; // phpcs:ignore WordPress.Security.NonceVerification
 	$t_ok( '[3] 核准單：有展開列（hidden、colspan 7）', $t_appr > 0 && 1 === preg_match( '/<tr class="ys-mcp-detail-row" id="ys-mcp-detail-' . $t_appr . '" hidden>\s*<td colspan="7">/', $html ) );
-	$t_ok( '[3] 核准單：details 指到展開列', false !== strpos( $html, 'data-ys-mcp-detail="' . $t_appr . '" data-ys-mcp-detail-action="ys_mcp_approval_detail" data-ys-mcp-detail-row="ys-mcp-detail-' . $t_appr . '"' ) );
+	$t_ok( '[3] 核准單：details 指到展開列', false !== strpos( $html, 'data-ys-mcp-detail="' . $t_appr . '" data-ys-mcp-detail-action="ys_mcp_console_approval_detail" data-ys-mcp-detail-row="ys-mcp-detail-' . $t_appr . '"' ) );
 } catch ( \Throwable $e ) {
 	$t_ok( '例外', false, get_class( $e ) . '：' . $e->getMessage() );
 } finally {

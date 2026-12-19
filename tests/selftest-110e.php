@@ -69,7 +69,7 @@ $e_rules_row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$e_settings} WHER
 $e_posts     = [];
 $e_agent     = 0;
 $e_mine      = '連線 AI 助理 → 我的核准單';
-$e_queue     = 'YS 工具箱 → MCP 系統設定 → 核准佇列';
+$e_queue     = 'MCP 主控台 → 核准單'; // 1.4.3：核准統一在 MCP 主控台。
 $e_reset     = 'ys-mcp/user-password-reset-send';
 $e_always    = static fn( $names ) => array_merge( (array) $names, [ 'ys-mcp/post-trash' ] );
 
@@ -91,16 +91,17 @@ $e_mkpost = static function ( string $title ) use ( &$e_posts ): int {
 	return (int) $id;
 };
 // 開了一張新的待核准單、訊息開頭是「這個操作需要核准」；$want＝self：只指向「我的核准單」；queue：只指向核准佇列。
-$e_msg = static function ( array $r, string $want ) use ( $e_mine, $e_queue, $e_json ) {
+$e_msg = static function ( array $r, string $want ) use ( $e_mine, $e_queue, $e_json, $e_admin ) {
 	$t    = $r['text'];
 	$id   = (int) ( $r['sc']['approval_id'] ?? 0 );
 	$row  = $id > 0 ? YSApprovalRepository::find( $id ) : null;
 	$base = $r['error'] && 'approval_required' === ( $r['sc']['code'] ?? '' ) && is_array( $row ) && YSApprovalRepository::STATUS_PENDING === $row['status']
 		&& 0 === strpos( $t, '這個操作需要核准，已送出核准單 #' . $id . '（' );
 	if ( 'self' === $want ) {
-		$ok = $base && false !== strpos( $t, '「' . $e_mine . '」核准' ) && false === strpos( $t, '核准佇列' );
+		// 1.4.3：寫這個人實際核准的地方（網站管理員＝主控台）。
+		$ok = $base && false !== strpos( $t, \YangSheep\MCP\Admin\YSApprovalRoute::place( $e_admin ) . '核准' ) && false === strpos( $t, '核准佇列' ) && false === strpos( $t, '只有網站管理員' );
 	} else {
-		$ok = $base && false !== strpos( $t, '「' . $e_queue . '」核准' ) && false !== strpos( $t, '「我的核准單」不能核准這張單' ) && false === strpos( $t, $e_mine );
+		$ok = $base && false !== strpos( $t, '「' . $e_queue . '」核准' ) && false !== strpos( $t, '「我的核准單」只能拒絕' ) && false === strpos( $t, $e_mine ) && false === strpos( $t, '核准佇列' );
 	}
 	return $ok ? true : $e_json( [ 'want' => $want, 'text' => $t, 'sc' => $r['sc'], 'status' => is_array( $row ) ? $row['status'] : null ] );
 };

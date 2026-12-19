@@ -24,6 +24,7 @@ use YangSheep\MCP\OAuth\YSOAuthAudit;
 use YangSheep\MCP\OAuth\YSTokenRepository;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Policy\YSApprovalRules;
+use YangSheep\MCP\Policy\YSConsoleAccess;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 
 defined( 'ABSPATH' ) || exit;

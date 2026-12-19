@@ -590,11 +590,11 @@ try {
 			}
 		);
 		$t_try(
-			'[4] publish-document：一律要核准、只有網站管理員能在核准佇列核准（我的核准單不能核准）',
+			'[4] publish-document：一律要核准、只有網站管理員能核准（訊息指向 MCP 主控台的核准單）',
 			static function () use ( $t_use, $t_grants, $t_call, $t_page, $t_json, $t_admin ) {
 				$t_use( $t_grants );
 				$r  = $t_call( 'elementor/publish-document', [ 'post_id' => $t_page ] );
-				$ok = $r['error'] && 'approval_required' === $r['code'] && false !== strpos( $r['text'], '核准佇列' ) && false !== strpos( $r['text'], '只有網站管理員' )
+				$ok = $r['error'] && 'approval_required' === $r['code'] && false !== strpos( $r['text'], '「MCP 主控台 → 核准單」' ) && false === strpos( $r['text'], '核准佇列' ) && false !== strpos( $r['text'], '只有網站管理員' )
 					&& YSApprovalRules::admin_only_ability( 'elementor/publish-document' ) && ! YSApprovalRules::can_self_approve_ability( $t_admin, 'elementor/publish-document' );
 				return $ok ? true : $t_json( [ $r['code'], $r['text'] ] );
 			}
@@ -1149,13 +1149,13 @@ try {
 			}
 		);
 		$t_try(
-			'[8][S2] update-page-settings（假）：一般頁面 → 開單、本人可以在「我的核准單」核准；目標是頁首範本或它的修訂版 → 開單、只限網站管理員、訊息寫出原因',
+			'[8][S2] update-page-settings（假）：一般頁面 → 開單、指向本人核准的地方（網站管理員＝MCP 主控台）；目標是頁首範本或它的修訂版 → 開單、只限網站管理員、訊息寫出原因',
 			static function () use ( $t_use, $t_grants8, $t_call, $t_page, $t_hdr, $t_hdr_rev, $t_json ) {
 				$t_use( $t_grants8 );
 				$a  = $t_call( 'elementor/update-page-settings', [ 'post_id' => $t_page, 'settings' => [ 'hide_title' => 'yes' ] ] );
 				$b  = $t_call( 'elementor/update-page-settings', [ 'post_id' => $t_hdr, 'settings' => [ 'hide_title' => 'yes' ] ] );
 				$c  = $t_call( 'elementor/update-page-settings', [ 'post_id' => $t_hdr_rev, 'settings' => [ 'hide_title' => 'yes' ] ] );
-				$ok = 'approval_required' === $a['code'] && false !== strpos( $a['text'], '我的核准單」核准' )
+				$ok = 'approval_required' === $a['code'] && false !== strpos( $a['text'], \YangSheep\MCP\Admin\YSApprovalRoute::place( get_current_user_id() ) . '核准' )
 					&& 'approval_required' === $b['code'] && false !== strpos( $b['text'], '只有網站管理員' ) && false !== strpos( $b['text'], 'header' )
 					&& 'approval_required' === $c['code'] && false !== strpos( $c['text'], '只有網站管理員' );
 				return $ok ? true : $t_json( [ $a['code'], $a['text'], $b['code'], $b['text'], $c['code'], $c['text'] ] );
@@ -1211,7 +1211,7 @@ try {
 			}
 		);
 		$t_try(
-			'[8][S4][M6] 依輸入升級成破壞性的單（manage-elements 有 delete）：訊息寫原因、只限網站管理員；預覽警示列寫原因、列表標「要注意」；我的核准單核准被拒並指向核准佇列、單還是待核准；列表的列也判得出只限管理員',
+			'[8][S4][M6] 依輸入升級成破壞性的單（manage-elements 有 delete）：訊息寫原因、只限網站管理員；預覽警示列寫原因、列表標「要注意」；網站管理員在我的核准單核准成功（1.4.3；非管理員被拒見 selftest-143）；列表的列也判得出只限管理員',
 			static function () use ( $t_use, $t_grants8, $t_call, $t_page, $t_json, $t_admin, $t_ajax_decide ) {
 				$t_use( $t_grants8 );
 				$r    = $t_call( 'elementor/manage-elements', [ 'post_id' => $t_page, 'operations' => [ [ 'action' => 'update', 'element_id' => 's4a' ], [ 'action' => 'delete', 'element_id' => 's4b' ] ] ] );
@@ -1230,8 +1230,8 @@ try {
 				$ok    = 'approval_required' === $r['code'] && false !== strpos( $r['text'], '只有網站管理員' ) && false !== strpos( $r['text'], 'delete' )
 					&& is_array( $row ) && 1 === (int) $row['preview_alert'] && false !== strpos( $warn, 'delete' )
 					&& YSApprovalRules::admin_only_row( $row ) && is_array( $list ) && YSApprovalRules::admin_only_row( $list )
-					&& true === ( $aj['died'] ?? null ) && false === ( $aj['json']['success'] ?? null ) && false !== strpos( (string) ( $aj['json']['data']['message'] ?? '' ), '核准佇列' )
-					&& YSApprovalRepository::STATUS_PENDING === ( $after['status'] ?? '' );
+					&& true === ( $aj['died'] ?? null ) && true === ( $aj['json']['success'] ?? null )
+					&& YSApprovalRepository::STATUS_APPROVED === ( $after['status'] ?? '' );
 				return $ok ? true : $t_json( [ $r['code'], $r['text'], $row['preview_alert'] ?? null, $warn, $list['ys_admin_only'] ?? 'no-col', $aj['raw'] ?? '', $after['status'] ?? '' ] );
 			}
 		);
@@ -1270,7 +1270,7 @@ try {
 				$status = (string) $wpdb->get_var( $wpdb->prepare( 'SELECT status FROM ' . YSTableMaker::table( 'approvals' ) . ' WHERE id = %d', $id ) ); // phpcs:ignore WordPress.DB
 				$c      = $t_call( 'elementor/update-page-settings', $args );
 				$ok     = 'approval_required' === $a['code'] && $id > 0
-					&& 'approval_invalid' === $b['code'] && false !== strpos( $b['text'], '核准佇列' ) && 'approved' === $status && $calls === $GLOBALS['ysmcp03_120_calls']
+					&& 'approval_invalid' === $b['code'] && false !== strpos( $b['text'], '「MCP 主控台 → 核准單」' ) && 'approved' === $status && $calls === $GLOBALS['ysmcp03_120_calls']
 					&& 'approval_required' === $c['code'] && $c['approval_id'] > 0 && $c['approval_id'] !== $id && false !== strpos( $c['text'], '只有網站管理員' );
 				return $ok ? true : $t_json( [ $a['code'], $id, $b['code'], $b['text'], $status, $c['code'], $c['approval_id'], $c['text'] ] );
 			}
