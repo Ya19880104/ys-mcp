@@ -208,7 +208,8 @@ try {
 	\YangSheep\MCP\Policy\YSAccessPolicy::flush();
 
 	/* ───── 1 選單位置 ───── */
-	$t_ok( '[1] 預設位置：連線 AI 助理 2.1、MCP 主控台 2.2', '2.1' === (string) YSConnectPage::POSITION && '2.2' === (string) YSConsolePage::POSITION, YSConnectPage::POSITION . '／' . YSConsolePage::POSITION );
+	// 1.4.5 起位置改 2.01／2.02（避開別的外掛常用的 2.1），這裡只驗：在控制台（2）和 3 之間、連線 AI 助理在主控台前面（WordPress 用自然排序）。
+	$t_ok( '[1] 預設位置：控制台後面，連線 AI 助理在 MCP 主控台前面', strnatcasecmp( '2', (string) YSConnectPage::POSITION ) < 0 && strnatcasecmp( (string) YSConnectPage::POSITION, (string) YSConsolePage::POSITION ) < 0 && strnatcasecmp( (string) YSConsolePage::POSITION, '3' ) < 0, YSConnectPage::POSITION . '／' . YSConsolePage::POSITION );
 	if ( function_exists( 'add_menu_classes' ) ) {
 		++$t_skip;
 		echo "SKIP  [1] wp-admin/menu.php 排序（這個程序已經跑過）\n";

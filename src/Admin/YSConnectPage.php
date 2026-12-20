@@ -34,8 +34,12 @@ final class YSConnectPage {
 	/** AJAX nonce action。 */
 	public const NONCE_ACTION = 'ys_mcp_connect';
 
-	/** 選單位置（1.4.3）：控制台（2）之後，MCP 主控台（2.2）之前。 */
-	public const POSITION = '2.1';
+	/**
+	 * 選單位置：控制台（2）之後，MCP 主控台（2.02）之前。
+	 * 1.4.5 起用 2.01：1.4.3 的 2.1 會跟別的外掛（例如 YS CACHE 的快取管理）撞號，WordPress 撞號時加亂數，連線 AI 助理就被排到後面。
+	 * WordPress 用自然排序排選單鍵，2.01、2.02 排在 2 之後、2.1 之前。
+	 */
+	public const POSITION = '2.01';
 
 	/** 每人最多幾個代理（不含已撤銷）。 */
 	public const MAX_AGENTS = 20;

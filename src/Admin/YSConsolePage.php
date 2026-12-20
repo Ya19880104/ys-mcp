@@ -48,8 +48,8 @@ final class YSConsolePage {
 	public const CSV_ACTION = 'ys_mcp_console_audit_csv';
 	public const CSV_NONCE  = 'ys_mcp_console_csv';
 
-	/** 選單位置（1.4.3）：控制台（2）、「連線 AI 助理」（2.1）之後。 */
-	public const POSITION = '2.2';
+	/** 選單位置（1.4.5 起 2.02）：控制台（2）、「連線 AI 助理」（2.01）之後，別的外掛常用的 2.1、2.2 之前。 */
+	public const POSITION = '2.02';
 
 	/** 分頁。 */
 	public const TABS = [

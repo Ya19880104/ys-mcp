@@ -138,7 +138,7 @@ try {
 	$t_base = YSApprovalRepository::count_pending();
 	[ $top, $in_sub ] = $t_console_item( $t_admin );
 	$want = 0 === $t_base ? YSConsolePage::TITLE : $t_badge( $t_base );
-	$t_ok( '[1] 管理員：主控台在頂層 2.2、不在任何子選單（工具箱在也一樣）；選單名稱＝' . ( 0 === $t_base ? '「MCP 主控台」沒有數字' : '帶現有待核准數 ' . $t_base ), null !== $top && '2.2' === $top[0] && $want === $top[1] && ! $in_sub, $t_json( [ $top, $in_sub, $t_base ] ) );
+	$t_ok( '[1] 管理員：主控台在頂層（YSConsolePage::POSITION）、不在任何子選單（工具箱在也一樣）；選單名稱＝' . ( 0 === $t_base ? '「MCP 主控台」沒有數字' : '帶現有待核准數 ' . $t_base ), null !== $top && (string) YSConsolePage::POSITION === $top[0] && $want === $top[1] && ! $in_sub, $t_json( [ $top, $in_sub, $t_base ] ) );
 
 	/* ───── 2 開一張待核准的單 ───── */
 	$r = YSAgentRepository::create(
@@ -174,7 +174,7 @@ try {
 	foreach ( [ 'admin' => $t_admin, 'viewer' => $t_viewer, 'none' => $t_none ] as $k => $uid ) {
 		$got[ $k ] = $t_console_item( $uid );
 	}
-	$t_ok( '[2] 管理員、被指定檢視級的編輯：頂層主控台旁有數字圓點，數字＝全站待核准數 ' . $n . '；沒被指定的編輯沒有選單', [ [ '2.2', $t_badge( $n ) ], false ] === $got['admin'] && [ [ '2.2', $t_badge( $n ) ], false ] === $got['viewer'] && [ null, false ] === $got['none'], $t_json( $got ) );
+	$t_ok( '[2] 管理員、被指定檢視級的編輯：頂層主控台旁有數字圓點，數字＝全站待核准數 ' . $n . '；沒被指定的編輯沒有選單', [ [ (string) YSConsolePage::POSITION, $t_badge( $n ) ], false ] === $got['admin'] && [ [ (string) YSConsolePage::POSITION, $t_badge( $n ) ], false ] === $got['viewer'] && [ null, false ] === $got['none'], $t_json( $got ) );
 	wp_set_current_user( $t_admin );
 	$nav = YSConsolePage::tabs_nav( 'overview' );
 	$t_ok( '[2] 主控台「核准單」分頁的數字跟選單相同', 1 === preg_match( '/核准單 <span class="ysca-badge ysca-badge--warning">' . preg_quote( (string) $n, '/' ) . '<\/span>/u', $nav ), $nav );

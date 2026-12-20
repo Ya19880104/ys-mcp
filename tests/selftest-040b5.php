@@ -157,7 +157,7 @@ try {
 			}
 			$subs = $b5_sub_slugs( 'ys-toolbox' );
 			$hook = get_plugin_page_hookname( YSConsolePage::PAGE_SLUG, '' );
-			$ok   = '2.2' === $pos && in_array( 'ys-mcp', $subs, true ) && ! in_array( YSConsolePage::PAGE_SLUG, $subs, true ) && false !== strpos( $hook, '_page_' . YSConsolePage::PAGE_SLUG );
+			$ok   = (string) YSConsolePage::POSITION === $pos && in_array( 'ys-mcp', $subs, true ) && ! in_array( YSConsolePage::PAGE_SLUG, $subs, true ) && false !== strpos( $hook, '_page_' . YSConsolePage::PAGE_SLUG );
 			return $ok ? true : $b5_json( [ 'subs' => $subs, 'top' => $b5_top_slugs(), 'pos' => $pos, 'hook' => $hook ] );
 		}
 	);
@@ -180,7 +180,7 @@ try {
 					$in_sub = $in_sub || YSConsolePage::PAGE_SLUG === ( $item[2] ?? '' );
 				}
 			}
-			return '2.2' === $pos && ! $in_sub ? true : $b5_json( [ 'top' => $b5_top_slugs(), 'pos' => $pos, 'in_sub' => $in_sub ] );
+			return (string) YSConsolePage::POSITION === $pos && ! $in_sub ? true : $b5_json( [ 'top' => $b5_top_slugs(), 'pos' => $pos, 'in_sub' => $in_sub ] );
 		}
 	);
 	$b5_try(
