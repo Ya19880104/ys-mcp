@@ -201,7 +201,7 @@ try {
 				}
 				$got[ $k ] = [ $top, in_array( YSConsolePage::PAGE_SLUG, $b5_sub_slugs( 'ys-toolbox' ), true ) ];
 			}
-			return [ YSConsoleAccess::CAP_VIEW . '@2.2', false ] === $got['viewer'] && [ '', false ] === $got['none'] ? true : $b5_json( $got );
+			return [ YSConsoleAccess::CAP_VIEW . '@' . YSConsolePage::POSITION, false ] === $got['viewer'] && [ '', false ] === $got['none'] ? true : $b5_json( $got );
 		}
 	);
 
