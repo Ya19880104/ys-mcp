@@ -1214,7 +1214,7 @@ final class YSCartPack extends YSAbstractPack {
 		];
 		$t['email-logs-list']    = [
 			'label'        => '讀取寄信紀錄',
-			'description'  => 'YS CART 寄出的信件紀錄（收件人遮蔽）：可用信件代碼、狀態、訂單、訂閱、日期篩選。',
+			'description'  => 'YS CART 寄出的信件紀錄（收件人遮蔽）：可用信件代碼、狀態、訂單、訂閱、日期篩選。YS CART 3.0.6 起日期篩選和 created_at 都照網站時區。',
 			'risk'         => YSAbilityPolicy::RISK_READ,
 			'capability'   => 'manage_options',
 			'input_schema' => $obj(

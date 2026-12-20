@@ -214,7 +214,7 @@ final class YSCartReportTools {
 				'error_message'   => self::scrub( mb_substr( (string) ( $r['error_message'] ?? '' ), 0, 300 ) ),
 				'order_id'        => isset( $r['order_id'] ) ? (int) $r['order_id'] : null,
 				'subscription_id' => isset( $r['subscription_id'] ) ? (int) $r['subscription_id'] : null,
-				'created_at'      => (string) ( $r['created_at'] ?? '' ),
+				'created_at'      => self::email_log_time( $r ),
 			];
 		}
 		return [
@@ -222,6 +222,27 @@ final class YSCartReportTools {
 			'total' => (int) ( $res['total'] ?? 0 ),
 			'pages' => (int) ( $res['pages'] ?? 0 ),
 		];
+	}
+
+	/**
+	 * 寄信紀錄的建立時間，用網站時區寫出。
+	 *
+	 * YS CART 3.0.6 起每一列多帶 ys_created_ts（絕對時間戳），日期篩選也照網站時區的當天算；
+	 * created_at 是資料庫連線時區的原字串，兩者時區不同時會跟篩選條件對不上，所以有 ys_created_ts 就用它換成網站時間。
+	 * 沒有（YS CART 3.0.5 以前）照舊回原字串。
+	 *
+	 * @param array $r 一列寄信紀錄。
+	 * @return string
+	 */
+	public static function email_log_time( array $r ): string {
+		$ts = $r['ys_created_ts'] ?? null;
+		if ( is_numeric( $ts ) && (int) $ts > 0 ) {
+			$out = wp_date( 'Y-m-d H:i:s', (int) $ts );
+			if ( is_string( $out ) && '' !== $out ) {
+				return $out;
+			}
+		}
+		return (string) ( $r['created_at'] ?? '' );
 	}
 
 	/* ───────────── 訂閱 ───────────── */
