@@ -108,6 +108,9 @@ final class YSCachePurger {
 	/** @var string[]|null 共用版面類型（篩選後，每次 begin() 重算）。 */
 	private static ?array $global_types = null;
 
+	/** 改到共用版面時清整站的原因（給稽核訊息）。 */
+	private static string $site_reason = '';
+
 	/** option 變更的 hook（→ on_option）。 */
 	private const OPTION_HOOKS = [ 'updated_option', 'added_option', 'deleted_option' ];
 
@@ -129,6 +132,7 @@ final class YSCachePurger {
 		self::$last         = [];
 		self::$expanded     = [];
 		self::$global_types = null;
+		self::$site_reason  = '';
 		self::hooks( 'add_action' );
 	}
 
@@ -145,7 +149,8 @@ final class YSCachePurger {
 		if ( ! $succeeded || ( ! self::$site_wide && [] === self::$posts && [] === self::$before ) ) {
 			return [];
 		}
-		self::$last = self::report( array_values( array_unique( self::$posts ) ), self::$site_wide, self::$before );
+		self::$last        = self::report( array_values( array_unique( self::$posts ) ), self::$site_wide, self::$before );
+		self::$site_reason = '';
 		return self::$last['caches'];
 	}
 
@@ -224,7 +229,10 @@ final class YSCachePurger {
 			return;
 		}
 		if ( self::is_global_type( $post->post_type ) ) {
-			self::$site_wide = true;
+			if ( ! self::$purging ) {
+				self::$site_wide   = true;
+				self::$site_reason = '' !== self::$site_reason ? self::$site_reason : '改到每一頁都有的共用版面（' . $post->post_type . '）';
+			}
 			return;
 		}
 		if ( ! in_array( $post->post_type, self::CHILD_POST_TYPES, true ) ) {
@@ -357,7 +365,7 @@ final class YSCachePurger {
 		foreach ( $post_ids as $id ) {
 			clean_post_cache( $id );
 		}
-		$reason = $site_wide ? '有全站性的變更（設定、選單、分類、主題或版面）' : '';
+		$reason = $site_wide ? ( '' !== self::$site_reason ? self::$site_reason : '有全站性的變更（設定、選單、分類、主題或版面）' ) : '';
 		$urls   = [];
 		if ( ! $site_wide ) {
 			foreach ( $post_ids as $id ) {
