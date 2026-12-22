@@ -368,7 +368,7 @@ final class YSCartPack extends YSAbstractPack {
 			'type'       => 'object',
 			'properties' => [
 				'attributes' => [ 'type' => 'object', 'description' => '屬性名 → 值（每個屬性都要給）。' ],
-				'price'      => [ 'type' => [ 'number', 'string' ] ],
+				'price'      => [ 'type' => [ 'number', 'string' ], 'description' => '不給＝用商品的價格（商品也沒有價格就不能新增）；要 0 元請寫明 0。' ],
 				'sale_price' => [ 'type' => [ 'number', 'string', 'null' ] ],
 				'sku'        => [ 'type' => 'string', 'maxLength' => 100 ],
 				'stock_qty'  => [ 'type' => 'integer', 'minimum' => -1, 'description' => '-1＝不管理庫存。' ],

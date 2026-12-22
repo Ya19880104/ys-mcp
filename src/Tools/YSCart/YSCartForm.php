@@ -616,6 +616,8 @@ final class YSCartForm {
 
 	/**
 	 * 兩個 canonical 值是否相同（數字比數值、陣列不管順序、bool 與 1／0 互通）。
+	 * 1.4.8：只有一般寫法的數字（100、-1、0.5）才比數值；開頭有 0 或 +、科學記號的，以及兩邊都是整數的照文字比：
+	 * 電話、郵遞區號、統編、帳號的 0912… 跟 912… 不是同一個值，位數多的也不會因為浮點數誤判成相同。
 	 *
 	 * @param mixed $a 值。
 	 * @param mixed $b 值。
@@ -633,8 +635,11 @@ final class YSCartForm {
 		}
 		$sa = null === $a ? '' : self::scalar( $a );
 		$sb = null === $b ? '' : self::scalar( $b );
-		if ( is_numeric( $sa ) && is_numeric( $sb ) ) {
-			return abs( (float) $sa - (float) $sb ) < 0.000001;
+		$na = trim( $sa );
+		$nb = trim( $sb );
+		$is = static fn( string $v ): bool => 1 === preg_match( '/^-?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)$/D', $v );
+		if ( $is( $na ) && $is( $nb ) ) {
+			return ctype_digit( $na ) && ctype_digit( $nb ) ? $na === $nb : abs( (float) $na - (float) $nb ) < 0.000001;
 		}
 		return str_replace( "\r\n", "\n", $sa ) === str_replace( "\r\n", "\n", $sb );
 	}

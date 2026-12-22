@@ -161,7 +161,9 @@ final class YSCartImportRunner {
 		}
 		$retry = [];
 		if ( 'uncertain' === $out['result'] ) {
-			$retry[] = $out['failed_step'] . ' 這一步可能已經寫入（YS CART 停在半路）：先用 yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) . ( null !== $out['product_id'] ? '（商品 #' . (int) $out['product_id'] . '）' : '' ) . ' 重讀核對，不要直接重送這一列。';
+			$retry[] = $out['failed_step'] . ' 這一步可能已經寫入（YS CART 停在半路）：先用 ' . ( null !== $out['product_id']
+				? 'yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) . '（商品 #' . (int) $out['product_id'] . '）重讀核對'
+				: 'yscart-products-list（用' . ( '' !== (string) $plan['sku'] ? ' SKU ' : '名稱' ) . '搜尋）找有沒有剛建立的商品，找到就不要再送' ) . '，不要直接重送這一列。';
 		}
 		if ( $creating && '' === (string) $plan['sku'] && null !== $out['product_id'] ) {
 			$retry[] = '這一列沒有 SKU，已建立商品 #' . (int) $out['product_id'] . '；不要再送這一列（沒有 SKU 對不到，重送會再建立一件）。';
@@ -194,7 +196,8 @@ final class YSCartImportRunner {
 			);
 		}
 		if ( $id > 0 && ( [] !== $out['written'] || null !== $out['partially_written'] || $unsure ) ) {
-			YSCartPageCache::product( $id, $was ); // 1.4.7：只存了一部分、或結果待確認的也要清。
+			// 1.4.7：只存了一部分、或結果待確認的也要清。1.4.8：上架那一步沒有拿到結果時，現在讀到的可能還是草稿，照整站算。
+			$unsure && 'status' === $out['failed_step'] ? YSCartPageCache::site( '商品' ) : YSCartPageCache::product( $id, $was );
 		}
 		return $out;
 	}
@@ -257,8 +260,9 @@ final class YSCartImportRunner {
 							'mode'       => 'set' === ( $item['mode'] ?? 'adjust' ) ? 'set' : 'adjust',
 							'delta'      => (int) $res['delta'],
 							'before'     => (int) $res['before'],
-							'after'      => (int) $res['stock_qty'],
+							'after'      => null === $res['stock_qty'] ? null : (int) $res['stock_qty'], // null＝加減好了，但讀不到現在的數量（1.4.8）。
 						];
+						$out['warnings'] = array_merge( $out['warnings'], (array) ( $res['warnings'] ?? [] ) );
 					}
 				}
 				return true;
@@ -313,7 +317,7 @@ final class YSCartImportRunner {
 			$halt = YSCartProductTools::form_halt( $res );
 			$fail = null !== $halt
 				? YSCartProductTools::halt_error( $halt, '新增商品', 'yscart-product-get' )
-				: ( YSCartFormOps::failure( $res['notices'], '新增商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立商品（沒有回到編輯頁）。' . self::hint( $res['notices'] ) ) );
+				: YSCartFormOps::refused( $res['notices'], '新增商品', 'YS CART 沒有建立商品（沒有回到編輯頁）。' );
 			return self::maybe_created( $plan, $out, $fail, $since, $id );
 		}
 		$out['product_id'] = $id;
@@ -380,7 +384,7 @@ final class YSCartImportRunner {
 				}
 				return YSCartProductTools::halt_error( $halt, '修改商品', 'yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) );
 			}
-			return YSCartFormOps::failure( $res['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::hint( $res['notices'] ) );
+			return YSCartFormOps::refused( $res['notices'], '修改商品', 'YS CART 沒有儲存這次修改。' );
 		}
 		$recheck = self::recheck_row( $plan, $out, $prior ? $prior : null );
 		if ( null !== $recheck ) {
@@ -614,16 +618,6 @@ final class YSCartImportRunner {
 		global $wpdb;
 		$table = $wpdb->prefix . 'ys_ec_products';
 		return (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀、表名來自 YS CART
-	}
-
-	/**
-	 * YS CART 提示摘要。
-	 *
-	 * @param array<int, array{tone:string,text:string}> $notices 提示。
-	 */
-	private static function hint( array $notices ): string {
-		$text = YSCartAdmin::first_text( $notices, [ 'danger', 'warning', 'info' ] );
-		return '' !== $text ? '（YS CART：' . $text . '）' : '';
 	}
 
 	/**

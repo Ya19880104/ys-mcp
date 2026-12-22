@@ -20,6 +20,7 @@
  * - 1.4.7：別的外掛在文章更新、媒體上傳時順帶寫的 option（計數、紀錄、快取版本）不再算全站性變更。怎麼算由 begin() 的參數決定：
  *   直接改設定的工具每個 option 都算；其他工具只算每一頁都會用到的設定（GLOBAL_OPTIONS）；第三方 ability 看這次有沒有改到公開的內容。
  *   清整站的原因寫出是哪個設定、選單或分類。工具回錯誤、但途中已經改到東西時照樣清。
+ * - 1.4.8：工具回「結果待確認」時，照這個工具改的東西決定清哪些頁（end() 的第三個參數）；看不出來才清整站。
  * 其他快取外掛可以掛 ys_mcp_purge_cache；多語外掛的其他網址可以用 ys_mcp_purge_urls 補。
  *
  * 每一層的結果（快取、層、狀態 ok／skipped／error、說明）記在 report() 的 results，cache-purge 工具原樣回給 AI。
@@ -254,13 +255,15 @@ final class YSCachePurger {
 	 * 結束記錄；有改到東西就清快取。回傳清了哪些快取（給稽核訊息；完整結果用 last()）。
 	 *
 	 * 工具回錯誤時（1.4.7）：途中已經改到的照樣清（例如商品的其他欄位存了、只有描述被換回）；只有順帶寫的 option 不算。
-	 * 錯誤碼是「結果待確認」（_uncertain 結尾）又什麼都沒記到：不知道寫了什麼，清整站。
+	 * 錯誤碼是「結果待確認」（_uncertain 結尾）：問 $unsure 該標記哪些頁，它不認得就清整站（1.4.8）。途中記到別的東西
+	 * （例如先上傳的圖片）也一樣要問：那不是這次要改的內容。
 	 *
-	 * @param bool   $succeeded 工具是否成功。
-	 * @param string $error     失敗的錯誤碼。
+	 * @param bool          $succeeded 工具是否成功。
+	 * @param string        $error     失敗的錯誤碼。
+	 * @param callable|null $unsure    結果待確認時，照這個工具改的東西標記要清哪些頁；回 true＝處理好了（可以一頁都不用清）。
 	 * @return string[]
 	 */
-	public static function end( bool $succeeded, string $error = '' ): array {
+	public static function end( bool $succeeded, string $error = '', ?callable $unsure = null ): array {
 		self::hooks( 'remove_action' );
 		self::$tracking = false;
 
@@ -268,12 +271,10 @@ final class YSCachePurger {
 			// OPTIONS_ALONE：只改了設定、沒有改到公開的內容，這些 option 就是這次要改的東西。
 			self::$changed_options += self::$other_options;
 		}
-		$nothing = ! self::$site_wide && [] === self::$changed_options && [] === self::$posts && [] === self::$before;
-		if ( $nothing && ! $succeeded && str_ends_with( $error, '_uncertain' ) ) {
+		if ( ! $succeeded && str_ends_with( $error, '_uncertain' ) && ( null === $unsure || true !== $unsure() ) ) {
 			self::on_site_wide( '結果待確認的寫入' );
-			$nothing = false;
 		}
-		if ( ! $nothing ) {
+		if ( self::$site_wide || [] !== self::$changed_options || [] !== self::$posts || [] !== self::$before ) {
 			self::$last = self::report( array_values( array_unique( self::$posts ) ), self::$site_wide || [] !== self::$changed_options, self::$before );
 		}
 		self::forget();
@@ -556,12 +557,13 @@ final class YSCachePurger {
 
 	/**
 	 * 工具寫了沒有 hook 的外掛資料表，看不出內容印在哪些頁（例如 JetEngine 的自訂內容類型，1.4.7）：清整站。
-	 * YS CACHE 自己會偵測這種資料表（ys_cache_watches()），裝了就不重複清。
+	 * YS CACHE 自己會偵測這種資料表（ys_cache_watches()），裝了就不重複清；但它只看能編輯文章（edit_posts）的人改的，
+	 * JetEngine 的自訂內容類型可以指定別的權限，沒有 edit_posts 的帳號改到時照樣自己清（1.4.8）。
 	 *
 	 * @param string $why 改了什麼（給稽核訊息）。
 	 */
 	public static function on_plugin_table( string $why ): void {
-		if ( ! self::ys_cache_watches() ) {
+		if ( ! self::ys_cache_watches() || ! current_user_can( 'edit_posts' ) ) {
 			self::on_site_wide( $why );
 		}
 	}

@@ -620,7 +620,7 @@ try {
 			$block = static function ( $pre, $args, $url ) {
 				$body = is_array( $args['body'] ?? null ) ? http_build_query( $args['body'] ) : (string) ( $args['body'] ?? '' );
 				return false !== strpos( (string) $url, 'page=ys-ec-products' ) && 'POST' === strtoupper( (string) ( $args['method'] ?? '' ) ) && false !== strpos( $body, 'ys_ec_product_bulk_action' )
-					? new \WP_Error( 'ysmcp03_blocked', '測具擋掉批次上架' ) : $pre;
+					? new \WP_Error( 'http_request_failed', 'cURL error 7: Failed to connect（ysmcp03 模擬，沒有送出）' ) : $pre; // 1.4.8：看不懂的錯誤算可能已送出，這裡要的是確定沒送出。
 			};
 			$x = $t_exec(
 				'products-import',

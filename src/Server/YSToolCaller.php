@@ -56,6 +56,7 @@ use YangSheep\MCP\Tools\Elementor\YSElementorOfficial;
 use YangSheep\MCP\Tools\Skills\YSSkillHints;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCachePurger;
+use YangSheep\MCP\Tools\YSCart\YSCartPageCache;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -313,7 +314,9 @@ final class YSToolCaller {
 			}
 		}
 		// 1.1.0：清快取的範圍（單頁幾個網址或整站）寫在名稱後面；改清整站時附原因。1.4.7：工具回錯誤、但已經改到東西時也清，也寫進稽核。
-		$purged     = $writes ? YSCachePurger::end( ! is_wp_error( $result ), is_wp_error( $result ) ? (string) $result->get_error_code() : '' ) : [];
+		// 1.4.8：YS CART 的寫入結果待確認時，照這個工具改的東西清（訂單、會員、發票不影響公開頁面，不清）。
+		$unsure     = static fn(): bool => YSCartPageCache::unsure( $ability->get_name(), $input );
+		$purged     = $writes ? YSCachePurger::end( ! is_wp_error( $result ), is_wp_error( $result ) ? (string) $result->get_error_code() : '', $unsure ) : [];
 		$purge_why  = [] !== $purged ? (string) ( YSCachePurger::last()['reason'] ?? '' ) : '';
 		$purge_note = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
 

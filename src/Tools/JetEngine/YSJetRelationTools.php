@@ -711,6 +711,7 @@ final class YSJetRelationTools {
 			}
 		}
 		$relation->reset_db_cache();
+		self::mark_pages( $relation, $plan ); // 1.4.8：從這裡起連結已經動過，還原失敗回錯誤時也要清。
 		$now      = self::rows( $relation, [ 'parent_object_id' => $plan['parents'], 'child_object_id' => $plan['children'] ] );
 		$expected = self::pair_keys( $plan['after'] );
 		$actual   = self::pair_keys( $now );
@@ -721,7 +722,6 @@ final class YSJetRelationTools {
 			$undo = self::undo( $plan, $meta );
 			return new \WP_Error( 'ys_mcp_jet_relation_failed', $failed . '。' . $undo );
 		}
-		self::mark_pages( $relation, $plan );
 		return [
 			'relation' => (int) $relation->get_id(),
 			'name'     => $plan['name'],

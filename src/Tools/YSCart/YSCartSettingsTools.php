@@ -394,52 +394,37 @@ final class YSCartSettingsTools {
 					},
 					null
 				);
-				if ( is_wp_error( $res ) || ( null !== YSCartFormOps::failure( $res['notices'], '' ) && ! YSCartFormOps::redirected( $res ) ) ) {
-					return $res;
+				if ( ! is_wp_error( $res ) ) {
+					// 1.4.8：頁上有紅字也讀回：設定頁可以只擋下其中一欄、其他照存。
+					$res['readback'] = YSCartFormOps::readback( $s, $sec['path'], $sec['match'], $plan['changes'] );
 				}
-				$res['readback'] = YSCartFormOps::readback( $s, $sec['path'], $sec['match'], $plan['changes'] );
 				return $res;
 			}
 		);
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		// 存好後導回的頁面上有錯誤時看讀回：讀回一致才不當成被拒（見 YSCartFormOps::redirected()）。
-		$fail = YSCartFormOps::failure( $result['notices'], '儲存「' . $sec['label'] . '」' );
+		$what = '儲存「' . $sec['label'] . '」';
+		$next = '請先用 yscart-settings-get（section=' . $sec['key'] . ( '' !== (string) $sec['tab'] ? '，tab=' . $sec['tab'] : '' ) . '）讀一次目前的值，比對這次要改的欄位：已經是要的就不用再送；還沒改到的，expected 換成讀到的值再送一次。';
 		$read = YSCartFormOps::read_error( $result['readback'] ?? null );
 		if ( '' !== $read ) {
 			// 讀回本身失敗（重開設定頁讀不到）：不是被拒的證據，也沒有證明寫進去了，回 uncertain。
-			return YSCartFormOps::unread_error(
-				'儲存「' . $sec['label'] . '」',
-				$result['notices'],
-				$read,
-				'請先用 yscart-settings-get（section=' . $sec['key'] . ( '' !== (string) $sec['tab'] ? '，tab=' . $sec['tab'] : '' ) . '）讀一次目前的值，比對這次要改的欄位：已經是要的就不用再送；還沒改到的，expected 換成讀到的值再送一次。'
-			);
+			return YSCartFormOps::unread_error( $what, $result['notices'], $read, $next );
 		}
-		if ( null !== $fail && true !== ( $result['readback']['verified'] ?? null ) ) {
-			return $fail;
+		$done = YSCartFormOps::settled( $result, $plan['changes'], $plan['expected'], $what, $next );
+		if ( is_wp_error( $done ) ) {
+			return $done;
 		}
-		$rb = $result['readback'];
-		if ( ! $rb['verified'] && count( $rb['differs'] ) >= count( $plan['changes'] ) ) {
-			return new \WP_Error(
-				'ys_mcp_yscart_write_refused',
-				'送出後讀回，改的欄位都沒有變（' . implode( '、', array_slice( $rb['differs'], 0, 6 ) ) . '）。YS CART 可能拒收或正規化了這些值'
-				. ( [] !== $result['notices'] ? '（YS CART：' . $result['notices'][0]['text'] . '）' : '' ) . '。請重讀確認。'
-			);
-		}
-		YSCartFormOps::log( 'YS MCP 修改設定「' . $sec['key'] . '」', [ 'section' => $sec['key'], 'tab' => $sec['tab'], 'fields' => array_keys( $plan['changes'] ) ] );
+		YSCartFormOps::log( 'YS MCP 修改設定「' . $sec['key'] . '」', [ 'section' => $sec['key'], 'tab' => $sec['tab'], 'fields' => array_values( array_diff( array_map( 'strval', array_keys( $plan['changes'] ) ), $done['kept'] ) ) ] );
 		YSCartPageCache::site( '設定' );
 		$out = [
 			'section'  => $sec['key'],
 			'updated'  => true,
-			'readback' => $rb,
+			'readback' => array_merge( $result['readback'], [ 'verified' => $done['verified'] ] ),
 			'notices'  => $result['notices'],
 		];
-		if ( ! $rb['verified'] ) {
-			$out['warning'] = '有欄位讀回後和送出的值不同（YS CART 可能正規化或拒收）：' . implode( '、', $rb['differs'] ) . '。';
-		}
-		if ( null !== $fail ) {
-			$out['warnings'] = [ YSCartFormOps::landed_note( $result['notices'] ) ];
+		if ( [] !== $done['warnings'] ) {
+			$out['warnings'] = $done['warnings'];
 		}
 		return $out;
 	}

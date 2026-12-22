@@ -173,6 +173,15 @@ namespace {
 	}
 
 	/**
+	 * 網址代稱（這裡的測試商品都是英文代稱，轉小寫、其他字元換成連字號就夠）。
+	 *
+	 * @param mixed $title 文字。
+	 */
+	function sanitize_title( $title ): string {
+		return trim( (string) preg_replace( '/[^a-z0-9_-]+/', '-', strtolower( (string) $title ) ), '-' );
+	}
+
+	/**
 	 * @param string $path 路徑。
 	 */
 	function home_url( $path = '' ): string {
@@ -785,6 +794,16 @@ namespace YangSheep\MCP\Tools\YSCart {
 				'body'     => self::page( $q ),
 				'location' => '',
 			];
+		}
+
+		/**
+		 * 按下動作連結（1.4.8；替身跟 get() 一樣）。
+		 *
+		 * @param string $url 網址。
+		 * @return array{code:int, body:string, location:string}
+		 */
+		public function press( string $url ): array {
+			return $this->get( $url );
 		}
 
 		/**

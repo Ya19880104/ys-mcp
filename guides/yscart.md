@@ -35,11 +35,11 @@
 |------|--------|------|
 | `yscart-products-list`、`yscart-product-get` | 列商品、讀一個商品（含 `hash`、`writable`、規格清單） | — |
 | `yscart-admin-form-get` | 讀一張後台表單的全部欄位與現值（`kind`＝product、order＋`section`、member、coupon、discount、addon_campaign、credit_campaign、credit_rule、member_tier、category、brand；`id: 0`＝新增表單） | — |
-| `yscart-product-create` | 新增商品，**一律存成草稿**。可給價格、庫存、分類、主圖與圖庫、SEO；多規格用 `type: variable`＋`attributes`＋`variants` | — |
+| `yscart-product-create` | 新增商品，**一律存成草稿**。可給價格、庫存、分類、主圖與圖庫、SEO；多規格用 `type: variable`＋`attributes`＋`variants`；規格沒給 `price` 就用商品的價格，要 0 元請寫明 0 | — |
 | `yscart-product-update` | 改名稱、網址代稱、描述、SKU、分類、圖片、SEO、重量、標記、`fields` 裡的其他後台欄位（含 add-on 欄位）；開始或停止管理庫存用 `manage_stock` | — |
 | `yscart-product-content-update` | 只改描述或短描述 | — |
 | `yscart-product-price-update` | 單一規格商品的原價、特價與期間 | 預設 |
-| `yscart-product-variants-update` | 多規格商品：改既有規格（價格、特價、SKU…，可帶 `expected_price`）、新增規格、刪除規格 | 永遠 |
+| `yscart-product-variants-update` | 多規格商品：改既有規格（價格、特價、SKU…，可帶 `expected_price`）、新增規格（沒給 `price` 就用商品的價格）、刪除規格；既有規格的價格不能清空，要 0 元請寫明 0 | 永遠 |
 | `yscart-product-stock-update` | `mode: adjust` 加減、`mode: set`＋`expected_stock` 設成某數量；多規格要給 `variant_id`。不夠減就拒絕 | — |
 | `yscart-product-status-update` | 上架（publish）或改回草稿（draft） | 上架永遠 |
 | `yscart-product-duplicate` | 複製（新商品是草稿） | — |
@@ -106,12 +106,12 @@
 
 - 有任何一列不合格，整批不執行、不開核准單；錯誤訊息寫是第幾列。
 - 同一個網站同時只跑一批：另一批還在執行時，等幾秒後回 `ys_mcp_yscart_import_busy`、這批沒有寫入。等一下，先用預覽確認前一批寫了什麼再重送。
-- 執行時逐列寫入，**一列失敗不影響其他列**，已寫好的列不會因為後面失敗而還原。每列的 `result`：`created`、`updated`、`skipped`、`partial`（前面的步驟寫好了、後面某一步失敗）、`uncertain`（YS CART 停在半路，`failed_step` 那一步可能已經寫入，要先重讀核對）、`failed`（這一列沒有寫入）、`not_run`（時間預算用完，這一列沒有寫入）。`written` 是已寫入的步驟（`create`、`update`、`price`、`stock`、`status`），`failed_step` 是失敗的那一步；`partially_written` 有值表示那一步本身寫了一部分（例：商品存了、規格沒存好；`stock` 裡前幾項已調）。
+- 執行時逐列寫入，**一列失敗不影響其他列**，已寫好的列不會因為後面失敗而還原。每列的 `result`：`created`、`updated`、`skipped`、`partial`（前面的步驟寫好了、後面某一步失敗）、`uncertain`（YS CART 停在半路，或送出後逾時、斷線、伺服器出錯；`failed_step` 那一步可能已經寫入，要先重讀核對）、`failed`（這一列沒有寫入）、`not_run`（時間預算用完，這一列沒有寫入）。`written` 是已寫入的步驟（`create`、`update`、`price`、`stock`、`status`），`failed_step` 是失敗的那一步；`partially_written` 有值表示那一步本身寫了一部分（例：商品存了、規格沒存好；`stock` 裡前幾項已調）。
 - 時間預算最多 60 秒（主機的 PHP 執行時間比較短時更短）：用完就不開始下一列，也不再下載這一列剩下的圖片；那一列與之後的列標 `not_run`。已經下載進媒體庫的圖片列在那一列的 `media`，重送時改用其中的 `attachment_id`，不用再下載。圖片多的商品分小批送。
-- 每列回 `hash`、`status`，有頁籤的回 `tabs_baseline` 與 `tabs_verified`（讀回和送出的一致）；有 `retry` 的列照它說的處理。`partial`、`failed`、`not_run` 的列，重新預覽後只送那幾列，不要整批重送。`uncertain` 的列**不要直接重送**：先用 `yscart-product-get`（有頁籤再用 `yscart-product-tabs-get`）重讀，把實際結果告訴使用者，確認後再決定要不要補送。
+- 每列回 `hash`、`status`，有頁籤的回 `tabs_baseline` 與 `tabs_verified`（讀回和送出的一致）；有 `retry` 的列照它說的處理。`partial`、`failed`、`not_run` 的列，重新預覽後只送那幾列，不要整批重送。`uncertain` 的列**不要直接重送**：有 `product_id` 的先用 `yscart-product-get`（有頁籤再用 `yscart-product-tabs-get`）重讀；沒有 `product_id` 的先用 `yscart-products-list` 以 SKU（沒有 SKU 用名稱）找有沒有剛建立的商品，找到就不要再送。把實際結果告訴使用者，確認後再決定要不要補送。
 - 重送前注意：
   - 已經 `created` 的列不要再送。有 SKU 的列重送會對到那件商品（`on_existing: "skip"` 略過、`"update"` 要帶新的 `expected_hash`）；沒有 SKU 的列（`match_by: "id"` 又沒帶 `product_id` 也一樣）重送會再建立一件。
-  - `stock` 用 `mode: "adjust"`（加減）的列，結果的 `stock_applied` 是已經套用的項目（規格、加減多少、前後數量）。後面的項目失敗時，重送前把 `stock_applied` 裡的項目拿掉，不然會再加減一次；`mode: "set"` 有 `expected_stock` 擋著，不會重複。
+  - `stock` 用 `mode: "adjust"`（加減）的列，結果的 `stock_applied` 是已經套用的項目（規格、加減多少、前後數量；讀不到現在的數量時 `after` 是 null）。後面的項目失敗時，重送前把 `stock_applied` 裡的項目拿掉，不然會再加減一次；`mode: "set"` 有 `expected_stock` 擋著，不會重複。
   - 新增那一步沒有正常完成、但送出之後站上出現了同 SKU（沒有 SKU 時同名稱）的商品，結果會標 `uncertain`、`partially_written: "create"` 並帶 `product_id`：先用 `yscart-product-get` 核對，不要直接重送。
 - 全部列都沒寫入時工具回錯誤，逐列的 `result`、`error`、`media_ids`（已下載進媒體庫的圖片）放在錯誤的 `details`。沒有寫好的列、但有 `uncertain` 的列時，錯誤是 `uncertain`（送出了、還沒讀回結果），開頭寫有幾列可能已寫入：先重讀核對，不要整批重送。
 
@@ -232,8 +232,13 @@ Email 範本內文、Webhook、社群登入、AI 設定、頁面對應、門市�
 |------|------|--------|
 | 內容被改過（`content_changed`）、現值不同 | 讀取之後資料變了 | 重讀，把新內容給使用者看，確認後再送。 |
 | 讀取之後被改過（`conflict`） | 頁籤、自訂物流的 `hash` 或 `baseline` 不同 | 重讀，把新內容給使用者看，確認後再送。 |
-| 送出了、還沒讀回結果（`uncertain`） | 已經送到 YS CART，但沒有拿到存檔結果、讀回沒有完成，或停在半路（例：商品名稱、描述等主欄位已存，頁籤或規格沒存好）；訊息會寫送出了什麼、讀回時看到什麼 | **先讀再決定。** 改既有資料：用訊息裡寫的讀取工具讀一次，比對要改的欄位，已經是要的值就不用再送，不是再送一次。新增或複製：沒有既有的那一筆可以讀，先用對應的列表工具找有沒有剛建立的那一筆（同名或編號最新的），找到就不要再送，找不到再送一次。把讀到的實際結果告訴使用者。 |
-| 被 YS CART 拒絕（`write_refused`） | YS CART 的規則不准這次修改 | 把訊息轉告使用者，不要換個方式硬改。 |
+| 送出了、還沒讀回結果（`uncertain`） | 已經送到 YS CART，但沒有拿到存檔結果（逾時、連線中斷、伺服器出錯、導到的頁面連不上）、讀回沒有完成，或停在半路（例：商品名稱、描述等主欄位已存，頁籤或規格沒存好）；訊息會寫送出了什麼、讀回時看到什麼 | **先讀再決定。** 改既有資料：用訊息裡寫的讀取工具讀一次，比對要改的欄位，已經是要的值就不用再送，還是原來的值再送一次。確認已經存好、前台卻還是舊的，用 cache-purge 清那一頁。新增或複製：沒有既有的那一筆可以讀，先用對應的列表工具找有沒有剛建立的那一筆（同名或編號最新的），找到就不要再送，找不到再送一次。把讀到的實際結果告訴使用者。 |
+| 被 YS CART 拒絕（`write_refused`） | YS CART 的規則不准這次修改，讀回要改的都還是原來的值；訊息裡「YS CART：」或「拒絕了這次…：」後面是它說的原因。一次處理好幾筆時，訊息會列出哪幾筆已經處理好、哪幾筆沒有 | 把原因轉告使用者，不要換個方式硬改。已經處理好的那幾筆不用再送。 |
+| 成功，但 `warnings` 寫「這些欄位沒有改到」 | 只改到一部分（例：訂單的帳單改了，收件人因為已經有物流單不能改；商店設定的電話改了，統一編號不合規則沒有存） | 分開告訴使用者哪些改好了、哪些沒有改到與原因，不要說全部改好了，也不要整批重送。 |
+| 成功，但 `warnings` 寫「存的值和送出的不同」、「讀回的值和送出的不同」或「讀回沒辦法比對」 | YS CART 存的是整理過的值或別的值（現在的值在 `readback.stored`；訂單沒有這一項，用 yscart-order-get 看，聯絡資料要帶 `include_pii: true`），或新增的規則列存檔後換了編號、比不出來 | 看現在的值：跟要的一樣就不用再送；不一樣就把 YS CART 說的原因告訴使用者，不要用同樣的值再送。 |
+| 成功，但 `warnings` 寫「頁面上有錯誤訊息」 | 這次要改的已經存好，YS CART 另外印了一句錯誤，說的多半是別的事（例：訂單取消了，物流單沒有跟著取消） | 告訴使用者改好了，再把那句話轉告使用者；`warnings` 叫你先讀一次的，先讀再說。不要因為那句話重送。 |
+| YS CART 後台停止了這次操作（`admin_die`） | YS CART 自己停下來，並寫明原因（例：欄位格式錯誤，未儲存） | 把原因告訴使用者，改好那個問題再送。 |
+| 連不到自己的後台（`loopback_failed`） | 網站連不上自己的後台，這次沒有送出 | 請網站管理員到「工具 → 網站健康狀態」檢查「回送要求」，修好再送。 |
 | 不安全的 HTML（`ys_mcp_unsafe_html`）、YS CART 不收的 HTML（`ys_mcp_yscart_html_rejected`） | 頁籤內容或標題、自訂物流名稱或說明、白標 Logo 或頁尾文字有不安全的寫法 | 照 `details` 拿掉那段，不要換寫法繞過。頁籤與自訂物流原本就有、沒動到的只會出現在 `warnings`；白標每次都整筆檢查。 |
 | 秘密或憑證欄位 | 想改的是金鑰、密碼或商店代號 | 告訴使用者這些只能在後台改。 |
 | 需要核准 | 已建立核准單 | 請使用者核准，核准後帶單號、用相同參數重送。 |

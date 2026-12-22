@@ -274,7 +274,7 @@ final class YSCartFormOps {
 	}
 
 	/**
-	 * 送出後才出現的提示（扣掉頁面上本來就有的常駐提示）。
+	 * 送出後才出現的提示（扣掉頁面上本來就有的常駐提示與說明文字），最多 YSCartAdmin::MAX_NOTICES 則。
 	 *
 	 * @param array<int, array{tone:string,text:string}> $before 送出前。
 	 * @param array<int, array{tone:string,text:string}> $after  送出後。
@@ -282,7 +282,7 @@ final class YSCartFormOps {
 	 */
 	public static function new_notices( array $before, array $after ): array {
 		$seen = array_map( static fn( $n ) => $n['text'], $before );
-		return array_values( array_filter( $after, static fn( $n ) => ! in_array( $n['text'], $seen, true ) ) );
+		return YSCartAdmin::limit( array_filter( $after, static fn( $n ) => ! in_array( $n['text'], $seen, true ) ) );
 	}
 
 	/**
@@ -290,13 +290,15 @@ final class YSCartFormOps {
 	 * 「儲存結果尚未確認」：品牌存完讀回對不上時同一頁重畫的那一句（YSBrandAdmin，新增時資料可能已經寫進去）。
 	 * 1.4.1：YS CART 3.0.5 起，這些情況一律改寫成「…時資料庫沒有正常回覆」（購物金活動、加價購活動、購物金事件規則、
 	 * 會員等級、折扣活動、分類、商品，以及優惠券與折扣活動的刪除停在半路），要先讀回核對，不能當成被拒。
+	 * 1.4.8：最後兩個是訂單收件資料、設定與列表批次操作的寫法（「儲存時沒有收到資料庫的完成回覆…」「沒有收到這次儲存的結果…」）。
 	 */
-	public const UNCERTAIN_MARKERS = [ '還不確定', '結果待確認', '可能已寫入', '可能已經寫入', '未能確認儲存', '儲存結果尚未確認', '資料庫沒有正常回覆' ];
+	public const UNCERTAIN_MARKERS = [ '還不確定', '結果待確認', '可能已寫入', '可能已經寫入', '未能確認儲存', '儲存結果尚未確認', '資料庫沒有正常回覆', '沒有收到資料庫的完成回覆', '沒有收到這次儲存的結果' ];
 
 	/**
 	 * 1.4.1：同一句裡明說這次什麼都沒做的（例：「取得訂閱處理權時資料庫沒有正常回覆，這次沒有變更」），不算可能已經寫入。
+	 * 1.4.8 加「這次沒有儲存」（「上一筆分類變更沒有收到資料庫的完成回覆，這次沒有儲存。」）。
 	 */
-	public const NOT_WRITTEN_MARKERS = [ '這次沒有變更', '這次沒有建立', '這次沒有送出' ];
+	public const NOT_WRITTEN_MARKERS = [ '這次沒有變更', '這次沒有建立', '這次沒有送出', '這次沒有儲存' ];
 
 	/**
 	 * 這句提示是不是在說「可能已經寫入、要另外核對」（純函式）。
@@ -324,18 +326,210 @@ final class YSCartFormOps {
 	 *
 	 * @param array<int, array{tone:string,text:string}> $notices 提示。
 	 * @param string                                     $what    做什麼。
+	 * @param string                                     $detail  讀回看到的事實（完整句子，1.4.8）：接在 YS CART 說的話後面。
 	 */
-	public static function failure( array $notices, string $what ): ?\WP_Error {
+	public static function failure( array $notices, string $what, string $detail = '' ): ?\WP_Error {
 		$text = YSCartAdmin::first_text( $notices, [ 'danger' ] );
 		if ( '' === $text ) {
 			return null;
 		}
 		foreach ( $notices as $n ) {
 			if ( 'danger' === $n['tone'] && self::is_uncertain_text( (string) $n['text'] ) ) {
-				return new \WP_Error( 'ys_mcp_yscart_uncertain', "YS CART 回報這次{$what}停在半路，可能已經寫入：{$n['text']} 請先用讀取工具重讀核對，不要直接再送一次。" );
+				return new \WP_Error( 'ys_mcp_yscart_uncertain', "YS CART 回報這次{$what}停在半路，可能已經寫入：" . self::with_detail( (string) $n['text'], $detail ) . ' 請先用讀取工具重讀核對，不要直接再送一次。' );
 			}
 		}
-		return new \WP_Error( 'ys_mcp_yscart_write_refused', "YS CART 拒絕了這次{$what}：{$text}" );
+		return new \WP_Error( 'ys_mcp_yscart_write_refused', "YS CART 拒絕了這次{$what}：" . self::with_detail( $text, $detail ) );
+	}
+
+	/**
+	 * YS CART 的一句話後面接上讀回看到的事實；那句沒有標點結尾就補句號（純函式，1.4.8）。
+	 *
+	 * @param string $text   YS CART 說的話。
+	 * @param string $detail 讀回看到的事實（可以是空字串）。
+	 */
+	private static function with_detail( string $text, string $detail ): string {
+		if ( '' === $detail ) {
+			return $text;
+		}
+		return $text . ( 1 === preg_match( '/[。！？.!?）」]$/u', $text ) ? '' : '。' ) . $detail;
+	}
+
+	/**
+	 * 說「可能已經寫入、要另外核對」的那一則（純函式，1.4.8）；沒有回空字串。
+	 * YS CART 3.0.5 起，紅字以外的提示都印成同一種灰字（tone＝info），所以除了「已儲存」的都看，不只看 warning；紅字的通常由 failure() 處理。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 * @param bool                                       $red     紅字也看（settled() 不經過 failure()）。
+	 */
+	public static function unsure_text( array $notices, bool $red = false ): string {
+		$skip = $red ? [ 'success' ] : [ 'success', 'danger' ];
+		foreach ( $notices as $n ) {
+			$text = (string) ( $n['text'] ?? '' );
+			if ( ! in_array( $n['tone'] ?? '', $skip, true ) && self::is_uncertain_text( $text ) ) {
+				return $text;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * YS CART 說的原因（接在錯誤訊息後面；純函式，1.4.8）；頁面上沒有新的提示、或只有單純的「已儲存」回空字串。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 */
+	public static function said( array $notices ): string {
+		$text = YSCartAdmin::reason( $notices );
+		return '' !== $text ? '（YS CART：' . $text . '）' : '';
+	}
+
+	/**
+	 * 讀回確認這次沒有照要的寫進去時回的錯誤（純函式，1.4.8）。頁面上有紅字：YS CART 說的話後面接 $detail；沒有紅字：$fact 與 $detail，
+	 * 後面接 YS CART 說的原因（3.0.5 起多數被拒的原因是灰字）。那句說可能已經寫入（unsure_text()）就回 ys_mcp_yscart_uncertain，不當成拒絕。
+	 *
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 * @param string                                     $what    做什麼（例：改訂單狀態）。
+	 * @param string                                     $fact    沒有做到什麼（完整句子）；有紅字時「YS CART 拒絕了…」已經說了，不重複。
+	 * @param string                                     $detail  讀回看到的事實（完整句子：哪幾筆改好了、現在的值…），兩種都會寫出來。
+	 */
+	public static function refused( array $notices, string $what, string $fact, string $detail = '' ): \WP_Error {
+		$fail = self::failure( $notices, $what, $detail );
+		if ( null !== $fail ) {
+			return $fail;
+		}
+		$fact  .= $detail;
+		$unsure = self::unsure_text( $notices );
+		if ( '' !== $unsure ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', "{$fact}（YS CART：{$unsure}）請先用讀取工具重讀核對，不要直接再送一次。" );
+		}
+		return new \WP_Error( 'ys_mcp_yscart_write_refused', $fact . self::said( $notices ) );
+	}
+
+	/**
+	 * 讀回之後，每個要改的欄位是哪一種情況（純函式，1.4.8）：
+	 * - changed：跟原來的值不同了；other 是其中跟送出的值也不同的（多半是 YS CART 整理過，也可能是它改存別的值）。
+	 * - kept：讀回還是原來的值，跟送出的不同。
+	 * - unread：沒辦法比對：讀回沒有這個欄位（新增的一列存檔後欄位編號會換），或沒有原來的值可以比、讀回又不是送出的值。
+	 * 送出的值跟原來一樣、讀回也沒有變的，四種都不算。
+	 *
+	 * @param array<string, mixed> $stored   讀回的值。
+	 * @param array<string, mixed> $changes  要改成的值。
+	 * @param array<string, mixed> $expected 原來的值。
+	 * @return array{changed: string[], other: string[], kept: string[], unread: string[]}
+	 */
+	public static function compare( array $stored, array $changes, array $expected ): array {
+		$out = [
+			'changed' => [],
+			'other'   => [],
+			'kept'    => [],
+			'unread'  => [],
+		];
+		foreach ( $changes as $name => $want ) {
+			$field = (string) $name;
+			if ( ! array_key_exists( $name, $stored ) ) {
+				$out['unread'][] = $field;
+				continue;
+			}
+			$hit = YSCartForm::same_value( $stored[ $name ], $want );
+			if ( ! array_key_exists( $name, $expected ) ) {
+				$out[ $hit ? 'changed' : 'unread' ][] = $field;
+			} elseif ( ! YSCartForm::same_value( $stored[ $name ], $expected[ $name ] ) ) {
+				$out['changed'][] = $field;
+				if ( ! $hit ) {
+					$out['other'][] = $field;
+				}
+			} elseif ( ! $hit ) {
+				$out['kept'][] = $field;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 欄位名稱列成一句（純函式，1.4.8）；最多列 10 個。
+	 *
+	 * @param string[] $fields 欄位名。
+	 */
+	private static function names( array $fields ): string {
+		return implode( '、', array_slice( $fields, 0, 10 ) ) . ( count( $fields ) > 10 ? ' 等 ' . count( $fields ) . ' 個' : '' );
+	}
+
+	/**
+	 * 重開後台表單讀回之後，這次的修改存好了沒有（純函式，1.4.8；優惠活動、分類、品牌與設定共用）。
+	 * 以讀回為準，YS CART 說的話只當原因：設定頁可以只擋下其中一欄、其他照存，紅字和「設定已儲存」會同時出現。
+	 * - YS CART 說可能已經寫入、讀回又不是每一欄都是要的：結果待確認。
+	 * - 有改到的：存好了；沒改到、存成別的值、沒辦法比對的欄位與 YS CART 說的原因放進 warnings。
+	 * - 要改的欄位都還是原來的值：被拒。
+	 * - 只有沒辦法比對的欄位（例如只新增規則列）：YS CART 有說存好（「已儲存」或導頁）、又沒有紅字才算存好；沒有就是被拒或結果待確認。
+	 *
+	 * @param array<string, mixed> $result   submit_form() 的結果，加上 readback()；讀回失敗的呼叫端先處理（read_error()）。
+	 * @param array<string, mixed> $changes  要改成的值。
+	 * @param array<string, mixed> $expected 原來的值。
+	 * @param string               $what     做了什麼（例：修改品牌 #5 的內容）。
+	 * @param string               $next     結果待確認時的下一步。
+	 * @return array{kept: string[], verified: bool, warnings: string[]}|\WP_Error 存好了：沒有改到的欄位、是不是每一欄讀回都是要的、要寫進回傳 warnings 的話。
+	 */
+	public static function settled( array $result, array $changes, array $expected, string $what, string $next ) {
+		$notices   = (array) ( $result['notices'] ?? [] );
+		$is        = self::compare( (array) ( $result['readback']['stored'] ?? [] ), $changes, $expected );
+		$red       = '' !== YSCartAdmin::first_text( $notices, [ 'danger' ] );
+		$moved     = self::redirected( $result );
+		$success   = YSCartAdmin::has_tone( $notices, 'success' );
+		$uncertain = static fn( string $why ): \WP_Error => new \WP_Error( 'ys_mcp_yscart_uncertain', "這次{$what}已經送出，{$why}{$next}" );
+
+		$seen  = [] !== $is['changed'] ? '讀回已經改到的：' . self::names( $is['changed'] ) . '。' : '';
+		$seen .= [] !== $is['kept'] ? '還是原來的值：' . self::names( $is['kept'] ) . '。' : '';
+		$seen .= [] !== $is['unread'] ? '讀回沒辦法比對：' . self::names( $is['unread'] ) . '。' : '';
+		$sure  = [] === $is['kept'] && [] === $is['other'] && [] === $is['unread'];
+		$text  = $sure ? '' : self::unsure_text( $notices, true );
+		if ( '' !== $text ) {
+			return $uncertain( "YS CART 回報儲存結果還沒確認（YS CART：{$text}）。{$seen}" );
+		}
+		if ( [] === $is['changed'] && [] !== $is['kept'] ) {
+			if ( [] !== $is['unread'] && ( $moved || $success ) ) {
+				return $uncertain( '但沒辦法確認有沒有全部存好' . self::said( $notices ) . "。{$seen}" );
+			}
+			// 有的設定頁值不合規則時照樣說「設定已儲存」，只是那一項不收。
+			return self::refused( $notices, $what, $success ? 'YS CART 回報已儲存，但沒有收下這次的值。' : 'YS CART 沒有儲存這次修改。', '重開後台讀回，要改的欄位都還是原來的值：' . self::names( $is['kept'] ) . '。' );
+		}
+		if ( [] === $is['changed'] && [] !== $is['unread'] && ( $red || ! ( $moved || $success ) ) ) {
+			if ( ! $moved && ! $success && '' !== YSCartAdmin::reason( $notices ) ) {
+				return self::refused( $notices, $what, 'YS CART 沒有儲存這次修改：沒有導到別的頁面，也沒有出現已儲存的提示。' );
+			}
+			return $uncertain( '但沒辦法確認有沒有存好' . self::said( $notices ) . "。{$seen}" );
+		}
+		if ( [] === $is['changed'] && [] === $is['unread'] && $red && ! $moved && ! $success ) {
+			return self::refused( $notices, $what, 'YS CART 沒有儲存這次修改。' ); // 送出的值本來就是現在的值：讀回一致不代表收下了。
+		}
+
+		$warnings = [];
+		if ( [] !== $is['kept'] ) {
+			$warnings[] = self::kept_note( $is['kept'], $notices );
+		}
+		if ( [] !== $is['other'] ) {
+			// 有紅字時多半是不合規則、改存別的值（例：Logo 不是圖片存成 0），不說是整理過。
+			$warnings[] = '這些欄位存的值和送出的不同（' . ( $red ? '' : 'YS CART 可能整理過，' ) . '現在的值看 readback.stored）：' . self::names( $is['other'] ) . '。' . ( [] === $is['kept'] ? self::said( $notices ) : '' );
+		}
+		if ( [] !== $is['unread'] ) {
+			$warnings[] = '這些欄位讀回沒辦法比對（新增的一列存檔後編號會換），請用讀取工具看一次，不要直接再送：' . self::names( $is['unread'] ) . '。' . ( [] === $is['kept'] && [] === $is['other'] ? self::said( $notices ) : '' );
+		}
+		if ( [] === $warnings && $red ) {
+			$warnings[] = self::landed_note( $notices, $moved );
+		}
+		return [
+			'kept'     => $is['kept'],
+			'verified' => $sure,
+			'warnings' => $warnings,
+		];
+	}
+
+	/**
+	 * 只有一部分欄位沒有改到時，給呼叫端的一句說明（放進 warnings；純函式，1.4.8）。
+	 *
+	 * @param string[]                                   $fields  還是原來的值的欄位（compare() 的 kept）。
+	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 */
+	public static function kept_note( array $fields, array $notices ): string {
+		return '這些欄位沒有改到，讀回還是原來的值：' . self::names( $fields ) . '。' . self::said( $notices );
 	}
 
 	/**
@@ -352,12 +546,19 @@ final class YSCartFormOps {
 	}
 
 	/**
-	 * 導到的那一頁有錯誤、但事實證明這次已經寫進去時，給呼叫端的一句說明（放進 warnings；純函式）。
+	 * 頁面上有錯誤、但事實證明這次已經寫進去時，給呼叫端的一句說明（放進 warnings；純函式）。
 	 *
 	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
+	 * @param bool                                       $moved   那一頁是不是存好後導到的（redirected()；1.4.8）；false＝同一頁重畫，或不知道有沒有導頁。
+	 * @param string                                     $seen    讀回確認了什麼、接下來怎麼做（完整句子，1.4.8）；空字串＝要改的欄位都讀回確認了。
 	 */
-	public static function landed_note( array $notices ): string {
-		return 'YS CART 存好後導到的頁面上有錯誤訊息：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . ' 這次的寫入已經讀回確認；這則訊息是導到的那一頁顯示的，請另外照它說的確認。';
+	public static function landed_note( array $notices, bool $moved = true, string $seen = '' ): string {
+		if ( '' === $seen ) {
+			$seen = $moved
+				? '這次的寫入已經讀回確認；這則訊息是導到的那一頁顯示的，請另外照它說的確認。'
+				: '這次要改的已經讀回確認；這則訊息說的可能是別的欄位，請另外照它說的確認。';
+		}
+		return ( $moved ? 'YS CART 存好後導到的頁面上有錯誤訊息：' : 'YS CART 存好後，頁面上有錯誤訊息：' ) . self::with_detail( YSCartAdmin::first_text( $notices, [ 'danger' ] ), $seen );
 	}
 
 	/**
@@ -389,12 +590,13 @@ final class YSCartFormOps {
 	/**
 	 * 讀回驗證：重開表單，比對每個改過的欄位（YS CART 可能會正規化，例如取整數）。
 	 * 重開表單讀不到時另外帶 read_error（原因）：讀回本身失敗，呼叫端回 ys_mcp_yscart_uncertain，不當成被拒（見 unread_error()）。
+	 * verified 只看比對得到的欄位；重開的表單上沒有的（新增的一列存檔後編號會換）另外列在 unread（1.4.8）。
 	 *
 	 * @param YSCartAdminSession   $session 工作階段。
 	 * @param string               $path    表單頁。
 	 * @param array<string, mixed> $match   表單條件。
 	 * @param array<string, mixed> $changes 改了什麼。
-	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[], read_error?:string}
+	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[], unread?:string[], read_error?:string}
 	 */
 	public static function readback( YSCartAdminSession $session, string $path, array $match, array $changes ): array {
 		$page = YSCartAdmin::load_form( $session, $path, $match );
@@ -408,21 +610,31 @@ final class YSCartFormOps {
 		}
 		$stored  = [];
 		$differs = [];
+		$unread  = [];
 		foreach ( $changes as $name => $want ) {
 			$f = $page['form']->field( (string) $name );
 			if ( null === $f ) {
-				continue; // 新列的欄位存檔後會換索引，交給呼叫端另外核。
+				if ( [] === $want ) {
+					$stored[ $name ] = []; // 一個都沒有（例如清空圖庫）時，後台不印這個欄位。
+				} else {
+					$unread[] = (string) $name;
+				}
+				continue;
 			}
 			$stored[ $name ] = self::is_secret( (string) $name, $f['type'] ) ? null : $f['value'];
 			if ( ! YSCartForm::same_value( $f['value'], $want ) ) {
 				$differs[] = (string) $name;
 			}
 		}
-		return [
+		$out = [
 			'verified' => [] === $differs,
 			'stored'   => $stored,
 			'differs'  => $differs,
 		];
+		if ( [] !== $unread ) {
+			$out['unread'] = $unread;
+		}
+		return $out;
 	}
 
 	/**

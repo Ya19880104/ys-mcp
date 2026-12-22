@@ -124,6 +124,12 @@ final class YSCartRecordTools {
 		return is_array( $row ) ? $row : null;
 	}
 
+	/** 剛才那次 row() 是不是讀取失敗（不是沒有這一筆，1.4.8）。 */
+	private static function read_failed(): bool {
+		global $wpdb;
+		return '' !== (string) $wpdb->last_error;
+	}
+
 	/* ───────────── 建立 ───────────── */
 
 	/**
@@ -169,14 +175,16 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		// 導到的頁面上有錯誤（例如列表讀不到資料）時先找新的那一筆，找到才不當成被拒（見 YSCartFormOps::redirected()）。
-		$fail = YSCartFormOps::failure( $result['notices'], '建立' . $def['label'] );
-		if ( null !== $fail && ! YSCartFormOps::redirected( $result ) ) {
+		// 導到的頁面上有錯誤（例如列表讀不到資料）時先找新的那一筆，找到才不當成被拒（見 YSCartFormOps::redirected()）；
+		// 沒有導頁、但同一頁也說已儲存的一樣（1.4.8）。
+		$fail  = YSCartFormOps::failure( $result['notices'], '建立' . $def['label'] );
+		$moved = YSCartFormOps::redirected( $result );
+		if ( null !== $fail && ! $moved && ! YSCartAdmin::has_tone( $result['notices'], 'success' ) ) {
 			// YS CART 說可能已經寫入（例：品牌「儲存結果尚未確認」）：先找這次建立的那一筆，免得呼叫端重複建立。
 			return 'ys_mcp_yscart_uncertain' === $fail->get_error_code() ? self::create_unconfirmed( $kind, $max_before, $result, $changes ) : $fail;
 		}
-		// 只有 warning 語氣、但說可能已經寫入（例：3.0.2 購物金活動「未能確認儲存，可能已寫入」）：不是存好了，不回成功，同上先找這次建立的那一筆。
-		if ( null === $fail && '' !== self::unsure_warning( $result['notices'] ) ) {
+		// 不是紅字、但說可能已經寫入（例：3.0.2 購物金活動「未能確認儲存，可能已寫入」）：不是存好了，不回成功，同上先找這次建立的那一筆。
+		if ( null === $fail && '' !== YSCartFormOps::unsure_text( $result['notices'] ) ) {
 			return self::create_unconfirmed( $kind, $max_before, $result, $changes );
 		}
 		// 這次建立的是哪一筆：先用導回網址帶的 id，再看回應頁表單上這次的 ID（品牌 brand_id、購物金活動 campaign_id），都要比送出前的最大 ID 大。
@@ -199,7 +207,7 @@ final class YSCartRecordTools {
 				return YSCartFormOps::unread_error( '建立' . $def['label'], $result['notices'], '讀' . $def['label'] . '的資料表找新的那一筆時，資料庫沒有正常回覆。', self::find_next( $kind, self::sent_name( $kind, $changes ) ) );
 			}
 			if ( $max <= $max_before ) {
-				return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有建立' . $def['label'] . self::hint( $result['notices'] ) . '。' );
+				return YSCartFormOps::refused( $result['notices'], '建立' . $def['label'], 'YS CART 沒有建立' . $def['label'] . '。' );
 			}
 			// YS CART 確認寫進去才導回 saved=1（見 saved_confirmed()）、比送出前新的剛好一筆：這次的那一筆一定比送出前新，新的又只有一筆，就是它。
 			// 不比名稱：YS CART 存名稱前會整理（sanitize_text_field：壓連續空白、去前後空白、< 轉義），存的名稱跟送的不一定一樣；品牌不會被硬刪。
@@ -223,7 +231,7 @@ final class YSCartRecordTools {
 			'notices' => $result['notices'],
 			'note'    => ! empty( $def['promotion'] ) ? '已建立為停用狀態；確認內容後用 yscart-promotion-set-active 啟用。' : '',
 		];
-		$warnings = null !== $fail ? [ YSCartFormOps::landed_note( $result['notices'] ) ] : [];
+		$warnings = null !== $fail ? [ YSCartFormOps::landed_note( $result['notices'], $moved, "{$def['label']} #{$id} 已經建立，但沒有逐欄比對，請用讀取工具讀一次 #{$id}，看有沒有哪一欄跟要的不同。" ) ] : [];
 		if ( $counted ) {
 			// 靠「新的剛好一筆」認定的那一筆：YS CART 存的名稱跟這次送的整理後（sent_name()）還是不一樣時，照實寫出存的名稱。
 			$stored = is_array( $out['record'] ) ? ( $out['record'][ $def['title'] ] ?? null ) : null;
@@ -297,42 +305,38 @@ final class YSCartRecordTools {
 					},
 					null
 				);
-				if ( is_wp_error( $res ) || ( null !== YSCartFormOps::failure( $res['notices'], '' ) && ! YSCartFormOps::redirected( $res ) ) ) {
-					return $res;
+				if ( ! is_wp_error( $res ) ) {
+					$res['readback'] = YSCartFormOps::readback( $s, $path, [ 'id' => $def['form'] ], $plan['changes'] );
 				}
-				$res['readback'] = YSCartFormOps::readback( $s, $path, [ 'id' => $def['form'] ], $plan['changes'] );
 				return $res;
 			}
 		);
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		// 導到的頁面上有錯誤時看讀回：讀回一致才不當成被拒（見 YSCartFormOps::redirected()）。
-		$fail = YSCartFormOps::failure( $result['notices'], '修改' . $def['label'] );
 		$what = '修改' . $def['label'] . ' #' . $plan['id'] . ' 的內容';
+		$next = self::update_next( $kind, $plan['id'] );
 		$read = YSCartFormOps::read_error( $result['readback'] ?? null );
 		if ( '' !== $read ) {
 			// 讀回本身失敗（重開表單讀不到）：不是被拒的證據，也沒有證明寫進去了，回 uncertain。
-			return YSCartFormOps::unread_error( $what, $result['notices'], $read, self::update_next( $kind, $plan['id'] ) );
+			return YSCartFormOps::unread_error( $what, $result['notices'], $read, $next );
 		}
-		if ( null !== $fail && true !== ( $result['readback']['verified'] ?? null ) ) {
-			// YS CART 說可能已經寫入（例：品牌「儲存結果尚未確認」）：回 uncertain，下一步照修改寫。
-			return 'ys_mcp_yscart_uncertain' === $fail->get_error_code()
-				? new \WP_Error( 'ys_mcp_yscart_uncertain', '這次' . $what . '已經送出，YS CART 回報儲存結果還沒確認（YS CART：' . YSCartAdmin::first_text( $result['notices'], [ 'danger' ] ) . '）。' . self::update_next( $kind, $plan['id'] ) )
-				: $fail;
+		$done = YSCartFormOps::settled( $result, $plan['changes'], $plan['expected'], $what, $next );
+		if ( is_wp_error( $done ) ) {
+			return $done;
 		}
-		YSCartFormOps::log( "YS MCP 修改{$def['label']} #{$plan['id']}", [ 'kind' => $kind, 'fields' => array_keys( $plan['changes'] ) ] );
+		YSCartFormOps::log( "YS MCP 修改{$def['label']} #{$plan['id']}", [ 'kind' => $kind, 'fields' => array_values( array_diff( array_map( 'strval', array_keys( $plan['changes'] ) ), $done['kept'] ) ) ] );
 		YSCartPageCache::site( $def['label'] );
 		$out = [
 			'kind'     => $kind,
 			'id'       => $plan['id'],
 			'updated'  => true,
-			'readback' => $result['readback'],
+			'readback' => array_merge( $result['readback'], [ 'verified' => $done['verified'] ] ),
 			'record'   => self::row( $kind, $plan['id'] ),
 			'notices'  => $result['notices'],
 		];
-		if ( null !== $fail ) {
-			$out['warnings'] = [ YSCartFormOps::landed_note( $result['notices'] ) ];
+		if ( [] !== $done['warnings'] ) {
+			$out['warnings'] = $done['warnings'];
 		}
 		return $out;
 	}
@@ -610,34 +614,58 @@ final class YSCartRecordTools {
 						if ( is_wp_error( $one ) ) {
 							return $one;
 						}
-						$notices = array_merge( $notices, $one['notices'] );
+						$notices = array_merge( $notices, self::about( $id, count( $plan['rows'] ), $one['notices'] ) );
 					}
 					return [ 'notices' => $notices ];
 				}
 			);
 		}
-		if ( is_wp_error( $res ) ) {
-			return $res;
-		}
-		$after = [];
-		$wrong = [];
-		foreach ( array_keys( $plan['rows'] ) as $id ) {
-			$row          = self::row( $kind, $id );
-			$after[ $id ] = null === $row ? null : ! empty( $row['is_active'] );
-			if ( $after[ $id ] !== $to ) {
+		$wrong  = [];
+		$moved  = [];
+		$unread = [];
+		foreach ( $plan['rows'] as $id => $was ) {
+			$row = self::row( $kind, $id );
+			if ( null === $row && self::read_failed() ) {
+				$unread[] = $id; // 1.4.8：讀不到不等於沒有改到。
+				continue;
+			}
+			$now = null === $row ? null : ! empty( $row['is_active'] );
+			if ( $now !== $to ) {
 				$wrong[] = $id;
 			}
+			if ( null !== $now && $now !== ! empty( $was['is_active'] ) ) {
+				$moved[] = $id;
+			}
+		}
+		if ( [] !== $moved ) {
+			YSCartPageCache::site( $def['label'] ); // 1.4.8：只改好一部分就出錯的也要清。
+		}
+		$state = $to ? '啟用' : '停用';
+		$tally = self::tally(
+			[
+				'已經' . $state . '的'   => $moved,
+				'沒有' . $state . '的'   => $wrong,
+				'讀不到、還沒確認的' => $unread,
+			]
+		);
+		if ( is_wp_error( $res ) ) {
+			return [] === $moved ? $res : new \WP_Error( $res->get_error_code(), $res->get_error_message() . '讀回時' . $tally, $res->get_error_data() );
+		}
+		if ( [] !== $unread ) {
+			return YSCartFormOps::unread_error( '改' . $def['label'] . '狀態', $res['notices'], '讀' . $def['label'] . '的資料表時資料庫沒有正常回覆。' . $tally, '請先用列表工具看現在的狀態，還沒改到的再送。' );
 		}
 		if ( [] !== $wrong ) {
-			return YSCartFormOps::failure( $res['notices'], '改' . $def['label'] . '狀態' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有把這些' . $def['label'] . '改成' . ( $to ? '啟用' : '停用' ) . '：#' . implode( '、#', $wrong ) . self::hint( $res['notices'] ) );
+			return YSCartFormOps::refused( self::concerning( $res['notices'], $wrong ), $state . $def['label'], 'YS CART 沒有' . ( [] === $moved ? '' : '全部' ) . $state . '。', $tally );
 		}
 		YSCartFormOps::log( 'YS MCP ' . ( $to ? '啟用' : '停用' ) . $def['label'], [ 'kind' => $kind, 'ids' => array_keys( $plan['rows'] ) ] );
-		YSCartPageCache::site( $def['label'] );
-		return [
-			'kind'   => $kind,
-			'active' => $to,
-			'ids'    => array_keys( $plan['rows'] ),
-		];
+		return self::with_red(
+			[
+				'kind'   => $kind,
+				'active' => $to,
+				'ids'    => array_keys( $plan['rows'] ),
+			],
+			$res['notices']
+		);
 	}
 
 	/**
@@ -723,28 +751,115 @@ final class YSCartRecordTools {
 						if ( is_wp_error( $one ) ) {
 							return $one;
 						}
-						$notices = array_merge( $notices, $one );
+						$notices = array_merge( $notices, self::about( $id, count( $plan['rows'] ), $one ) );
 					}
 					return [ 'notices' => $notices ];
 				}
 			);
 		}
+		$said   = is_wp_error( $res ) ? [] : $res['notices'];
+		$out    = [];
+		$moved  = [];
+		$left   = [];
+		$unread = [];
+		foreach ( $plan['rows'] as $id => $was ) {
+			$row = self::row( $kind, $id );
+			if ( null === $row && self::read_failed() ) {
+				$unread[] = $id; // 讀不到不等於刪掉了。
+				continue;
+			}
+			$out[ $id ] = self::delete_outcome( $kind, $row );
+			if ( null === $row || ( empty( $row['is_active'] ) && ! empty( $was['is_active'] ) ) ) {
+				$moved[] = $id;
+			} elseif ( 'kept' === $out[ $id ] || YSCartAdmin::has_tone( self::concerning( $said, [ $id ] ), 'danger' ) ) {
+				$left[] = $id; // 1.4.8：本來就停用的，頁面上有錯誤時不能當成 YS CART 保留並停用。
+			}
+		}
+		if ( [] !== $moved ) {
+			YSCartPageCache::site( $def['label'] ); // 1.4.8：只刪掉一部分就出錯的也要清。
+		}
+		$tally = self::tally(
+			[
+				'已經刪除或停用的'   => $moved,
+				'沒有刪除的'         => $left,
+				'讀不到、還沒確認的' => $unread,
+			]
+		);
 		if ( is_wp_error( $res ) ) {
-			return $res;
+			return [] === $moved ? $res : new \WP_Error( $res->get_error_code(), $res->get_error_message() . '讀回時' . $tally, $res->get_error_data() );
 		}
-		$out = [];
-		foreach ( array_keys( $plan['rows'] ) as $id ) {
-			$out[ $id ] = self::delete_outcome( $kind, self::row( $kind, $id ) );
+		if ( [] !== $unread ) {
+			return YSCartFormOps::unread_error( '刪除' . $def['label'], $res['notices'], '讀' . $def['label'] . '的資料表時資料庫沒有正常回覆。' . $tally, '請先用列表工具看還在不在，不要直接再刪一次。' );
 		}
-		if ( in_array( 'kept', $out, true ) ) {
-			return YSCartFormOps::failure( $res['notices'], '刪除' . $def['label'] ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有刪除部分' . $def['label'] . '：' . wp_json_encode( $out, JSON_UNESCAPED_UNICODE ) . self::hint( $res['notices'] ) );
+		if ( [] !== $left ) {
+			return YSCartFormOps::refused( self::concerning( $res['notices'], $left ), '刪除' . $def['label'], 'YS CART 沒有' . ( [] === $moved ? '' : '全部' ) . '刪除。', $tally );
 		}
 		YSCartFormOps::log( "YS MCP 刪除{$def['label']}", [ 'kind' => $kind, 'result' => $out ] );
-		YSCartPageCache::site( $def['label'] );
-		return [
-			'kind'   => $kind,
-			'result' => $out,
-		];
+		return self::with_red(
+			[
+				'kind'   => $kind,
+				'result' => $out,
+			],
+			$res['notices']
+		);
+	}
+
+	/**
+	 * 啟用、停用、刪除都讀回確認了，頁面上卻有紅字（例：活動已啟用，但通知信沒有寄出）：那幾句放進 notices 與 warnings，不能不見（1.4.8）。
+	 *
+	 * @param array<string, mixed>                               $out     回傳內容。
+	 * @param array<int, array{tone:string,text:string,id?:int}> $notices 送出後才出現的提示。
+	 * @return array<string, mixed>
+	 */
+	private static function with_red( array $out, array $notices ): array {
+		if ( YSCartAdmin::has_tone( $notices, 'danger' ) ) {
+			$out['notices']  = $notices;
+			$out['warnings'] = [ YSCartFormOps::landed_note( $notices, false, '這次的每一筆都已經讀回確認；請把這則訊息告訴使用者，照它說的確認。' ) ];
+		}
+		return $out;
+	}
+
+	/**
+	 * 一次處理好幾筆時，每一筆讀回的結果列成幾句（純函式，1.4.8）；沒有的那一種不寫。
+	 *
+	 * @param array<string, int[]> $groups 說法 → ID。
+	 */
+	private static function tally( array $groups ): string {
+		$out = '';
+		foreach ( $groups as $label => $ids ) {
+			$out .= [] === $ids ? '' : $label . '：#' . implode( '、#', $ids ) . '。';
+		}
+		return $out;
+	}
+
+	/**
+	 * 一筆一筆送出時，提示記下是哪一筆、前面標出編號（純函式，1.4.8）；只有一筆就不標。
+	 *
+	 * @param int                                        $id      ID。
+	 * @param int                                        $total   這次一共幾筆。
+	 * @param array<int, array{tone:string,text:string}> $notices 這一筆的提示。
+	 * @return array<int, array{tone:string,text:string,id?:int}>
+	 */
+	private static function about( int $id, int $total, array $notices ): array {
+		return $total < 2 ? $notices : array_map(
+			static fn( array $n ): array => [
+				'tone' => $n['tone'],
+				'text' => "#{$id} {$n['text']}",
+				'id'   => $id,
+			],
+			$notices
+		);
+	}
+
+	/**
+	 * 跟這幾筆有關的提示（純函式，1.4.8）：about() 標了別筆的不算，一次送出好幾筆、沒有標的都算。
+	 *
+	 * @param array<int, array{tone:string,text:string,id?:int}> $notices 提示。
+	 * @param int[]                                              $ids     ID。
+	 * @return array<int, array{tone:string,text:string,id?:int}>
+	 */
+	private static function concerning( array $notices, array $ids ): array {
+		return array_values( array_filter( $notices, static fn( array $n ): bool => ! isset( $n['id'] ) || in_array( $n['id'], $ids, true ) ) );
 	}
 
 	/* ───────────── 分類、品牌（固定 kind 的工具） ───────────── */
@@ -1003,7 +1118,7 @@ final class YSCartRecordTools {
 			return new \WP_Error( 'ys_mcp_yscart_form_missing', 'YS CART 後台列表上找不到 #' . ( $args['id'] ?? '' ) . ' 的刪除連結。' );
 		}
 		$before = YSCartAdmin::notices( $res['body'] );
-		$next   = $s->get( $link );
+		$next   = $s->press( $link );
 		if ( is_wp_error( $next ) ) {
 			return $next;
 		}
@@ -1086,7 +1201,7 @@ final class YSCartRecordTools {
 		$def   = self::KINDS[ $kind ];
 		$label = $def['label'];
 		$said  = YSCartAdmin::first_text( (array) ( $result['notices'] ?? [] ), [ 'danger' ] );
-		$head  = 'YS CART 回報這次建立' . $label . '的儲存結果還沒確認（YS CART：' . ( '' !== $said ? $said : self::unsure_warning( (array) ( $result['notices'] ?? [] ) ) ) . '）。';
+		$head  = 'YS CART 回報這次建立' . $label . '的儲存結果還沒確認（YS CART：' . ( '' !== $said ? $said : YSCartFormOps::unsure_text( (array) ( $result['notices'] ?? [] ) ) ) . '）。';
 		$id    = self::form_id( $kind, $result );
 		$sent  = self::sent_name( $kind, $changes );
 		if ( $id > 0 ) {
@@ -1278,14 +1393,14 @@ final class YSCartRecordTools {
 		$sent = '這次建立' . $label . '已經送出，';
 		$qid  = (int) ( $result['query']['id'] ?? 0 );
 		if ( null !== $fail ) {
-			$why = $sent . '導到的頁面上有錯誤訊息（YS CART：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . '）。';
+			$why = $sent . ( $moved ? '導到的頁面上' : '送出後的頁面上' ) . '有錯誤訊息（YS CART：' . YSCartAdmin::first_text( $notices, [ 'danger' ] ) . '）。';
 		} elseif ( $moved && array_key_exists( 'id', (array) ( $result['query'] ?? [] ) ) ) {
 			// 網址上的 ID 比送出前的最大 ID 大卻走到這裡：是讀回那一筆對不上名稱、沒有採用（見 url_id_unchecked()）。
 			$why = $sent . 'YS CART 導回的網址上帶的 ID 是 ' . $qid . ( $qid > $floor
 				? '，這版 YS CART 存檔不檢查有沒有寫進去，網址上的 ID 可能是舊的；' . ( '' === $name ? '這次送出的欄位裡沒有名稱，沒辦法核對那一筆' : '讀回那一筆，沒有對上這次送的名稱' ) . '，不當成這次建立的。'
 				: '，不是新紀錄的編號。' );
 		} elseif ( ! $moved && ! YSCartAdmin::has_tone( $notices, 'success' ) ) {
-			$why = $sent . 'YS CART 沒有導到別的頁面，也沒有出現已儲存的提示' . self::hint( $notices ) . '。';
+			$why = $sent . 'YS CART 沒有導到別的頁面，也沒有出現已儲存的提示' . YSCartFormOps::said( $notices ) . '。';
 		} elseif ( ( null === $named || $named <= 0 ) && ! self::saved_confirmed( $result ) ) {
 			// YS CART 說存好了，但有的版本存檔不檢查有沒有寫進去：用這次的名稱讀不到（或沒送名稱、讀資料表失敗）就不回已建立。
 			// YS CART 確認寫進去才導回的 saved=1（見 saved_confirmed()）不看這一道。
@@ -1321,20 +1436,6 @@ final class YSCartRecordTools {
 			$out['candidate'] = $max;
 		}
 		return $out;
-	}
-
-	/**
-	 * warning 語氣、但說可能已經寫入的那句提示（例：3.0.2 購物金活動「未能確認儲存，可能已寫入」；純函式）。沒有回空字串。
-	 *
-	 * @param array<int, array{tone:string,text:string}> $notices 送出後才出現的提示。
-	 */
-	private static function unsure_warning( array $notices ): string {
-		foreach ( $notices as $n ) {
-			if ( 'warning' === ( $n['tone'] ?? '' ) && YSCartFormOps::is_uncertain_text( (string) ( $n['text'] ?? '' ) ) ) {
-				return (string) $n['text'];
-			}
-		}
-		return '';
 	}
 
 	/**
@@ -1390,15 +1491,5 @@ final class YSCartRecordTools {
 	private static function kind_of( $input, ?string $fixed ) {
 		$kind = $fixed ?? ( is_array( $input ) ? (string) ( $input['kind'] ?? '' ) : '' );
 		return isset( self::KINDS[ $kind ] ) ? $kind : new \WP_Error( 'ys_mcp_invalid_input', 'kind 只能是：' . implode( '、', array_keys( self::KINDS ) ) . '。' );
-	}
-
-	/**
-	 * 提示文字。
-	 *
-	 * @param array<int, array{tone:string,text:string}> $notices 提示。
-	 */
-	private static function hint( array $notices ): string {
-		$t = YSCartAdmin::first_text( $notices, [ 'danger', 'warning', 'info' ] );
-		return '' !== $t ? '（YS CART：' . $t . '）' : '';
 	}
 }

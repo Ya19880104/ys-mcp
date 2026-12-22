@@ -452,6 +452,7 @@ final class YSCartWriteTools {
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：刪除剛建立的 YS CART 商品失敗 ' . get_class( $e ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 		}
+		YSCartPageCache::product( $id ); // 1.4.8：刪掉草稿會換商品目錄的版本，不能因此清整站。
 		if ( ! YSProduct::find( $id ) ) {
 			return '剛建立的商品 #' . $id . ' 已刪除。';
 		}
@@ -497,19 +498,17 @@ final class YSCartWriteTools {
 	}
 
 	/**
-	 * 清商品頁的頁面快取（還原後；工具回錯誤時呼叫端不會自動清）。找不到商品網址就清整站。
+	 * 還原之後標記商品要清的頁面快取，工具結束時由 YSCachePurger::end() 清（1.4.7 起回錯誤時也清）。
+	 * 1.4.8 以前在這裡直接清一個網址：網址代稱是中文的商品連到商店頁加 ?product=，那種網址清不到；沒有人看得到的草稿也寫成已清。
 	 *
-	 * @param object $row 商品列。
-	 * @return string 給 AI 的說明。
+	 * @param object $row       商品列。
+	 * @param bool   $page_only 只影響商品頁自己的變更（頁籤）。
+	 * @return string 給 AI 的說明；沒有人看得到的商品回空字串。
 	 */
-	public static function purge_product( object $row ): string {
-		$url = YSCartPageCache::product_url( $row );
-		try {
-			\YangSheep\MCP\Tools\YSCachePurger::report( [], '' === $url, '' === $url ? [] : [ $url ] );
-		} catch ( \Throwable $e ) {
-			return '清頁面快取時出錯，請手動清商品頁的快取。';
-		}
-		return '已清' . ( '' === $url ? '整站' : '商品頁' ) . '的頁面快取。';
+	public static function purge_product( object $row, bool $page_only = false ): string {
+		$id = (int) ( $row->id ?? 0 );
+		$page_only ? YSCartPageCache::product_page( $id ) : YSCartPageCache::product( $id );
+		return YSCartPageCache::is_visible( $row ) ? '商品頁的頁面快取會一起清掉。' : '';
 	}
 
 	/* ───────────── 14. product-price-update ───────────── */

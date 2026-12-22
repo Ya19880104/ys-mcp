@@ -320,8 +320,7 @@ final class YSCartTabTools {
 		}
 		$success = YSCartAdmin::has_tone( $result['notices'], 'success' );
 		if ( ! $check['verified'] && ! $success && ( $check['structural'] || $unreadable ) ) {
-			$hint = YSCartAdmin::first_text( $result['notices'], $unreadable ? [ 'danger', 'warning', 'info', 'neutral' ] : [ 'warning', 'info', 'neutral' ] );
-			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改（讀回的頁籤和送出的不同）' . ( '' !== $hint ? '（YS CART：' . $hint . '）' : '' ) . '。請用 yscart-global-tabs-get 重讀。' );
+			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改（讀回的頁籤和送出的不同）' . YSCartFormOps::said( $result['notices'] ) . '。請用 yscart-global-tabs-get 重讀。' );
 		}
 		// 1.4.0 複審 D1：實際存下的頁籤標題、內容再檢查一次會讀資料的短代碼（YS CART 存檔依綁定帳號權限過濾之後才拼出來的）。
 		// 基準：寫入前資料表裡的列與送出的列。有新的就換回寫入前的列（讀回核對）並清整站的頁面快取（全站頁籤出現在每個商品頁）。
@@ -758,7 +757,7 @@ final class YSCartTabTools {
 		$now   = self::product_read( $id );
 		$ok    = ! is_wp_error( $now ) && hash_equals( (string) ( $old['baseline'] ?? '' ), (string) $now['state']['baseline'] );
 		$row   = class_exists( '\YangSheep\Ecommerce\Models\YSProduct' ) ? \YangSheep\Ecommerce\Models\YSProduct::find( $id ) : null;
-		$purge = is_object( $row ) ? YSCartWriteTools::purge_product( $row ) : '';
+		$purge = is_object( $row ) ? YSCartWriteTools::purge_product( $row, true ) : '';
 		if ( $ok ) {
 			return '已換回寫入前的頁籤（讀回核對過）。' . $purge;
 		}
@@ -1719,7 +1718,7 @@ final class YSCartTabTools {
 	 * @return \WP_Error|string
 	 */
 	public static function product_unsaved( array $notices, array $lines, string $before, string $want, $after ) {
-		$text = YSCartAdmin::first_text( $notices, [ 'danger', 'warning', 'info' ] );
+		$text = YSCartAdmin::reason( $notices );
 		if ( '' === $text ) {
 			$text = implode( ' ', array_map( 'strval', $lines ) );
 		}

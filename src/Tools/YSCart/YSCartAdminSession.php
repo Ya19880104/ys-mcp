@@ -153,7 +153,17 @@ final class YSCartAdminSession {
 		foreach ( $pairs as $pair ) {
 			$parts[] = rawurlencode( (string) $pair[0] ) . '=' . rawurlencode( (string) $pair[1] );
 		}
-		return $this->request( 'POST', $url, implode( '&', $parts ), $referer );
+		return $this->request( 'POST', $url, implode( '&', $parts ), $referer, true );
+	}
+
+	/**
+	 * 按下後台的動作連結（複製、刪除、還原：GET，但會寫入；1.4.8）。
+	 *
+	 * @param string $url 完整網址（必須是本站後台）。
+	 * @return array{code:int, body:string, location:string}|\WP_Error
+	 */
+	public function press( string $url ) {
+		return $this->request( 'GET', $url, null, '', true );
 	}
 
 	/**
@@ -224,15 +234,34 @@ final class YSCartAdminSession {
 	}
 
 	/**
+	 * 請求失敗時，內容是不是根本沒有送出去（純函式，1.4.8）：網址解析、連線、憑證或加密交握失敗，或 WordPress 不准連線。
+	 * 其他的（等回應逾時、連線中斷、看不懂的錯誤）都當成可能已經送到。有 cURL 錯誤碼就照錯誤碼：訊息裡的「timed out」不可靠
+	 * （例：55、56 是送出或接收途中斷線，後面也可能接 Connection timed out）；只有 28（逾時）要看是停在哪一段。
+	 *
+	 * @param \WP_Error $error wp_remote_request() 的錯誤。
+	 */
+	public static function never_sent( \WP_Error $error ): bool {
+		if ( in_array( $error->get_error_code(), [ 'http_request_not_executed', 'http_failure' ], true ) ) {
+			return true;
+		}
+		$text = $error->get_error_message();
+		if ( 1 === preg_match( '/cURL error (\d+)/i', $text, $m ) && 28 !== (int) $m[1] ) {
+			return in_array( (int) $m[1], [ 1, 3, 4, 5, 6, 7, 35, 51, 53, 54, 58, 59, 60, 66, 77, 82, 83, 90, 91 ], true );
+		}
+		return 1 === preg_match( '/Failed to connect|Could ?n[o\']t (?:connect|resolve)|Connection refused|(?:Connection|Resolving|connect\(\)) timed out|(?:SSL )?connection timeout/i', $text );
+	}
+
+	/**
 	 * 送出 loopback 請求。
 	 *
 	 * @param string      $method  GET／POST。
 	 * @param string      $url     網址。
 	 * @param string|null $body    本文。
 	 * @param string      $referer Referer。
+	 * @param bool        $writes  這個請求會不會寫入（送出表單、按下動作連結）。
 	 * @return array{code:int, body:string, location:string}|\WP_Error
 	 */
-	private function request( string $method, string $url, ?string $body, string $referer ) {
+	private function request( string $method, string $url, ?string $body, string $referer, bool $writes = false ) {
 		if ( $this->closed ) {
 			return new \WP_Error( 'ys_mcp_yscart_session_closed', 'YS CART 後台的工作階段已經結束。' );
 		}
@@ -271,6 +300,13 @@ final class YSCartAdminSession {
 		}
 		$res = wp_remote_request( $url, $args );
 		if ( is_wp_error( $res ) ) {
+			if ( $writes && ! self::never_sent( $res ) ) {
+				// 1.4.8：連上了、內容送出去了，只是沒等到回應：不能說「連不到」，YS CART 可能已經寫入。
+				return new \WP_Error(
+					'ys_mcp_yscart_uncertain',
+					'這次的內容已經送到 YS CART 後台，但等了 ' . self::TIMEOUT . ' 秒沒有收到回應，或連線中斷，不知道有沒有存好。YS CART 可能還在處理，請等一兩分鐘再確認。' . YSCartAdmin::SENT_NEXT
+				);
+			}
 			return new \WP_Error(
 				'ys_mcp_yscart_loopback_failed',
 				'網站連不到自己的後台（loopback 請求失敗），YS CART 後台寫入工具無法使用。請網站管理員到「工具 → 網站健康狀態」檢查「回送要求」。'

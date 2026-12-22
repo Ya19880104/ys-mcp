@@ -165,7 +165,7 @@ final class YSCartCustomerTools {
 		}
 		$after = (string) $now;
 		if ( substr( $after, 0, 10 ) !== $birthday ) {
-			return $fail ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有更新生日' . ( [] !== $res['notices'] ? '（YS CART：' . $res['notices'][0]['text'] . '）' : '' ) . '。' );
+			return YSCartFormOps::refused( $res['notices'], '修改生日', 'YS CART 沒有更新生日。' );
 		}
 		YSCartFormOps::log( "YS MCP 修改會員 #{$cid} 生日", [ 'customer_id' => $cid ] );
 		$out = [

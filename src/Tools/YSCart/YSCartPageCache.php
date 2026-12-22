@@ -9,6 +9,7 @@
  *   訂單丟垃圾桶當場補回的庫存也算，見 with_order_stock()。
  * - 隱藏的商品不在列表上、有連結的人才看得到：只清商品自己的頁。草稿、私人、垃圾桶裡的沒有人看得到，不清。
  * - 商品已經存了一部分才失敗：工具在回錯誤之前先標記，YSCachePurger::end() 照樣清。
+ * - 送出了、但沒有拿到結果（結果待確認）：照工具改的東西清，見 unsure()（1.4.8）。
  * - 設定、優惠活動、分類、品牌、物流、全站頁籤：清整站。
  *
  * @package YangSheep\MCP\Tools\YSCart
@@ -35,7 +36,7 @@ final class YSCartPageCache {
 		YSCachePurger::settle_option( self::CATALOG_OPTION );
 		$seen = [];
 		foreach ( array_filter( [ $was, YSCartProductTools::fresh_product( $id ) ] ) as $row ) {
-			if ( in_array( (string) ( $row->status ?? '' ), self::visible_states(), true ) ) {
+			if ( self::is_visible( $row ) ) {
 				$seen[ (string) $row->status ][] = $row;
 			}
 		}
@@ -117,7 +118,7 @@ final class YSCartPageCache {
 	public static function product_page( int $id ): void {
 		YSCachePurger::settle_option( self::CATALOG_OPTION );
 		$row = YSCartProductTools::fresh_product( $id );
-		if ( $row && in_array( (string) ( $row->status ?? '' ), self::visible_states(), true ) ) {
+		if ( $row && self::is_visible( $row ) ) {
 			self::pages( $row );
 		}
 	}
@@ -158,10 +159,53 @@ final class YSCartPageCache {
 		return array_values( array_unique( array_filter( $urls ) ) );
 	}
 
-	/** 打得開商品頁的狀態（跟 YS CART 可以購買的狀態一樣：上架、隱藏）。 */
-	private static function visible_states(): array {
+	/**
+	 * 這個商品有沒有人看得到：打得開商品頁的狀態（跟 YS CART 可以購買的狀態一樣：上架、隱藏）。
+	 *
+	 * @param object $row 商品列。
+	 */
+	public static function is_visible( object $row ): bool {
 		$model = '\YangSheep\Ecommerce\Models\YSProduct';
-		return is_callable( [ $model, 'purchasable_statuses' ] ) ? (array) $model::purchasable_statuses() : [ 'publish', 'hidden' ];
+		$open  = is_callable( [ $model, 'purchasable_statuses' ] ) ? (array) $model::purchasable_statuses() : [ 'publish', 'hidden' ];
+		return in_array( (string) ( $row->status ?? '' ), $open, true );
+	}
+
+	/**
+	 * YS CART 工具回「結果待確認」（送出了、沒有拿到結果）時，照這個工具改的東西標記要清哪些頁（1.4.8）：
+	 * - 訂單、會員、發票：公開頁面上看不到，不清（當場補回的庫存由 with_order_stock() 標記）。
+	 * - 新增、複製的商品是草稿，新增的優惠一律停用，還原、永久刪除的商品本來在垃圾桶：沒有人看得到，不清。
+	 * - 改既有商品的內容、價格、庫存、規格：照 product()；頁籤只在商品自己的頁上。隱藏的商品改網址代稱：改之前的網址已經不知道了，照整站算。
+	 *   改上下架、丟垃圾桶看不出原本是不是上架，照整站算。
+	 * - 批次上架：每一列自己標記過了（YSCartImportRunner::run_row()），什麼都沒標記就是沒有人看得到的商品，不清。
+	 *
+	 * @param string $ability ability 名稱。
+	 * @param mixed  $input   這次的輸入。
+	 * @return bool 是不是處理好了；false＝不是這裡認得的（設定、優惠、分類、全站頁籤、別的工具），由呼叫端清整站。
+	 */
+	public static function unsure( string $ability, $input ): bool {
+		if ( in_array( $ability, [ 'ys-mcp/yscart-products-import', 'ys-mcp/yscart-promotion-create' ], true ) ) {
+			return true;
+		}
+		if ( 1 !== preg_match( '#^ys-mcp/yscart-(order|customer|invoice|product)-([a-z-]+)$#', $ability, $m ) ) {
+			return false;
+		}
+		if ( 'product' !== $m[1] || in_array( $m[2], [ 'create', 'duplicate', 'restore', 'delete' ], true ) ) {
+			return true;
+		}
+		$input = is_array( $input ) ? $input : [];
+		$id    = (int) ( $input['product_id'] ?? 0 );
+		$row   = in_array( $m[2], [ 'status-update', 'trash' ], true ) ? null : YSCartProductTools::fresh_product( $id );
+		if ( ! $row ) {
+			return false;
+		}
+		if ( 'tabs-update' === $m[2] ) {
+			self::product_page( $id );
+		} elseif ( self::is_visible( $row ) && ( isset( $input['slug'] ) || isset( $input['fields']['slug'] ) ) ) {
+			self::site( '商品' );
+		} else {
+			self::product( $id );
+		}
+		return true;
 	}
 
 	/**

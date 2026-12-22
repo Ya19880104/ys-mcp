@@ -208,18 +208,36 @@ final class YSCartOrderTools {
 			return $res;
 		}
 		$after = self::fresh( $id );
-		if ( (string) ( $after->status ?? '' ) !== $to ) {
-			return YSCartFormOps::failure( $res['notices'], '改訂單狀態' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有改這張訂單的狀態（現在是 ' . YSCartEnv::status_label( (string) ( $after->status ?? '' ) ) . '）。' . self::hint( $res['notices'] ) );
+		if ( ! $after ) {
+			return YSCartFormOps::unread_error( '改訂單 #' . $id . ' 的狀態', $res['notices'], '讀不到這張訂單。', '請先用 yscart-order-get（order_id=' . $id . '）看現在的狀態：已經是要的就不用再送；還是原來的再送一次。' );
+		}
+		$now      = (string) ( $after->status ?? '' );
+		$warnings = [];
+		if ( $now !== $to ) {
+			$detail = '訂單現在是「' . YSCartEnv::status_label( $now ) . '」。';
+			if ( $now === (string) $plan['order']->status || ! YSCartAdmin::has_tone( $res['notices'], 'success' ) ) {
+				return YSCartFormOps::refused( $res['notices'], '改訂單狀態', '訂單沒有變成「' . YSCartEnv::status_label( $to ) . '」。', $detail );
+			}
+			// 1.4.8：YS CART 說改好了，但接著又變成別的狀態（例：開了「純數位訂單付款後自動完成」）：不是被拒，照現在的狀態回。
+			$warnings[] = 'YS CART 回報狀態已更新成「' . YSCartEnv::status_label( $to ) . '」，讀回時' . $detail . '可能是 YS CART 接著自動改的，或有人同時改了。';
+		}
+		if ( YSCartAdmin::has_tone( $res['notices'], 'danger' ) ) {
+			// 1.4.8：狀態改好了，另有店家要處理的事（例：訂單已取消，但物流單已進入配送、沒有跟著取消）。
+			$warnings[] = YSCartFormOps::landed_note( $res['notices'], false, '訂單現在是「' . YSCartEnv::status_label( $now ) . '」（已經讀回確認）；請把這則訊息告訴使用者，照它說的處理。' );
 		}
 		YSCartFormOps::log( "YS MCP 改訂單 #{$id} 狀態", [ 'order_id' => $id, 'from' => (string) $plan['order']->status, 'to' => $to ] );
-		return [
+		$out = [
 			'order_id'     => $id,
 			'order_number' => (string) ( $after->order_number ?? '' ),
 			'from'         => (string) $plan['order']->status,
-			'status'       => $to,
-			'status_label' => YSCartEnv::status_label( $to ),
+			'status'       => $now,
+			'status_label' => YSCartEnv::status_label( $now ),
 			'notices'      => $res['notices'],
 		];
+		if ( [] !== $warnings ) {
+			$out['warnings'] = $warnings;
+		}
+		return $out;
 	}
 
 	/**
@@ -317,9 +335,15 @@ final class YSCartOrderTools {
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
-		$after = $read( self::fresh( $id ) );
-		if ( $after === $before || false === strpos( $after, mb_substr( $note, 0, 50 ) ) ) {
-			return YSCartFormOps::failure( $res['notices'], '加備註' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 回報已送出，但讀回訂單沒有這則備註（這個網站的 YS CART 後台備註可能沒有存進資料庫）；備註沒有加上。' . self::hint( $res['notices'] ) );
+		$now = self::fresh( $id );
+		if ( ! $now ) {
+			return YSCartFormOps::unread_error( '在訂單 #' . $id . ' 加備註', $res['notices'], '讀不到這張訂單。', '請先用 yscart-order-get（order_id=' . $id . '）看內部備註有沒有這一則：有就不要再送，沒有再送一次。' );
+		}
+		// YS CART 存之前會整理（sanitize_textarea_field()：拿掉 HTML 標籤與 %xx 編碼），照整理後的比（1.4.8），免得已經存好卻說沒有、重送多一則。
+		$plain = static fn( string $s ): string => str_replace( "\r\n", "\n", $s );
+		$after = $read( $now );
+		if ( $after === $before || false === strpos( $plain( $after ), mb_substr( $plain( sanitize_textarea_field( $note ) ), 0, 50 ) ) ) {
+			return YSCartFormOps::refused( $res['notices'], '加備註', '備註已經送出，但讀回訂單沒有這則備註（這個網站的 YS CART 後台備註可能沒有存進資料庫）；備註沒有加上。' );
 		}
 		YSCartFormOps::log( "YS MCP 訂單 #{$id} 加內部備註", [ 'order_id' => $id, 'length' => mb_strlen( $note ) ] );
 		return [
@@ -374,9 +398,15 @@ final class YSCartOrderTools {
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
-		$after = (string) ( self::fresh( $id )->tracking_number ?? '' );
-		if ( $after !== $tracking ) {
-			return YSCartFormOps::failure( $res['notices'], '設定追蹤號' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有存這個追蹤號。' . self::hint( $res['notices'] ) );
+		$now = self::fresh( $id );
+		if ( ! $now ) {
+			return YSCartFormOps::unread_error( '設定訂單 #' . $id . ' 的追蹤號', $res['notices'], '讀不到這張訂單。', '請先用 yscart-order-get（order_id=' . $id . '）看追蹤號：已經是要的就不用再送；還是原來的再送一次。' );
+		}
+		$after = (string) ( $now->tracking_number ?? '' );
+		$want  = sanitize_text_field( $tracking ); // YS CART 存之前也這樣整理。
+		if ( $after !== $want || ( $before === $want && YSCartAdmin::has_tone( $res['notices'], 'danger' ) ) ) {
+			// 追蹤號本來就一樣（只改物流商）時讀回看不出差別，頁面上有紅字就是沒有存（1.4.8）。
+			return YSCartFormOps::refused( $res['notices'], '設定追蹤號', 'YS CART 沒有存這個追蹤號。', '訂單現在的追蹤號：' . ( '' !== $after ? $after : '（空）' ) . '。' );
 		}
 		YSCartFormOps::log( "YS MCP 訂單 #{$id} 設定追蹤號", [ 'order_id' => $id, 'carrier' => $carrier ] );
 		return [
@@ -389,6 +419,8 @@ final class YSCartOrderTools {
 
 	/**
 	 * 帳單與收件資料（詳情頁的地址表單；收件資料由 YS CART 的 revise_recipient_from_admin 檢查）。
+	 * YS CART 的帳單一律會存，收件資料可能不准改（例如已經建了物流單），原因只印一行灰字：1.4.8 起讀回訂單比對，
+	 * 要改的欄位都還是原來的值就回錯誤，只有一部分沒改到的寫在 warnings，兩種都附上 YS CART 說的原因。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
@@ -404,25 +436,49 @@ final class YSCartOrderTools {
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
-		$fail = YSCartFormOps::failure( $res['notices'], '修改訂單地址' );
-		if ( null !== $fail ) {
-			return $fail;
+		$what = '修改訂單 #' . $id . ' 的帳單或收件資料';
+		$o    = self::fresh( $id );
+		if ( ! $o ) {
+			return YSCartFormOps::unread_error( $what, $res['notices'], '讀不到這張訂單。', '請先用 yscart-order-get（order_id=' . $id . '）讀一次，比對這次要改的欄位：已經是要的就不用再送；不是的話再送一次。' );
 		}
-		$o       = self::fresh( $id );
-		$differs = [];
-		foreach ( $changes as $k => $v ) {
-			if ( property_exists( $o, (string) $k ) && ! YSCartForm::same_value( $o->{$k}, $v ) ) {
-				$differs[] = (string) $k;
-			}
+		$is   = YSCartFormOps::compare( get_object_vars( $o ), $changes, get_object_vars( $plan['order'] ) );
+		$fail = YSCartFormOps::failure( $res['notices'], $what );
+		if ( [] === $is['changed'] && [] !== $is['kept'] ) {
+			return YSCartFormOps::refused( $res['notices'], $what, '要改的欄位都沒有改到。', '讀回還是原來的值：' . implode( '、', $is['kept'] ) . '。' );
 		}
-		YSCartFormOps::log( "YS MCP 訂單 #{$id} 修改帳單或收件資料", [ 'order_id' => $id, 'fields' => array_keys( $changes ) ] );
-		return [
+		if ( [] === $is['changed'] && null !== $fail ) {
+			return $fail; // 送出的值本來就是現在的值，或訂單資料裡讀不到這些欄位：讀回證明不了，頁面上的紅字就是這次的結果。
+		}
+		$warnings = [];
+		if ( [] !== $is['kept'] ) {
+			$warnings[] = YSCartFormOps::kept_note( $is['kept'], $res['notices'] );
+		} elseif ( null !== $fail ) {
+			$warnings[] = YSCartFormOps::landed_note( $res['notices'], YSCartFormOps::redirected( $res ), [] === $is['other'] && [] === $is['unread'] ? '' : '不是每個欄位都確認存好了，見下一句。' );
+		}
+		if ( [] !== $is['other'] ) {
+			$warnings[] = '這些欄位有改到，但讀回的值和送出的不同（' . ( null === $fail ? 'YS CART 可能整理過，' : '' ) . '現在的值用 yscart-order-get 看，聯絡資料要帶 include_pii=true）：' . implode( '、', $is['other'] ) . '。';
+		}
+		if ( [] !== $is['unread'] ) {
+			$warnings[] = '這些欄位在訂單資料裡讀不到，沒辦法確認有沒有存：' . implode( '、', $is['unread'] ) . '。';
+		}
+		$differs = array_values( array_intersect( array_map( 'strval', array_keys( $changes ) ), array_merge( $is['kept'], $is['other'] ) ) );
+		if ( [] !== $is['changed'] ) {
+			YSCartFormOps::log( "YS MCP 訂單 #{$id} 修改帳單或收件資料", [ 'order_id' => $id, 'fields' => $is['changed'] ] );
+		}
+		$out = [
 			'order_id' => $id,
-			'changed'  => array_keys( $changes ),
-			'verified' => [] === $differs,
+			'changed'  => $is['changed'],
+			'verified' => [] === $differs && [] === $is['unread'],
 			'differs'  => $differs,
 			'notices'  => $res['notices'],
 		];
+		if ( [] === $is['changed'] && [] === $is['unread'] ) {
+			$out['note'] = '送出的值跟訂單現在的一樣，資料沒有變。';
+		}
+		if ( [] !== $warnings ) {
+			$out['warnings'] = $warnings;
+		}
+		return $out;
 	}
 
 	/* ───────────── REST：物流單、垃圾桶、刪除、發票（永遠核准） ───────────── */
@@ -1147,15 +1203,5 @@ final class YSCartOrderTools {
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * 提示文字。
-	 *
-	 * @param array<int, array{tone:string,text:string}> $notices 提示。
-	 */
-	private static function hint( array $notices ): string {
-		$t = YSCartAdmin::first_text( $notices, [ 'danger', 'warning', 'info' ] );
-		return '' !== $t ? '（YS CART：' . $t . '）' : '';
 	}
 }

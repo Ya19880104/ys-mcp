@@ -320,7 +320,7 @@ final class YSCartImportPlanner {
 			$plan['changes'][] = self::label( (string) $field ) . '：' . YSCartFormOps::show( $value );
 		}
 		if ( 'variable' === $type ) {
-			$plan['changes'][] = '規格：' . self::variant_list( (array) ( $row['variants'] ?? [] ) );
+			$plan['changes'][] = '規格：' . self::variant_list( (array) ( $row['variants'] ?? [] ), (string) ( $create['changes']['price'] ?? '' ) );
 		}
 		self::media_changes( $plan );
 		if ( isset( $row['tabs'] ) ) {
@@ -453,8 +453,8 @@ final class YSCartImportPlanner {
 					$plan['changes'][] = '規格 #' . $vid . '「' . (string) $vplan['current'][ $vid ]->label . '」' . self::label( (string) $k ) . '：' . YSCartFormOps::show( $vplan['current'][ $vid ]->{$k} ?? null ) . ' → ' . YSCartFormOps::show( $v );
 				}
 			}
-			foreach ( $vplan['add'] as $v ) {
-				$plan['changes'][] = '新增規格：' . self::variant_list( [ $v ] );
+			foreach ( $vplan['add'] as $k => $v ) {
+				$plan['changes'][] = '新增規格：' . ( in_array( $k, $vplan['same_price'], true ) ? self::variant_list( [ [ 'price' => '' ] + $v ], (string) $v['price'] ) : self::variant_list( [ $v ] ) );
 			}
 			foreach ( $vplan['delete'] as $vid ) {
 				$plan['changes'][] = '刪除規格 #' . $vid . '「' . (string) $vplan['current'][ $vid ]->label . '」（被訂閱引用時 YS CART 會改成停用保留）';
@@ -615,8 +615,9 @@ final class YSCartImportPlanner {
 	 * 規格清單文字。
 	 *
 	 * @param array<int, mixed> $variants 規格（attributes、price、sale_price、sku、stock_qty）。
+	 * @param string            $base     商品的價格：沒有給價格的規格會用這個（1.4.8）。
 	 */
-	private static function variant_list( array $variants ): string {
+	private static function variant_list( array $variants, string $base = '' ): string {
 		$out = [];
 		foreach ( array_slice( $variants, 0, 50 ) as $v ) {
 			$v     = (array) $v;
@@ -624,7 +625,7 @@ final class YSCartImportPlanner {
 			foreach ( (array) ( $v['attributes'] ?? [] ) as $k => $val ) {
 				$attrs[] = $k . '=' . YSCartForm::scalar( $val );
 			}
-			$bits = [ '價格 ' . YSCartFormOps::show( $v['price'] ?? null ) ];
+			$bits = [ '' === (string) ( $v['price'] ?? '' ) ? '價格同商品 ' . YSCartFormOps::show( $base ) : '價格 ' . YSCartFormOps::show( $v['price'] ) ];
 			if ( null !== ( $v['sale_price'] ?? null ) && '' !== ( $v['sale_price'] ?? '' ) ) {
 				$bits[] = '特價 ' . YSCartFormOps::show( $v['sale_price'] );
 			}

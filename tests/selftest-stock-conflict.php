@@ -1132,8 +1132,8 @@ $sc_try( '[E1] 後台頁回 5xx、沒有送出（開頁）：照事實說頁面�
 	}
 	return $ok;
 } );
-$sc_try( '[E1b] 後台頁回 5xx、已經送出：說送出了、回應裡沒有存檔結果，下一步是先讀（yscart-admin-form-get）再決定要不要再送', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
-	$ok = $sc_is_err( $sc_e['admin_sent'], 'ys_mcp_yscart_admin_error' )
+$sc_try( '[E1b] 後台頁回 5xx、已經送出：結果待確認（1.4.8 起跟後台 REST 的 5xx 同一個代碼）、說送出了、回應裡沒有存檔結果，下一步是先讀（yscart-admin-form-get）再決定要不要再送', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
+	$ok = $sc_is_err( $sc_e['admin_sent'], 'ys_mcp_yscart_uncertain' ) && $sc_is_err( $sc_e['admin_die'], 'ys_mcp_yscart_uncertain' )
 		&& $sc_has( $sc_e['admin_sent'], [ 'HTTP 502）', '這次送出的內容', '回應裡沒有存檔結果', 'yscart-admin-form-get', '已經是要的值就不用再送' ] )
 		&& $sc_has( $sc_e['admin_die'], [ 'HTTP 500：資料庫錯誤）', '這次送出的內容' ] );
 	if ( ! $ok ) {
@@ -1143,7 +1143,7 @@ $sc_try( '[E1b] 後台頁回 5xx、已經送出：說送出了、回應裡沒有
 } );
 $sc_try( '[E1c] 整合：開編輯頁就 500 → 沒有送出（0 次）、說頁面沒有打開；送出時 502 → 送了 1 次、說送出了要先讀', static function () use ( $sc_e, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
 	$ok = $sc_is_err( $sc_e['update_get500'], 'ys_mcp_yscart_admin_error' ) && 0 === $sc_e['posts_get500'] && $sc_has( $sc_e['update_get500'], [ '頁面沒有打開' ] )
-		&& $sc_is_err( $sc_e['update_post500'], 'ys_mcp_yscart_admin_error' ) && 1 === $sc_e['posts_post500'] && $sc_has( $sc_e['update_post500'], [ 'HTTP 502）', '這次送出的內容', 'yscart-admin-form-get' ] );
+		&& $sc_is_err( $sc_e['update_post500'], 'ys_mcp_yscart_uncertain' ) && 1 === $sc_e['posts_post500'] && $sc_has( $sc_e['update_post500'], [ 'HTTP 502）', '這次送出的內容', 'yscart-admin-form-get' ] );
 	if ( ! $ok ) {
 		$sc_say( $sc_text_of( $sc_e['update_get500'] ) . ' ／ ' . $sc_text_of( $sc_e['update_post500'] ) );
 	}
@@ -1597,6 +1597,8 @@ $sc_try( '[F4b] 商品修改被拒（3.0.5，紅字段落）：回 write_refused
 } );
 
 // F5：商品列表動作（yscart-product-restore）：垃圾桶列表的「還原」連結；YS CART 還原失敗時在這一頁出說明，商品還在垃圾桶。
+// 寫入之後的重讀要看資料庫有沒有回錯誤（1.4.8）：先放 $wpdb 替身。
+$GLOBALS['wpdb'] = new \YSTestWpdb();
 $sc_restore = static function ( string $core ) {
 	$row = [
 		'id'     => 12,
@@ -2272,7 +2274,8 @@ $sc_try( '[H4b] 會員生日：YS CART 拒絕時也導回詳情頁（說明在�
 } );
 
 // ═══════════════ J. 導頁後的紅字與讀回、品牌「儲存結果尚未確認」 ═══════════════
-// J1：導頁、頁上有紅字、一次改多個欄位但只存進一部分 → 被拒（帶紅字）。導頁本身、有一部分讀回一致都不算存好。
+// J1：導頁、頁上有紅字、一次改多個欄位但只存進一部分 → 照讀回回成功（1.4.8）：warnings 寫出沒改到的欄位與那句紅字、verified＝false。
+//   以前整個回被拒，但有的欄位真的改了（設定頁會只擋下其中一欄、其他照存）。
 // J2、J3：YS CART 的品牌存完讀回對不上時同一頁重畫，印「品牌儲存結果尚未確認，請檢查資料後再重試。」（YSBrandAdmin）：
 //   可能已經寫入，回 uncertain、不回被拒；下一步照新增或修改寫，新增時先找這次建立的那一筆（怎麼找見 J6～J8），免得重複建立品牌。
 // J4：導頁之後讀回本身失敗（重開表單讀不到、讀資料表失敗）→ uncertain，不回被拒。
@@ -2378,13 +2381,15 @@ foreach ( [ 'old', 'v305' ] as $sc_core ) {
 		]
 	);
 }
-$sc_try( '[J1] 導頁、頁上有紅字、一次改兩個欄位但只存進一個（後台紀錄修改、設定頁；提示框、紅字段落各一）→ 回 write_refused、帶那句紅字，不照成功回', static function () use ( $sc_x, $sc_refused, $sc_cc_read, $sc_cs_read, $sc_dump, $sc_say ): bool {
+$sc_try( '[J1] 導頁、頁上有紅字、一次改兩個欄位但只存進一個（後台紀錄修改、設定頁；提示框、紅字段落各一）→ 回 updated、verified＝false，warnings 只有一則：寫出沒改到的欄位與那句紅字（1.4.8）', static function () use ( $sc_x, $sc_cc_read, $sc_cs_read, $sc_dump, $sc_say ): bool {
 	$ok = true;
 	foreach ( [ 'old', 'v305' ] as $core ) {
-		foreach ( [ 'j1_record_' . $core => $sc_cc_read, 'j1_settings_' . $core => $sc_cs_read ] as $k => $text ) {
-			if ( ! $sc_refused( $sc_x[ $k ], $text ) ) {
+		foreach ( [ 'j1_record_' . $core => [ 'campaign_name', $sc_cc_read ], 'j1_settings_' . $core => [ 'credit_expiry_reminder_days', $sc_cs_read ] ] as $k => [ $field, $text ] ) {
+			$r = $sc_x[ $k ];
+			if ( ! is_array( $r ) || true !== ( $r['updated'] ?? null ) || false !== ( $r['readback']['verified'] ?? null ) || [ $field ] !== ( $r['readback']['differs'] ?? null )
+				|| [ "這些欄位沒有改到，讀回還是原來的值：{$field}。（YS CART：{$text}）" ] !== ( $r['warnings'] ?? null ) ) {
 				$ok = false;
-				$sc_say( $k . '：' . $sc_dump( $sc_x[ $k ] ) );
+				$sc_say( $k . '：' . $sc_dump( $r ) );
 			}
 		}
 	}
