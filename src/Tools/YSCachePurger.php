@@ -17,6 +17,9 @@
  *   WP Fastest Cache、Breeze、Nginx Helper，照各自的單篇或整站函式清。沒裝就不呼叫。
  * - 1.4.6：只寫文章欄位的工具（精選圖片、post meta、ACF、附件）也記得到（META_HOOKS）；附件與變體改清所屬的文章；
  *   導覽、範本、頁首頁尾、表單這類印在每一頁上的共用版面（GLOBAL_POST_TYPES）改到就清整站。
+ * - 1.4.7：別的外掛在文章更新、媒體上傳時順帶寫的 option（計數、紀錄、快取版本）不再算全站性變更。怎麼算由 begin() 的參數決定：
+ *   直接改設定的工具每個 option 都算；其他工具只算每一頁都會用到的設定（GLOBAL_OPTIONS）；第三方 ability 看這次有沒有改到公開的內容。
+ *   清整站的原因寫出是哪個設定、選單或分類。工具回錯誤、但途中已經改到東西時照樣清。
  * 其他快取外掛可以掛 ys_mcp_purge_cache；多語外掛的其他網址可以用 ys_mcp_purge_urls 補。
  *
  * 每一層的結果（快取、層、狀態 ok／skipped／error、說明）記在 report() 的 results，cache-purge 工具原樣回給 AI。
@@ -44,11 +47,41 @@ final class YSCachePurger {
 	/** @var int[] 改到的文章。 */
 	private static array $posts = [];
 
-	/** @var string[] 改之前的網址（改網址、移到垃圾桶、刪除前記下）。 */
+	/** @var string[] 改之前的網址（改網址、移到垃圾桶、刪除前記下），以及 on_url() 記的網址。 */
 	private static array $before = [];
 
 	/** 有全站性的變更。 */
 	private static bool $site_wide = false;
+
+	/** option 變更怎麼算（begin() 的參數，1.4.7）：每個都算。給直接改設定的工具（option-update、啟用外掛…）。 */
+	public const OPTIONS_ALL = 'all';
+
+	/** option 變更怎麼算：只算 GLOBAL_OPTIONS。給文章、媒體、商品這類改內容的工具，別的外掛順帶寫的 option 不算。 */
+	public const OPTIONS_GLOBAL = 'global';
+
+	/**
+	 * option 變更怎麼算：這次沒有改到公開的內容時每個都算，有改到時只算 GLOBAL_OPTIONS。
+	 * 給不知道會改什麼的 ability（第三方、外掛的 REST 路由、排程）：只改設定的照樣清整站，改文章時順帶寫的不算。
+	 */
+	public const OPTIONS_ALONE = 'alone';
+
+	/** 這次 option 變更怎麼算。 */
+	private static string $options = self::OPTIONS_ALL;
+
+	/** @var array<string, true> 算全站性變更的 option 名稱（給稽核訊息）。 */
+	private static array $changed_options = [];
+
+	/** @var array<string, int> option 開始寫的順序：先開始的是原因，別的外掛接在它的 hook 裡寫的會比它更早寫完（1.4.7）。 */
+	private static array $option_order = [];
+
+	/** @var array<string, true> OPTIONS_ALONE 時先記著的 option：結束時沒有改到公開的內容才算。 */
+	private static array $other_options = [];
+
+	/** @var array<string, true> 其他全站性變更（選單、分類項目、佈景主題…，給稽核訊息）。 */
+	private static array $causes = [];
+
+	/** 改之前就公開的文章或頁面（丟垃圾桶、刪除、下架後就看不出來），以及 on_url() 記的頁面（給 content_changed()）。 */
+	private static bool $content = false;
 
 	/** 正在記錄中。 */
 	private static bool $tracking = false;
@@ -100,6 +133,29 @@ final class YSCachePurger {
 		'astra-advanced-hook', 'oceanwp_library', 'blocks', 'cms_block',
 		// 彈窗、投影片與表格。
 		'popup', 'popup_theme', 'spectra-popup', 'ml-slider', 'ml-slide', 'tablepress_table',
+		// 程式碼片段與追蹤事件（1.4.7）：WPCode、PixelYourSite。
+		'wpcode', 'pys_event',
+	];
+
+	/**
+	 * 每一頁都會用到、或會改到網址的設定（1.4.7）：不管哪個工具改到都清整站（例如刪掉的圖正好是網站標誌、丟掉的頁面正好是首頁）。
+	 * 結尾的 * 代表開頭相同就算。網站可以用 ys_mcp_global_options 增減；加一個 '*' 就回到每個 option 都算。
+	 */
+	private const GLOBAL_OPTIONS = [
+		// 網站名稱與標誌、首頁與網址。
+		'blogname', 'blogdescription', 'site_icon', 'site_logo', 'home', 'siteurl', 'blog_public',
+		'show_on_front', 'page_on_front', 'page_for_posts', 'posts_per_page', 'sticky_posts',
+		'permalink_structure', 'category_base', 'tag_base',
+		// 佈景主題、小工具、日期與語言。
+		'template', 'stylesheet', 'theme_mods_*', 'sidebars_widgets', 'widget_*',
+		'date_format', 'time_format', 'timezone_string', 'gmt_offset', 'WPLANG',
+		// 頁首與選單常連到的購物車、結帳、會員頁。
+		'woocommerce_shop_page_id', 'woocommerce_cart_page_id', 'woocommerce_checkout_page_id', 'woocommerce_myaccount_page_id', 'ys_ec_page_*',
+		// GreenShift 的全域類別與樣式。
+		'gspb_global_settings',
+		// YS CART 公開商品目錄的版本：商品、分類、價格改到，或取消訂單補回庫存時會換。YS CART 的商品不是 WordPress 文章，靠它才知道要清；
+		// 改商品的工具自己標記要清哪些頁，不看它（YSCartPageCache 呼叫 settle_option()）。
+		'ys_ec_product_sitemap_generation',
 	];
 
 	/** @var array<int, true> 已經展開過所屬文章的附件與變體（同一次寫入只查一次）。 */
@@ -108,14 +164,32 @@ final class YSCachePurger {
 	/** @var string[]|null 共用版面類型（篩選後，每次 begin() 重算）。 */
 	private static ?array $global_types = null;
 
-	/** 改到共用版面時清整站的原因（給稽核訊息）。 */
-	private static string $site_reason = '';
+	/** @var string[]|null 每一頁都會用到的設定（篩選後，每次 begin() 重算）。 */
+	private static ?array $global_options = null;
+
+	/** 改到的共用版面類型（給稽核訊息；只記第一個）。 */
+	private static string $layout = '';
 
 	/** option 變更的 hook（→ on_option）。 */
 	private const OPTION_HOOKS = [ 'updated_option', 'added_option', 'deleted_option' ];
 
-	/** 全站性變更的 hook（→ on_site_wide）。 */
-	private const SITE_HOOKS = [ 'wp_update_nav_menu', 'edited_term', 'delete_term', 'created_term', 'wp_update_nav_menu_item', 'wp_delete_nav_menu', 'switch_theme' ];
+	/** option 開始寫的 hook（→ on_option_start，1.4.7）：只記順序，有沒有寫成看 OPTION_HOOKS。 */
+	private const OPTION_START_HOOKS = [ 'update_option', 'add_option', 'delete_option' ];
+
+	/** 全站性變更的 hook（→ on_site_hook）=> 寫在稽核的說明。後四個 1.4.7 起。 */
+	private const SITE_HOOKS = [
+		'wp_update_nav_menu'        => '選單',
+		'wp_update_nav_menu_item'   => '選單',
+		'wp_delete_nav_menu'        => '選單',
+		'created_term'              => '分類項目',
+		'edited_term'               => '分類項目',
+		'delete_term'               => '分類項目',
+		'switch_theme'              => '佈景主題',
+		'customize_save_after'      => '外觀自訂',
+		'activated_plugin'          => '啟用外掛',
+		'deactivated_plugin'        => '停用外掛',
+		'upgrader_process_complete' => '更新外掛或佈景主題',
+	];
 
 	/** 留言變更的 hook（→ on_comment）。 */
 	private const COMMENT_HOOKS = [ 'wp_set_comment_status', 'comment_post', 'deleted_comment' ];
@@ -123,35 +197,104 @@ final class YSCachePurger {
 	/** WooCommerce 只改庫存的 hook（直接寫資料表，不經過欄位 hook；→ on_wc_stock，1.4.6）。 */
 	private const STOCK_HOOKS = [ 'woocommerce_product_set_stock', 'woocommerce_variation_set_stock', 'woocommerce_product_set_stock_status', 'woocommerce_variation_set_stock_status' ];
 
-	/** 開始記錄。 */
-	public static function begin(): void {
-		self::$posts        = [];
-		self::$before       = [];
-		self::$site_wide    = false;
-		self::$tracking     = true;
-		self::$last         = [];
-		self::$expanded     = [];
-		self::$global_types = null;
-		self::$site_reason  = '';
+	/**
+	 * 開始記錄。
+	 *
+	 * @param string $options 工具執行期間的 option 變更怎麼算（OPTIONS_*，1.4.7；依工具決定的在 YSAbilityPolicy::option_scope()）。
+	 */
+	public static function begin( string $options = self::OPTIONS_ALL ): void {
+		self::$options   = in_array( $options, [ self::OPTIONS_GLOBAL, self::OPTIONS_ALONE ], true ) ? $options : self::OPTIONS_ALL;
+		self::$site_wide = false;
+		self::$tracking  = true;
+		self::$last      = [];
+		self::forget();
 		self::hooks( 'add_action' );
 	}
 
 	/**
-	 * 結束記錄；成功時清快取。回傳清了哪些快取（給稽核訊息；完整結果用 last()）。
+	 * 背景寫入（Action Scheduler、WP-Cron）不經過工具呼叫：包起來記變更，做完清（1.4.7）。
+	 * 已經在記錄中（工具裡同步跑）就直接執行，由外層清；YS CACHE 自己會接到文章與商品的變更，裝了就不重複清。
 	 *
-	 * @param bool $succeeded 工具是否成功。
+	 * @param callable $write 寫入。
+	 * @return mixed 寫入的結果。
+	 */
+	public static function track( callable $write ) {
+		if ( self::$tracking || self::ys_cache_watches() ) {
+			return $write();
+		}
+		self::begin( self::OPTIONS_GLOBAL );
+		try {
+			return $write();
+		} finally {
+			self::end( true );
+		}
+	}
+
+	/** YS CACHE 0.2.0-beta.12 起自己會偵測文章、商品與外掛資料表（JetEngine 自訂內容類型等）的寫入。 */
+	private static function ys_cache_watches(): bool {
+		return class_exists( self::YS_CACHE ) && defined( 'YS_CACHE_VERSION' ) && version_compare( (string) YS_CACHE_VERSION, '0.2.0b12', '>=' ); // b12 就是 beta.12，version_compare() 當成同一版。
+	}
+
+	/** 清掉這次記的東西（開始前與結束後）。 */
+	private static function forget(): void {
+		self::$posts           = [];
+		self::$before          = [];
+		self::$expanded        = [];
+		self::$global_types    = null;
+		self::$global_options  = null;
+		self::$layout          = '';
+		self::$changed_options = [];
+		self::$option_order    = [];
+		self::$other_options   = [];
+		self::$causes          = [];
+		self::$content         = false;
+	}
+
+	/**
+	 * 結束記錄；有改到東西就清快取。回傳清了哪些快取（給稽核訊息；完整結果用 last()）。
+	 *
+	 * 工具回錯誤時（1.4.7）：途中已經改到的照樣清（例如商品的其他欄位存了、只有描述被換回）；只有順帶寫的 option 不算。
+	 * 錯誤碼是「結果待確認」（_uncertain 結尾）又什麼都沒記到：不知道寫了什麼，清整站。
+	 *
+	 * @param bool   $succeeded 工具是否成功。
+	 * @param string $error     失敗的錯誤碼。
 	 * @return string[]
 	 */
-	public static function end( bool $succeeded ): array {
+	public static function end( bool $succeeded, string $error = '' ): array {
 		self::hooks( 'remove_action' );
 		self::$tracking = false;
 
-		if ( ! $succeeded || ( ! self::$site_wide && [] === self::$posts && [] === self::$before ) ) {
-			return [];
+		if ( $succeeded && [] !== self::$other_options && ! self::content_changed() ) {
+			// OPTIONS_ALONE：只改了設定、沒有改到公開的內容，這些 option 就是這次要改的東西。
+			self::$changed_options += self::$other_options;
 		}
-		self::$last        = self::report( array_values( array_unique( self::$posts ) ), self::$site_wide, self::$before );
-		self::$site_reason = '';
-		return self::$last['caches'];
+		$nothing = ! self::$site_wide && [] === self::$changed_options && [] === self::$posts && [] === self::$before;
+		if ( $nothing && ! $succeeded && str_ends_with( $error, '_uncertain' ) ) {
+			self::on_site_wide( '結果待確認的寫入' );
+			$nothing = false;
+		}
+		if ( ! $nothing ) {
+			self::$last = self::report( array_values( array_unique( self::$posts ) ), self::$site_wide || [] !== self::$changed_options, self::$before );
+		}
+		self::forget();
+		return self::$last['caches'] ?? [];
+	}
+
+	/**
+	 * 這次有沒有改到訪客看得到的文章或頁面（OPTIONS_ALONE 用）。只有草稿或只有媒體檔不算：上傳圖片再存進設定時，
+	 * 要清的是那個設定影響的頁面，跟順帶寫的設定分不出來，就照設定算。
+	 */
+	private static function content_changed(): bool {
+		if ( self::$content ) {
+			return true;
+		}
+		foreach ( array_unique( self::$posts ) as $id ) {
+			$post = get_post( $id );
+			if ( $post instanceof \WP_Post && 'attachment' !== $post->post_type && is_post_publicly_viewable( $post ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -230,8 +373,8 @@ final class YSCachePurger {
 		}
 		if ( self::is_global_type( $post->post_type ) ) {
 			if ( ! self::$purging ) {
-				self::$site_wide   = true;
-				self::$site_reason = '' !== self::$site_reason ? self::$site_reason : '改到每一頁都有的共用版面（' . $post->post_type . '）';
+				self::$site_wide = true;
+				self::$layout    = '' !== self::$layout ? self::$layout : $post->post_type;
 			}
 			return;
 		}
@@ -295,13 +438,36 @@ final class YSCachePurger {
 		}
 		$url = $post instanceof \WP_Post ? self::permalink( $post ) : '';
 		if ( '' !== $url ) {
-			self::$before   = array_merge( self::$before, [ $url ], self::related_urls( $post ) );
-			self::$before   = array_values( array_unique( self::$before ) );
+			self::$before  = array_merge( self::$before, [ $url ], self::related_urls( $post ) );
+			self::$before  = array_values( array_unique( self::$before ) );
+			self::$content = self::$content || 'attachment' !== $post->post_type;
 		}
 	}
 
 	/**
-	 * option 變更：暫存與 cron 之類的內部 option 不算。
+	 * 是不是每一頁都會用到的設定（ys_mcp_global_options 可以增減；結尾 * 代表開頭相同就算）。
+	 *
+	 * @param string $option option 名稱。
+	 */
+	public static function is_global_option( string $option ): bool {
+		if ( null === self::$global_options ) {
+			/**
+			 * 每一頁都會用到、不管哪個工具改到都要清整站的設定。結尾的 * 代表開頭相同就算；只放一個 '*' 就是每個 option 都算。
+			 *
+			 * @param string[] $options option 名稱。
+			 */
+			self::$global_options = array_values( array_filter( (array) apply_filters( 'ys_mcp_global_options', self::GLOBAL_OPTIONS ), 'is_string' ) );
+		}
+		foreach ( self::$global_options as $name ) {
+			if ( $name === $option || ( str_ends_with( $name, '*' ) && 0 === strpos( $option, substr( $name, 0, -1 ) ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * option 變更：暫存與 cron 之類的內部 option 不算；其他的照 begin() 的參數（1.4.7）。
 	 *
 	 * @param string $option option 名稱。
 	 */
@@ -315,7 +481,32 @@ final class YSCachePurger {
 				return;
 			}
 		}
-		self::$site_wide = true;
+		if ( self::OPTIONS_ALL === self::$options || self::is_global_option( $option ) ) {
+			self::$changed_options[ $option ] = true;
+		} elseif ( self::OPTIONS_ALONE === self::$options ) {
+			self::$other_options[ $option ] = true;
+		}
+	}
+
+	/**
+	 * option 開始寫：記下順序，原因把先開始的寫在前面。
+	 *
+	 * @param string $option option 名稱。
+	 */
+	public static function on_option_start( $option ): void {
+		if ( ! self::$purging ) {
+			self::$option_order[ (string) $option ] ??= count( self::$option_order );
+		}
+	}
+
+	/**
+	 * 這個 option 是這次寫入自己帶出來的，工具已經另外標記要清哪些頁，不要再當成設定變更（1.4.7）。
+	 * 例如改 YS CART 的商品會跟著換商品目錄的版本：草稿不用清、隱藏的商品只清它自己的頁，不該因為那個版本就清整站。
+	 *
+	 * @param string $option option 名稱。
+	 */
+	public static function settle_option( string $option ): void {
+		unset( self::$changed_options[ $option ], self::$other_options[ $option ] );
 	}
 
 	/**
@@ -333,11 +524,94 @@ final class YSCachePurger {
 		}
 	}
 
-	/** 選單、分類、主題、小工具等全站性變更。 */
-	public static function on_site_wide(): void {
-		if ( ! self::$purging ) {
-			self::$site_wide = true;
+	/**
+	 * 不是 WordPress 文章的頁面改了（例如 YS CART 的商品頁，1.4.7）：工具結束時跟文章一樣逐頁清。
+	 * 帶查詢字串的（/shop/?product=…）改清同一個路徑、不帶查詢字串的那一頁：單頁清除只收沒有查詢字串的網址，
+	 * YS CACHE 清一個路徑時會連同這個路徑帶查詢字串的副本一起清。
+	 *
+	 * @param string $url 網址（只收本站的，見 own_url()）。
+	 */
+	public static function on_url( string $url ): void {
+		$url = (string) preg_replace( '/[?#].*$/s', '', $url );
+		if ( ! self::$purging && '' !== $url ) {
+			self::$before[] = $url;
+			self::$content  = true;
 		}
+	}
+
+	/**
+	 * 全站性變更：工具改到 hook 記不到、但每一頁都看得到的東西時自己呼叫（全域類別、轉址、SEO 設定、多語規則…）。
+	 *
+	 * @param mixed $why 改了什麼（給稽核訊息，1.4.7）；沒寫就用概括的說法。
+	 */
+	public static function on_site_wide( $why = '' ): void {
+		if ( self::$purging ) {
+			return;
+		}
+		self::$site_wide = true;
+		if ( is_string( $why ) && '' !== $why ) {
+			self::$causes[ $why ] = true;
+		}
+	}
+
+	/**
+	 * 工具寫了沒有 hook 的外掛資料表，看不出內容印在哪些頁（例如 JetEngine 的自訂內容類型，1.4.7）：清整站。
+	 * YS CACHE 自己會偵測這種資料表（ys_cache_watches()），裝了就不重複清。
+	 *
+	 * @param string $why 改了什麼（給稽核訊息）。
+	 */
+	public static function on_plugin_table( string $why ): void {
+		if ( ! self::ys_cache_watches() ) {
+			self::on_site_wide( $why );
+		}
+	}
+
+	/**
+	 * SITE_HOOKS 的變更：選單、分類項目、佈景主題、外掛（1.4.7 起在稽核寫出是哪一種）。
+	 *
+	 * @param mixed ...$args hook 的參數（分類項目的三個 hook 第三個是分類法）。
+	 */
+	public static function on_site_hook( ...$args ): void {
+		$hook = (string) current_action();
+		$why  = self::SITE_HOOKS[ $hook ] ?? '';
+		if ( in_array( $hook, [ 'created_term', 'edited_term', 'delete_term' ], true ) && is_string( $args[2] ?? null ) ) {
+			// 選單也是一種分類項目（nav_menu）。
+			$why = 'nav_menu' === $args[2] ? self::SITE_HOOKS['wp_update_nav_menu'] : $why . ' ' . $args[2];
+		}
+		self::on_site_wide( $why );
+	}
+
+	/**
+	 * 清整站的原因：寫出改到的設定（最多 3 個名稱）、選單、分類項目、共用版面這些來源（1.4.7）。
+	 * 設定寫在最前面，先開始寫的排第一：改設定時別的外掛可能跟著改它的版面文章或寫自己的設定
+	 * （改網站標題，Elementor 會更新它的樣式套件，其他外掛再因為那次存檔寫設定），要看得出是從哪個設定開始的。
+	 */
+	private static function site_reason(): string {
+		if ( '' !== self::$layout && [] === self::$causes && [] === self::$changed_options ) {
+			return self::layout_reason( self::$layout );
+		}
+		$short   = static fn( $text ): string => mb_strlen( (string) $text ) > 64 ? mb_substr( (string) $text, 0, 63 ) . '…' : (string) $text;
+		$causes  = array_map( $short, array_keys( self::$causes ) );
+		$options = array_keys( self::$changed_options );
+		usort( $options, static fn( $a, $b ): int => ( self::$option_order[ $a ] ?? PHP_INT_MAX ) <=> ( self::$option_order[ $b ] ?? PHP_INT_MAX ) );
+		$options = array_map( $short, $options );
+		if ( [] !== $options ) {
+			$total = count( $options );
+			array_unshift( $causes, '設定 ' . implode( '、', array_slice( $options, 0, 3 ) ) . ( $total > 3 ? ' 等 ' . $total . ' 個' : '' ) );
+		}
+		if ( '' !== self::$layout ) {
+			$causes[] = '共用版面 ' . self::$layout;
+		}
+		return '有全站性的變更（' . ( [] !== $causes ? implode( '；', array_slice( $causes, 0, 4 ) ) : '設定、選單、分類、主題或版面' ) . '）';
+	}
+
+	/**
+	 * 只改到共用版面時的原因。
+	 *
+	 * @param string $type 文章類型。
+	 */
+	private static function layout_reason( string $type ): string {
+		return '改到每一頁都有的共用版面（' . $type . '）';
 	}
 
 	/**
@@ -365,7 +639,7 @@ final class YSCachePurger {
 		foreach ( $post_ids as $id ) {
 			clean_post_cache( $id );
 		}
-		$reason = $site_wide ? ( '' !== self::$site_reason ? self::$site_reason : '有全站性的變更（設定、選單、分類、主題或版面）' ) : '';
+		$reason = $site_wide ? self::site_reason() : '';
 		$urls   = [];
 		if ( ! $site_wide ) {
 			foreach ( $post_ids as $id ) {
@@ -373,7 +647,7 @@ final class YSCachePurger {
 				if ( is_string( $type ) && self::is_global_type( $type ) ) {
 					// 導覽、範本、頁首頁尾這類印在每一頁上、沒有自己網址的版面（1.4.6）。
 					$site_wide = true;
-					$reason    = '改到每一頁都有的共用版面（' . $type . '）';
+					$reason    = self::layout_reason( $type );
 					break;
 				}
 			}
@@ -566,8 +840,11 @@ final class YSCachePurger {
 		foreach ( self::OPTION_HOOKS as $hook ) {
 			$fn( $hook, [ self::class, 'on_option' ], 99 );
 		}
-		foreach ( self::SITE_HOOKS as $hook ) {
-			$fn( $hook, [ self::class, 'on_site_wide' ], 99 );
+		foreach ( self::OPTION_START_HOOKS as $hook ) {
+			$fn( $hook, [ self::class, 'on_option_start' ], 1 );
+		}
+		foreach ( array_keys( self::SITE_HOOKS ) as $hook ) {
+			$fn( $hook, [ self::class, 'on_site_hook' ], 99, 3 );
 		}
 		foreach ( self::COMMENT_HOOKS as $hook ) {
 			$fn( $hook, [ self::class, 'on_comment' ], 99 );

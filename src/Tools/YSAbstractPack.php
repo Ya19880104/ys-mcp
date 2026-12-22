@@ -43,6 +43,8 @@ abstract class YSAbstractPack {
 	 * - always_approval：bool（選填，true＝永遠要核准）
 	 * - default_approval：bool（選填，1.1.0；true＝剛授權時預設要核准，管理員可以改成自動）
 	 * - customer_facing：bool（選填，true＝輸入會寄給顧客或讓顧客看到；輸入裡有遮蔽值就拒絕、不開單）
+	 * - changes_options：bool（選填，1.4.7；true＝這個工具直接改網站設定，執行期間改到任何 option 都清整站的頁面快取；
+	 *   沒寫＝只有每一頁都會用到的設定才算，別的外掛順帶寫的 option 不算。YSAbilityPolicy::option_scope()）
 	 * - category：string（選填，這個包 categories() 裡的子類別；沒寫＝包的預設類別）
 	 * - policy：callable( array $input )（選填，動態政策）：回 ['risk' => read|write|destructive, 'mode' => auto|approval]
 	 *   或 WP_Error（拒絕）。核心在權限與驗證之後、核准之前呼叫，用算出來的風險與模式取代授權存的模式（例：REST 通道依路由授權）。

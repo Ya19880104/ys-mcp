@@ -339,6 +339,7 @@ final class YSCorePack extends YSAbstractPack {
 				'label'        => '修改網站設定（option）',
 				'description'  => '修改一個 WordPress option，每次都要網站管理員核准。網站網址、管理員信箱、註冊與預設角色、外掛與主題啟用、角色、排程、密鑰、暫存、小工具、主題設定、固定網址規則、WooCommerce、金流與物流、所有 YS 外掛的設定都不能用這個改。值裡面有遮蔽字串、或改到密碼／金鑰欄位會被拒絕；綁定帳號沒有 unfiltered_html 時，值裡不能有會被過濾的 HTML。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
+				'changes_options' => true,
 				'capability'   => 'manage_options',
 				'idempotent'   => true,
 				'input_schema' => [

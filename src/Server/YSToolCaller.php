@@ -292,7 +292,7 @@ final class YSToolCaller {
 		YSHtmlGuard::begin_execute( $approval_id > 0, $raw_keys );
 		$writes = YSAbilityPolicy::RISK_READ !== $risk;
 		if ( $writes ) {
-			YSCachePurger::begin();
+			YSCachePurger::begin( YSAbilityPolicy::option_scope( $ability, $input ) );
 		}
 		$start                    = microtime( true );
 		self::$executing_approval = $approval_id;
@@ -312,7 +312,10 @@ final class YSToolCaller {
 				$result = $reported;
 			}
 		}
-		$purged = $writes ? YSCachePurger::end( ! is_wp_error( $result ) ) : [];
+		// 1.1.0：清快取的範圍（單頁幾個網址或整站）寫在名稱後面；改清整站時附原因。1.4.7：工具回錯誤、但已經改到東西時也清，也寫進稽核。
+		$purged     = $writes ? YSCachePurger::end( ! is_wp_error( $result ), is_wp_error( $result ) ? (string) $result->get_error_code() : '' ) : [];
+		$purge_why  = [] !== $purged ? (string) ( YSCachePurger::last()['reason'] ?? '' ) : '';
+		$purge_note = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
 
 		// 1.1.0：執行前備份的說明（工作 ID）寫進稽核。
 		$backup_note       = $approval_id > 0 ? self::$backup_note : '';
@@ -322,19 +325,19 @@ final class YSToolCaller {
 
 		if ( is_wp_error( $result ) ) {
 			$message = YSErrorSanitizer::clean( $result->get_error_message() );
+			$note    = '' !== $purge_note ? '（' . $purge_note . '）' : '';
 			YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 				'result'      => YSAuditRepository::RESULT_ERROR,
 				'error_code'  => (string) $result->get_error_code(),
-				'message'     => $rule_prefix . ( '' !== $backup_note ? $message . '（' . $backup_note . '）' : $message ),
+				// 稽核訊息最多 500 字：錯誤訊息太長時截短，留位置寫清了哪些快取。
+				'message'     => mb_substr( $rule_prefix . ( '' !== $backup_note ? $message . '（' . $backup_note . '）' : $message ), 0, max( 0, 500 - mb_strlen( $note ) ) ) . $note,
 				'duration_ms' => $duration,
 				'approval_id' => $approval_id,
 			] );
 			return YSProtocol::result( $id, YSProtocol::tool_error( $message, (string) $result->get_error_code(), self::error_details( $result ), [ 'approval_id' => $approval_id ] ) );
 		}
 
-		// 1.1.0：清快取的範圍（單頁幾個網址或整站）寫在名稱後面；改清整站時附原因。
-		$purge_why = [] !== $purged ? (string) ( YSCachePurger::last()['reason'] ?? '' ) : '';
-		$success   = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
+		$success = $purge_note;
 		if ( '' !== $backup_note ) {
 			$success = $backup_note . ( '' !== $success ? ' ' . $success : '' );
 		}

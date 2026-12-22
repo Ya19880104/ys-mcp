@@ -176,6 +176,8 @@ final class YSPackRegistry {
 						'ys_customer_facing' => ! empty( $def['customer_facing'] ),
 						// 1.1.0：剛授權時預設要核准（不是永遠；管理員可以改成自動）。
 						'ys_default_approval' => ! empty( $def['default_approval'] ),
+						// 1.4.7：直接改網站設定的工具，改到任何 option 都清整站的頁面快取。
+						'ys_changes_options' => ! empty( $def['changes_options'] ),
 					],
 				];
 				if ( ! empty( $def['input_schema'] ) ) {

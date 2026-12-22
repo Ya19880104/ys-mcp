@@ -690,7 +690,7 @@ final class YSGsWriteTools {
 			wp_cache_delete( 'alloptions', 'options' );
 			return new \WP_Error( 'ys_mcp_gs_readback_failed', '寫入後讀回不一致，已還原，沒有改動。' );
 		}
-		YSCachePurger::on_site_wide();
+		YSCachePurger::on_site_wide( 'GreenShift 全域類別' );
 		// 0.3.0-beta.8：GreenShift 自己的類別清單（greenshift_global_classes）跟著換掉或補上（主設定已經寫好，這份失敗不還原主設定）。
 		$copy = self::sync_copy( $value, $entry );
 		if ( 'changed' === $copy ) {

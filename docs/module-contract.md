@@ -457,6 +457,7 @@ Text Domain `demo-tours` → `demo-tours/departure-status-update`。對不上的
 | 開核准單前 | 有 `meta.ys_validate`（`callable( $input ): true|WP_Error`）就先驗，不合法直接回錯誤、不開單。在唯讀守門裡跑，經 `$wpdb` 的寫入會被擋。 |
 | 核准頁預覽 | 有 `meta.ys_preview`（`callable( $input ): array|WP_Error|null`）就顯示：`['summary' => '…', 'rows' => [['label' => '…', 'value' => '…', 'tone' => 'normal|warning|danger']], 'warnings' => ['…']]`。同樣在唯讀守門裡跑。 |
 | 會給顧客看的內容 | `meta.ys_customer_facing: true` → 輸入裡有遮蔽值（`••••`）就拒絕、不開單。 |
+| 清頁面快取 | 寫入後 YS MCP 會清頁面快取：改到公開的文章就清那幾頁，這時別的外掛順帶寫的設定（option）不算；沒有改到公開的文章（只改設定、草稿或媒體檔）時，改到任何設定都清整站（1.4.7）。`meta.ys_changes_options` 可以明講：`true`＝每次改到設定都清整站，`false`＝這個 ability 寫的設定都是順帶的，只有每一頁都會用到的設定（網站名稱、首頁、佈景主題這一類）才清整站。寫在模組自己的資料表時 YS MCP 看不到，要在 `execute_callback` 裡自己標記：`\YangSheep\MCP\Tools\YSCachePurger::on_post( $post_id )`（清那篇）、`on_url( $url )`（清本站的那一頁）、`on_site_wide( '改了什麼' )`（清整站，說明寫進稽核）；回錯誤前已經寫了東西也要先標記。 |
 | 回傳 | 秘密欄位會被遮蔽；回傳請只放 AI 需要的欄位，不要整列含個資的資料。 |
 
 ## 3. 規範

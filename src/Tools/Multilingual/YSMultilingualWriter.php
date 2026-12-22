@@ -16,9 +16,14 @@
 
 namespace YangSheep\MCP\Tools\Multilingual;
 
+use YangSheep\MCP\Tools\YSCachePurger;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSMultilingualWriter {
+
+	/** @var string[]|null 選單上的字（每次 apply() 重讀）。 */
+	private static ?array $menu_labels = null;
 
 	/**
 	 * 寫一批譯文。
@@ -32,6 +37,8 @@ final class YSMultilingualWriter {
 		if ( ! $query || ! method_exists( $query, 'update_strings' ) || ! method_exists( $query, 'insert_strings' ) ) {
 			return new \WP_Error( 'tp_unavailable', 'TranslatePress 的寫入介面不可用。' );
 		}
+		self::$menu_labels = null;
+
 		$ids       = array_values( array_unique( array_map( static fn( array $i ): int => (int) $i['original_id'], $items ) ) );
 		$originals = YSMultilingualStrings::originals( $ids );
 		$posts     = YSMultilingualStrings::post_ids_for( $ids );
@@ -132,6 +139,7 @@ final class YSMultilingualWriter {
 		$after   = YSMultilingualStrings::dictionary_rows( array_keys( $pending ), $language );
 		$written = 0;
 		foreach ( $pending as $oid => $data ) {
+			self::mark_pages( $posts[ $oid ] ?? [], (string) ( $originals[ $oid ] ?? '' ) ); // 讀回不符也可能已經改到，一樣清。
 			$row = $after[ $oid ] ?? null;
 			$got = $row && null !== $row['translated'] ? (string) $row['translated'] : '';
 			if ( ! $row || $got !== $data['translated'] || (int) $row['status'] !== $data['status'] ) {
@@ -163,6 +171,58 @@ final class YSMultilingualWriter {
 			$out['hint'] = '有 ' . count( $conflicts ) . ' 筆的目前譯文和 expected_translated 不同（translation_conflict），沒有寫。請重讀後再決定。';
 		}
 		return $out;
+	}
+
+	/**
+	 * 1.4.7：譯文存在 TranslatePress 自己的資料表，YSCachePurger 的 hook 看不到，自己標記要清的頁面：
+	 * 用到這段文字的文章（連同各語言的網址）；查不到用在哪篇（選單、頁首、頁尾），或同時是選單上的字，就清整站。
+	 *
+	 * @param int[]  $post_ids 用到這段文字的文章。
+	 * @param string $original 原文。
+	 */
+	private static function mark_pages( array $post_ids, string $original ): void {
+		if ( [] === $post_ids || in_array( self::plain( $original ), self::menu_labels(), true ) ) {
+			YSCachePurger::on_site_wide( '譯文' );
+			return;
+		}
+		foreach ( array_unique( $post_ids ) as $post_id ) {
+			YSCachePurger::on_post( (int) $post_id );
+		}
+	}
+
+	/**
+	 * 選單上的字（傳統選單、區塊導覽，與導覽裡的頁面清單）。選單印在每一頁上，TranslatePress 只記得這段文字用在哪幾篇文章：
+	 * 頁面標題「聯絡我們」常常也是選單文字，改了譯文每一頁都會變。
+	 *
+	 * @return string[]
+	 */
+	private static function menu_labels(): array {
+		if ( null === self::$menu_labels ) {
+			$labels = [];
+			foreach ( wp_get_nav_menus() as $menu ) {
+				foreach ( (array) wp_get_nav_menu_items( $menu ) as $item ) {
+					$labels[] = is_object( $item ) ? (string) ( $item->title ?? '' ) : '';
+				}
+			}
+			foreach ( get_posts( [ 'post_type' => 'wp_navigation', 'post_status' => 'publish', 'numberposts' => 20 ] ) as $nav ) {
+				preg_match_all( '/"label":("(?:[^"\\\\]|\\\\.)*")/', (string) $nav->post_content, $m );
+				$labels = array_merge( $labels, array_map( static fn( string $j ): string => (string) json_decode( $j ), $m[1] ) );
+				if ( str_contains( (string) $nav->post_content, 'wp:page-list' ) ) {
+					$labels = array_merge( $labels, wp_list_pluck( (array) get_pages(), 'post_title' ) );
+				}
+			}
+			self::$menu_labels = array_values( array_unique( array_filter( array_map( [ self::class, 'plain' ], $labels ) ) ) );
+		}
+		return self::$menu_labels;
+	}
+
+	/**
+	 * 去掉標籤與 HTML 實體，比對文字用。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function plain( string $text ): string {
+		return trim( html_entity_decode( wp_strip_all_tags( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 	}
 
 	/**

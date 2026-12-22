@@ -292,8 +292,10 @@ final class YSRankMathSocialTools {
 			YSCachePurger::on_post( $id );
 		} elseif ( 'term' === $type ) {
 			clean_term_cache( $id, $t['object']->taxonomy );
+			YSCachePurger::on_site_wide( '分類項目 SEO' ); // 1.4.7：分類與使用者的欄位沒有 hook 可記，跟 SEO 標題的兩個工具一樣自己標記。
 		} else {
 			clean_user_cache( $id );
+			YSCachePurger::on_site_wide( '作者頁 SEO' );
 		}
 		$after = self::read_meta( $t );
 		$label = [

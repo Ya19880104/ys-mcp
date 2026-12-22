@@ -290,6 +290,7 @@ final class YSJetEnginePack extends YSAbstractPack {
 				'label'            => '修改 JetEngine 選項頁',
 				'description'      => '修改 JetEngine 選項頁的欄位（走 JetEngine 自己的儲存與過濾，沒給的欄位不動）。values 只給要改的欄位；repeater 給物件陣列、整份取代：要保留的項目也要一起給，陣列順序就是前台順序；每個物件放子欄位（例 {"image": 附件ID, "link": "https://…"}）；也收 {"item-0":…,"item-1":…}，順序照 item 後面的數字，數字重複（item-1 和 item-01）會拒收。圖片給媒體庫附件 ID（新圖先用 media-sideload 或 media-upload 上傳）。expected_hash 給 jetengine-options-get 回的 hash。一般文字欄位不收 <；文字欄位會經 JetEngine 的 wp_kses_post 過濾（& 會存成 &amp;）。jetengine-options-pages-list 標 writable:false 的欄位（存放的 option 受保護、名稱像秘密、網站限制）會被拒收。預設要管理員核准：第一次呼叫回核准單號，核准後用完全相同的參數加 _ys_approval_id 再呼叫；repeater 項目變少、原本有值的欄位被清空，會當成破壞性操作，即使授權設成自動也一定要管理員核准。回傳讀回的新值與新的 hash。',
 				'risk'             => YSAbilityPolicy::RISK_WRITE,
+				'changes_options'  => true,
 				'capability'       => 'read',
 				'default_approval' => true,
 				'idempotent'       => false,

@@ -337,6 +337,7 @@ final class YSCartTabTools {
 				'new_ids' => $check['new_ids'],
 			]
 		);
+		YSCartPageCache::site( '全站頁籤' );
 		$names = self::category_names();
 		$out   = [
 			'updated'  => true,
@@ -606,6 +607,7 @@ final class YSCartTabTools {
 				'desc'       => (int) $plan['desc'],
 			]
 		);
+		YSCartPageCache::product_page( $id );
 		$out = [
 			'updated'    => true,
 			'product_id' => $id,

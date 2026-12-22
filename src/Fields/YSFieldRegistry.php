@@ -350,11 +350,13 @@ final class YSFieldRegistry {
 			}
 		}
 		if ( [] !== $done ) {
-			// 1.4.6：寫入後清快取。文章欄位另外由 YSCachePurger 的 meta hook 記到；分類與使用者的欄位會印在彙整頁、作者欄等多處，清整站。
+			// 1.4.6：寫入後清快取。文章欄位另外由 YSCachePurger 的 meta hook 記到；分類、使用者與設定頁（1.4.7）的欄位會印在
+			// 彙整頁、作者欄、頁首頁尾等多處，清整站。
+			$wide = [ 'term' => '分類欄位', 'user' => '使用者欄位', 'option' => '設定頁欄位' ];
 			if ( 'post' === $object_type ) {
 				YSCachePurger::on_post( (int) $object_id );
-			} elseif ( in_array( $object_type, [ 'term', 'user' ], true ) ) {
-				YSCachePurger::on_site_wide();
+			} elseif ( isset( $wide[ $object_type ] ) ) {
+				YSCachePurger::on_site_wide( $wide[ $object_type ] );
 			}
 		}
 		return true;

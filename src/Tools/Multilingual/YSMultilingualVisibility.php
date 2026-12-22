@@ -360,6 +360,7 @@ final class YSMultilingualVisibility {
 			}
 		}
 		do_action( 'ys_tp_settings_saved', array_keys( $writes ) );
+		\YangSheep\MCP\Tools\YSCachePurger::on_site_wide( '多語顯示規則' ); // 1.4.7：存在 ys-tp 自己的資料表，hook 看不到。
 		$repo::flush_cache();
 		self::flush_rules_cache();
 

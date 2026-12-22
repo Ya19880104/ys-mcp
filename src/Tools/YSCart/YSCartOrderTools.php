@@ -177,6 +177,17 @@ final class YSCartOrderTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
+		// 1.4.7：這次寫入當場動到庫存的話，商品頁與列表上的「已售完」跟著變（取消補回的庫存多半由 YS CART 的排程稍後補，不在這裡）。
+		return YSCartPageCache::with_order_stock( (int) $plan['order']->id, static fn() => self::change_status( $plan ) );
+	}
+
+	/**
+	 * update_status() 的本體。
+	 *
+	 * @param array<string, mixed> $plan 計畫（plan_status()）。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private static function change_status( array $plan ) {
 		$id = (int) $plan['order']->id;
 		$to = $plan['to'];
 		if ( 'cancelled' === $to && self::is_live_code( $plan['order'] ) ) {
@@ -491,7 +502,8 @@ final class YSCartOrderTools {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function trash( $input = null ) {
-		$res = self::rest_action( $input, 'POST', '/admin/orders/%d/trash', [], '把訂單移到垃圾桶' );
+		// 沒付款的訂單丟垃圾桶，YS CART 會先取消、補回庫存。
+		$res = YSCartPageCache::with_order_stock( (int) ( ( is_array( $input ) ? $input : [] )['order_id'] ?? 0 ), static fn() => self::rest_action( $input, 'POST', '/admin/orders/%d/trash', [], '把訂單移到垃圾桶' ) );
 		if ( ! is_wp_error( $res ) ) {
 			$res['status'] = (string) ( self::fresh( (int) $input['order_id'] )->status ?? '' );
 		}

@@ -194,6 +194,7 @@ final class YSModulesPack extends YSAbstractPack {
 				[
 					'category'        => 'ys-mcp-module-settings',
 					'risk'            => YSAbilityPolicy::RISK_WRITE,
+					'changes_options' => true,
 					'always_approval' => true,
 					'idempotent'      => true,
 					'validate'        => [ YSModuleOptionTools::class, 'validate' ],

@@ -228,6 +228,7 @@ final class YSCartAddonTools {
 			return YSCartRest::error( $res, $plan['label'] );
 		}
 		YSCartFormOps::log( 'YS MCP add-on 動作：' . $plan['label'], [ 'action' => $plan['action'], 'route' => $plan['route'], 'fields' => array_keys( $plan['body'] ) ] );
+		YSCartPageCache::site( 'add-on：' . $plan['label'] );
 		return [
 			'action'  => $plan['action'],
 			'data'    => self::clean( $res['data'], false ),

@@ -541,7 +541,7 @@ final class YSRankMathSettingsTools {
 			\RankMath\Sitemap\Cache::invalidate_storage();
 			$sitemap = true;
 		}
-		YSCachePurger::on_site_wide();
+		YSCachePurger::on_site_wide( 'Rank Math 設定' );
 		$before = [];
 		$now    = [];
 		$all    = YSRankMathSettingsSchema::keys( $plan['group'] );

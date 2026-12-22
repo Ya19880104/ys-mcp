@@ -169,7 +169,8 @@ final class YSImportImageJob {
 			wp_set_current_user( $owner );
 		}
 		try {
-			return self::download_and_apply( $job_id, $product, $plan, $attempt );
+			// 1.4.7：背景動作不經過工具呼叫，掛圖之後自己清商品的頁面。
+			return \YangSheep\MCP\Tools\YSCachePurger::track( static fn(): bool => self::download_and_apply( $job_id, $product, $plan, $attempt ) );
 		} finally {
 			if ( $owner > 0 && $owner !== $restore_user ) {
 				wp_set_current_user( $restore_user );

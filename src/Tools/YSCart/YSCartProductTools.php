@@ -356,6 +356,8 @@ final class YSCartProductTools {
 				return YSCartFormOps::failure( $result['notices'], '修改商品' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次修改。' . self::notice_hint( $result['notices'] ) );
 			}
 		}
+		// 1.4.7：商品已經存了，先標記要清的頁面：下面描述被換回、或 YS CART 停在半路而回錯誤時也要清。
+		YSCartPageCache::product( $id, $product );
 		// 1.4.0 複審 D1：實際存下的描述、短描述再檢查一次會讀資料的短代碼，有就換回寫入前的值（讀回核對、清商品頁快取）。
 		$old = [];
 		foreach ( YSCartWriteTools::RECHECK_FIELDS as $field ) {
@@ -507,6 +509,7 @@ final class YSCartProductTools {
 			// 1.4.0 複審 D2 L5-7：YS CART 停在半路（規格可能已經寫了一部分）不當成拒絕。規格欄位不跑短代碼，不用讀回再檢查。
 			$halt = self::form_halt( $result );
 			if ( null !== $halt ) {
+				YSCartPageCache::product( $id ); // 1.4.7：可能已經寫了一部分，照樣清。
 				return self::halt_error( $halt, '修改規格', 'yscart-product-get（看 variants）' );
 			}
 			return YSCartFormOps::failure( $result['notices'], '修改規格' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有儲存這次規格修改。' . self::notice_hint( $result['notices'] ) );
@@ -520,6 +523,7 @@ final class YSCartProductTools {
 			'deleted' => $plan['delete'],
 		];
 		self::log( $id, '修改規格', $payload['summary'] );
+		YSCartPageCache::product( $id );
 		return $payload;
 	}
 
@@ -548,6 +552,7 @@ final class YSCartProductTools {
 				'changed'    => false,
 			];
 		}
+		$had = self::available( $id, $vid );
 		if ( $delta < 0 ) {
 			$ok = $vid > 0 ? YSProduct::reduce_variant_stock( $vid, abs( $delta ) ) : YSProduct::reduce_stock( $id, abs( $delta ) );
 		} else {
@@ -558,6 +563,7 @@ final class YSCartProductTools {
 			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有更新庫存（可能剛好被買到不夠減，或庫存不在管理中）。現在的庫存是 ' . (int) $after . '。' );
 		}
 		self::log( $id, '調整庫存', [ 'variant_id' => $vid, 'delta' => $delta, 'before' => $current, 'after' => $after ] );
+		YSCartPageCache::stock( $id, $had, self::available( $id, $vid ) );
 		return [
 			'product_id' => $id,
 			'variant_id' => $vid ?: null,
@@ -643,6 +649,7 @@ final class YSCartProductTools {
 			return new \WP_Error( 'ys_mcp_invalid_input', 'status 只能是 publish（上架）或 draft（下架成草稿）。其他狀態（隱藏、私人、排程）用後台編輯頁。' );
 		}
 		$before = (string) $product->status;
+		$was    = clone $product;
 		$result = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $id, $status ) {
 				return YSCartFormOps::submit_form(
@@ -670,6 +677,7 @@ final class YSCartProductTools {
 			return YSCartFormOps::failure( $result['notices'], '改商品狀態' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', "YS CART 沒有把商品改成 {$status}（現在是 {$after}）。" . self::notice_hint( $result['notices'] ) );
 		}
 		self::log( $id, '改商品狀態', [ 'before' => $before, 'after' => $after ] );
+		YSCartPageCache::product( $id, $was );
 		return [
 			'product_id' => $id,
 			'before'     => $before,
@@ -833,6 +841,7 @@ final class YSCartProductTools {
 			return $ok;
 		}
 		$id  = (int) $input['product_id'];
+		$was = self::fresh_product( $id );
 		$res = self::follow_link( self::edit_path( $id ), [ 'action' => 'delete', 'id' => (string) $id ] );
 		if ( is_wp_error( $res ) ) {
 			return $res;
@@ -842,6 +851,7 @@ final class YSCartProductTools {
 			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有把商品丟進垃圾桶。' . self::notice_hint( $res['notices'] ) );
 		}
 		self::log( $id, '商品丟垃圾桶', [] );
+		YSCartPageCache::product( $id, $was );
 		return [
 			'product_id' => $id,
 			'status'     => 'trash',
@@ -869,6 +879,7 @@ final class YSCartProductTools {
 			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有還原這個商品。' . self::notice_hint( $res['notices'] ) );
 		}
 		self::log( $id, '還原商品', [ 'status' => $after ] );
+		YSCartPageCache::product( $id );
 		return [
 			'product_id' => $id,
 			'status'     => $after,
@@ -1492,6 +1503,21 @@ final class YSCartProductTools {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀
 		$v = $wpdb->get_var( $wpdb->prepare( "SELECT stock_qty FROM {$table} WHERE id = %d AND product_id = %d", $variant_id, $product_id ) );
 		return null === $v ? null : (int) $v;
+	}
+
+	/**
+	 * 這個商品或規格現在還能賣幾件（只讀；規則跟 YS CART 一樣：-1＝不管理庫存，回 null；其他要扣掉保留中的數量）。
+	 *
+	 * @param int $product_id 商品 ID。
+	 * @param int $variant_id 規格 ID（沒有規格給 0）。
+	 */
+	public static function available( int $product_id, int $variant_id ): ?int {
+		global $wpdb;
+		$table = $wpdb->prefix . ( $variant_id > 0 ? 'ys_ec_product_variants' : 'ys_ec_products' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d", $variant_id > 0 ? $variant_id : $product_id ) );
+		$qty = (int) ( $row->stock_qty ?? 0 );
+		return -1 === $qty ? null : max( 0, $qty - (int) ( $row->stock_reserved ?? 0 ) );
 	}
 
 	/**

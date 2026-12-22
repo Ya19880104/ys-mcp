@@ -428,6 +428,7 @@ final class YSCartSettingsTools {
 			);
 		}
 		YSCartFormOps::log( 'YS MCP 修改設定「' . $sec['key'] . '」', [ 'section' => $sec['key'], 'tab' => $sec['tab'], 'fields' => array_keys( $plan['changes'] ) ] );
+		YSCartPageCache::site( '設定' );
 		$out = [
 			'section'  => $sec['key'],
 			'updated'  => true,

@@ -80,7 +80,7 @@ final class YSWooImportFileRunner {
 			}
 			$purge = class_exists( YSCachePurger::class );
 			if ( $purge ) {
-				YSCachePurger::begin();
+				YSCachePurger::begin( YSCachePurger::OPTIONS_GLOBAL );
 			}
 			try {
 				YSWooImportTerms::forget(); // 別的程序可能改過分類。

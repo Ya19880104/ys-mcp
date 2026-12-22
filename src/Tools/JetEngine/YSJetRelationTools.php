@@ -18,6 +18,8 @@
 
 namespace YangSheep\MCP\Tools\JetEngine;
 
+use YangSheep\MCP\Tools\YSCachePurger;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -719,6 +721,7 @@ final class YSJetRelationTools {
 			$undo = self::undo( $plan, $meta );
 			return new \WP_Error( 'ys_mcp_jet_relation_failed', $failed . '。' . $undo );
 		}
+		self::mark_pages( $relation, $plan );
 		return [
 			'relation' => (int) $relation->get_id(),
 			'name'     => $plan['name'],
@@ -730,6 +733,49 @@ final class YSJetRelationTools {
 			'links'    => array_map( [ self::class, 'pair_out' ], array_map( static fn( array $r ): array => [ $r['parent_object_id'], $r['child_object_id'] ], $now ) ),
 			'note'     => 'links 是這次涉及的父、子物件寫完讀回的全部連結。',
 		];
+	}
+
+	/**
+	 * 1.4.7：關聯存在 JetEngine 自己的資料表，清快取的 hook 看不到，自己標記；兩邊的頁面會列出彼此：
+	 * 文章清它的頁面，分類詞與使用者清彙整頁，內容類型清它的單篇文章（有設定單篇頁面時）；
+	 * 兩邊都沒有自己的頁面時看不出印在哪裡，清整站。
+	 *
+	 * @param object               $relation JetEngine 的關聯。
+	 * @param array<string, mixed> $plan     計畫（parents、children 是物件 ID）。
+	 */
+	private static function mark_pages( object $relation, array $plan ): void {
+		$found = false;
+		foreach ( [ 'parent_object' => 'parents', 'child_object' => 'children' ] as $side => $key ) {
+			[ $kind, $name ] = self::parts( (string) $relation->get_args( $side ) );
+			foreach ( array_map( 'intval', (array) $plan[ $key ] ) as $id ) {
+				$post = 'cct' === $kind ? self::cct_single( $name, $id ) : ( 'posts' === $kind ? $id : 0 );
+				if ( $post > 0 ) {
+					YSCachePurger::on_post( $post );
+					$found = true;
+					continue;
+				}
+				$url = 'terms' === $kind ? get_term_link( $id, $name ) : ( 'mix' === $kind && 'users' === $name ? get_author_posts_url( $id ) : '' );
+				if ( is_string( $url ) && '' !== $url ) {
+					YSCachePurger::on_url( $url );
+					$found = true;
+				}
+			}
+		}
+		if ( ! $found ) {
+			YSCachePurger::on_site_wide( 'JetEngine 關聯' );
+		}
+	}
+
+	/**
+	 * 內容類型一筆資料的單篇文章（沒有設定單篇頁面是 0）。
+	 *
+	 * @param string $slug 內容類型代稱。
+	 * @param int    $id   _ID。
+	 */
+	private static function cct_single( string $slug, int $id ): int {
+		$factory = YSJetEnv::cct( $slug );
+		$item    = is_wp_error( $factory ) ? null : YSJetEnv::cct_item( $factory, $id );
+		return (int) ( $item['cct_single_post_id'] ?? 0 );
 	}
 
 	/**

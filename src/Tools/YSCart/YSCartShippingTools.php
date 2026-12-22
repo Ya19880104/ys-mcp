@@ -200,6 +200,7 @@ final class YSCartShippingTools {
 				'deleted' => $plan['deleted'],
 			]
 		);
+		YSCartPageCache::site( '自訂物流' );
 		return [
 			'updated'  => true,
 			'methods'  => array_map( [ self::class, 'show_row' ], $after['methods'] ),

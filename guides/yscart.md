@@ -120,7 +120,7 @@
 | 工具 | 做什麼 | 核准 |
 |------|--------|------|
 | `yscart-orders-list`、`yscart-order-get`、`yscart-order-fulfillment-get`、`yscart-invoices-list` | 查詢。個資預設遮蔽，`include_pii: true` 才回完整（只在使用者真的需要時開，個資會送到 AI 服務） | — |
-| `yscart-order-status-update` | 改狀態，要帶讀到的 `expected_status`。預覽列出會寄給顧客的信、會跑的庫存、購物金、優惠券、發票、物流與 add-on 動作。**不提供「已退款」** | 永遠 |
+| `yscart-order-status-update` | 改狀態，要帶讀到的 `expected_status`。預覽列出會寄給顧客的信、會跑的庫存、購物金、優惠券、發票、物流與 add-on 動作。取消後庫存由 YS CART 每分鐘的排程補回，不是當場補；賣完的商品要馬上顯示有貨，等庫存補回後用 `cache-purge` 清商品頁。**不提供「已退款」** | 永遠 |
 | `yscart-order-note-add` | 加一則管理員備註（顧客看不到） | — |
 | `yscart-order-tracking-update` | 設手動出貨的物流商與追蹤號（不改狀態、不向物流商建單） | — |
 | `yscart-order-customer-update` | 改帳單、收件欄位（只收 `billing_*`、`shipping_*`）。已有物流單時收件人改不了，YS CART 會說明原因 | — |

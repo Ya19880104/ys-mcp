@@ -333,6 +333,34 @@ final class YSAbilityPolicy {
 	}
 
 	/**
+	 * 1.4.7：這個 ability 執行期間的 option 變更，清頁面快取時怎麼算（YSCachePurger::begin() 的參數）：
+	 * - meta.ys_changes_options=true（本外掛的工具包寫 changes_options）：直接改設定，每個 option 都算，清整站。
+	 * - 第三方明講 meta.ys_changes_options=false、本外掛其他的寫入工具：只算每一頁都會用到的設定，別的外掛順帶寫的不算。
+	 * - 沒宣告的第三方 ability、cron-event-run（跑別的外掛的排程）、rest-request 的設定路由與外掛路由：不知道會改什麼，
+	 *   這次沒有改到公開的內容才每個都算。rest-request 的 WordPress 內容路由（/wp/v2/ 的文章、媒體、分類…）照改內容的工具算。
+	 *
+	 * @param \WP_Ability $ability 能力。
+	 * @param mixed       $input   這次的輸入（rest-request 看路徑）。
+	 */
+	public static function option_scope( \WP_Ability $ability, $input = null ): string {
+		$declared = $ability->get_meta_item( 'ys_changes_options', null );
+		if ( true === $declared ) {
+			return YSCachePurger::OPTIONS_ALL;
+		}
+		$name = $ability->get_name();
+		if ( self::OWN_NAMESPACE . 'rest-request' === $name ) {
+			$path  = is_array( $input ) && is_string( $input['path'] ?? null ) ? $input['path'] : '';
+			$known = 1 === preg_match( '#^/+wp/v2/(?!settings(?:/|$))#i', $path );
+		} elseif ( self::is_own( $name ) ) {
+			// 本外掛的工具包沒寫 changes_options 也會註冊成 false（YSPackRegistry），不能當成明講。
+			$known = self::OWN_NAMESPACE . 'cron-event-run' !== $name;
+		} else {
+			$known = false === $declared;
+		}
+		return $known ? YSCachePurger::OPTIONS_GLOBAL : YSCachePurger::OPTIONS_ALONE;
+	}
+
+	/**
 	 * 依名稱與 meta 判斷風險（純函式，方便測試）。
 	 *
 	 * @param string               $name ability 名稱。

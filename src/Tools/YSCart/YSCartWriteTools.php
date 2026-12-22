@@ -319,6 +319,7 @@ final class YSCartWriteTools {
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
+		YSCartPageCache::product( (int) $product->id ); // 1.4.7：存了就標記，下面回錯誤時也清。
 		// 1.4.0 複審 D1：實際存下的描述、短描述再檢查一次會讀資料的短代碼（YS CART 存檔與其他外掛的過濾之後才拼出來的；
 		// 以前讀回不符只警告）。基準：寫入前的值與送出的原文；有新的就換回寫入前的值（讀回核對）並清商品頁的頁面快取。
 		$intended = array_intersect_key( $input, $data );
@@ -502,9 +503,8 @@ final class YSCartWriteTools {
 	 * @return string 給 AI 的說明。
 	 */
 	public static function purge_product( object $row ): string {
-		$resolver = '\YangSheep\Ecommerce\Services\Setup\YSPageResolver';
+		$url = YSCartPageCache::product_url( $row );
 		try {
-			$url = class_exists( $resolver ) && method_exists( $resolver, 'product_url' ) ? (string) $resolver::product_url( (string) ( $row->slug ?? '' ) ) : '';
 			\YangSheep\MCP\Tools\YSCachePurger::report( [], '' === $url, '' === $url ? [] : [ $url ] );
 		} catch ( \Throwable $e ) {
 			return '清頁面快取時出錯，請手動清商品頁的快取。';
@@ -544,6 +544,7 @@ final class YSCartWriteTools {
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
+		YSCartPageCache::product( (int) $product->id ); // 1.4.7：存了就標記，下面回錯誤時也清。
 		$after_row = YSProduct::find( (int) $product->id );
 		if ( ! $after_row ) {
 			return self::reread_failed( array_keys( $data ), 'yscart-product-price-update' );

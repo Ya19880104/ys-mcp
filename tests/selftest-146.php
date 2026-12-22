@@ -4,7 +4,7 @@
  *
  * 用法（DEV）：wp eval-file <外掛目錄>/tests/selftest-146.php --user=<管理員>
  * 涵蓋：
- * 1 只改文章欄位：公開文章改欄位＝單頁（含那篇的網址）；編輯鎖、_ys_mcp_ 開頭的欄位不算；草稿改欄位不清；工具失敗不清。
+ * 1 只改文章欄位：公開文章改欄位＝單頁（含那篇的網址）；編輯鎖、_ys_mcp_ 開頭的欄位不算；草稿改欄位不清；工具回錯誤、但欄位已經改了照樣清（1.4.7），什麼都沒改到不清。
  * 2 真的工具：post-meta-update、post-featured-image-set、media-update 只改替代文字（清附件所屬的文章與用它當精選圖片的文章）。
  * 3 共用版面：navigation-create、wp_block 新增＝整站（附原因）；刪除導覽＝整站；report() 收到導覽＝整站；
  *   不公開的一般自訂類型不清；ys_mcp_global_post_types 加的類型＝整站。
@@ -173,10 +173,11 @@ try {
 		}
 	);
 	$t_try(
-		'[1] 工具失敗不清',
+		'[1] 工具回錯誤：欄位已經改了照樣清那一頁（1.4.7），什麼都沒改到不清',
 		static function () use ( $t_run, $t_pub, $t_json ) {
-			[ , $caches, , $cap ] = $t_run( static fn() => update_post_meta( $t_pub, 'ysmcp03_146_raw', 'v2' ), true );
-			return [] === $caches && null === $cap ? true : $t_json( [ $caches, $cap ] );
+			[ , , , $cap ]         = $t_run( static fn() => update_post_meta( $t_pub, 'ysmcp03_146_raw', 'v2' ), true );
+			[ , $caches, , $cap2 ] = $t_run( static fn() => true, true );
+			return is_array( $cap ) && false === $cap['site'] && [ $t_pub ] === $cap['ids'] && [] === $caches && null === $cap2 ? true : $t_json( [ $cap, $caches, $cap2 ] );
 		}
 	);
 	$t_try(
@@ -516,7 +517,7 @@ try {
 	}
 
 	/* ───── V 版本與文件 ───── */
-	$t_check( '[V] 版本 1.4.6', '1.4.6' === YS_MCP_VERSION, YS_MCP_VERSION );
+	$t_check( '[V] 版本 1.4.6 以上', version_compare( YS_MCP_VERSION, '1.4.6', '>=' ), YS_MCP_VERSION );
 	$t_check( '[V] CHANGELOG 有 1.4.6', false !== strpos( $t_read( 'CHANGELOG.md' ), '## 1.4.6' ) );
 	$t_check( '[V] README 寫到 FlyingPress 與 ys_mcp_global_post_types', false !== strpos( $t_read( 'README.md' ), 'FlyingPress' ) && false !== strpos( $t_read( 'README.md' ), 'ys_mcp_global_post_types' ) );
 	$pack = $t_read( 'src/Tools/Core/YSCorePack.php' );

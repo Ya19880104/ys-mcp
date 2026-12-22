@@ -416,7 +416,7 @@ final class YSRankMathRedirectTools {
 			\RankMath\Redirections\DB::delete( [ $id ] );
 			return new \WP_Error( 'ys_mcp_rm_readback_failed', '轉址存進去後讀回不一致（可能被其他外掛改寫），已刪掉剛建的這筆（#' . $id . '）。' );
 		}
-		YSCachePurger::on_site_wide();
+		YSCachePurger::on_site_wide( '轉址規則' );
 		$out = [
 			'message'     => '已新增轉址 #' . $id . '。',
 			'redirection' => $row,
@@ -485,7 +485,7 @@ final class YSRankMathRedirectTools {
 			self::restore( $plan['raw'] );
 			return new \WP_Error( 'ys_mcp_rm_readback_failed', '轉址 #' . $id . ' 存進去後讀回不一致（可能被其他外掛改寫），已寫回原本的內容。' );
 		}
-		YSCachePurger::on_site_wide();
+		YSCachePurger::on_site_wide( '轉址規則' );
 		$before = [];
 		$after  = [];
 		foreach ( [ 'sources', 'url_to', 'header_code', 'status' ] as $field ) {
@@ -586,7 +586,7 @@ final class YSRankMathRedirectTools {
 			}
 			return new \WP_Error( 'ys_mcp_rm_readback_failed', '刪除後讀回不一致（#' . implode( '、#', $left ) . ' 還在）' . ( $plan['permanent'] ? '。' : '，已把狀態寫回原本的。' ) );
 		}
-		YSCachePurger::on_site_wide();
+		YSCachePurger::on_site_wide( '轉址規則' );
 		return [
 			'message'   => ( $plan['permanent'] ? '已永久刪除 ' : '已把 ' ) . count( $ids ) . ' 筆轉址' . ( $plan['permanent'] ? '。' : '移到 Rank Math 垃圾桶。' ),
 			'permanent' => $plan['permanent'],

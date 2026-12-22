@@ -608,6 +608,9 @@ final class YSJetCctTools {
 			return new \WP_Error( 'ys_mcp_jet_save_failed', 'JetEngine 沒有存成功（沒有回傳資料 ID），沒有寫入。' );
 		}
 		$after = YSJetEnv::cct_item( $factory, $id );
+		if ( null === $after || in_array( 'publish', [ (string) ( $after['cct_status'] ?? '' ), (string) ( $plan['before']['cct_status'] ?? '' ) ], true ) ) {
+			\YangSheep\MCP\Tools\YSCachePurger::on_plugin_table( 'JetEngine 內容類型 ' . $plan['slug'] ); // 1.4.7：草稿不清。
+		}
 		$bad   = null === $after ? [ '整筆讀不到' ] : self::mismatches( $plan, $after );
 		if ( [] !== $bad ) {
 			$undo = self::undo( $plan, $id, $after );
@@ -942,6 +945,9 @@ final class YSJetCctTools {
 				$handler->raw_delete_item( $id );
 			}
 		);
+		if ( 'publish' === (string) ( $plan['before']['cct_status'] ?? '' ) ) {
+			\YangSheep\MCP\Tools\YSCachePurger::on_plugin_table( 'JetEngine 內容類型 ' . $plan['slug'] ); // 1.4.7
+		}
 		if ( null !== YSJetEnv::cct_item( $factory, $id ) ) {
 			return new \WP_Error( 'ys_mcp_jet_delete_failed', sprintf( 'JetEngine 沒有刪掉第 #%d 筆（讀回還在）。', $id ) );
 		}

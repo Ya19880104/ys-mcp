@@ -273,7 +273,7 @@ try {
 			}
 		);
 		$c_try(
-			'[5] 新增分類＝整站；改 option＝整站；工具失敗＝不清',
+			'[5] 新增分類＝整站；改 option＝整站；工具失敗：已經改到的照樣清（1.4.7），什麼都沒改到＝不清',
 			static function () use ( &$c_terms, &$c_opts, $c_json ) {
 				YSCachePurger::begin();
 				$t = wp_insert_term( 'ysmcp03-110c 分類', 'category', [ 'slug' => 'ysmcp03-110c-cat' ] );
@@ -289,9 +289,12 @@ try {
 				$b = YSCachePurger::last();
 				YSCachePurger::begin();
 				update_option( 'ysmcp03_110c_opt', 'x' . time(), false );
-				$c = YSCachePurger::end( false );
-				$ok = 'site' === ( $a['scope'] ?? '' ) && 'site' === ( $b['scope'] ?? '' ) && [] === $c && [] === YSCachePurger::last();
-				return $ok ? true : $c_json( [ $a, $b, $c ] );
+				YSCachePurger::end( false );
+				$c = YSCachePurger::last();
+				YSCachePurger::begin();
+				$d  = YSCachePurger::end( false );
+				$ok = 'site' === ( $a['scope'] ?? '' ) && 'site' === ( $b['scope'] ?? '' ) && 'site' === ( $c['scope'] ?? '' ) && [] === $d && [] === YSCachePurger::last();
+				return $ok ? true : $c_json( [ $a, $b, $c, $d ] );
 			}
 		);
 		$c_try(

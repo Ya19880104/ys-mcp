@@ -269,7 +269,7 @@ final class YSRankMathModuleTools {
 			delete_option( 'rewrite_rules' );
 		}
 		do_action( 'rank_math/module_changed', $module, $state );
-		YSCachePurger::on_site_wide();
+		YSCachePurger::on_site_wide( 'Rank Math 模組' );
 		$tables = [];
 		if ( $plan['enable'] && [] !== $plan['tables'] && class_exists( '\RankMath\Helpers\DB' ) && method_exists( '\RankMath\Helpers\DB', 'check_table_exists' ) ) {
 			foreach ( $plan['tables'] as $table ) {

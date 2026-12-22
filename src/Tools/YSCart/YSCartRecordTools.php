@@ -212,6 +212,9 @@ final class YSCartRecordTools {
 			}
 		}
 		YSCartFormOps::log( "YS MCP 建立{$def['label']} #{$id}", [ 'kind' => $kind, 'fields' => array_keys( $changes ) ] );
+		if ( empty( $def['promotion'] ) ) {
+			YSCartPageCache::site( $def['label'] ); // 優惠一律先建成停用，啟用時才清。
+		}
 		$out = [
 			'kind'    => $kind,
 			'id'      => $id,
@@ -319,6 +322,7 @@ final class YSCartRecordTools {
 				: $fail;
 		}
 		YSCartFormOps::log( "YS MCP 修改{$def['label']} #{$plan['id']}", [ 'kind' => $kind, 'fields' => array_keys( $plan['changes'] ) ] );
+		YSCartPageCache::site( $def['label'] );
 		$out = [
 			'kind'     => $kind,
 			'id'       => $plan['id'],
@@ -628,6 +632,7 @@ final class YSCartRecordTools {
 			return YSCartFormOps::failure( $res['notices'], '改' . $def['label'] . '狀態' ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有把這些' . $def['label'] . '改成' . ( $to ? '啟用' : '停用' ) . '：#' . implode( '、#', $wrong ) . self::hint( $res['notices'] ) );
 		}
 		YSCartFormOps::log( 'YS MCP ' . ( $to ? '啟用' : '停用' ) . $def['label'], [ 'kind' => $kind, 'ids' => array_keys( $plan['rows'] ) ] );
+		YSCartPageCache::site( $def['label'] );
 		return [
 			'kind'   => $kind,
 			'active' => $to,
@@ -735,6 +740,7 @@ final class YSCartRecordTools {
 			return YSCartFormOps::failure( $res['notices'], '刪除' . $def['label'] ) ?? new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 沒有刪除部分' . $def['label'] . '：' . wp_json_encode( $out, JSON_UNESCAPED_UNICODE ) . self::hint( $res['notices'] ) );
 		}
 		YSCartFormOps::log( "YS MCP 刪除{$def['label']}", [ 'kind' => $kind, 'result' => $out ] );
+		YSCartPageCache::site( $def['label'] );
 		return [
 			'kind'   => $kind,
 			'result' => $out,

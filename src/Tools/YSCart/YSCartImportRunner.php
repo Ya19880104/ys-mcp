@@ -128,6 +128,7 @@ final class YSCartImportRunner {
 			return $out;
 		}
 		$creating = 'create' === $plan['action'];
+		$was      = $creating ? null : YSCartProductTools::fresh_product( (int) $plan['product_id'] );
 		$unsure   = false;
 		foreach ( $plan['steps'] as $step ) {
 			$done = self::step( $step, $plan, $out, $deadline );
@@ -191,6 +192,9 @@ final class YSCartImportRunner {
 					'steps'      => $out['written'],
 				]
 			);
+		}
+		if ( $id > 0 && ( [] !== $out['written'] || null !== $out['partially_written'] || $unsure ) ) {
+			YSCartPageCache::product( $id, $was ); // 1.4.7：只存了一部分、或結果待確認的也要清。
 		}
 		return $out;
 	}

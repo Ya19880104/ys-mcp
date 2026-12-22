@@ -293,7 +293,7 @@ final class YSRankMathAuthorTools {
 				return new \WP_Error( 'ys_mcp_rm_readback_failed', $field . ' 寫入後讀回不一致（可能被其他外掛改寫），已還原。' );
 			}
 		}
-		YSCachePurger::on_site_wide();
+		YSCachePurger::on_site_wide( '作者頁 SEO' );
 		$sitemap = array_intersect( array_keys( $changes ), self::APPROVAL_FIELDS ) ? self::invalidate_sitemap() : false;
 		$before  = [];
 		$now     = [];

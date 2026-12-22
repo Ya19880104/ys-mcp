@@ -67,7 +67,7 @@ if ( ! YSRankMathPack::module_active( 'redirections' ) || ! YSRankMathPack::modu
 }
 
 global $wpdb;
-$t_tag      = 'ysmcp03-130c-' . strtolower( wp_generate_password( 6, false, false ) );
+$t_tag      = 'ysmcp03-130c-' . bin2hex( random_bytes( 3 ) ); // 只有 0-9a-f：下面拿「contains q」試範圍很廣的來源，標籤裡有 q 會先被當成轉址迴圈。
 $t_r        = YSRankMathRedirectTools::class;
 $t_ii_raw   = get_option( 'rank-math-options-instant-indexing' );
 $t_log_raw  = get_option( 'rank_math_indexnow_log', '__ysmcp03_none__' );
