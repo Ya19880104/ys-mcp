@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.6（2026-12-22）
+
+不用改資料表（資料表版本仍是 10），可以直接降回 1.4.5。
+
+### 寫入後清快取補齊
+
+- 修正：只改欄位的工具寫入後沒有清快取。`post-featured-image-set`、只給 `featured_media` 的 `post-update`、`post-meta-update`、`fields-update`（ACF 與已註冊的欄位）、`media-update`、WooCommerce 只改庫存的寫入，都不會觸發文章儲存，之前快取外掛不知道要清。現在寫入工具執行期間也記文章欄位的變更（編輯鎖這類內部欄位和草稿的欄位不算），附件和商品變體改清所屬的文章，附件另外清用它當精選圖片的文章。`fields-update` 改分類或使用者的欄位時清整站。
+- 修正：改導覽、範本、範本組件、同步樣式、全域樣式、頁面產生器的頁首頁尾、表單這類印在每一頁上、沒有自己網址的共用版面時，之前什麼都沒清，現在清整站。清單跟 YS CACHE 的一樣，網站可以用 `ys_mcp_global_post_types` 篩選器增減。
+- 逐頁清除多清幾種會列出這篇文章的頁面：一般文章加文章頁（用靜態首頁、文章列表放在另一頁的網站）、作者彙整、年／月／日彙整；商品加 WooCommerce 商店頁。
+- 新支援 FlyingPress、Cache Enabler、WP Fastest Cache、Breeze、Nginx Helper：寫入後逐頁或整站清，`cache-purge`、`cache-flush` 也會清。FlyingPress 整站只清 HTML 頁面；Breeze 只能照文章清；Nginx Helper 在它的設定裡沒開啟清除時不清，結果記成略過。
+- `cache-purge` 的說明補上：自訂文章類型用一般頁面加區塊或短代碼列出時，發佈後用 `scope=page` 清那一頁。
+
 ## 1.4.5（2026-12-20）
 
 不用改資料表（資料表版本仍是 10），可以直接降回 1.4.4。

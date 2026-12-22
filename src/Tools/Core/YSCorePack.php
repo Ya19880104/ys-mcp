@@ -356,7 +356,7 @@ final class YSCorePack extends YSAbstractPack {
 			],
 			'cache-flush'   => [
 				'label'        => '清除快取',
-				'description'  => '清除 WordPress 物件快取，並整站清除已安裝的頁面快取（YS CACHE 本機 HTML 與 CDN、LiteSpeed、WP Rocket、W3TC、WP Super Cache、SiteGround）。只要清頁面快取時用 cache-purge（可以只清一頁）。',
+				'description'  => '清除 WordPress 物件快取，並整站清除已安裝的頁面快取（YS CACHE 本機 HTML 與 CDN、LiteSpeed、WP Rocket、W3TC、WP Super Cache、SiteGround、FlyingPress、Cache Enabler、WP Fastest Cache、Breeze、Nginx Helper）。只要清頁面快取時用 cache-purge（可以只清一頁）。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'manage_options',
 				'idempotent'   => true,
@@ -371,7 +371,7 @@ final class YSCorePack extends YSAbstractPack {
 			],
 			'cache-purge'   => [
 				'label'        => '清除頁面快取（單頁或整站）',
-				'description'  => '清除頁面快取。scope=page 只清一頁：給 url（本站頁面的完整網址，不能有 ? 查詢字串或 # 錨點）或 post_id（已公開的文章或頁面，多語網站會一併清各語言的網址）其中一個。scope=site 清整站的頁面快取（含 CDN）；整站清除會讓所有頁面重新生成，訪客接下來開頁面會比較慢，只在改了全站共用的東西、或單頁清不掉時用。支援 YS CACHE、LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer；回傳每一層的結果。寫入類工具成功後已經會自動清改到的頁面，通常不用另外叫。不清物件快取（要清請用 cache-flush）。',
+				'description'  => '清除頁面快取。scope=page 只清一頁：給 url（本站頁面的完整網址，不能有 ? 查詢字串或 # 錨點）或 post_id（已公開的文章或頁面，多語網站會一併清各語言的網址）其中一個。scope=site 清整站的頁面快取（含 CDN）；整站清除會讓所有頁面重新生成，訪客接下來開頁面會比較慢，只在改了全站共用的東西、或單頁清不掉時用。支援 YS CACHE、LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer、FlyingPress、Cache Enabler、WP Fastest Cache、Breeze、Nginx Helper；回傳每一層的結果。寫入類工具成功後已經會自動清改到的頁面（含首頁、分類、作者與日期彙整、文章頁、商店頁；改到導覽、範本、頁首頁尾時清整站），通常不用另外叫；自訂文章類型用一般頁面加區塊或短代碼列出時，發佈後用 scope=page 清那一頁。不清物件快取（要清請用 cache-flush）。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'manage_options',
 				'idempotent'   => true,

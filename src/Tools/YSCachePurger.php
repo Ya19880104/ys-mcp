@@ -5,14 +5,18 @@
  * 工具執行期間記下被改到的文章與「全站性」變更（option、選單、分類、主題、小工具等），成功後：
  * - 清 WordPress 物件快取裡的文章；
  * - 只改到文章時逐頁清（1.1.0）：每篇文章的網址（改網址、移到垃圾桶、刪除前的舊網址也算），加上會列出這篇文章的頁面
- *   （related_urls()：首頁、所屬分類與標籤等公開分類法的彙整頁與上層分類、文章類型彙整頁、feed；改之前公開的也記改之前的），
+ *   （related_urls()：首頁、所屬分類與標籤等公開分類法的彙整頁與上層分類、文章類型彙整頁、feed，一般文章再加文章頁、作者與日期彙整，
+ *   商品再加商店頁；改之前公開的也記改之前的），
  *   多語網站再加上各語言的網址，全部經 own_url() 只留本站網址。
  *   YS CACHE 用 YSCache::purgePage()（本機 HTML 與 CDN 的那一頁）；改到超過 PAGE_LIMIT 篇、網址超過 URL_LIMIT 個，
  *   或 YS CACHE 回報某一層（例如 YS CLOUD）只能整站清除時，改清整站。cache-purge 工具的 post_id 單頁只清那一頁（post_urls()）。
  * - 有全站性變更時清整站：YS CACHE 用 YSCache::purge( 'cdn' )（本機 HTML＋CDN；不重設 OPcache，所以不用 'all'）。
  * - 舊版 YS CACHE 沒有 purgePage()：逐頁退回 YSCache::purge( 'local' )（只清本機、整站）；
  *   清整站先 purge( 'local' ) 再 purge( 'cdn' )（舊版的 cdn 只清 CDN，不清本機 HTML）。
- * - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer 照各自的單篇或整站函式清。沒裝就不呼叫。
+ * - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer，以及 1.4.6 起的 FlyingPress、Cache Enabler、
+ *   WP Fastest Cache、Breeze、Nginx Helper，照各自的單篇或整站函式清。沒裝就不呼叫。
+ * - 1.4.6：只寫文章欄位的工具（精選圖片、post meta、ACF、附件）也記得到（META_HOOKS）；附件與變體改清所屬的文章；
+ *   導覽、範本、頁首頁尾、表單這類印在每一頁上的共用版面（GLOBAL_POST_TYPES）改到就清整站。
  * 其他快取外掛可以掛 ys_mcp_purge_cache；多語外掛的其他網址可以用 ys_mcp_purge_urls 補。
  *
  * 每一層的結果（快取、層、狀態 ok／skipped／error、說明）記在 report() 的 results，cache-purge 工具原樣回給 AI。
@@ -55,11 +59,54 @@ final class YSCachePurger {
 	/** @var array<string, mixed> 上一次 end() 的清除結果。 */
 	private static array $last = [];
 
-	/** 文章變更的 hook（→ on_post）。 */
-	private const POST_HOOKS = [ 'save_post', 'deleted_post', 'trashed_post', 'untrashed_post', 'set_object_terms' ];
+	/** 文章變更的 hook（→ on_post）。附件更新不觸發 save_post，另外聽 attachment_updated（1.4.6）。 */
+	private const POST_HOOKS = [ 'save_post', 'deleted_post', 'trashed_post', 'untrashed_post', 'set_object_terms', 'attachment_updated' ];
 
-	/** 改之前要先記網址的 hook（→ on_post_before）。 */
-	private const BEFORE_HOOKS = [ 'pre_post_update', 'wp_trash_post', 'before_delete_post' ];
+	/** 改之前要先記網址的 hook（→ on_post_before）。刪除附件不經過 before_delete_post，另外聽 delete_attachment（1.4.6）。 */
+	private const BEFORE_HOOKS = [ 'pre_post_update', 'wp_trash_post', 'before_delete_post', 'delete_attachment' ];
+
+	/**
+	 * 文章欄位變更的 hook（→ on_post_meta，1.4.6）：精選圖片、post-meta-update、ACF 與已註冊的欄位、附件替代文字都只寫欄位，
+	 * 不觸發 save_post。只在寫入工具執行期間記錄，所以不會被訪客瀏覽時寫的欄位（瀏覽計數之類）觸發。
+	 */
+	private const META_HOOKS = [ 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ];
+
+	/** 不算內容變更的文章欄位（編輯鎖、YS MCP 自己的紀錄、跟著文章儲存一起寫的內部欄位）。 */
+	private const QUIET_META = [ '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date', '_encloseme', '_pingme', '_wp_desired_post_slug' ];
+
+	/** 不算內容變更的文章欄位前綴。 */
+	private const QUIET_META_PREFIXES = [ '_ys_mcp_', 'ys_mcp_', '_wp_trash_meta_' ];
+
+	/** 沒有自己頁面的類型：變更時改清所屬的文章（附件另外清用它當精選圖片的文章）。 */
+	private const CHILD_POST_TYPES = [ 'attachment', 'product_variation' ];
+
+	/**
+	 * 印在每一頁上、沒有自己網址的共用版面類型（1.4.6）：改到就清整站。清單跟 YS CACHE 的一樣，網站可以用 ys_mcp_global_post_types 增減。
+	 */
+	private const GLOBAL_POST_TYPES = [
+		'custom_css', 'nav_menu_item', 'wp_block', 'wp_global_styles', 'wp_navigation', 'wp_template', 'wp_template_part',
+		// 表單：欄位與設定印在每個放了這張表單的頁面裡。
+		'wpcf7_contact_form', 'wpforms', 'jet-form-builder', 'kadence_form', 'mc4wp-form', 'metform-form', 'everest_form', 'sureforms_form',
+		'forminator_forms', 'forminator_polls', 'forminator_quizzes',
+		// 頁面產生器的頁首、頁尾、浮動按鈕、彈窗與列表範本。
+		'elementor_library', 'elementor_component', 'elementor_snippet', 'elementor_font', 'elementor_icons',
+		'e-floating-buttons', 'elementor-hf', 'elementskit_template', 'elementskit_content',
+		'wpr_templates', 'wpr_mega_menu', 'ha_library', 'jet-theme-core', 'jet-engine', 'jet-popup', 'bricks_template',
+		'et_pb_layout', 'et_template', 'et_header_layout', 'et_body_layout', 'et_footer_layout', 'et_code_snippet', 'et_theme_options',
+		'fl-builder-template', 'fl-theme-layout', 'ct_template',
+		'breakdance_template', 'breakdance_header', 'breakdance_footer', 'breakdance_block', 'brizy-layout', 'brizy-global-block',
+		// 佈景的頁首、頁尾與共用區塊。
+		'ct_content_block', 'kadence_element', 'kadence_header', 'kadence_navigation', 'kadence_lottie', 'kadence_vector', 'gp_elements',
+		'astra-advanced-hook', 'oceanwp_library', 'blocks', 'cms_block',
+		// 彈窗、投影片與表格。
+		'popup', 'popup_theme', 'spectra-popup', 'ml-slider', 'ml-slide', 'tablepress_table',
+	];
+
+	/** @var array<int, true> 已經展開過所屬文章的附件與變體（同一次寫入只查一次）。 */
+	private static array $expanded = [];
+
+	/** @var string[]|null 共用版面類型（篩選後，每次 begin() 重算）。 */
+	private static ?array $global_types = null;
 
 	/** option 變更的 hook（→ on_option）。 */
 	private const OPTION_HOOKS = [ 'updated_option', 'added_option', 'deleted_option' ];
@@ -70,13 +117,18 @@ final class YSCachePurger {
 	/** 留言變更的 hook（→ on_comment）。 */
 	private const COMMENT_HOOKS = [ 'wp_set_comment_status', 'comment_post', 'deleted_comment' ];
 
+	/** WooCommerce 只改庫存的 hook（直接寫資料表，不經過欄位 hook；→ on_wc_stock，1.4.6）。 */
+	private const STOCK_HOOKS = [ 'woocommerce_product_set_stock', 'woocommerce_variation_set_stock', 'woocommerce_product_set_stock_status', 'woocommerce_variation_set_stock_status' ];
+
 	/** 開始記錄。 */
 	public static function begin(): void {
-		self::$posts     = [];
-		self::$before    = [];
-		self::$site_wide = false;
-		self::$tracking  = true;
-		self::$last      = [];
+		self::$posts        = [];
+		self::$before       = [];
+		self::$site_wide    = false;
+		self::$tracking     = true;
+		self::$last         = [];
+		self::$expanded     = [];
+		self::$global_types = null;
 		self::hooks( 'add_action' );
 	}
 
@@ -115,7 +167,100 @@ final class YSCachePurger {
 		$post_id = (int) $post_id;
 		if ( ! self::$purging && $post_id > 0 && ! wp_is_post_revision( $post_id ) ) {
 			self::$posts[] = $post_id;
+			self::expand( $post_id );
 		}
+	}
+
+	/**
+	 * 文章欄位變更（1.4.6）：內部欄位不算；只記公開的文章、共用版面與附件、變體（草稿改欄位不用清）。
+	 *
+	 * @param int|int[] $meta_id   欄位 ID（刪除時是陣列，不使用）。
+	 * @param int       $object_id 文章 ID。
+	 * @param string    $meta_key  欄位名稱。
+	 */
+	public static function on_post_meta( $meta_id, $object_id, $meta_key ): void {
+		unset( $meta_id );
+		$post_id = (int) $object_id;
+		$key     = (string) $meta_key;
+		if ( self::$purging || $post_id <= 0 || in_array( $key, self::QUIET_META, true ) ) {
+			return;
+		}
+		foreach ( self::QUIET_META_PREFIXES as $prefix ) {
+			if ( 0 === strpos( $key, $prefix ) ) {
+				return;
+			}
+		}
+		$post = get_post( $post_id );
+		if ( ! $post instanceof \WP_Post || 'revision' === $post->post_type ) {
+			return;
+		}
+		if ( is_post_publicly_viewable( $post ) || self::is_global_type( $post->post_type ) || in_array( $post->post_type, self::CHILD_POST_TYPES, true ) ) {
+			self::on_post( $post_id );
+		}
+	}
+
+	/**
+	 * WooCommerce 庫存或庫存狀態變更（1.4.6）：記那個商品；變體由 expand() 換成所屬商品。
+	 *
+	 * @param int|\WC_Product $product 商品 ID 或商品物件（*_set_stock 給物件，*_set_stock_status 給 ID）。
+	 */
+	public static function on_wc_stock( $product ): void {
+		$id = is_object( $product ) && method_exists( $product, 'get_id' ) ? (int) $product->get_id() : ( is_numeric( $product ) ? (int) $product : 0 );
+		self::on_post( $id );
+	}
+
+	/**
+	 * 共用版面類型改到就記成全站變更；附件與變體加上所屬的文章（附件另外加用它當精選圖片的文章）。
+	 *
+	 * @param int $post_id 文章 ID。
+	 */
+	private static function expand( int $post_id ): void {
+		if ( isset( self::$expanded[ $post_id ] ) ) {
+			return;
+		}
+		self::$expanded[ $post_id ] = true;
+		$post                       = get_post( $post_id );
+		if ( ! $post instanceof \WP_Post ) {
+			return;
+		}
+		if ( self::is_global_type( $post->post_type ) ) {
+			self::$site_wide = true;
+			return;
+		}
+		if ( ! in_array( $post->post_type, self::CHILD_POST_TYPES, true ) ) {
+			return;
+		}
+		$parent = (int) $post->post_parent;
+		if ( $parent > 0 && $parent !== $post_id ) {
+			self::$posts[] = $parent;
+		}
+		if ( 'attachment' === $post->post_type ) {
+			global $wpdb;
+			// 多查一篇：超過 PAGE_LIMIT 篇時 report() 會改清整站。
+			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_thumbnail_id' AND meta_value = %s LIMIT %d", (string) $post_id, self::PAGE_LIMIT + 1 ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			foreach ( (array) $ids as $id ) {
+				if ( (int) $id > 0 && (int) $id !== $post_id ) {
+					self::$posts[] = (int) $id;
+				}
+			}
+		}
+	}
+
+	/**
+	 * 是不是印在每一頁上的共用版面類型（ys_mcp_global_post_types 可以增減）。
+	 *
+	 * @param string $type 文章類型。
+	 */
+	public static function is_global_type( string $type ): bool {
+		if ( null === self::$global_types ) {
+			/**
+			 * 印在每一頁上、改到要清整站的文章類型（導覽、範本、頁首頁尾、表單等）。
+			 *
+			 * @param string[] $types 文章類型。
+			 */
+			self::$global_types = array_values( array_filter( (array) apply_filters( 'ys_mcp_global_post_types', self::GLOBAL_POST_TYPES ), 'is_string' ) );
+		}
+		return in_array( $type, self::$global_types, true );
 	}
 
 	/**
@@ -126,7 +271,12 @@ final class YSCachePurger {
 	 */
 	public static function on_post_before( $post_id ): void {
 		$post_id = (int) $post_id;
-		if ( self::$purging || $post_id <= 0 || wp_is_post_revision( $post_id ) || count( self::$before ) > self::URL_LIMIT ) {
+		if ( self::$purging || $post_id <= 0 || wp_is_post_revision( $post_id ) ) {
+			return;
+		}
+		// 刪除後就查不到類型與所屬文章：共用版面、附件與變體在改之前先展開（1.4.6）。
+		self::expand( $post_id );
+		if ( count( self::$before ) > self::URL_LIMIT ) {
 			return;
 		}
 		$post = get_post( $post_id );
@@ -209,6 +359,17 @@ final class YSCachePurger {
 		}
 		$reason = $site_wide ? '有全站性的變更（設定、選單、分類、主題或版面）' : '';
 		$urls   = [];
+		if ( ! $site_wide ) {
+			foreach ( $post_ids as $id ) {
+				$type = get_post_type( $id );
+				if ( is_string( $type ) && self::is_global_type( $type ) ) {
+					// 導覽、範本、頁首頁尾這類印在每一頁上、沒有自己網址的版面（1.4.6）。
+					$site_wide = true;
+					$reason    = '改到每一頁都有的共用版面（' . $type . '）';
+					break;
+				}
+			}
+		}
 		if ( ! $site_wide && count( $post_ids ) > self::PAGE_LIMIT ) {
 			$site_wide = true;
 			$reason    = '改到 ' . count( $post_ids ) . ' 篇，超過 ' . self::PAGE_LIMIT . ' 篇改清整站';
@@ -297,6 +458,37 @@ final class YSCachePurger {
 		if ( is_string( $archive ) ) {
 			$urls[] = $archive;
 		}
+		if ( 'post' === $post->post_type ) {
+			// 1.4.6：靜態首頁的網站，文章列表在「文章頁」（page_for_posts）；一般文章也列在作者與日期彙整頁。
+			$blog = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_for_posts' ) : 0;
+			if ( $blog > 0 ) {
+				$link = get_permalink( $blog );
+				if ( is_string( $link ) && '' !== $link ) {
+					$urls[] = $link;
+				}
+			}
+			if ( (int) $post->post_author > 0 ) {
+				$urls[] = get_author_posts_url( (int) $post->post_author );
+			}
+			$time = strtotime( (string) $post->post_date );
+			if ( false !== $time ) {
+				$y      = (int) gmdate( 'Y', $time );
+				$m      = (int) gmdate( 'm', $time );
+				$urls[] = get_year_link( $y );
+				$urls[] = get_month_link( $y, $m );
+				$urls[] = get_day_link( $y, $m, (int) gmdate( 'd', $time ) );
+			}
+		}
+		if ( 'product' === $post->post_type && function_exists( 'wc_get_page_id' ) ) {
+			// 1.4.6：WooCommerce 的商店頁網址可能跟商品類型的彙整網址不一樣。
+			$shop = (int) wc_get_page_id( 'shop' );
+			if ( $shop > 0 ) {
+				$link = get_permalink( $shop );
+				if ( is_string( $link ) && '' !== $link ) {
+					$urls[] = $link;
+				}
+			}
+		}
 		$feed = 'post' === $post->post_type ? get_feed_link() : ( is_string( $archive ) ? get_post_type_archive_feed_link( $post->post_type ) : false );
 		if ( is_string( $feed ) ) {
 			$urls[] = $feed;
@@ -371,6 +563,12 @@ final class YSCachePurger {
 		}
 		foreach ( self::COMMENT_HOOKS as $hook ) {
 			$fn( $hook, [ self::class, 'on_comment' ], 99 );
+		}
+		foreach ( self::META_HOOKS as $hook ) {
+			$fn( $hook, [ self::class, 'on_post_meta' ], 99, 3 );
+		}
+		foreach ( self::STOCK_HOOKS as $hook ) {
+			$fn( $hook, [ self::class, 'on_wc_stock' ], 99 );
 		}
 	}
 
@@ -459,7 +657,9 @@ final class YSCachePurger {
 			// 其他頁面快取外掛（各自的單篇或整站函式）。
 			foreach ( self::third_party( $scope, $urls, $post_ids ) as $row ) {
 				$results[] = $row;
-				$caches[]  = $row['cache'] . ( 'site' === $scope ? '（整站）' : '（單頁）' );
+				if ( 'ok' === $row['status'] ) {
+					$caches[] = $row['cache'] . ( 'site' === $scope ? '（整站）' : '（單頁）' );
+				}
 			}
 
 			/**
@@ -672,6 +872,85 @@ final class YSCachePurger {
 					sg_cachepress_purge_cache( $url );
 				}
 				$ok( 'SiteGround Optimizer', $page_msg );
+			}
+		}
+
+		// FlyingPress（1.4.6）：逐頁照網址清，整站只清 HTML 頁面（purge_pages，不刪最佳化過的 CSS、JS）。逐頁卻沒有網址時不清。
+		if ( class_exists( '\FlyingPress\Purge' ) && ( $site || [] !== $urls ) ) {
+			if ( $site && method_exists( '\FlyingPress\Purge', 'purge_pages' ) ) {
+				\FlyingPress\Purge::purge_pages();
+				$ok( 'FlyingPress', '已要求清除整站。' );
+			} elseif ( ! $site && method_exists( '\FlyingPress\Purge', 'purge_urls' ) ) {
+				\FlyingPress\Purge::purge_urls( array_values( $urls ) );
+				$ok( 'FlyingPress', $page_msg );
+			}
+		}
+
+		// Cache Enabler（1.4.6）：有網址照網址清，沒有就照文章清。
+		if ( class_exists( 'Cache_Enabler' ) ) {
+			if ( $site ) {
+				do_action( 'cache_enabler_clear_site_cache' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Cache Enabler 的 hook
+				$ok( 'Cache Enabler', '已要求清除整站。' );
+			} elseif ( [] !== $urls || [] !== $post_ids ) {
+				foreach ( $urls as $url ) {
+					do_action( 'cache_enabler_clear_page_cache_by_url', $url ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+				}
+				if ( [] === $urls ) {
+					foreach ( $post_ids as $id ) {
+						do_action( 'cache_enabler_clear_page_cache_by_post', $id ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+					}
+				}
+				$ok( 'Cache Enabler', $page_msg );
+			}
+		}
+
+		// WP Fastest Cache（1.4.6）：有網址照網址清，沒有就照文章清。
+		if ( function_exists( 'wpfc_clear_all_cache' ) ) {
+			if ( $site ) {
+				wpfc_clear_all_cache();
+				$ok( 'WP Fastest Cache', '已要求清除整站。' );
+			} elseif ( ( [] !== $urls && function_exists( 'wpfc_clear_cache_by_url' ) ) || ( [] !== $post_ids && function_exists( 'wpfc_clear_post_cache_by_id' ) ) ) {
+				foreach ( $urls as $url ) {
+					if ( function_exists( 'wpfc_clear_cache_by_url' ) ) {
+						wpfc_clear_cache_by_url( $url );
+					}
+				}
+				if ( [] === $urls ) {
+					foreach ( $post_ids as $id ) {
+						wpfc_clear_post_cache_by_id( $id );
+					}
+				}
+				$ok( 'WP Fastest Cache', $page_msg );
+			}
+		}
+
+		// Breeze（1.4.6）：只能照文章清（它自己算相關網址），只有網址、沒有文章時不清。
+		if ( class_exists( 'Breeze_PurgeCache' ) ) {
+			if ( $site ) {
+				do_action( 'breeze_clear_all_cache' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Breeze 的 hook
+				$ok( 'Breeze', '已要求清除整站。' );
+			} elseif ( [] !== $post_ids ) {
+				foreach ( $post_ids as $id ) {
+					do_action( 'purge_post_cache', $id ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+				}
+				$ok( 'Breeze', $page_msg );
+			}
+		}
+
+		// Nginx Helper（1.4.6）：設定裡有開啟清除才清。
+		global $nginx_purger, $nginx_helper_admin;
+		if ( is_object( $nginx_purger ) && method_exists( $nginx_purger, 'purge_all' ) ) {
+			$options = is_object( $nginx_helper_admin ) && isset( $nginx_helper_admin->options ) && is_array( $nginx_helper_admin->options ) ? $nginx_helper_admin->options : [];
+			if ( empty( $options['enable_purge'] ) ) {
+				$out[] = [ 'cache' => 'Nginx Helper', 'layer' => 'Nginx Helper', 'status' => 'skipped', 'message' => 'Nginx Helper 的設定沒有開啟清除，沒有清。' ];
+			} elseif ( $site ) {
+				$nginx_purger->purge_all();
+				$ok( 'Nginx Helper', '已要求清除整站。' );
+			} elseif ( [] !== $urls && method_exists( $nginx_purger, 'purge_url' ) ) {
+				foreach ( $urls as $url ) {
+					$nginx_purger->purge_url( $url );
+				}
+				$ok( 'Nginx Helper', $page_msg );
 			}
 		}
 

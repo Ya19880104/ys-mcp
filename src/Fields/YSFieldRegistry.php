@@ -29,6 +29,7 @@ namespace YangSheep\MCP\Fields;
 use YangSheep\MCP\Security\YSCanonicalJson;
 use YangSheep\MCP\Security\YSHtmlGuard;
 use YangSheep\MCP\Security\YSSecretMasker;
+use YangSheep\MCP\Tools\YSCachePurger;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -346,6 +347,14 @@ final class YSFieldRegistry {
 						'not_restored' => $back['not_restored'],
 					]
 				);
+			}
+		}
+		if ( [] !== $done ) {
+			// 1.4.6：寫入後清快取。文章欄位另外由 YSCachePurger 的 meta hook 記到；分類與使用者的欄位會印在彙整頁、作者欄等多處，清整站。
+			if ( 'post' === $object_type ) {
+				YSCachePurger::on_post( (int) $object_id );
+			} elseif ( in_array( $object_type, [ 'term', 'user' ], true ) ) {
+				YSCachePurger::on_site_wide();
 			}
 		}
 		return true;

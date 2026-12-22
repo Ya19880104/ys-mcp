@@ -188,7 +188,11 @@ final class YSSiteTools {
 			'results' => $results,
 		];
 		if ( [] === $results ) {
-			$out['message'] = '沒有偵測到頁面快取外掛（YS CACHE、LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer），沒有清任何東西。';
+			$out['message'] = '沒有偵測到頁面快取外掛（YS CACHE、LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer、FlyingPress、Cache Enabler、WP Fastest Cache、Breeze、Nginx Helper），沒有清任何東西。';
+			return $out;
+		}
+		if ( [] === $report['caches'] ) {
+			$out['message'] = '沒有清任何東西：' . implode( '；', array_unique( array_map( static fn( array $r ): string => $r['layer'] . '：' . $r['message'], $results ) ) );
 			return $out;
 		}
 		$out['message'] = 'site' === $report['scope']

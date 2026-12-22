@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.4.5（變更見 `CHANGELOG.md`）
+- 版本：1.4.6（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -507,10 +507,14 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 - **自建模組**（`Modules/`）：`YSModuleRegistrations` 收 `ys_mcp_register` 的註冊並逐項核對歸屬（`YSModuleRegistrar` 是交給模組的物件、`YSModuleOwnership` 由檔案位置判斷歸屬並記下文章類型是誰註冊的）；`YSModuleDetector` 判斷哪些是模組（有註冊的直接採用）；`YSModuleSource` 掃原始碼取識別字、前綴與檔案；`YSModuleRegistry` 組側寫（靜態部分快取 12 小時，簽章含版本、主檔修改時間、偵測結果與設定）；`YSModuleOptionGuard` 決定模組設定能不能改；`YSModuleOptionPatch` 做葉節點修改與 HMAC 雜湊；`YSModuleTableQuery` 組 prepare 過的唯讀查詢。
 - **核准與預覽**：破壞性或永遠要核准的工具都有 `ys_validate` 與 `ys_preview`，在唯讀守門（`YSReadOnlyGuard`）裡執行；核准單存完整輸入的雜湊，AI 用同一組參數加 `_ys_approval_id` 重送才執行。
 - **頁面快取**（`YSCachePurger`，1.1.0 起單頁或整站）：工具執行期間記下改到的文章與全站性變更（option、選單、分類、主題、小工具），成功後才清。
-  - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下），以及會列出這篇文章的頁面（`related_urls()`：首頁、所屬公開分類法項目的彙整頁與上層分類、文章類型彙整頁、feed；改之前公開的也記改之前的分類）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址（沒開固定網址時帶 `?` 的彙整頁不清）。草稿等不公開的文章沒有網址要清。`cache-purge` 的 `post_id` 單頁只清那一頁。
+  - 1.4.6 起也聽文章欄位的變更（`added_post_meta`、`updated_post_meta`、`deleted_post_meta`），精選圖片、`post-meta-update`、ACF 與已註冊的欄位都記得到；編輯鎖、`_ys_mcp_` 這類內部欄位與草稿的欄位不算。只在寫入工具執行期間記，訪客瀏覽時寫的欄位不會觸發。附件（`attachment_updated`、`delete_attachment`）和商品變體改清所屬的文章，附件另外清用它當精選圖片的文章。`fields-update` 改分類或使用者的欄位時清整站。
+  - 導覽、範本、同步樣式、頁首頁尾、表單這類印在每一頁上、沒有自己網址的共用版面（`GLOBAL_POST_TYPES`，跟 YS CACHE 同一份清單），改到就清整站；網站可以用 `ys_mcp_global_post_types` 增減。
+  - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下），以及會列出這篇文章的頁面（`related_urls()`：首頁、所屬公開分類法項目的彙整頁與上層分類、文章類型彙整頁、feed；一般文章再加文章頁（`page_for_posts`）、作者與日期彙整，商品再加 WooCommerce 商店頁；改之前公開的也記改之前的分類）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址（沒開固定網址時帶 `?` 的彙整頁不清）。草稿等不公開的文章沒有網址要清。`cache-purge` 的 `post_id` 單頁只清那一頁。
   - 全站性變更、一次改超過 20 篇、或網址超過 100 個：清整站。
   - YS CACHE：逐頁用 `YSCache::purgePage()`（本機 HTML 與 CDN 的那一頁）；整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN，不重設 OPcache）；舊版沒有 `purgePage()` 時逐頁退回 `purge( 'local' )`，整站先 `purge( 'local' )` 再 `purge( 'cdn' )`（舊版的 `cdn` 只清 CDN，不清本機 HTML）。逐頁清時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清會改清整站；`cache-purge` 手動單頁不會自己升級，回 `hint` 給 AI。
   - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer：逐頁用各自的單頁或單篇函式，整站用整站函式。
+  - 1.4.6 起：FlyingPress（逐頁 `Purge::purge_urls()`，整站 `Purge::purge_pages()` 只清 HTML 頁面）、Cache Enabler、WP Fastest Cache（有網址照網址清，沒有照文章清）、Breeze（只能照文章清）、Nginx Helper（設定裡沒開啟清除時不清，結果記 `skipped`）。
+  - 自訂文章類型沒有彙整頁、而是用一般頁面加區塊或短代碼列出時，YS MCP 不知道是哪一頁：發佈後用 `cache-purge` 清那一頁。
   - 其他快取外掛掛 `ys_mcp_purge_cache`（參數：文章 ID、是否整站、逐頁的網址；第三個參數 1.1.0 起才有）。清除本身改到的 option 不算變更，不會再清一次。
   - `cache-purge` 的網址規則（跟 YS CACHE 的單頁清除一樣）：主機與連接埠要是本站的（沒寫連接埠當成本站的、協定換成本站的），不收帳號密碼、`?` 查詢字串、`#` 錨點、`.` 與 `..` 段、編碼過的斜線與不完整的 `%` 編碼；`post_id` 要是已公開的文章。核准前驗證就擋，不會執行。
 
