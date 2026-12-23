@@ -388,7 +388,7 @@ final class YSCartReadTools {
 				'id'              => (int) $order->id,
 				'order_number'    => (string) ( $order->order_number ?? '' ),
 				'status'          => $status,
-				'status_label'    => YSCartEnv::status_label( $status ),
+				'status_label'    => YSCartEnv::order_status_label( $order ),
 				'payment_display' => YSCartEnv::payment_display( $order, $probe ),
 				'total'           => YSCartEnv::money( $order->total ?? null ),
 				'currency'        => (string) ( $order->currency ?? '' ),
@@ -396,6 +396,7 @@ final class YSCartReadTools {
 				'shipping_method' => YSCartEnv::shipping_name( (string) ( $order->shipping_method_id ?? '' ) ),
 				'created_at'      => (string) ( $order->created_at ?? '' ),
 				'paid_at'         => $order->paid_at ?? null,
+				'payment_note'    => YSCartEnv::payment_note( $order ),
 				'customer'        => [
 					'customer_id' => (int) ( $order->customer_id ?? 0 ),
 					'name'        => YSCartEnv::mask_name( $order->billing_name ?? '' ),
@@ -484,7 +485,7 @@ final class YSCartReadTools {
 			'id'              => (int) $order->id,
 			'order_number'    => (string) ( $order->order_number ?? '' ),
 			'status'          => $status,
-			'status_label'    => YSCartEnv::status_label( $status ),
+			'status_label'    => YSCartEnv::order_status_label( $order ),
 			'payment_display' => YSCartEnv::payment_display( $order ),
 			'currency'        => (string) ( $order->currency ?? '' ),
 			'amounts'         => [
@@ -501,6 +502,7 @@ final class YSCartReadTools {
 			'payment'         => [
 				'method'  => YSCartEnv::payment_name( (string) ( $order->payment_method ?? '' ) ),
 				'paid_at' => $order->paid_at ?? null,
+				'note'    => YSCartEnv::payment_note( $order ),
 			],
 			'shipping'        => [
 				'method'          => YSCartEnv::shipping_name( (string) ( $order->shipping_method_id ?? '' ) ),

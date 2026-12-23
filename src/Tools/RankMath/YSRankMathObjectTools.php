@@ -61,7 +61,7 @@ final class YSRankMathObjectTools {
 			],
 			'author-seo-update' => [
 				'label'         => '修改作者彙整頁的 SEO 設定',
-				'description'   => '改一位作者的作者彙整頁 SEO 標題（≤120 字，可含 Rank Math 變數如 %name% %sep% %sitename%）、描述（≤320 字）、焦點關鍵字（最多 5 個）、麵包屑標題（≤120 字）、robots（index／noindex、follow／nofollow，可加 noarchive、noimageindex、nosnippet）、advanced_robots、canonical（只能是本站網址）。reset 清掉欄位回到作者彙整設定或全站設定。改 robots、advanced_robots 或 canonical 一律要網站管理員核准；要帶 rankmath-author-seo-get 的 hash。Rank Math 作者彙整關著或作者 SEO 欄位關著時會拒絕（回錯誤說明怎麼打開）。',
+				'description'   => '改一位作者的作者彙整頁 SEO 標題（≤120 字，可含 Rank Math 變數如 %name% %sep% %sitename%）、描述（≤320 字）、焦點關鍵字（最多 ' . YSRankMathTools::max_keywords() . ' 個）、麵包屑標題（≤120 字）、robots（index／noindex、follow／nofollow，可加 noarchive、noimageindex、nosnippet）、advanced_robots、canonical（只能是本站網址）。reset 清掉欄位回到作者彙整設定或全站設定。改 robots、advanced_robots 或 canonical 一律要網站管理員核准；要帶 rankmath-author-seo-get 的 hash。Rank Math 作者彙整關著或作者 SEO 欄位關著時會拒絕（回錯誤說明怎麼打開）。',
 				'risk'          => YSAbilityPolicy::RISK_WRITE,
 				'capability'    => 'edit_posts',
 				'idempotent'    => true,
@@ -71,7 +71,7 @@ final class YSRankMathObjectTools {
 						'user_id'          => $user_id,
 						'title'            => [ 'type' => 'string', 'maxLength' => 1000, 'description' => 'SEO 標題。' ],
 						'description'      => [ 'type' => 'string', 'maxLength' => 3000, 'description' => 'meta 描述。' ],
-						'focus_keywords'   => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'maxLength' => 200 ], 'maxItems' => 5, 'description' => '焦點關鍵字（第一個是主關鍵字）。' ],
+						'focus_keywords'   => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'maxLength' => 200 ], 'maxItems' => YSRankMathTools::max_keywords(), 'description' => '焦點關鍵字（第一個是主關鍵字）。' ],
 						'breadcrumb_title' => [ 'type' => 'string', 'maxLength' => 1000, 'description' => '麵包屑顯示的名稱（沒設＝顯示名稱）。' ],
 						'robots'           => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'enum' => [ 'index', 'noindex', 'follow', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ] ], 'maxItems' => 7, 'description' => 'robots 值；要回到作者彙整設定請用 reset。' ],
 						'advanced_robots'  => $advanced,

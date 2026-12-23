@@ -1,7 +1,9 @@
 /**
  * YS 後台共用版面（YS Admin UI）
  *
- * @version 1.1.1
+ * @version 1.1.2
+ *
+ * 1.1.2（2026-11-13）說明框與欄位說明裡不能換行的長字串（例如完整網址）可以斷行，窄螢幕不再被撐寬。
  *
  * 1.1.1（2026-11-06）窄螢幕：.ys-admin-stack 的子項目可以縮到欄寬（min-width: 0）。1.1.0 分頁字變大後，
  * 不換行的分頁列會把子項目、連帶整頁撐寬，手機寬（320～375px）出現橫向捲動；現在分頁列改在自己裡面捲。
@@ -191,6 +193,13 @@ body.ys-admin-screen .ysca-card__sub {
     background: rgba(255, 255, 255, 0.7);
     font-size: 13px;
     word-break: break-all;
+}
+
+/* 1.1.2：說明框與欄位說明常放在 grid（.ysca-card__body、.ys-admin-stack）裡，子項目預設 min-width: auto，一段不能換行的長字串
+   （例如完整網址）會把整欄、連帶整頁撐寬。overflow-wrap: anywhere 讓它可以斷行，也讓最小寬度跟著縮（break-word 不會）；
+   :where() 不佔權重，一般文字照舊換行 */
+:where(.ys-admin-page .ys-admin-note, .ys-admin-page .ysca-field__hint) {
+    overflow-wrap: anywhere;
 }
 
 .ys-admin-note--info {

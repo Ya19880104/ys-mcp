@@ -495,6 +495,63 @@ final class YSCartEnv {
 		}
 	}
 
+	/* ───────────── 貨到付款、門市自取付款：訂單成立就寫付款時間，錢要到取貨時才收（1.4.9） ───────────── */
+
+	/** 取貨時才收錢的付款方式（YS CART 的 YSDeferredCollection::METHODS；沒有那個類別的版本用這份）。超商取貨付款也是 ys_ec_cod。 */
+	private const DEFERRED_METHODS = [ 'ys_ec_cod', 'ys_ec_pickup_onsite' ];
+
+	/** 這種付款方式在這些狀態時錢還沒收到；訂單完成才算收到。 */
+	private const AWAITING_STATUSES = [ 'processing', 'awaiting_ship', 'shipped' ];
+
+	/** 還沒收到錢時的字樣（跟 YS CART 後台一樣）。 */
+	public const AWAITING_LABEL = '貨到付款，取貨時付款';
+
+	/**
+	 * 是不是取貨時才收錢的訂單（貨到付款、超商取貨付款、門市自取付款）。
+	 *
+	 * @param object $order 訂單。
+	 */
+	public static function is_deferred( object $order ): bool {
+		$class = '\YangSheep\Ecommerce\Services\Payment\YSDeferredCollection';
+		try {
+			if ( class_exists( $class ) && is_callable( [ $class, 'method_of' ] ) ) {
+				return null !== $class::method_of( $order );
+			}
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+		return in_array( (string) ( $order->payment_method ?? '' ), self::DEFERRED_METHODS, true ) || in_array( (string) ( $order->gateway_id ?? '' ), self::DEFERRED_METHODS, true );
+	}
+
+	/**
+	 * 取貨時才收錢、而且還沒收到（處理中、待出貨、已出貨）。
+	 *
+	 * @param object $order 訂單。
+	 */
+	public static function awaiting_collection( object $order ): bool {
+		return in_array( (string) ( $order->status ?? '' ), self::AWAITING_STATUSES, true ) && self::is_deferred( $order );
+	}
+
+	/**
+	 * 這張訂單的狀態字樣：貨到付款的「處理中」不寫成「已付款」（跟 YS CART 後台一樣）。
+	 *
+	 * @param object      $order  訂單。
+	 * @param string|null $status 要顯示的狀態（預設訂單現在的狀態）。
+	 */
+	public static function order_status_label( object $order, ?string $status = null ): string {
+		$status = $status ?? (string) ( $order->status ?? '' );
+		return 'processing' === $status && self::is_deferred( $order ) ? self::AWAITING_LABEL : self::status_label( $status );
+	}
+
+	/**
+	 * 付款時間要怎麼看（貨到付款還沒收到錢時才有字）。
+	 *
+	 * @param object $order 訂單。
+	 */
+	public static function payment_note( object $order ): string {
+		return self::awaiting_collection( $order ) ? '取貨時才收錢的訂單，現在還沒收到錢；paid_at 是訂單成立的時間，不是收款時間。訂單完成才算收到。' : '';
+	}
+
 	/**
 	 * 付款顯示狀態（「付款確認中」等，與後台列表同一個判斷）；載入不到就回 null。
 	 *
@@ -502,6 +559,9 @@ final class YSCartEnv {
 	 * @param callable|null $probe 對帳器探針（列表迴圈共用一個）。
 	 */
 	public static function payment_display( object $order, ?callable $probe = null ): ?string {
+		if ( self::awaiting_collection( $order ) ) {
+			return self::AWAITING_LABEL; // 1.4.9。
+		}
 		$class = '\YangSheep\Ecommerce\Services\Payment\YSPaymentConfirmingState';
 		if ( ! class_exists( $class ) || ! method_exists( $class, 'display_for_order' ) || ! method_exists( $class, 'admin_label' ) ) {
 			return null;

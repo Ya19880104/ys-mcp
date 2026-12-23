@@ -80,7 +80,7 @@
 
 - **輸入欄位**（`storage.kind` 是 `input`）：只給計算用、不存，`fields-get` 沒有值。例：給美金原價，模組算出台幣售價。
 - **計算欄位**（`writable: false`、`readonly_reason` 寫「由模組的計算產生」）：不能直接寫，改同組的其他欄位或輸入，模組會重算。
-- **compute**：同一組只要送了任何一個欄位或輸入就重算整組（描述會註明「送這組任何欄位都會重算」）。算出的值會蓋過你送的同名值；模組拒絕時回 `ys_mcp_fields_compute`，訊息是模組寫的原因。
+- **compute**：同一組只要送了任何一個欄位或輸入就重算整組（描述會註明「送這組任何欄位都會重算」）。算出的值會蓋過你送的同名值；模組拒絕時回 `ys_mcp_fields_compute`，訊息是模組寫的原因。WooCommerce 批次匯入時，這一列自己給的價格跟算出的不一樣要照哪一邊，由 `on_price_conflict` 決定（見 `woocommerce-import`）。
 - **props**：模組可以順便改 WooCommerce 商品的 `regular_price`、`sale_price`、`date_on_sale_from`、`date_on_sale_to`、`weight`、`length`、`width`、`height`。預覽會列「商品 regular_price 前 → 後」；欄位寫完才改商品，商品存不進去時欄位也還原（`ys_mcp_fields_props_failed`）。props 只能用在商品與變體。
 
 ## 新物件

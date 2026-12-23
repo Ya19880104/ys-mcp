@@ -21,6 +21,8 @@
  *   直接改設定的工具每個 option 都算；其他工具只算每一頁都會用到的設定（GLOBAL_OPTIONS）；第三方 ability 看這次有沒有改到公開的內容。
  *   清整站的原因寫出是哪個設定、選單或分類。工具回錯誤、但途中已經改到東西時照樣清。
  * - 1.4.8：工具回「結果待確認」時，照這個工具改的東西決定清哪些頁（end() 的第三個參數）；看不出來才清整站。
+ * - 1.4.9：網站關掉 YS CACHE 的「自動清除」時，寫入後不替它清（YS CACHE 自己也不清），稽核寫明；使用者叫 AI 清的
+ *   cache-purge、cache-flush（manual()）照樣清。內容下架、設為私人、刪除時，YS CACHE 自己一定會清那一頁。
  * 其他快取外掛可以掛 ys_mcp_purge_cache；多語外掛的其他網址可以用 ys_mcp_purge_urls 補。
  *
  * 每一層的結果（快取、層、狀態 ok／skipped／error、說明）記在 report() 的 results，cache-purge 工具原樣回給 AI。
@@ -44,6 +46,9 @@ final class YSCachePurger {
 
 	/** YS CACHE 的類別。 */
 	private const YS_CACHE = '\YangSheep\Cache\YSCache';
+
+	/** 網站關掉「自動清除」時的說明（1.4.9；結果的 message 與稽核）。 */
+	private const AUTO_OFF = '網站關掉了 YS CACHE 的「自動清除」，改完內容不清快取；要馬上更新請用 cache-purge 清';
 
 	/** @var int[] 改到的文章。 */
 	private static array $posts = [];
@@ -305,6 +310,18 @@ final class YSCachePurger {
 	 */
 	public static function last(): array {
 		return self::$last;
+	}
+
+	/**
+	 * 上一次 end() 因為網站關掉「自動清除」而沒有清：回說明（給稽核訊息）；不是這種情況回空字串（1.4.9）。
+	 */
+	public static function held(): string {
+		foreach ( (array) ( self::$last['results'] ?? [] ) as $row ) {
+			if ( self::AUTO_OFF === ( $row['message'] ?? '' ) ) {
+				return self::AUTO_OFF;
+			}
+		}
+		return '';
 	}
 
 	/**
@@ -617,7 +634,7 @@ final class YSCachePurger {
 	}
 
 	/**
-	 * 清快取（舊介面：cache-flush 與第三方呼叫）。回傳清了哪些快取。
+	 * 清快取（舊介面：第三方呼叫）。回傳清了哪些快取。
 	 *
 	 * @param int[] $post_ids  文章。
 	 * @param bool  $site_wide 全站。
@@ -917,7 +934,8 @@ final class YSCachePurger {
 	 * @param string[] $urls     page 的網址。
 	 * @param int[]    $post_ids 文章（其他快取外掛逐篇清用）。
 	 * @param string   $reason   清整站的原因。
-	 * @param bool     $auto     寫入後自動清（YS CACHE 某一層只能整站清時自動改清整站）；手動不改，回報給 AI。
+	 * @param bool     $auto     寫入後自動清（YS CACHE 某一層只能整站清時自動改清整站；網站關掉「自動清除」時不清 YS CACHE）；
+	 *                           手動照清，某一層只能整站清時不自動改，回報給 AI。
 	 * @return array{scope: string, reason: string, urls: string[], results: array<int, array<string, string>>, caches: string[]}
 	 */
 	private static function run( string $scope, array $urls, array $post_ids, string $reason, bool $auto ): array {
@@ -927,7 +945,14 @@ final class YSCachePurger {
 			$caches  = [];
 
 			// YS CACHE。
-			if ( class_exists( self::YS_CACHE ) && method_exists( self::YS_CACHE, 'purge' ) ) {
+			if ( $auto && self::ys_cache_auto_off() ) {
+				$results[] = [
+					'cache'   => 'YS CACHE',
+					'layer'   => 'YS CACHE',
+					'status'  => 'skipped',
+					'message' => self::AUTO_OFF,
+				];
+			} elseif ( class_exists( self::YS_CACHE ) && method_exists( self::YS_CACHE, 'purge' ) ) {
 				$ys = 'site' === $scope ? self::ys_cache_site() : self::ys_cache_pages( $urls );
 				if ( 'page' === $scope && $auto && $ys['site_only'] ) {
 					// 例如 YS CLOUD 只能整站清除：跟 YS CACHE 自己的規則一樣，內容變更改清整站。
@@ -967,6 +992,23 @@ final class YSCachePurger {
 			'results' => $results,
 			'caches'  => array_values( array_unique( $caches ) ),
 		];
+	}
+
+	/**
+	 * 網站有沒有關掉 YS CACHE 的「自動清除」（1.4.9）。讀不出這個設定（很舊的版本、讀取出錯）就當成開著，照清。
+	 */
+	private static function ys_cache_auto_off(): bool {
+		$class = self::YS_CACHE;
+		if ( ! class_exists( $class ) || ! is_callable( [ $class, 'settings' ] ) ) {
+			return false;
+		}
+		try {
+			$settings = $class::settings();
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：讀不到 YS CACHE 的設定 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return false;
+		}
+		return is_array( $settings ) && array_key_exists( 'auto_purge', $settings ) && empty( $settings['auto_purge'] );
 	}
 
 	/**

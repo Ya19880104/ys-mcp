@@ -893,7 +893,7 @@ try {
 					$pc = (string) ( $by['woocommerce__product-create']['description'] ?? '' );
 					$ou = (string) ( $by['woocommerce__order-update-status']['description'] ?? '' );
 					$ok = [] === $miss && [] === $adapter && $flat( 'woocommerce__product-create' ) && $flat( 'woocommerce__product-update' )
-						&& false !== strpos( $pc, 'publish' ) && false !== strpos( $pc, '參數依類型' ) && false !== strpos( $ou, '需要網站管理員核准' );
+						&& false !== strpos( $pc, 'status: "draft"' ) && false !== strpos( $pc, '網站管理員核准' ) && false !== strpos( $pc, '參數依類型' ) && false !== strpos( $ou, '需要網站管理員核准' );
 					return $ok ? true : $b13_json( [ 'miss' => $miss, 'adapter' => $adapter, 'pc' => mb_substr( $pc, 0, 400 ), 'ou' => mb_substr( $ou, 0, 200 ), 'props' => array_keys( (array) ( $by['woocommerce__product-create']['inputSchema']['properties'] ?? [] ) ) ] );
 				}
 			);

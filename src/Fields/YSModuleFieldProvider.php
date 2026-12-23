@@ -183,6 +183,9 @@ final class YSModuleFieldProvider implements YSFieldProvider {
 							'subtype'     => $subtype,
 							'group'       => (string) $group,
 							'existing'    => $existing,
+							// 批次匯入：這一列自己給的商品屬性，與使用者選的「價格不一樣時照哪邊」（row、computed；空＝沒選，或不是匯入）。
+							'row_props'   => is_array( $ctx['row_props'] ?? null ) ? $ctx['row_props'] : [],
+							'price_from'  => in_array( $ctx['price_from'] ?? '', [ 'row', 'computed' ], true ) ? (string) $ctx['price_from'] : '',
 						]
 					);
 				} catch ( \Throwable $e ) {

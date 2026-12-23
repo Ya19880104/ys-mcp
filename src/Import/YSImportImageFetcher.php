@@ -6,7 +6,8 @@
  * 轉址手動跟最多 3 次且每一跳重新檢查、cURL 釘住剛檢查過的位址並在下載後核對實際連線位址、串流寫暫存檔並限制大小）。
  * 下載後只收 jpeg／png／webp／gif（看檔案內容，不信 Content-Type）、單邊 12000、總共 4000 萬像素內（sideload 前檢查，拒收不留附件），
  * 再交給 YSMediaUploader::sideload()（require_image：類型、副檔名、PHP 標記檢查）建附件。
- * 同網址下載過（附件 meta 記來源網址雜湊）就直接重用，不重抓。錯誤訊息不回顯對方伺服器的內容。
+ * 同網址下載過（附件 meta 記來源網址雜湊）就直接重用，不重抓；本站媒體庫的網址就用那個附件（1.4.9）。
+ * 錯誤訊息不回顯對方伺服器的內容。
  *
  * @package YangSheep\MCP\Import
  */
@@ -98,12 +99,30 @@ final class YSImportImageFetcher {
 	}
 
 	/**
-	 * 同網址下載過的附件（還在、是圖片）；沒有回 0。唯讀。
+	 * 本站媒體庫裡這個網址的附件；不是本站媒體庫的網址、或對不到（例：縮圖的網址）回 0。唯讀（1.4.9）。
+	 *
+	 * @param string $url 網址。
+	 */
+	private static function own_attachment( string $url ): int {
+		$bare = static fn( string $u ): string => (string) preg_replace( '#^https?://#i', '', $u );
+		$base = $bare( (string) ( wp_get_upload_dir()['baseurl'] ?? '' ) );
+		if ( '' === $base || 0 !== strpos( $bare( $url ), $base . '/' ) ) {
+			return 0;
+		}
+		return (int) attachment_url_to_postid( $url );
+	}
+
+	/**
+	 * 這個網址已經在媒體庫的附件（本站媒體庫的網址，或同網址下載過；還在、是圖片）；沒有回 0。唯讀。
 	 *
 	 * @param string $url 網址。
 	 */
 	public static function find_existing( string $url ): int {
 		global $wpdb;
+		$own = self::own_attachment( $url );
+		if ( $own > 0 && wp_attachment_is_image( $own ) && current_user_can( 'read_post', $own ) ) {
+			return $own;
+		}
 		$ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
 				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND BINARY pm.meta_key = %s AND pm.meta_value = %s AND p.post_type = 'attachment' AND p.post_status = 'inherit' ORDER BY pm.post_id LIMIT 5",
@@ -167,7 +186,7 @@ final class YSImportImageFetcher {
 			wp_delete_file( $tmp );
 			return self::fail( "圖片尺寸太大（{$w}×{$h}；上限單邊 {$max_side}、總共 " . number_format( $max_pixels ) . ' 像素）。', false );
 		}
-		$name   = self::file_name( (string) $got['url'], self::MIMES[ $mime ] );
+		$name   = self::file_name( (string) $got['url'], self::MIMES[ $mime ], $title );
 		$result = YSMediaUploader::sideload(
 			$tmp,
 			$name,
@@ -222,13 +241,19 @@ final class YSImportImageFetcher {
 
 	/**
 	 * 檔名：網址路徑最後一段（拿掉副檔名、清理），加上實際格式的副檔名。
+	 * 最後一段不是圖片檔名（圖片主機的網址，例：…/public）而標題是英數時用標題，不然每張都叫同一個名字（1.4.9）。
 	 *
-	 * @param string $url 網址。
-	 * @param string $ext 副檔名。
+	 * @param string $url   網址。
+	 * @param string $ext   副檔名。
+	 * @param string $title 附件標題。
 	 */
-	private static function file_name( string $url, string $ext ): string {
-		$path = (string) wp_parse_url( $url, PHP_URL_PATH );
-		$base = sanitize_file_name( (string) pathinfo( rawurldecode( basename( $path ) ), PATHINFO_FILENAME ) );
+	private static function file_name( string $url, string $ext, string $title = '' ): string {
+		$last = rawurldecode( basename( (string) wp_parse_url( $url, PHP_URL_PATH ) ) );
+		$base = sanitize_file_name( (string) pathinfo( $last, PATHINFO_FILENAME ) );
+		if ( ! preg_match( '/\.(?:jpe?g|png|webp|gif|avif|bmp|tiff?)$/i', $last ) ) {
+			$named = str_replace( '.', '-', sanitize_file_name( $title ) );
+			$base  = preg_match( '/^[A-Za-z0-9][A-Za-z0-9_-]*$/', $named ) ? $named : $base;
+		}
 		$base = substr( '' !== $base ? $base : 'image', 0, 80 );
 		return $base . '.' . $ext;
 	}

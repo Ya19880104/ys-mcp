@@ -377,8 +377,8 @@ final class YSRankMathAuthorTools {
 					$list[] = mb_substr( $kw, 0, 100 );
 				}
 			}
-			if ( count( $list ) > 5 ) {
-				return new \WP_Error( 'ys_mcp_rm_too_many_keywords', '焦點關鍵字最多 5 個（第一個是主關鍵字）。' );
+			if ( count( $list ) > YSRankMathTools::max_keywords() ) {
+				return new \WP_Error( 'ys_mcp_rm_too_many_keywords', YSRankMathTools::keywords_text( count( $list ) ) );
 			}
 			if ( [] === $list ) {
 				return new \WP_Error( 'ys_mcp_rm_empty', 'focus_keywords 是空的；要清掉請用 reset: ["focus_keywords"]。' );

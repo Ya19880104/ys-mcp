@@ -49,7 +49,7 @@ final class YSWooImportWriter {
 	 * @param array<string, mixed> $p         YSWooImportPlanner 的一列。
 	 * @param callable             $image_job 回傳圖片工作 id（第一次需要時才建立）：fn(): string。
 	 * @param string               $tag       半成品標記（YSWooImportPartial；空字串＝不標）。
-	 * @return array<string, mixed> 結果：row、index、action（created／updated／skipped／failed）、product_id、sku、name、errors、warnings、
+	 * @return array<string, mixed> 結果：row、index、action（created／updated／skipped／failed）、product_id、sku、name、errors、warnings、notes（說明，不是警告）、
 	 *                              image_objects（要背景下載圖片的物件）、deferred（延後的關聯）。
 	 */
 	public static function write( array $p, callable $image_job, string $tag = '' ): array {
@@ -62,6 +62,7 @@ final class YSWooImportWriter {
 			'name'          => (string) $p['name'],
 			'errors'        => (array) $p['errors'],
 			'warnings'      => (array) $p['warnings'],
+			'notes'         => (array) ( $p['notes'] ?? [] ),
 			'image_objects' => [],
 			'deferred'      => [],
 		];

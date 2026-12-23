@@ -612,7 +612,7 @@ final class YSCartPack extends YSAbstractPack {
 		$order_only = $obj( [ 'order_id' => $order_id ], [ 'order_id' ] );
 		$t['order-status-update']   = [
 			'label'           => '修改訂單狀態',
-			'description'     => '用訂單詳情頁的狀態表單改狀態（YS CART 的狀態守門、庫存回補、購物金、優惠券、數位內容、發票、物流與 add-on 動作照常跑）。要帶讀到的 expected_status。預覽列出會寄給顧客的信與會觸發的動作。沒有付款紀錄的訂單改成處理中、待出貨、已出貨、已完成會被當成已付款（觸發購物金回饋、佣金、數位內容、自動開發票、自動建物流單），要先跟使用者確認收到款項並帶 confirm_unpaid: true，否則直接拒絕。不提供「已退款」與退款。永遠要管理員核准。',
+			'description'     => '用訂單詳情頁的狀態表單改狀態（YS CART 的狀態守門、庫存回補、購物金、優惠券、數位內容、發票、物流與 add-on 動作照常跑）。要帶讀到的 expected_status。預覽列出會寄給顧客的信與會觸發的動作。沒有付款紀錄的訂單改成處理中、待出貨、已出貨、已完成會被當成已付款（觸發購物金回饋、佣金、數位內容、自動開發票、自動建物流單），要先跟使用者確認收到款項並帶 confirm_unpaid: true，否則直接拒絕。不提供「已退款」與退款；已收款的訂單不能直接改成取消、付款失敗、逾時（會直接拒絕，請店家在後台按「取消訂單…」處理款項）。貨到付款、門市自取付款的訂單完成才算收到錢，之前可以直接取消。永遠要管理員核准。',
 			'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
 			'capability'      => 'manage_options',
 			'always_approval' => true,
@@ -674,7 +674,7 @@ final class YSCartPack extends YSAbstractPack {
 		foreach (
 			[
 				'order-shipment-create' => [ '建立物流單', '向物流商建立託運單並取號（YS CART 後台的建立物流單；會產生真實的託運單）。永遠要管理員核准。', 'create_shipment', 'preview_shipment', [] ],
-				'order-trash'           => [ '訂單移到垃圾桶', '把訂單移到垃圾桶（可以在後台還原）。永遠要管理員核准。', 'trash', 'preview_trash', [] ],
+				'order-trash'           => [ '訂單移到垃圾桶', '把訂單移到垃圾桶。移進去之後不能還原，只能再永久刪除；只是不出貨請改用 yscart-order-status-update 改成已取消。還沒付款的訂單 YS CART 會先取消（補回庫存）再移入；已收款、已完成、訂單異常的不收。永遠要管理員核准。', 'trash', 'preview_trash', [] ],
 				'order-delete'          => [ '永久刪除訂單', '永久刪除垃圾桶裡的訂單（YS CART 只准刪垃圾桶裡的）。不能復原，永遠要管理員核准。', 'delete', 'preview_delete', [] ],
 				'order-invoice-issue'   => [ '開立電子發票', '為訂單開立電子發票（YS CART 後台的補開發票；會向發票服務開立真實發票）。作廢不提供。永遠要管理員核准。', 'issue_invoice', 'preview_invoice_issue', [ 'provider_id' => [ 'type' => 'string', 'maxLength' => 50, 'description' => '發票服務代碼（不給＝用預設）。' ] ] ],
 			] as $name => [ $label, $desc, $exec, $prev, $extra ]
@@ -688,7 +688,7 @@ final class YSCartPack extends YSAbstractPack {
 				'input_schema'    => [] === $extra ? $order_only : $obj( [ 'order_id' => $order_id ] + $extra, [ 'order_id' ] ),
 				'execute'         => [ YSCartOrderTools::class, $exec ],
 				'permission'      => [ YSCartOrderTools::class, 'order-invoice-issue' === $name ? 'can_invoice' : 'can_edit' ],
-				'validate'        => [ YSCartOrderTools::class, 'validate_order_exists' ],
+				'validate'        => [ YSCartOrderTools::class, [ 'order-trash' => 'validate_trash', 'order-delete' => 'validate_delete' ][ $name ] ?? 'validate_order_exists' ],
 				'preview'         => [ YSCartOrderTools::class, $prev ],
 			];
 		}

@@ -21,6 +21,9 @@
  * - 鍵可以不是模組自己的前綴，但不能是受保護的鍵（YSFieldAccess::is_protected_key）或看起來是秘密的鍵。
  * - 同一個 meta 鍵（同 object_type、subtypes 有重疊）被兩個模組宣告：兩邊都拒收。同一個模組的兩個群組重複：後面的拒收。
  * - compute 要定義在模組自己的資料夾（跟 abilities 的執行回呼同一套歸屬核對）；沒有 compute 時 input 不收。
+ * - compute 的 $ctx：object_id、object_type、subtype、group、existing（這組每個 meta 鍵目前的值）；1.4.9 起批次匯入另外給
+ *   row_props（這一列自己給的 PROPS，驗證過的字串）與 price_from（使用者選的 on_price_conflict：row＝照這一列、computed＝用算出的；空＝沒選）。
+ *   price_from 是 row 時，算出的價格本來就不會套；模組可以看 row_props，讓自己存的結果欄跟這一列的價格一致。
  * - 沒給 schema 時照 type 產生；有給的要有 type、巢狀不超過 YSCanonicalJson::MAX_DEPTH、JSON 不超過 5000 字。
  *
  * @package YangSheep\MCP

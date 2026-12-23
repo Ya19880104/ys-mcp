@@ -94,7 +94,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			],
 			'post-seo-update'      => [
 				'label'        => '修改 SEO 標題與描述',
-				'description'  => '改一篇的 SEO 標題（≤120 字，可含 Rank Math 變數如 %title% %sep% %sitename%）、描述（≤320 字）、焦點關鍵字（最多 5 個，第一個是主關鍵字）、麵包屑標題（≤120 字）、基石內容（true／false）、主要分類（primary_terms {分類法: 項目 ID}，項目要已掛在這篇，0＝清除）。想回到全站模板用 reset，不要把展開後的文字寫回去。',
+				'description'  => '改一篇的 SEO 標題（≤120 字，可含 Rank Math 變數如 %title% %sep% %sitename%）、描述（≤320 字）、焦點關鍵字（最多 ' . YSRankMathTools::max_keywords() . ' 個，第一個是主關鍵字）、麵包屑標題（≤120 字）、基石內容（true／false）、主要分類（primary_terms {分類法: 項目 ID}，項目要已掛在這篇，0＝清除）。想回到全站模板用 reset，不要把展開後的文字寫回去。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -103,7 +103,7 @@ final class YSRankMathPack extends YSAbstractPack {
 						'post_id'        => $post_id,
 						'title'          => [ 'type' => 'string', 'description' => 'SEO 標題。' ],
 						'description'    => [ 'type' => 'string', 'description' => 'meta 描述。' ],
-						'focus_keywords' => [ 'type' => 'array', 'items' => [ 'type' => 'string' ], 'maxItems' => 5, 'description' => '焦點關鍵字（第一個是主關鍵字）。' ],
+						'focus_keywords' => [ 'type' => 'array', 'items' => [ 'type' => 'string' ], 'maxItems' => YSRankMathTools::max_keywords(), 'description' => '焦點關鍵字（第一個是主關鍵字）。' ],
 						'breadcrumb_title' => [ 'type' => 'string', 'maxLength' => 1000, 'description' => '麵包屑顯示的名稱（沒設＝文章標題）。' ],
 						'pillar_content' => [ 'type' => 'boolean', 'description' => '是否標為基石內容（Rank Math 內部連結建議會優先推薦）。' ],
 						'primary_terms'  => [
@@ -173,7 +173,7 @@ final class YSRankMathPack extends YSAbstractPack {
 			],
 			'term-seo-update'      => [
 				'label'        => '修改分類項目的 SEO 設定',
-				'description'  => '改一個分類項目的 SEO 標題（≤120 字，可含 Rank Math 變數）、描述（≤320 字）、焦點關鍵字（最多 5 個）、麵包屑標題（≤120 字）、robots（index／noindex、follow／nofollow，可加 noarchive、noimageindex、nosnippet）、advanced_robots（max-snippet、max-video-preview、max-image-preview）、canonical（只能是本站網址）。reset 清掉欄位回到分類法模板或全站設定。改 robots、advanced_robots 或 canonical 一律要網站管理員核准；要帶 rankmath-term-seo-get 的 hash。',
+				'description'  => '改一個分類項目的 SEO 標題（≤120 字，可含 Rank Math 變數）、描述（≤320 字）、焦點關鍵字（最多 ' . YSRankMathTools::max_keywords() . ' 個）、麵包屑標題（≤120 字）、robots（index／noindex、follow／nofollow，可加 noarchive、noimageindex、nosnippet）、advanced_robots（max-snippet、max-video-preview、max-image-preview）、canonical（只能是本站網址）。reset 清掉欄位回到分類法模板或全站設定。改 robots、advanced_robots 或 canonical 一律要網站管理員核准；要帶 rankmath-term-seo-get 的 hash。',
 				'risk'         => YSAbilityPolicy::RISK_WRITE,
 				'capability'   => 'edit_posts',
 				'idempotent'   => true,
@@ -184,7 +184,7 @@ final class YSRankMathPack extends YSAbstractPack {
 						'term_id'        => $term_id,
 						'title'          => [ 'type' => 'string', 'maxLength' => 1000, 'description' => 'SEO 標題。' ],
 						'description'    => [ 'type' => 'string', 'maxLength' => 3000, 'description' => 'meta 描述。' ],
-						'focus_keywords' => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'maxLength' => 200 ], 'maxItems' => 5, 'description' => '焦點關鍵字（第一個是主關鍵字）。' ],
+						'focus_keywords' => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'maxLength' => 200 ], 'maxItems' => YSRankMathTools::max_keywords(), 'description' => '焦點關鍵字（第一個是主關鍵字）。' ],
 						'robots'         => [ 'type' => 'array', 'items' => [ 'type' => 'string', 'enum' => [ 'index', 'noindex', 'follow', 'nofollow', 'noarchive', 'noimageindex', 'nosnippet' ] ], 'maxItems' => 7, 'description' => 'robots 值；要回到模板請用 reset。' ],
 						'canonical_url'  => [ 'type' => 'string', 'maxLength' => 2000, 'description' => '本站網址；要清掉請用 reset。' ],
 						'breadcrumb_title' => [ 'type' => 'string', 'maxLength' => 1000, 'description' => '麵包屑顯示的名稱（沒設＝項目名稱）。' ],

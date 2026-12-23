@@ -506,6 +506,38 @@ final class YSMediaUploader {
 	/* ───────────── 收進媒體庫 ───────────── */
 
 	/**
+	 * 佔住檔名（1.4.9）：WordPress 先挑一個還沒有的檔名、再把檔案寫進去，兩個請求同時上傳同名的檔案會挑到同一個、後寫的蓋掉先寫的
+	 * （兩個附件變成同一張圖）。挑好的當下就用「不存在才建立」的方式建一個空檔；已經被別人建走就再挑一次。只管接下來的一次上傳。
+	 *
+	 * @return callable(): string 上傳完呼叫：拿掉 filter，回佔住的路徑（沒佔到回空字串）。
+	 */
+	private static function claim_name(): callable {
+		$path  = '';
+		$tries = 0;
+		$pick  = static function ( $name, $ext = '', $dir = '' ) use ( &$path, &$tries ) {
+			$want = rtrim( (string) $dir, '/' ) . '/' . $name;
+			if ( '' !== $path || '' === (string) $dir || wp_is_stream( $want ) ) {
+				return $name;
+			}
+			$handle = @fopen( $want, 'x' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- 要「不存在才建立」。
+			if ( false !== $handle ) {
+				fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+				$path = $want;
+				return $name;
+			}
+			if ( ! file_exists( $want ) || ++$tries > 50 ) {
+				return $name; // 資料夾不能寫之類的：交給 WordPress 回錯誤。
+			}
+			return wp_unique_filename( (string) $dir, (string) $name ); // 剛被別的請求用掉：再挑一個（會再進到這裡）。
+		};
+		add_filter( 'wp_unique_filename', $pick, PHP_INT_MAX, 3 );
+		return static function () use ( $pick, &$path ): string {
+			remove_filter( 'wp_unique_filename', $pick, PHP_INT_MAX );
+			return $path;
+		};
+	}
+
+	/**
 	 * 檢查暫存檔、移進媒體庫、建附件。暫存檔一律在這裡處理掉（成功被搬走、失敗就刪）。
 	 *
 	 * @param string               $tmp      暫存檔。
@@ -539,6 +571,7 @@ final class YSMediaUploader {
 		if ( $svg ) {
 			add_filter( 'upload_mimes', $mimes, 99 );
 		}
+		$claim = self::claim_name();
 		$moved = wp_handle_sideload(
 			$file,
 			[
@@ -546,11 +579,15 @@ final class YSMediaUploader {
 				'test_type' => ! $svg, // SVG 已由淨化器確認是 SVG（WordPress 的類型判斷不認 SVG）。
 			]
 		);
+		$claimed = $claim();
 		if ( $svg ) {
 			remove_filter( 'upload_mimes', $mimes, 99 );
 		}
 		if ( ! is_array( $moved ) || isset( $moved['error'] ) ) {
 			wp_delete_file( $tmp );
+			if ( '' !== $claimed && is_file( $claimed ) && 0 === (int) filesize( $claimed ) ) {
+				wp_delete_file( $claimed ); // 佔了檔名、檔案卻沒搬成：空檔不留。
+			}
 			return new \WP_Error( 'ys_mcp_upload_failed', '上傳失敗：' . ( is_array( $moved ) ? (string) ( $moved['error'] ?? '' ) : '' ) );
 		}
 		$parent     = (int) ( $fields['post_id'] ?? 0 );

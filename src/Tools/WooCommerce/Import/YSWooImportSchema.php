@@ -8,6 +8,8 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Tools\RankMath\YSRankMathTools;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSWooImportSchema {
@@ -55,6 +57,7 @@ final class YSWooImportSchema {
 				'maxItems'    => count( YSWooImportPlanner::GROUPS ),
 				'description' => '更新既有商品時只改這些欄位群（不給＝列裡有的全部改；新增的商品一律全部套用）：content（名稱、代稱、描述、短描述、購買備註、排序、評論）、status（狀態、目錄可見度、精選）、identifiers（SKU、GTIN）、price（價格、特價期間、稅）、inventory（庫存）、shipping（重量、尺寸、運送類別、虛擬、可下載）、taxonomies（分類、標籤、品牌）、attributes、variations（新增與整個變體）、linked（追加銷售、交叉銷售、組合子商品）、external、images、fields、rank_math。變體上的欄位照同一張表分群（例：只給 price 就只改商品與變體的價格）。',
 			],
+			'on_price_conflict'    => [ 'type' => 'string', 'enum' => YSWooImportPlanner::PRICE_RULES, 'default' => 'error', 'description' => '商品的自訂欄位會算出價格（例：代購定價）、這一列也給了價格而且兩邊不一樣時：error（預設）＝這一列不合格，訊息列出兩邊的值；row＝照這一列（檔案）的原價、特價寫，算出的價格不套；computed＝用算出的價格，這一列給的不用。照客人自己算好的價格檔匯入用 row。' ],
 			'create_missing_terms' => [ 'type' => 'boolean', 'default' => false, 'description' => 'true＝找不到的分類、標籤、品牌、全域屬性選項自動新增（分類路徑「父 > 子」缺的那幾層一起建）。預設 false：找不到就是錯誤並列出名稱相近的。' ],
 		];
 	}
@@ -258,10 +261,10 @@ final class YSWooImportSchema {
 				'description'          => $text( 1000 ) + [ 'description' => 'SEO 描述（上限 320 字）。' ],
 				'focus_keywords'       => [
 					'type'      => [ 'array', 'string' ],
-					'maxItems'  => 5,
-					'maxLength' => 600,
+					'maxItems'  => YSRankMathTools::max_keywords(),
+					'maxLength' => max( 600, 100 * YSRankMathTools::max_keywords() ),
 					'items'     => [ 'type' => 'string', 'maxLength' => 100 ],
-					'description' => '焦點關鍵字（最多 5 個，第一個是主關鍵字；也收逗號分隔字串）。',
+					'description' => '焦點關鍵字（最多 ' . YSRankMathTools::max_keywords() . ' 個，第一個是主關鍵字；也收逗號分隔字串）。',
 				],
 				'breadcrumb_title'     => $text( 500 ),
 				'pillar_content'       => [ 'type' => 'boolean' ],

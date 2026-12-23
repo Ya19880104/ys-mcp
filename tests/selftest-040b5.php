@@ -555,8 +555,11 @@ try {
 		static function () use ( $b5_read ) {
 			$css = $b5_read( 'assets/css/ys-mcp-admin.css' );
 			$bad = [];
-			if ( preg_match_all( '/font-weight\s*:\s*(600|700|bold)/i', $css, $m ) ) {
-				$bad[] = 'font-weight×' . count( $m[0] );
+			// 核准單展開區塊的小標題與欄名（.ys-mcp-detail-row）跟表格欄名同樣式，是定案的樣子；其他地方不加粗。
+			preg_match_all( '/([^{}]+)\{[^{}]*font-weight\s*:\s*(?:600|700|bold)/i', $css, $m );
+			$bold = array_filter( $m[1], static fn( string $sel ): bool => 0 !== strpos( trim( (string) preg_replace( '#/\*.*?\*/#s', '', $sel ) ), '.ys-mcp-detail-row ' ) );
+			if ( [] !== $bold ) {
+				$bad[] = 'font-weight×' . count( $bold );
 			}
 			foreach ( [ '--wp-admin-theme-color', '#3858e9' ] as $needle ) {
 				if ( false !== stripos( $css, $needle ) ) {

@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.4.8（變更見 `CHANGELOG.md`）
+- 版本：1.4.9（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -503,7 +503,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 
 - **公開網址下載**（`Core/YSMediaUploader`，core 與 yscart 共用）：網址只收 http／https、80／443 埠；主機解析後每個位址都要是公開位址；每一跳用 `http_api_curl` 把主機釘在檢查過的 IP（`CURLOPT_RESOLVE`，IPv4 優先），`requests-curl.after_request` 取 cURL 的 `primary_ip` 再核對；轉址自己跟（最多 3 跳）、每跳重驗；代理或非 cURL 傳輸一律拒收。下載後依內容判斷類型、拒程式與網頁檔，SVG 先淨化。
 - **區塊編輯**（`Core/YSBlockTools`）：讀樹時給每個區塊路徑與 `expected_hash`，寫入前比對、屬性依區塊 schema 驗證，存檔後讀回比對；重新序列化時空物件 `{}` 保持物件。
-- **YS CART 寫入**（`YSCart/`）：YS CART 後台的寫入多在後台頁私有 handler 裡，MCP 不重寫守門，改成「像店家在瀏覽器裡按儲存」：替綁定帳號建 300 秒的登入工作階段 → loopback 開後台頁 → 照瀏覽器規則解析表單（`YSCartForm`）→ 只改指定欄位、其他照頁面現值送回 → 跟轉址讀提示 → 銷毀工作階段（`YSCartAdminSession`、`YSCartAdmin`）。YS CART 3.0.5 起的操作結果是藏起來的 `data-ysca-operation-feedback` 標記，頁面上另印不帶框的一行（`ysca-notice-line`：紅字是錯誤，提醒與說明是同一種灰字，看不出差別），所以有沒有改到一律以讀回為準，YS CART 說的話只當原因附上（`YSCartFormOps::refused()`、`settled()`，1.4.8）：設定頁會只擋下其中一欄、其他照存，紅字與「設定已儲存」同時出現，這時回成功、沒改到的欄位寫在 `warnings`。頁面有 YS CART 的外框（`#ysca-admin`）時只收外框裡面的提示，WordPress 與別的外掛印在外面的不算。送出後逾時、斷線、伺服器回 5xx，或導到的頁面連不上、又沒辦法讀回確認，都回 `ys_mcp_yscart_uncertain`（YS CART 用 `wp_die()` 停下來、寫明沒有儲存的照它的話回 `ys_mcp_yscart_admin_die`）；`YSCartAdminSession::never_sent()` 確定沒有送出去的才回 `ys_mcp_yscart_loopback_failed`。有後台 REST 的功能走站內 `rest_do_request`（`YSCartRest`）。核准前的驗證與預覽不能開工作階段，只用站內讀取與 AI 帶來的 `expected` 值；執行時用表單現值再比對一次，不符就拒絕。庫存用 YS CART 與結帳同一組原子 SQL 加減。網站要能 loopback 連自己。
+- **YS CART 寫入**（`YSCart/`）：YS CART 後台的寫入多在後台頁私有 handler 裡，MCP 不重寫守門，改成「像店家在瀏覽器裡按儲存」：替綁定帳號建 300 秒的登入工作階段 → loopback 開後台頁 → 照瀏覽器規則解析表單（`YSCartForm`）→ 只改指定欄位、其他照頁面現值送回 → 跟轉址讀提示 → 銷毀工作階段（`YSCartAdminSession`、`YSCartAdmin`）。YS CART 3.0.5 起的操作結果是藏起來的 `data-ysca-operation-feedback` 標記，頁面上另印不帶框的一行（`ysca-notice-line`：紅字是錯誤，提醒與說明是同一種灰字，看不出差別），所以有沒有改到一律以讀回為準，YS CART 說的話只當原因附上（`YSCartFormOps::refused()`、`settled()`，1.4.8）：設定頁會只擋下其中一欄、其他照存，紅字與「設定已儲存」同時出現，這時回成功、沒改到的欄位寫在 `warnings`。頁面有 YS CART 的外框（`#ysca-admin`）時只收外框裡面的提示，WordPress 與別的外掛印在外面的不算。送出後逾時、斷線、伺服器回 5xx，或導到的頁面連不上、又沒辦法讀回確認，都回 `ys_mcp_yscart_uncertain`（YS CART 用 `wp_die()` 停下來、寫明沒有儲存的照它的話回 `ys_mcp_yscart_admin_die`）；`YSCartAdminSession::never_sent()` 確定沒有送出去的才回 `ys_mcp_yscart_loopback_failed`。有後台 REST 的功能走站內 `rest_do_request`（`YSCartRest`）。核准前的驗證與預覽不能開工作階段，只用站內讀取與 AI 帶來的 `expected` 值；執行時用表單現值再比對一次，不符就拒絕。訂單有沒有收到錢用 YS CART 自己的判斷（`YSOrderRefundEligibility::money_held()`、`YSDeferredCollection`；貨到付款與門市自取付款完成才算收到），已收款的不能直接取消、能不能移到垃圾桶（`YSOrderTrashService::admin_trash_plan()`）都在開核准單之前檢查（1.4.9）。工作階段帶 `ys_mcp_loopback` 標記，1.4.9 起另外帶 `ys_mcp_agent_id`、`ys_mcp_agent_name`（純文字，輸出時要跳脫），其他外掛的操作紀錄可以用它辨認是哪一個 AI 代理。庫存用 YS CART 與結帳同一組原子 SQL 加減。網站要能 loopback 連自己。
 - **自建模組**（`Modules/`）：`YSModuleRegistrations` 收 `ys_mcp_register` 的註冊並逐項核對歸屬（`YSModuleRegistrar` 是交給模組的物件、`YSModuleOwnership` 由檔案位置判斷歸屬並記下文章類型是誰註冊的）；`YSModuleDetector` 判斷哪些是模組（有註冊的直接採用）；`YSModuleSource` 掃原始碼取識別字、前綴與檔案；`YSModuleRegistry` 組側寫（靜態部分快取 12 小時，簽章含版本、主檔修改時間、偵測結果與設定）；`YSModuleOptionGuard` 決定模組設定能不能改；`YSModuleOptionPatch` 做葉節點修改與 HMAC 雜湊；`YSModuleTableQuery` 組 prepare 過的唯讀查詢。
 - **核准與預覽**：破壞性或永遠要核准的工具都有 `ys_validate` 與 `ys_preview`，在唯讀守門（`YSReadOnlyGuard`）裡執行；核准單存完整輸入的雜湊，AI 用同一組參數加 `_ys_approval_id` 重送才執行。
 - **頁面快取**（`YSCachePurger`，1.1.0 起單頁或整站）：工具執行期間記下改到的文章與全站性變更（option、選單、分類、主題、小工具），結束時清。
@@ -523,6 +523,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
   - 只改到文章：逐頁清。網址是文章現在的網址，加上改之前的網址（更新、移到垃圾桶、永久刪除前記下），以及會列出這篇文章的頁面（`related_urls()`：首頁、所屬公開分類法項目的彙整頁與上層分類、文章類型彙整頁、feed；一般文章再加文章頁（`page_for_posts`）、作者與日期彙整，商品再加 WooCommerce 商店頁；改之前公開的也記改之前的分類）；TranslatePress 加各語言的網址；其他多語外掛可以掛 `ys_mcp_purge_urls` 補。只收本站網址（沒開固定網址時帶 `?` 的彙整頁不清）。草稿等不公開的文章沒有網址要清。`cache-purge` 的 `post_id` 單頁只清那一頁。
   - 全站性變更、一次改超過 20 篇、或網址超過 100 個：清整站。
   - YS CACHE：逐頁用 `YSCache::purgePage()`（本機 HTML 與 CDN 的那一頁）；整站用 `YSCache::purge( 'cdn' )`（本機 HTML＋CDN，不重設 OPcache）；舊版沒有 `purgePage()` 時逐頁退回 `purge( 'local' )`，整站先 `purge( 'local' )` 再 `purge( 'cdn' )`（舊版的 `cdn` 只清 CDN，不清本機 HTML）。逐頁清時 YS CACHE 回報某一層只能整站清除（例如 YS CLOUD），自動清會改清整站；`cache-purge` 手動單頁不會自己升級，回 `hint` 給 AI。
+  - 1.4.9 起網站把 YS CACHE 的「自動清除」關掉時（`YSCache::settings()['auto_purge']` 是 false），寫入後不替它清，結果列一筆 `skipped`，稽核訊息寫「沒有清快取」；`cache-purge`、`cache-flush` 照清。沒有這個設定的版本當成開著。其他快取外掛照清。
   - LiteSpeed Cache、WP Rocket、W3 Total Cache、WP Super Cache、SiteGround Optimizer：逐頁用各自的單頁或單篇函式，整站用整站函式。
   - 1.4.6 起：FlyingPress（逐頁 `Purge::purge_urls()`，整站 `Purge::purge_pages()` 只清 HTML 頁面）、Cache Enabler、WP Fastest Cache（有網址照網址清，沒有照文章清）、Breeze（只能照文章清）、Nginx Helper（設定裡沒開啟清除時不清，結果記 `skipped`）。
   - 自訂文章類型沒有彙整頁、而是用一般頁面加區塊或短代碼列出時，YS MCP 不知道是哪一頁：發佈後用 `cache-purge` 清那一頁。

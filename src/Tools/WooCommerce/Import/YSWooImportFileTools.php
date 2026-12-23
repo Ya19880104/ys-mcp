@@ -177,6 +177,7 @@ final class YSWooImportFileTools {
 			[ 'label' => '比對結果（整個檔案）', 'value' => "建立 {$m['counts']['create']}、更新 {$m['counts']['update']}、略過 {$m['counts']['skip']}、對不到或重複 {$m['counts']['error']}", 'tone' => $m['counts']['error'] > 0 ? 'warning' : 'normal' ],
 			[ 'label' => '會上架或改到已上架的商品', 'value' => (string) $m['live'], 'tone' => $m['live'] > 0 ? 'warning' : 'normal' ],
 		];
+		$rows = array_merge( $rows, YSWooImportTools::price_rule_row( $input ) );
 		foreach ( array_slice( $a['plan']['rows'], 0, 40 ) as $p ) {
 			$rows[] = YSWooImportTools::approval_row( $p );
 		}
@@ -338,7 +339,7 @@ final class YSWooImportFileTools {
 				'skip'           => $a['match']['counts']['skip'],
 				'match_errors'   => $a['match']['counts']['error'],
 				'needs_approval' => $a['match']['live'],
-			],
+			] + ( $a['plan']['price_conflicts'] > 0 ? [ 'price_conflicts_in_preview' => $a['plan']['price_conflicts'] ] : [] ),
 			'rows'       => $rows,
 			'warnings'   => $loaded['warnings'],
 			'next'       => '確認沒問題後，同樣的參數拿掉 dry_run、加上 expected_rows: ' . $loaded['total'] . ' 與 file_hash 正式執行（要網站管理員核准）。前 ' . self::PREVIEW_ROWS . ' 列以外的列在執行時才逐列驗證。',

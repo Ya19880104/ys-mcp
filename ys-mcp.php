@@ -3,7 +3,7 @@
  * Plugin Name: YS MCP
  * Plugin URI:  https://yangsheep.com.tw
  * Description: 站內 MCP 伺服器 — 讓 Claude、ChatGPT、Codex、Cursor 等 AI 客戶端透過代理金鑰或 OAuth 操作網站；預設什麼都不開，逐一授權工具、破壞性操作進核准佇列、每次呼叫寫稽核紀錄。
- * Version:     1.4.8
+ * Version:     1.4.9
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 /* ──────────────────────────────────────────────
  * 常數定義
  * ────────────────────────────────────────────── */
-define( 'YS_MCP_VERSION', '1.4.8' );
+define( 'YS_MCP_VERSION', '1.4.9' );
 define( 'YS_MCP_PLUGIN_FILE', __FILE__ );
 define( 'YS_MCP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_MCP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -145,6 +145,7 @@ add_filter( 'send_auth_cookies', [ \YangSheep\MCP\Agents\YSAssistantAccount::cla
 add_action( 'wp_login', [ \YangSheep\MCP\Agents\YSAssistantAccount::class, 'on_wp_login' ], 0, 2 );
 add_action( 'xmlrpc_call', [ \YangSheep\MCP\Agents\YSAssistantAccount::class, 'block_xmlrpc_call' ], 0, 3 );
 add_filter( 'attach_session_information', [ \YangSheep\MCP\Agents\YSAssistantAccount::class, 'mark_loopback_session' ], 10, 2 );
+add_filter( 'ys_admin_menu_history_origin', [ \YangSheep\MCP\Agents\YSAssistantAccount::class, 'history_origin' ] );
 
 /* ──────────────────────────────────────────────
  * 工具（WP Abilities）：類別與能力只在 Abilities API 要求時註冊

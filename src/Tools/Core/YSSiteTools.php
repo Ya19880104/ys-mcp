@@ -114,7 +114,7 @@ final class YSSiteTools {
 	public static function flush_cache( $input = null ): array {
 		unset( $input );
 		$object = wp_cache_flush();
-		$purged = YSCachePurger::purge( [], true );
+		$purged = YSCachePurger::manual( 'site', [], [] )['caches']; // 使用者要求清的：網站關掉「自動清除」也照清（1.4.9）。
 		return [
 			'object_cache' => (bool) $object,
 			'page_caches'  => $purged,

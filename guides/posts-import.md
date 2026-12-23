@@ -73,7 +73,7 @@ Rank Math 有啟用才寫；沒啟用回警告、其他欄位照常匯入。寫�
 | 欄位 | 說明 |
 |------|------|
 | `title`、`description` | SEO 標題（≤120 字）、描述（≤320 字），可用 `%title%`、`%sep%`、`%sitename%`。 |
-| `focus_keyword` | 逗號分隔的字串或陣列，最多 5 個，第一個是主關鍵字。 |
+| `focus_keyword` | 逗號分隔的字串或陣列，第一個是主關鍵字。最多幾個照網站的 Rank Math（只有免費版是 5 個，PRO 是 100 個）。 |
 | `primary_terms` | 主要分類 `{分類法: ID 或路徑}`，要在這一列的 `taxonomies` 裡（或更新時已經掛在這篇）。 |
 | `pillar_content` | 基石內容。 |
 | `robots`、`canonical_url` | 例 `["noindex","follow"]`；canonical 只能是本站網址。noindex 會讓這篇從搜尋引擎消失（預覽有警告）。 |

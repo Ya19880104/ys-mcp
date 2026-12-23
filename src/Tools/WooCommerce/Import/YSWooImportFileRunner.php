@@ -531,6 +531,6 @@ final class YSWooImportFileRunner {
 			'name'       => (string) $res['name'],
 			'errors'     => array_values( array_map( $fix, array_slice( (array) $res['errors'], 0, 20 ) ) ),
 			'warnings'   => array_values( array_map( $fix, array_slice( (array) $res['warnings'], 0, 20 ) ) ),
-		];
+		] + ( [] !== $res['notes'] ? [ 'notes' => array_values( array_map( $fix, array_slice( $res['notes'], 0, 20 ) ) ) ] : [] );
 	}
 }

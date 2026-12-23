@@ -4,7 +4,7 @@
  *
  * 列裡的 rank_math 物件一律交給 Rank Math 工具包既有的寫入邏輯，不另寫一套：
  * - title、description、focus_keyword、pillar_content、primary_terms → YSRankMathTools::seo_update()
- *  （同 rankmath-post-seo-update：純文字、長度、關鍵字最多 5 個、主要分類要已掛在這篇、讀回不一致就還原）；
+ *  （同 rankmath-post-seo-update：純文字、長度、關鍵字個數、主要分類要已掛在這篇、讀回不一致就還原）；
  * - robots、canonical_url → YSRankMathTools::indexing_update()（同 rankmath-post-indexing-update：值只收已知的、不能互相矛盾、
  *   canonical 只能是本站、首頁不能 noindex）；
  * - facebook_*、twitter_* → YSRankMathSocialTools::update()（同 rankmath-social-update）。
@@ -81,9 +81,9 @@ final class YSRankMathImport {
 				'focus_keyword'        => [
 					'type'        => [ 'string', 'array' ],
 					'items'       => [ 'type' => 'string', 'maxLength' => 200 ],
-					'maxItems'    => 5,
-					'maxLength'   => 1000,
-					'description' => '焦點關鍵字：逗號分隔的字串或陣列，最多 5 個，第一個是主關鍵字（同 WP All Import 的 rank_math_focus_keyword）。',
+					'maxItems'    => YSRankMathTools::max_keywords(),
+					'maxLength'   => max( 1000, 100 * YSRankMathTools::max_keywords() ),
+					'description' => '焦點關鍵字：逗號分隔的字串或陣列，最多 ' . YSRankMathTools::max_keywords() . ' 個，第一個是主關鍵字（同 WP All Import 的 rank_math_focus_keyword）。',
 				],
 				'pillar_content'       => [ 'type' => 'boolean', 'description' => '基石內容。' ],
 				'primary_terms'        => [
@@ -207,8 +207,8 @@ final class YSRankMathImport {
 				$errors[] = 'rank_math.' . $field . ' 超過 ' . $max . ' 字（' . $len . ' 字）。';
 			}
 		}
-		if ( isset( $rm['focus_keyword'] ) && count( (array) $rm['focus_keyword'] ) > 5 ) {
-			$errors[] = 'rank_math.focus_keyword 最多 5 個（第一個是主關鍵字）。';
+		if ( isset( $rm['focus_keyword'] ) && count( (array) $rm['focus_keyword'] ) > YSRankMathTools::max_keywords() ) {
+			$errors[] = 'rank_math.focus_keyword：' . YSRankMathTools::keywords_text( count( (array) $rm['focus_keyword'] ) );
 		}
 		// 1.4.0 第五次審查 F1：文字欄位也不收會讀資料的短代碼（匯入時先擋，不要等文章建好才在 rankmath 工具被拒）。
 		$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_value( array_intersect_key( $rm, array_flip( [ 'title', 'description', 'focus_keyword', 'facebook_title', 'facebook_description', 'twitter_title', 'twitter_description' ] ) ), null, 'rank_math' );

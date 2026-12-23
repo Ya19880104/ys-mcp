@@ -7,7 +7,9 @@
  * - woocommerce：WooCommerce 內建匯出（欄名可以是英文或網站語系的翻譯；「父 > 子」分類、Attribute N …、Meta: …、變體列用 Parent 掛到父商品）。
  * - webtoffee：WebToffee 匯出（post_title… 欄、tax:分類法、meta:欄位、attribute:屬性、變體列用 parent_sku／post_parent）。
  * - custom：mapping 指定「欄名 → 列格式欄位」。
- * 空白儲存格預設＝不改（empty_cells=clear 才清掉）。變體列併進父商品那一列的 variations；父商品不在檔案裡時用站上的商品。
+ * 空白儲存格預設＝不改（empty_cells=clear 才清掉）；數字、價格、日期欄裡的 null 當空白（匯出工具與試算表常見）。
+ * 狀態收代碼（publish…）也收匯出檔印的標籤（已發佈、草稿…，照網站語系與常見寫法）。
+ * 變體列併進父商品那一列的 variations；父商品不在檔案裡時用站上的商品。
  * Meta 欄：rank_math_* 轉成 rank_math；欄位層認得的轉成 fields；其他略過並警告。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
@@ -202,6 +204,20 @@ final class YSWooImportCsv {
 	/** WebToffee 認得但不匯入的欄（不警告）。 */
 	private const WT_SILENT = [ 'post_date', 'post_date_gmt', 'post_author', 'post_password', 'post_modified', 'post_modified_gmt', 'comment_count', 'ping_status', 'product_page_url', 'meta:total_sales', 'meta:_edit_lock', 'meta:_edit_last' ];
 
+	/** 內容是 null（不分大小寫）時當空白的欄（內部鍵）：數字、價格、日期。文字欄不換（商品名稱可以就叫 Null）。 */
+	private const NULLABLE = [ 'id', 'parent_id', 'stock', 'stock_quantity', 'low_stock_amount', 'regular_price', 'sale_price', 'sale_from', 'sale_to', 'weight', 'length', 'width', 'height', 'dimensions.length', 'dimensions.width', 'dimensions.height', 'menu_order' ];
+
+	/** 狀態欄的標籤 => 代碼（WordPress 目前語系的標籤另外用 get_post_statuses() 比對）。 */
+	private const STATUS_LABELS = [
+		'publish' => [ 'published', '已發佈', '已發布', '已发布', '已发表', '發佈', '發布', '发布', '已上架', '上架', '公開' ],
+		'draft'   => [ '草稿' ],
+		'pending' => [ 'pending review', '待審', '待審中', '待審閱', '待審核', '等待審閱', '等待審核', '待审', '待审核', '等待复审' ],
+		'private' => [ 'privately published', '私人', '私密', '私密發佈', '私密發布', '私密发布', '已私密發佈', '不公開' ],
+	];
+
+	/** @var array<string, string>|null 狀態標籤（小寫）=> 代碼。 */
+	private static ?array $statuses = null;
+
 	/** @var array<string, mixed> 同一個請求裡的解析結果（驗證、核准、執行用同一份內容）。 */
 	private static array $cache = [];
 
@@ -224,7 +240,8 @@ final class YSWooImportCsv {
 
 	/** 清掉解析快取。 */
 	public static function forget(): void {
-		self::$cache = [];
+		self::$cache    = [];
+		self::$statuses = null;
 	}
 
 	/**
@@ -520,7 +537,7 @@ final class YSWooImportCsv {
 			$own   = 0;
 			$error = '';
 			foreach ( $map as $i => [ $key, $n ] ) {
-				$v = self::cell( $rec['cells'][ $i ] ?? '', $error );
+				$v = self::cell( $rec['cells'][ $i ] ?? '', $error, (string) $key, 'meta' === $key && isset( $meta_keys['null'][ $n ] ) );
 				if ( '' === $v && 'clear' !== $empty ) {
 					continue;
 				}
@@ -554,7 +571,7 @@ final class YSWooImportCsv {
 						}
 						break;
 					case 'published':
-						$row['status'] = [ '1' => 'publish', '0' => 'draft', '-1' => 'private' ][ trim( $v ) ] ?? $v;
+						$row['status'] = [ '1' => 'publish', '0' => 'draft', '-1' => 'private' ][ trim( $v ) ] ?? self::status_value( $v );
 						break;
 					case 'description':
 					case 'short_description':
@@ -707,7 +724,7 @@ final class YSWooImportCsv {
 			$error    = '';
 			$vis      = null;
 			foreach ( $map as $i => [ $key, $n ] ) {
-				$v = self::cell( $rec['cells'][ $i ] ?? '', $error );
+				$v = self::cell( $rec['cells'][ $i ] ?? '', $error, (string) $key, 'meta' === $key && isset( $meta_keys['null'][ $n ] ) );
 				if ( '' === $v && 'clear' !== $empty ) {
 					continue;
 				}
@@ -725,6 +742,9 @@ final class YSWooImportCsv {
 						} else {
 							$row['type'] = $t;
 						}
+						break;
+					case 'status':
+						$row['status'] = self::status_value( $v );
 						break;
 					case 'parent_id':
 						if ( (int) $v > 0 && '' === $ref ) {
@@ -924,6 +944,7 @@ final class YSWooImportCsv {
 		foreach ( $map as $i => [ $key ] ) {
 			$columns['used'][ $header[ $i ] ] = $key;
 		}
+		$null  = in_array( 'fields', array_column( $map, 0 ), true ) ? YSWooImportFields::nullable()['name'] : [];
 		$items = [];
 		foreach ( $records as $rec ) {
 			$row   = [];
@@ -932,7 +953,7 @@ final class YSWooImportCsv {
 			$error = '';
 			$own   = 0;
 			foreach ( $map as $i => [ $key, $n ] ) {
-				$v = self::cell( $rec['cells'][ $i ] ?? '', $error );
+				$v = self::cell( $rec['cells'][ $i ] ?? '', $error, (string) $key, 'fields' === $key && isset( $null[ $n ] ) );
 				if ( '' === $v && 'clear' !== $empty ) {
 					continue;
 				}
@@ -957,6 +978,9 @@ final class YSWooImportCsv {
 				if ( 'parent' === $key ) {
 					$ref = trim( $v );
 					continue;
+				}
+				if ( 'status' === $key ) {
+					$v = self::status_value( $v );
 				}
 				$type = self::TARGETS[ $key ];
 				if ( 'int' === $type ) {
@@ -1152,18 +1176,47 @@ final class YSWooImportCsv {
 	}
 
 	/**
-	 * 儲存格：去掉試算表防公式注入的前置單引號；太長記錯誤。
+	 * 狀態欄：代碼原樣；匯出檔印的標籤（已發佈、草稿…）換成代碼；都不是就原樣回（讓規劃回錯誤）。
+	 *
+	 * @param string $v 值。
+	 */
+	private static function status_value( string $v ): string {
+		$t = mb_strtolower( trim( $v ) );
+		if ( '' === $t || in_array( $t, YSWooImportProps::STATUSES, true ) ) {
+			return $t;
+		}
+		if ( null === self::$statuses ) {
+			self::$statuses = [];
+			foreach ( self::STATUS_LABELS as $code => $labels ) {
+				self::$statuses += array_fill_keys( $labels, $code );
+			}
+			foreach ( get_post_statuses() as $code => $label ) {
+				if ( in_array( (string) $code, YSWooImportProps::STATUSES, true ) ) {
+					self::$statuses[ mb_strtolower( trim( (string) $label ) ) ] = (string) $code;
+				}
+			}
+		}
+		return self::$statuses[ $t ] ?? $v;
+	}
+
+	/**
+	 * 儲存格：去掉試算表防公式注入的前置單引號；太長記錯誤；數字、價格、日期欄的 null 當空白。
 	 *
 	 * @param string $v     值。
 	 * @param string $error （傳址）。
+	 * @param string $key   內部鍵（哪一欄）。
+	 * @param bool   $null  這一欄的 null 也當空白（數字、日期類的自訂欄位）。
 	 */
-	private static function cell( string $v, string &$error ): string {
+	private static function cell( string $v, string &$error, string $key = '', bool $null = false ): string {
 		if ( strlen( $v ) > self::MAX_CELL ) {
 			$error = '有儲存格超過 ' . self::MAX_CELL . ' 位元組。';
 			return '';
 		}
 		if ( strlen( $v ) >= 2 && "'" === $v[0] && in_array( $v[1], [ '=', '+', '-', '@', "\t", "\r" ], true ) ) {
 			$v = substr( $v, 1 );
+		}
+		if ( 'null' === strtolower( trim( $v ) ) && ( $null || in_array( $key, self::NULLABLE, true ) ) ) {
+			return '';
 		}
 		return $v;
 	}
@@ -1260,7 +1313,7 @@ final class YSWooImportCsv {
 	 * @param array<int, array{0: string, 1: mixed}> $map      對應。
 	 * @param array<string, mixed>                   $columns  （傳址）。
 	 * @param string[]                               $warnings （傳址）。
-	 * @return array{targets: array<string, string>, keys: array<string, array<string, string>>} targets：meta key => rank_math、fields、later、import_key 或 skip；keys：product／product_variation 的 meta key => 欄位名稱。
+	 * @return array{targets: array<string, string>, keys: array<string, array<string, string>>, null: array<string, true>} targets：meta key => rank_math、fields、later、import_key 或 skip；keys：product／product_variation 的 meta key => 欄位名稱；null：內容是 null 就當空白的 meta key。
 	 */
 	private static function meta_targets( array $map, array &$columns, array &$warnings ): array {
 		$names = [];
@@ -1316,6 +1369,7 @@ final class YSWooImportCsv {
 		return [
 			'targets' => $out,
 			'keys'    => $keys,
+			'null'    => in_array( 'fields', $out, true ) || in_array( 'later', $out, true ) ? YSWooImportFields::nullable()['meta'] : [],
 		];
 	}
 

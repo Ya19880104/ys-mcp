@@ -756,7 +756,9 @@ $ys_302_try( '[I8] 整個外掛 src：出現 getMessage() 的每一行都是寫 
 				continue;
 			}
 			++$seen;
-			if ( false === strpos( (string) $line, 'error_log(' ) && ! in_array( $rel, $allow, true ) ) {
+			// 只拿例外訊息跟固定字串比對、沒有回給 AI 的那種寫法不算。
+			$compare = 1 === preg_match( '/0 === strpos\( \$e->getMessage\(\), \'[^\']+\' \)/', (string) $line );
+			if ( false === strpos( (string) $line, 'error_log(' ) && ! $compare && ! in_array( $rel, $allow, true ) ) {
 				$bad[] = $rel . ':' . ( $n + 1 );
 			}
 		}

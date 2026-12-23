@@ -4,7 +4,8 @@
  *
  * 規劃：YSFieldRegistry::prepare( 'post', product|product_variation, 物件 ID（新的給 0）, fields )；錯誤算這一列的錯誤。
  * 模組宣告的 compute 回傳的 props（例 regular_price）只收 PROPS 列的幾個，照一般欄位的規則驗證後套到商品上；
- * 跟這一列自己給的同一個欄位值不同 → 錯誤（請擇一）。
+ * 跟這一列自己給的同一個欄位值不同時照 on_price_conflict：error（預設）＝這一列不合格；row＝照這一列（這一列給了原價或特價，
+ * 算出的價格整組不套；價格欄被 update_fields 排除時售價不動）；computed＝用算出的。選 row 或 computed 時 compute 也收得到（ctx 的 price_from、row_props）。
  * 寫入：商品存好（有 ID）之後 commit；commit 前用 snapshot() 拍快照，之後任何一步失敗用 restore() 退回。
  *
  * @package YangSheep\MCP\Tools\WooCommerce\Import
@@ -13,6 +14,7 @@
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
 use YangSheep\MCP\Fields\YSFieldRegistry;
+use YangSheep\MCP\Fields\YSModuleFieldDecl;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -34,6 +36,9 @@ final class YSWooImportFields {
 		'tax_status'        => 'tax_status',
 		'tax_class'         => 'tax_class',
 	];
+
+	/** 價格一組：選「照這一列」而且這一列給了原價或特價時，算出的這幾個都不套（不會一半照檔案、一半照計算）。 */
+	private const PRICE_PROPS = [ 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to' ];
 
 	/** 欄位層在不在（F 線的類別）。 */
 	public static function available(): bool {
@@ -77,9 +82,44 @@ final class YSWooImportFields {
 	}
 
 	/**
-	 * 站上所有 ACF 欄位群組的欄位名稱（不看位置規則）：檔案匯入的 meta 欄在商品 ID 0 對不上、但名稱是某個 ACF 欄位的，才逐列再對。
+	 * 檔案匯入時，內容是 null 就當空白的自訂欄位：數字、日期、時間（文字欄不換）。
 	 *
-	 * @return array<string, true>
+	 * @return array{meta: array<string, true>, name: array<string, true>} 用 meta key 對、用欄位名稱對。
+	 */
+	public static function nullable(): array {
+		$out = [
+			'meta' => [],
+			'name' => [],
+		];
+		if ( ! self::available() ) {
+			return $out;
+		}
+		foreach ( [ 'product', 'product_variation' ] as $subtype ) {
+			foreach ( (array) YSFieldRegistry::schema( 'post', $subtype, 0 ) as $def ) {
+				if ( ! is_array( $def ) || ! in_array( (string) ( $def['type'] ?? '' ), [ 'number', 'date', 'datetime', 'time' ], true ) ) {
+					continue;
+				}
+				$key = self::meta_key( $def );
+				if ( '' !== $key ) {
+					$out['meta'][ $key ] = true;
+				}
+				if ( is_string( $def['name'] ?? null ) ) {
+					$out['name'][ $def['name'] ] = true;
+				}
+			}
+		}
+		foreach ( self::acf_names() as $name => $type ) {
+			if ( in_array( $type, [ 'number', 'range', 'date_picker', 'date_time_picker', 'time_picker' ], true ) ) {
+				$out['meta'][ $name ] = true;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 站上所有 ACF 欄位群組的欄位（不看位置規則）：檔案匯入的 meta 欄在商品 ID 0 對不上、但名稱是某個 ACF 欄位的，才逐列再對。
+	 *
+	 * @return array<string, string> 欄位名稱 => ACF 的欄位類型。
 	 */
 	public static function acf_names(): array {
 		if ( ! function_exists( 'acf_get_field_groups' ) || ! function_exists( 'acf_get_fields' ) ) {
@@ -90,7 +130,7 @@ final class YSWooImportFields {
 			foreach ( is_array( $group ) ? (array) acf_get_fields( $group ) : [] as $field ) {
 				$name = is_array( $field ) ? (string) ( $field['name'] ?? '' ) : '';
 				if ( '' !== $name ) {
-					$out[ $name ] = true;
+					$out[ $name ] = (string) ( $field['type'] ?? '' );
 				}
 			}
 		}
@@ -180,9 +220,11 @@ final class YSWooImportFields {
 	 * @param array<string, mixed>             $values    fields。
 	 * @param string                           $label     訊息前綴。
 	 * @param array<string, array<int|string>> $terms     預計的分類（ACF 依分類限定的欄位群組用；空＝照物件現有的）。
+	 * @param array<string, mixed>             $row_props 這一列自己給的商品屬性（驗證過；交給 compute 看）。
+	 * @param string                           $rule      on_price_conflict。
 	 * @return array{prep: array<string, mixed>|null, props: array<string, mixed>, errors: string[], warnings: string[], before: array<string, mixed>, after: array<string, mixed>}
 	 */
-	public static function plan( string $subtype, int $object_id, array $values, string $label, array $terms = [] ): array {
+	public static function plan( string $subtype, int $object_id, array $values, string $label, array $terms = [], array $row_props = [], string $rule = 'error' ): array {
 		$out = [
 			'prep'     => null,
 			'props'    => [],
@@ -198,7 +240,11 @@ final class YSWooImportFields {
 			$out['errors'][] = $label . '：這個版本沒有欄位層，不能寫 fields。';
 			return $out;
 		}
-		$prep = self::with_terms( $subtype, $object_id, $terms, static fn(): array => YSFieldRegistry::prepare( 'post', $subtype, $object_id, $values, [] ) );
+		$ctx  = [
+			'row_props'  => array_intersect_key( $row_props, array_flip( YSModuleFieldDecl::PROPS ) ),
+			'price_from' => 'error' === $rule ? '' : $rule,
+		];
+		$prep = self::with_terms( $subtype, $object_id, $terms, static fn(): array => YSFieldRegistry::prepare( 'post', $subtype, $object_id, $values, $ctx ) );
 		foreach ( (array) ( $prep['errors'] ?? [] ) as $e ) {
 			$name            = is_array( $e ) ? (string) ( $e['name'] ?? '' ) : '';
 			$msg             = is_array( $e ) ? (string) ( $e['message'] ?? '' ) : (string) $e;
@@ -266,23 +312,77 @@ final class YSWooImportFields {
 	}
 
 	/**
-	 * 合併 compute 的 props 到這一列的 props（同一個屬性兩邊值不同＝錯誤）。
+	 * 合併 compute 的 props 到這一列的 props；同一個屬性兩邊值不同時照 $rule（on_price_conflict）。
 	 *
 	 * @param array<string, mixed> $props    這一列的。
 	 * @param array<string, mixed> $computed compute 的。
 	 * @param string               $label    訊息前綴。
 	 * @param string[]             $errors   （傳址）。
+	 * @param string               $rule     error、row、computed。
+	 * @param array<string, mixed> $plan     （傳址）列的規劃：不一樣時設 price_conflict，選了照哪邊就在 notes 寫明（預覽用，不算警告）。
 	 * @return array<string, mixed>
 	 */
-	public static function merge_props( array $props, array $computed, string $label, array &$errors ): array {
+	public static function merge_props( array $props, array $computed, string $label, array &$errors, string $rule = 'error', array &$plan = [] ): array {
+		$own_price = '' !== (string) ( $props['regular_price'] ?? '' ) || '' !== (string) ( $props['sale_price'] ?? '' );
+		$diff      = [];
 		foreach ( $computed as $prop => $value ) {
-			if ( array_key_exists( $prop, $props ) && (string) $props[ $prop ] !== (string) $value ) {
-				$errors[] = $label . '：' . $prop . ' 同時由這一列（' . (string) $props[ $prop ] . '）與欄位的 compute（' . (string) $value . '）給了不同的值，請擇一。';
-				continue;
+			// 選了照這一列、但原價與特價都是空白：等於沒給價格，用算出的。
+			$given   = array_key_exists( $prop, $props ) && ( 'row' !== $rule || $own_price || ! in_array( $prop, self::PRICE_PROPS, true ) );
+			$differs = $given && ! self::same_value( $props[ $prop ], $value );
+			if ( $differs ) {
+				$diff[] = $prop . ' ' . self::show( $props[ $prop ] ) . '／' . self::show( $value );
+			}
+			if ( 'row' === $rule && ( $given || ( $own_price && in_array( $prop, self::PRICE_PROPS, true ) ) ) ) {
+				continue; // 照這一列：算出的不套。
+			}
+			if ( $differs && 'computed' !== $rule ) {
+				continue; // 沒選照哪邊：下面整列算錯誤。
 			}
 			$props[ $prop ] = $value;
 		}
+		if ( [] !== $diff ) {
+			$plan['price_conflict'] = true;
+			$text                   = $label . '：這一列給的跟自訂欄位算出的不一樣（這一列／算出）：' . implode( '、', $diff ) . '。';
+			if ( 'row' === $rule || 'computed' === $rule ) {
+				$plan['notes'][] = $text . ( 'row' === $rule ? '照這一列寫。' : '用算出的寫。' );
+			} else {
+				$errors[] = $text . '要照這一列給的請加 on_price_conflict: "row"，要用算出的請加 on_price_conflict: "computed"（不確定就先問使用者要照哪邊）。';
+			}
+		}
 		return $props;
+	}
+
+	/**
+	 * 拿掉算出的價格（價格欄被 update_fields 排除、又選了照這一列時：這次不動售價）。
+	 *
+	 * @param array<string, mixed> $computed compute 的 props。
+	 * @return array<string, mixed>
+	 */
+	public static function without_prices( array $computed ): array {
+		return array_diff_key( $computed, array_flip( self::PRICE_PROPS ) );
+	}
+
+	/**
+	 * 兩個屬性值是不是一樣（金額、數字用數值比："1740.00" 跟 "1740" 是同一個價格）。
+	 *
+	 * @param mixed $a 值。
+	 * @param mixed $b 值。
+	 */
+	private static function same_value( $a, $b ): bool {
+		if ( is_numeric( $a ) && is_numeric( $b ) ) {
+			return abs( (float) $a - (float) $b ) < 1e-9;
+		}
+		return (string) $a === (string) $b;
+	}
+
+	/**
+	 * 訊息裡的值。
+	 *
+	 * @param mixed $v 值。
+	 */
+	private static function show( $v ): string {
+		$v = is_bool( $v ) ? ( $v ? 'true' : 'false' ) : (string) $v;
+		return '' === $v ? '（空白）' : $v;
 	}
 
 	/**

@@ -319,6 +319,9 @@ final class YSToolCaller {
 		$purged     = $writes ? YSCachePurger::end( ! is_wp_error( $result ), is_wp_error( $result ) ? (string) $result->get_error_code() : '', $unsure ) : [];
 		$purge_why  = [] !== $purged ? (string) ( YSCachePurger::last()['reason'] ?? '' ) : '';
 		$purge_note = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
+		if ( '' === $purge_note && $writes && '' !== YSCachePurger::held() ) {
+			$purge_note = '沒有清快取：' . YSCachePurger::held(); // 1.4.9：網站關掉「自動清除」。
+		}
 
 		// 1.1.0：執行前備份的說明（工作 ID）寫進稽核。
 		$backup_note       = $approval_id > 0 ? self::$backup_note : '';

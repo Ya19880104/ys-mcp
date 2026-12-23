@@ -7,6 +7,8 @@
  * 比對值是空的（例：沒有 SKU）一律當新增（警告：重複匯入會建重複的商品）。match_by=id 找不到時新增成新商品（新 ID，警告）。
  * update_fields：只更新列出的欄位群（像 WP All Import 的「Choose which data to update」），其他欄位略過；新增的列一律全部套用。
  * 欄位群：見 GROUPS；變體上的欄位照同一張表分群（例 update_fields: ["price"] 只改商品與變體的價格）。
+ * on_price_conflict：這一列給了價格、自訂欄位的計算也算出價格而且不一樣時照哪邊（error 預設＝這一列不合格；row＝這一列；computed＝算出的）。
+ *   選 row 時，價格不在 update_fields 就完全不動售價（held_prices()）。
  * 核准：任何一列會變成上架（publish、private）或更新已上架（publish、private、future）的商品 → 要核准；只建或改草稿、待審 → 自動。
  * 新增的商品沒給 status 一律是草稿。這裡只讀不寫；寫入由 YSWooImportWriter 照同一份規劃做。
  *
@@ -84,6 +86,9 @@ final class YSWooImportPlanner {
 
 	public const TYPES = [ 'simple', 'variable', 'external', 'grouped' ];
 
+	/** 價格不一樣時照哪邊。 */
+	public const PRICE_RULES = [ 'error', 'row', 'computed' ];
+
 	/** 上架中的狀態（更新這些商品要核准）。 */
 	public const LIVE = [ 'publish', 'private', 'future' ];
 
@@ -91,7 +96,7 @@ final class YSWooImportPlanner {
 	 * 工具參數 → 選項。
 	 *
 	 * @param mixed $input 輸入。
-	 * @return array{match_by: string, on_existing: string, on_missing: string, update_fields: string[]|null, create_missing_terms: bool}
+	 * @return array{match_by: string, on_existing: string, on_missing: string, update_fields: string[]|null, create_missing_terms: bool, on_price_conflict: string}
 	 */
 	public static function options( $input ): array {
 		$input  = is_array( $input ) ? $input : [];
@@ -105,6 +110,7 @@ final class YSWooImportPlanner {
 			'on_missing'           => 'skip' === ( $input['on_missing'] ?? '' ) ? 'skip' : 'create',
 			'update_fields'        => $fields,
 			'create_missing_terms' => ! empty( $input['create_missing_terms'] ),
+			'on_price_conflict'    => in_array( $input['on_price_conflict'] ?? '', self::PRICE_RULES, true ) ? (string) $input['on_price_conflict'] : 'error',
 		];
 	}
 
@@ -114,7 +120,8 @@ final class YSWooImportPlanner {
 	 * @param array<int, mixed>    $rows 列。
 	 * @param array<string, mixed> $opts options()。
 	 * @param array<string, mixed> $ctx  lines（列索引 => 檔案行號）、file_skus（整個檔案會寫的 SKU，延後關聯用）。
-	 * @return array{rows: array<int, array<string, mixed>>, counts: array<string, int>, live: bool, invalid: int, image_pending: int}
+	 * @return array{rows: array<int, array<string, mixed>>, counts: array<string, int>, live: bool, invalid: int, image_pending: int, price_conflicts: int}
+	 *         price_conflicts：這一列給的價格跟自訂欄位算出的不一樣的有幾列。
 	 */
 	public static function plan( array $rows, array $opts, array $ctx = [] ): array {
 		$rows  = array_values( $rows );
@@ -150,6 +157,7 @@ final class YSWooImportPlanner {
 			'live'          => $live,
 			'invalid'       => $counts['error'],
 			'image_pending' => $pending,
+			'price_conflicts' => count( array_filter( $plans, static fn( array $p ): bool => ! empty( $p['price_conflict'] ) ) ),
 		];
 	}
 
@@ -490,6 +498,8 @@ final class YSWooImportPlanner {
 			'sku'           => '',
 			'errors'        => [],
 			'warnings'      => [],
+			'notes'         => [],
+			'price_conflict' => false,
 			'props'         => [],
 			'terms'         => [],
 			'term_creates'  => [],
@@ -661,13 +671,22 @@ final class YSWooImportPlanner {
 			if ( ! is_array( $fields_in ) || [] === $fields_in ) {
 				$errors[] = 'fields 要是 { 欄位名稱: 值 }。';
 			} else {
-				$f = YSWooImportFields::plan( 'product', $p['product_id'], $fields_in, 'fields', $planned );
+				$rule = (string) ( $opts['on_price_conflict'] ?? 'error' );
+				$held = self::held_prices( $row, null !== $product ? $opts['update_fields'] : null, $rule );
+				$f    = YSWooImportFields::plan( 'product', $p['product_id'], $fields_in, 'fields', $planned, $props + ( $held ?? [] ), $rule );
+				if ( null !== $held ) {
+					$kept = YSWooImportFields::without_prices( $f['props'] );
+					if ( [] !== $held || $kept !== $f['props'] ) {
+						$p['notes'][] = 'fields：regular_price、sale_price 不在 update_fields，售價不動（自訂欄位算出的價格也不套）。';
+					}
+					$f['props'] = $kept;
+				}
 				$errors   = array_merge( $errors, $f['errors'] );
 				$warnings = array_merge( $warnings, $f['warnings'] );
 				if ( [] !== $f['props'] && 'variable' === $type && [] !== array_intersect_key( $f['props'], array_flip( [ 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to' ] ) ) ) {
 					$errors[] = 'fields：可變商品的價格要算在變體上（變體的 fields），父商品不能收 compute 的價格。';
 				}
-				$props       = YSWooImportFields::merge_props( $props, $f['props'], 'fields', $errors );
+				$props       = YSWooImportFields::merge_props( $props, $f['props'], 'fields', $errors, $rule, $p );
 				if ( [] !== $f['props'] ) {
 					// compute 算出的價格、庫存併進來之後再檢查一次（特價低於原價、特價期間、管理庫存；審查 12）。
 					YSWooImportProps::recheck( $props, $product, $type, '', $errors, $warnings );
@@ -703,7 +722,7 @@ final class YSWooImportPlanner {
 			if ( ! is_array( $apply['rank_math'] ) ) {
 				$errors[] = 'rank_math 要是物件。';
 			} else {
-				$rm               = YSWooImportRankMath::plan( $apply['rank_math'], $p['product_id'], $cat_after );
+				$rm               = YSWooImportRankMath::plan( $apply['rank_math'], $p['product_id'], $cat_after, isset( $ctx['lines'] ) );
 				$errors           = array_merge( $errors, $rm['errors'] );
 				$warnings         = array_merge( $warnings, $rm['warnings'] );
 				$p['rank_math']   = $rm['set'];
@@ -937,10 +956,19 @@ final class YSWooImportPlanner {
 				if ( ! is_array( $fv['fields'] ) || [] === $fv['fields'] ) {
 					$ve[] = "{$label}.fields 要是 { 欄位名稱: 值 }。";
 				} else {
-					$fields = YSWooImportFields::plan( 'product_variation', null !== $match ? $match->get_id() : 0, $fv['fields'], $label . '.fields' );
+					$rule   = (string) ( $opts['on_price_conflict'] ?? 'error' );
+					$held   = self::held_prices( $v, null !== $match && null !== $groups && ! in_array( 'variations', $groups, true ) ? $groups : null, $rule );
+					$fields = YSWooImportFields::plan( 'product_variation', null !== $match ? $match->get_id() : 0, $fv['fields'], $label . '.fields', [], $props + ( $held ?? [] ), $rule );
+					if ( null !== $held ) {
+						$kept = YSWooImportFields::without_prices( $fields['props'] );
+						if ( [] !== $held || $kept !== $fields['props'] ) {
+							$p['notes'][] = "{$label}.fields：regular_price、sale_price 不在 update_fields，售價不動（自訂欄位算出的價格也不套）。";
+						}
+						$fields['props'] = $kept;
+					}
 					$ve     = array_merge( $ve, $fields['errors'] );
 					$warnings = array_merge( $warnings, $fields['warnings'] );
-					$props  = YSWooImportFields::merge_props( $props, $fields['props'], $label . '.fields', $ve );
+					$props  = YSWooImportFields::merge_props( $props, $fields['props'], $label . '.fields', $ve, $rule, $p );
 					if ( [] !== $fields['props'] ) {
 						YSWooImportProps::recheck( $props, $match, 'variation', $label . '.', $ve, $warnings );
 					}
@@ -1017,6 +1045,28 @@ final class YSWooImportPlanner {
 	private static function combo_key( array $values ): string {
 		ksort( $values );
 		return (string) wp_json_encode( array_map( [ YSWooImportTerms::class, 'norm' ], $values ) );
+	}
+
+	/**
+	 * 選了「照這一列的價格」，但價格不在 update_fields：這次不寫售價，算出的價格也不套（這一列有沒有給價格都一樣）。
+	 * 回這一列給的價格（沒給是空陣列；交給 compute 參考）。不是這種情況回 null。
+	 *
+	 * @param array<string, mixed> $given  這一列原本給的。
+	 * @param string[]|null        $groups 這次更新的欄位群（null＝全部，新增時也是）。
+	 * @param string               $rule   on_price_conflict。
+	 * @return array<string, string>|null
+	 */
+	private static function held_prices( array $given, ?array $groups, string $rule ): ?array {
+		if ( 'row' !== $rule || null === $groups || in_array( 'price', $groups, true ) ) {
+			return null;
+		}
+		$out = [];
+		foreach ( [ 'regular_price', 'sale_price' ] as $prop ) {
+			if ( array_key_exists( $prop, $given ) && is_scalar( $given[ $prop ] ) && '' !== trim( (string) $given[ $prop ] ) ) {
+				$out[ $prop ] = (string) $given[ $prop ];
+			}
+		}
+		return $out;
 	}
 
 	/**

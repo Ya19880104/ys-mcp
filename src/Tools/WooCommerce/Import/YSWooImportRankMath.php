@@ -3,7 +3,8 @@
  * 商品匯入：每列的 rank_math（Rank Math SEO）——驗證、權限、轉成要寫的 meta、寫入與還原。
  *
  * 規則照 YS MCP Rank Math 工具包（rankmath-post-seo-update、rankmath-post-indexing-update、rankmath-social-update）：
- * - title（120 字）、description（320 字）、focus_keywords（最多 5 個，第一個是主關鍵字）、breadcrumb_title（120 字）、pillar_content：
+ * - title（120 字）、description（320 字）、focus_keywords（個數上限照站上的 Rank Math：免費版 5、PRO 100，第一個是主關鍵字；
+ *   檔案匯入超過時照存並警告，不擋整列）、breadcrumb_title（120 字）、pillar_content：
  *   rank_math_onpage_general；純文字（拿掉標籤、換行收成空白），不用 sanitize_text_field（會吃掉 %date% 這類變數）。
  * - primary_category（商品分類 id 或「父 > 子」路徑，要是這個商品的分類之一）：rank_math_onpage_general。
  * - robots（index、noindex、follow、nofollow、noarchive、noimageindex、nosnippet，不能矛盾）、advanced_robots、canonical_url（只能本站）：
@@ -121,10 +122,11 @@ final class YSWooImportRankMath {
 	 * @param array<string, mixed> $rm          rank_math 物件。
 	 * @param int                  $product_id  商品（0＝新商品）。
 	 * @param int[]                $category_ids 寫入後的商品分類（主要分類要在裡面）。
+	 * @param bool                 $file         檔案匯入的列（焦點關鍵字超過上限時照存並警告）。
 	 * @return array{set: array<string, mixed>, errors: string[], warnings: string[], before: array<string, string>, after: array<string, string>}
 	 *         set：meta => 值（null＝刪除）。
 	 */
-	public static function plan( array $rm, int $product_id, array $category_ids ): array {
+	public static function plan( array $rm, int $product_id, array $category_ids, bool $file = false ): array {
 		$out = [
 			'set'      => [],
 			'errors'   => [],
@@ -142,7 +144,7 @@ final class YSWooImportRankMath {
 		$caps = [];
 		foreach ( $rm as $key => $value ) {
 			$key = (string) $key;
-			$set = self::one( $key, $value, $category_ids, $out );
+			$set = self::one( $key, $value, $category_ids, $out, $file );
 			if ( null === $set ) {
 				continue;
 			}
@@ -187,9 +189,10 @@ final class YSWooImportRankMath {
 	 * @param mixed                $value        值。
 	 * @param int[]                $category_ids 商品分類。
 	 * @param array<string, mixed> $out          （傳址）錯誤、警告。
+	 * @param bool                 $file         檔案匯入的列。
 	 * @return array<string, mixed>|null meta => 值；錯誤回 null。
 	 */
-	private static function one( string $key, $value, array $category_ids, array &$out ): ?array {
+	private static function one( string $key, $value, array $category_ids, array &$out, bool $file ): ?array {
 		$clear = null === $value || '' === $value || ( is_array( $value ) && [] === $value && in_array( $key, [ 'robots', 'advanced_robots', 'focus_keywords' ], true ) );
 		if ( isset( self::TEXT[ $key ] ) ) {
 			[ $meta, $max ] = self::TEXT[ $key ];
@@ -248,9 +251,13 @@ final class YSWooImportRankMath {
 						$list[] = mb_substr( $kw, 0, 100 );
 					}
 				}
-				if ( count( $list ) > 5 ) {
-					$out['errors'][] = 'rank_math.focus_keywords 最多 5 個（第一個是主關鍵字）。';
-					return null;
+				if ( count( $list ) > YSRankMathTools::max_keywords() ) {
+					// 檔案裡是既有的資料（別的匯出檔、別的匯入外掛寫過的）：多幾個關鍵字不擋整列。
+					if ( ! $file || count( $list ) > YSRankMathTools::MAX_KEYWORDS ) {
+						$out['errors'][] = 'rank_math.focus_keywords：' . YSRankMathTools::keywords_text( count( $list ) );
+						return null;
+					}
+					$out['warnings'][] = 'rank_math.focus_keywords 有 ' . count( $list ) . ' 個，超過這個網站的 Rank Math 編輯畫面能放的 ' . YSRankMathTools::max_keywords() . ' 個；照檔案全部存。';
 				}
 				if ( null !== self::shortcode_error( $list, 'rank_math.focus_keywords', $out ) ) {
 					return null;

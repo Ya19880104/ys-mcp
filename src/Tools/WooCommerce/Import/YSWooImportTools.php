@@ -136,6 +136,9 @@ final class YSWooImportTools {
 			],
 			'rows'    => [],
 		];
+		if ( $plan['price_conflicts'] > 0 ) {
+			$out['summary']['price_conflicts'] = $plan['price_conflicts'];
+		}
 		foreach ( $plan['rows'] as $p ) {
 			$out['rows'][] = self::row_summary( $p, true );
 		}
@@ -192,7 +195,7 @@ final class YSWooImportTools {
 	public static function approval_preview( $input = null ): array {
 		$plan = self::plan( $input );
 		$c    = $plan['counts'];
-		$rows = [];
+		$rows = self::price_rule_row( $input );
 		$warn = [];
 		foreach ( array_slice( $plan['rows'], 0, 55 ) as $p ) {
 			$rows[] = self::approval_row( $p );
@@ -302,7 +305,10 @@ final class YSWooImportTools {
 				'name'       => $res['name'],
 				'errors'     => array_values( $res['errors'] ),
 				'warnings'   => array_values( $res['warnings'] ),
-			];
+			] + ( [] !== $res['notes'] ? [ 'notes' => array_values( $res['notes'] ) ] : [] );
+		}
+		if ( $plan['price_conflicts'] > 0 ) {
+			$counts['price_conflicts'] = $plan['price_conflicts'];
 		}
 		$out = [
 			'summary'        => $counts,
@@ -370,6 +376,9 @@ final class YSWooImportTools {
 			'errors'     => array_values( $p['errors'] ),
 			'warnings'   => array_values( $p['warnings'] ),
 		];
+		if ( [] !== (array) ( $p['notes'] ?? [] ) ) {
+			$out['notes'] = array_values( $p['notes'] );
+		}
 		if ( [] !== $p['term_creates'] ) {
 			$out['will_create_terms'] = $p['term_creates'];
 		}
@@ -396,6 +405,25 @@ final class YSWooImportTools {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * 核准單：選了「價格不一樣時照哪邊」就在最前面寫一行（沒選不寫）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<int, array{label: string, value: string}>
+	 */
+	public static function price_rule_row( $input ): array {
+		$rule = YSWooImportPlanner::options( $input )['on_price_conflict'];
+		if ( 'error' === $rule ) {
+			return [];
+		}
+		return [
+			[
+				'label' => '價格跟自訂欄位算出的不一樣時',
+				'value' => 'row' === $rule ? '照匯入資料給的原價、特價寫' : '用自訂欄位算出的價格寫，匯入資料給的不用',
+			],
+		];
 	}
 
 	/**

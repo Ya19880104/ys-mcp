@@ -25,7 +25,7 @@
 - 關聯：`upsell_skus`、`cross_sell_skus`、`grouped_skus`（組合商品的子商品）：SKU 或 `id:商品ID`；可以指到同一批後面才建的 SKU。
 - 外部商品：`external_url`、`button_text`。
 - 圖片：`images: [ { url | attachment_id, alt, title } ]`，第一張是主圖；變體用 `image`。網址在背景下載（同一個網址下載過就重用）；已上架商品的舊圖會留到新圖下載完才換。
-- 自訂欄位：`fields { 名稱: 值 }`（欄位層：已註冊的 meta、模組宣告、ACF、JetEngine）。名稱用 `fields-schema`（`object_type=post`、`subtype=product`；變體用 `product_variation`）查。模組宣告的 compute 算出的價格會一起套到商品上（跟這一列自己給的價格衝突時是錯誤）。
+- 自訂欄位：`fields { 名稱: 值 }`（欄位層：已註冊的 meta、模組宣告、ACF、JetEngine）。名稱用 `fields-schema`（`object_type=post`、`subtype=product`；變體用 `product_variation`）查。模組宣告的 compute 算出的價格會一起套到商品上；這一列自己也給了價格、而且跟算出的不一樣時，照 `on_price_conflict` 處理（見下面）。
 - SEO：`rank_math { title, description, focus_keywords, robots, advanced_robots, canonical_url, primary_category, breadcrumb_title, pillar_content, facebook_*, twitter_*, rich_snippet, schema }`（規則同 `rankmath`；Rank Math 沒啟用時略過並警告）。
   - `rich_snippet`：Rank Math 的 Schema 類型舊欄（`off`、`product`、`article`…，照網站上 Rank Math 的選項）。
   - `schema`：Rank Math 的結構化資料，`{ "WooCommerceProduct": { "@type": "WooCommerceProduct", "metadata": { … }, … } }` 或 schema 物件的陣列；每個要有 `@type` 與 `metadata`（Rank Math 匯出的格式）。照 Rank Math 的存法清理後存成 `rank_math_schema_<類型>`，同類型既有的整個換掉；類型給 `null` 刪掉那個類型，整個 `schema: null` 刪掉這個商品所有 Rank Math schema。核准單逐個類型列出前 → 後。需要 Rank Math 的「Schema」編輯權限。
@@ -35,6 +35,11 @@
 - `match_by`：`sku`（預設）、`id`、`global_unique_id`、`import_key`。比對值是空的列一律新增（重複匯入會建出重複商品，所以盡量給 SKU 或 import_key）。
 - `on_existing`：`update`（預設）或 `skip`（只新增、不動既有的）。`on_missing`：`create`（預設）或 `skip`（只更新既有的）。
 - `update_fields`：更新既有商品時只改這些欄位群（新增的商品不受影響）：`content`、`status`、`identifiers`、`price`、`inventory`、`shipping`、`taxonomies`、`attributes`、`variations`、`linked`、`external`、`images`、`fields`、`rank_math`。變體上的欄位照同一張表分群。
+- `on_price_conflict`：這一列給了原價、特價，模組的計算也算出價格，兩邊不一樣時照哪一邊（數值相同、只是寫法不同的 `1740` 與 `1740.00` 不算不一樣）：
+  - `error`（預設）：那一列不合格，訊息列出兩邊各是多少。
+  - `row`：照這一列（檔案）給的，算出的價格不套；自訂欄位照存。原價與特價都空白的列等於沒給價格，照算出的寫。`update_fields` 沒有 `price` 時，售價完全不動（這一列有沒有給價格都一樣）。
+  - `computed`：照算出的，那一列附註原本給的是多少。
+  - 不確定要照哪一邊就先問使用者。使用者拿原本用別的外掛匯入的檔案來、要照檔案上的價格賣，用 `row`。選了 `row` 或 `computed`，核准單會寫出來。
 - 選填樂觀鎖：列裡帶 `expected_modified`（`product-get` 的 `date_modified`），商品之後被改過就不寫那一列。
 
 ## 核准
@@ -49,6 +54,8 @@
 ## CSV 檔匯入
 
 1. 檔案放進媒體庫（`attachment_id`）或給網址（`url`，只收公開網址）。編碼預設自動判斷（UTF-8，不是就當 Big5）。
+   - 最簡單的做法：請使用者在後台「媒體 → 新增媒體檔案」上傳 CSV，你用 `media-list`（`search` 給檔名，或 `mime_type: "text/csv"`）找到 ID。你手上就有檔案內容、而且小於約 750 KB 時，也可以用 `media-upload` 送。
+   - 媒體庫的檔案有公開網址。檔案裡有成本、進價這類資料時，匯入完成後提醒使用者到媒體庫把 CSV 刪掉。
 2. `dry_run: true`：回 `total_rows`（變體併進父商品之後的商品數）、`file_hash`、認得與略過的欄、整個檔案的預估（建立／更新／略過）、前 20 列的解析結果與前 → 後。**先把略過的欄與錯誤告訴使用者。**
 3. 正式執行：同樣的參數拿掉 `dry_run`，加 `expected_rows` 與 `file_hash` → 核准 → 回 `job_id`，在背景分段執行。前 20 列以外的列在執行時才逐列驗證，不合格的略過並記在結果裡。
 4. `woocommerce-import-job-get`：`status`（queued、running、done、cancelled、failed）、`progress`、圖片下載進度與失敗原因、每列結果。結果用 `cursor` 分頁，預設只列有錯誤或警告的列（`only: all` 列全部）；`next_cursor` 是 null 就到底了。圖片全部下載完工作才是 done（寫完、圖片也都處理完但狀態還沒變的，會顯示「收尾中」，由背景工作改成 done）。
@@ -58,7 +65,11 @@
 - 背景工作記著建立它的 AI 助理：那個助理被撤銷、停用或過期，工作在下一段開始時自動取消，結果裡寫原因。
 - 工作紀錄存在 YS MCP 自己的資料表（不放 WordPress 選項表），完成 7 天後清掉。
 
-空白儲存格預設＝不改（`empty_cells: clear` 才清掉）。可下載檔案的欄不支援。
+空白儲存格預設＝不改（`empty_cells: clear` 才清掉）；數字、價格、日期欄寫 `null` 也當空白。狀態欄收代碼（`publish`）與中英文標籤（`已發佈`、`草稿`、`待審`、`私人`、`Published`…）。可下載檔案的欄不支援。
+
+檔案裡有 ID 欄用 `match_by: "id"`，有 SKU 用 `sku`。**兩個都沒有的列每次匯入都會新增一個商品**，同一個檔案不要匯入第二次。
+
+焦點關鍵字比網站的上限多時（只有 Rank Math 免費版是 5 個，PRO 是 100 個），從檔案來的照檔案存、附警告；你直接送的列（`products-import`）超過上限會被擋下。
 
 ### format: woocommerce（WooCommerce 內建匯出）
 
@@ -66,7 +77,7 @@
 
 ### format: webtoffee（WebToffee 匯出）
 
-`post_title`、`post_status`、`post_content`、`post_excerpt`、`sku`、`regular_price`、`stock`…；`tax:product_cat`／`tax:product_tag`／`tax:product_brand`（`|` 分隔，`父 > 子`）、`tax:product_type`（`variation` 列用 `parent_sku` 或 `post_parent` 掛到父商品）、`tax:product_visibility`；`attribute:pa_color`（選項 `|` 分隔）、`attribute_data:pa_color`（`位置|顯示|用於變體`）、`attribute_default:`；變體的 `meta:attribute_pa_color`；`images`（`網址 ! alt : 文字 ! title : 文字 | 下一張`）；`meta:欄位`。
+`post_title`、`post_status`、`post_content`、`post_excerpt`、`sku`、`regular_price`、`stock`…；`tax:product_cat`／`tax:product_tag`／`tax:product_brand`（`|` 分隔，`父 > 子`）、`tax:product_type`（`variation` 列用 `parent_sku` 或 `post_parent` 掛到父商品）、`tax:product_visibility`；`attribute:pa_color`（選項 `|` 分隔）、`attribute_data:pa_color`（`位置|顯示|用於變體`）、`attribute_default:`；變體的 `meta:attribute_pa_color`；`images`（`網址 ! alt : 文字 ! title : 文字 | 下一張`；本站媒體庫的網址直接用原附件；網址沒有檔名時，例如圖片主機的 `…/public`，英數標題會當檔名）；`meta:欄位`。
 
 ### format: custom（自己的表格）
 
@@ -109,6 +120,7 @@
 | 自動建立分類 | `create_missing_terms: true` |
 | 下載圖片 | `images[].url`（背景下載） |
 | 自訂欄位／ACF | `fields` |
+| 價格照檔案寫，不管自訂欄位算出多少 | `on_price_conflict: "row"` |
 | Rank Math 欄位 | `rank_math`（CSV 的 `meta:rank_math_*` 自動轉） |
 | 排程匯入、Cron | 不提供：每次由 AI 或使用者觸發 |
 
@@ -119,6 +131,7 @@
 | 「有 N 列不合格，這批要核准，所以整批不開單」 | 照 `details.rows` 修正，或拿掉那幾列再送 |
 | 「核准之後這一列比對到的商品變了…」 | 商品在核准後被改過：重新預覽、把新的前 → 後給使用者看，再送核准 |
 | 「上次處理這一列時程序中斷…」 | 那一列處理到一半被中斷：訊息會列出移到垃圾桶的半成品（沒列就是沒有留下寫到哪一步的紀錄）；更新的請用 `product-get` 檢查那個商品，再單獨重送那一列 |
+| 「fields：這一列給的跟自訂欄位算出的不一樣…」 | 問使用者要照檔案的價格還是照計算的價格，加 `on_price_conflict: "row"` 或 `"computed"` 重送。不要自己改檔案裡的價格去湊 |
 | 「找不到分類…（名稱相近：…）」 | 改成正確名稱，或加 `create_missing_terms: true`（先問使用者） |
 | 「站上沒有全域屬性…」 | 請使用者先在後台新增屬性，或拿掉 `global` 當自訂屬性 |
 | 「…已經被商品 #N 用了」 | SKU、GTIN、import_key 重複：換一個或改用比對更新 |

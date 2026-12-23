@@ -25,6 +25,7 @@
 
 namespace YangSheep\MCP\Agents;
 
+use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Policy\YSToolScope;
 use YangSheep\MCP\Server\YSOutputGuard;
@@ -47,6 +48,10 @@ final class YSAssistantAccount {
 
 	/** 迴路工作階段的標記（存在工作階段資料裡，伺服器端才有）。 */
 	public const LOOPBACK_MARK = 'ys_mcp_loopback';
+
+	/** 迴路工作階段上寫的是哪一個 AI 代理（1.4.9；給 YS Admin Menu 的操作歷史看，純文字，輸出時要跳脫）。 */
+	public const SESSION_AGENT_ID   = 'ys_mcp_agent_id';
+	public const SESSION_AGENT_NAME = 'ys_mcp_agent_name';
 
 	/** 被擋下的請求回的錯誤代碼。 */
 	public const SESSION_ERROR = 'ys_mcp_assistant_session';
@@ -230,7 +235,7 @@ final class YSAssistantAccount {
 	}
 
 	/**
-	 * filter attach_session_information：建迴路工作階段時加標記。
+	 * filter attach_session_information：建迴路工作階段時加標記，並寫上是哪一個 AI 代理（1.4.9）。
 	 *
 	 * @param mixed $session 工作階段資料。
 	 * @param int   $user_id 使用者。
@@ -240,8 +245,32 @@ final class YSAssistantAccount {
 		unset( $user_id );
 		if ( self::$loopback_pending && is_array( $session ) ) {
 			$session[ self::LOOPBACK_MARK ] = 1;
+			if ( YSRequestContext::agent_id() > 0 ) {
+				$session[ self::SESSION_AGENT_ID ]   = YSRequestContext::agent_id();
+				$session[ self::SESSION_AGENT_NAME ] = mb_substr( sanitize_text_field( YSRequestContext::agent_name() ), 0, 100 );
+			}
 		}
 		return $session;
+	}
+
+	/**
+	 * filter ys_admin_menu_history_origin（YS Admin Menu 的操作歷史；1.4.9）：AI 做的事填上是哪一個代理。
+	 * MCP 請求看這次請求的代理；YS CART 後台表單走迴路，在另一個行程，看工作階段上寫的名稱。別人已經填了就不動。
+	 *
+	 * @param mixed $origin type、label。
+	 * @return mixed
+	 */
+	public static function history_origin( $origin ) {
+		if ( ! is_array( $origin ) || 'ai' !== ( $origin['type'] ?? '' ) || '' !== (string) ( $origin['label'] ?? '' ) ) {
+			return $origin;
+		}
+		$name = YSRequestContext::agent_name();
+		if ( '' === $name && get_current_user_id() > 0 ) {
+			$session = \WP_Session_Tokens::get_instance( get_current_user_id() )->get( wp_get_session_token() );
+			$name    = is_array( $session ) && ! empty( $session[ self::LOOPBACK_MARK ] ) ? (string) ( $session[ self::SESSION_AGENT_NAME ] ?? '' ) : '';
+		}
+		$name = sanitize_text_field( $name );
+		return '' !== $name ? array_merge( $origin, [ 'label' => $name ] ) : $origin;
 	}
 
 	/**

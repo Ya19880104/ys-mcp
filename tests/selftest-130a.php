@@ -765,6 +765,9 @@ try {
 	unregister_taxonomy( 'ysmcp03_tax' );
 	unregister_taxonomy( 'ysmcp03_ptax' );
 	unregister_taxonomy( 'ysmcp03_ntax' );
+	foreach ( [ 'ysmcp03_tax', 'ysmcp03_ptax', 'ysmcp03_ntax' ] as $t_tax ) {
+		delete_option( $t_tax . '_children' ); // 有階層的分類法，WordPress 會存一筆階層快取。
+	}
 	unregister_post_type( 'ysmcp03_cpt' );
 	remove_filter( 'option_rank-math-options-titles', $t_rm_filter, PHP_INT_MAX );
 	$t_ok( '[清理] 測試文章、分類項目、使用者都刪掉', $gone );

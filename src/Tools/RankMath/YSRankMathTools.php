@@ -44,6 +44,10 @@ final class YSRankMathTools {
 		'pillar_content'  => 'rank_math_pillar_content',
 	];
 
+	/** 焦點關鍵字的上限：Rank Math 編輯畫面的預設，與這裡最多收幾個（同 Rank Math PRO 放寬後的數字）。 */
+	public const DEFAULT_KEYWORDS = 5;
+	public const MAX_KEYWORDS     = 100;
+
 	/** post-seo-update 可以 reset 的欄位。 */
 	public const SEO_RESETTABLE = [ 'title', 'description', 'focus_keywords', 'breadcrumb_title', 'pillar_content' ];
 
@@ -138,6 +142,22 @@ final class YSRankMathTools {
 	}
 
 	/* ───────────── 驗證（公開給自我測試） ───────────── */
+
+	/**
+	 * 焦點關鍵字最多幾個：照 Rank Math 編輯畫面用的 filter（免費版 5 個，Rank Math PRO 放寬到 100 個）。
+	 */
+	public static function max_keywords(): int {
+		return max( 1, min( self::MAX_KEYWORDS, (int) apply_filters( 'rank_math/focus_keyword/maxtags', self::DEFAULT_KEYWORDS ) ) );
+	}
+
+	/**
+	 * 焦點關鍵字太多時的說明。
+	 *
+	 * @param int $count 送來幾個。
+	 */
+	public static function keywords_text( int $count ): string {
+		return '焦點關鍵字最多 ' . self::max_keywords() . ' 個（第一個是主關鍵字），送來 ' . $count . ' 個。';
+	}
 
 	/**
 	 * robots 清單正規化：只准已知值、不准互相矛盾；回排序後的清單。
@@ -475,8 +495,8 @@ final class YSRankMathTools {
 					$list[] = mb_substr( $kw, 0, 100 );
 				}
 			}
-			if ( count( $list ) > 5 ) {
-				return new \WP_Error( 'ys_mcp_rm_too_many_keywords', '焦點關鍵字最多 5 個（第一個是主關鍵字）。' );
+			if ( count( $list ) > self::max_keywords() ) {
+				return new \WP_Error( 'ys_mcp_rm_too_many_keywords', self::keywords_text( count( $list ) ) );
 			}
 			if ( [] === $list ) {
 				return new \WP_Error( 'ys_mcp_rm_empty', 'focus_keywords 是空的；要清掉請用 reset: ["focus_keywords"]。' );

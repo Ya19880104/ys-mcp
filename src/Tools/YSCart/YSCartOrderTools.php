@@ -7,7 +7,10 @@
  * （寄信、庫存、購物金、優惠券、數位內容、發票、自動出貨、add-on）全部照常。
  * 物流單、垃圾桶、刪除、發票走 YS CART 後台 REST（rest_do_request，權限回呼照常）。
  *
- * 不做（動錢）：退款、取消已付款訂單、續訂單手動入帳、作廢發票。改成「已退款」狀態也不提供（狀態不等於退錢，容易誤會）。
+ * 不做（動錢）：退款、取消已收款訂單、續訂單手動入帳、作廢發票。改成「已退款」狀態也不提供（狀態不等於退錢，容易誤會）。
+ *
+ * 1.4.9：貨到付款與門市自取付款的訂單，YS CART 在成立時就寫付款時間、進「處理中」，錢要到訂單完成才算收到——
+ * 有沒有收款一律用 money_collected()（YS CART 自己的收款判斷），預覽不把這種訂單寫成已付款。
  *
  * @package YangSheep\MCP\Tools\YSCart
  */
@@ -27,13 +30,19 @@ final class YSCartOrderTools {
 	/** 付款後狀態（YS CART 3.0.x YSOrderStatusSets::PAID_VALUES，src/Services/Order/YSOrderStatusSets.php:35；2.x 沒有這個類別，照抄）。 */
 	public const PAID_STATUSES = [ 'paid', 'processing', 'completed', 'awaiting_ship', 'shipping', 'shipped' ];
 
-	/** 尚未付款的狀態（YSOrderStatusEventEnvelope::NON_PAID_STATUSES，:54）：從這些進到付款後狀態＝付款世代。 */
+	/** 尚未付款的狀態（YSOrderStatusEventEnvelope::NON_PAID_STATUSES）：從這些進到付款後狀態＝付款世代。只在 YS CART 沒有自己的判斷時用（is_paid_generation()）。 */
 	public const NON_PAID_STATUSES = [ 'pending', 'offline_payment', 'remit_reported', 'failed', 'timeout' ];
 
 	/** 沒有付款紀錄的訂單改成這些狀態，要帶 confirm_unpaid=true（再加管理員核准）。 */
 	public const UNPAID_GUARDED = [ 'processing', 'awaiting_ship', 'shipped', 'completed' ];
 
-	/** 狀態 → 會寄的信（YS CART 信件範本 key）。 */
+	/** 訂單結束（沒有成交）的狀態：已收款的訂單不能直接改成這些。 */
+	public const CLOSING = [ 'cancelled', 'timeout', 'failed' ];
+
+	/** 改成結束狀態時會補回庫存的狀態（出貨前）。只在 YS CART 沒有自己的判斷時用（stock_effect()）。 */
+	private const RESTOCK_FROM = [ 'pending', 'offline_payment', 'remit_reported', 'processing', 'awaiting_ship' ];
+
+	/** 狀態 → 會寄的信（YS CART 信件範本 key）。貨到付款、門市自取付款另外換（emails_for()）。 */
 	private const EMAILS = [
 		'pending'         => [ 'order_pending' => '顧客：訂單成立（待付款）', 'admin_new_order' => '管理員：新訂單通知' ],
 		'offline_payment' => [ 'order_offline_payment' => '顧客：等待線下付款' ],
@@ -93,12 +102,18 @@ final class YSCartOrderTools {
 		}
 		$o      = $plan['order'];
 		$to     = $plan['to'];
-		$emails = self::emails_for( $to );
+		$emails = self::emails_for( $to, $o );
 		$acts   = self::actions_for( $to, $o );
+		$move   = YSCartEnv::order_status_label( $o ) . ' → ' . YSCartEnv::order_status_label( $o, $to );
 		$rows   = [
 			[ 'label' => '訂單', 'value' => (string) ( $o->order_number ?? '' ) . '（#' . (int) $o->id . '，總額 ' . YSCartEnv::money( $o->total ?? 0 ) . '）' ],
-			[ 'label' => '狀態', 'value' => YSCartEnv::status_label( (string) $o->status ) . ' → ' . YSCartEnv::status_label( $to ), 'tone' => 'warning' ],
+			[ 'label' => '狀態', 'value' => $move, 'tone' => 'warning' ],
 		];
+		if ( YSCartEnv::is_deferred( $o ) && (float) ( $o->total ?? 0 ) > 0 && ! self::money_collected( $o ) ) {
+			$rows[] = self::collection_row( $to );
+		} elseif ( in_array( $to, self::CLOSING, true ) && self::has_payment_record( $o ) && (float) ( $o->total ?? 0 ) > (float) ( $o->refunded_amount ?? 0 ) ) {
+			$rows[] = [ 'label' => '付款', 'value' => '這張訂單有付款紀錄，YS CART 沒有算到還留著的款項。請先到金流後台核對是不是收過錢、要不要退款，再核准；改狀態不會退款。', 'tone' => 'warning' ];
+		}
 		$unpaid = self::unpaid_row( $o, $to );
 		if ( null !== $unpaid ) {
 			array_unshift( $rows, $unpaid );
@@ -129,18 +144,59 @@ final class YSCartOrderTools {
 			];
 		}
 		return [
-			'summary'  => ( null !== $unpaid ? '【沒有付款紀錄】' : '' ) . '訂單 ' . (string) ( $o->order_number ?? '' ) . '：' . YSCartEnv::status_label( (string) $o->status ) . ' → ' . YSCartEnv::status_label( $to ) . ( [] !== $send ? '（會寄 ' . count( $send ) . ' 封信）' : '' ),
+			'summary'  => ( null !== $unpaid ? '【沒有付款紀錄】' : '' ) . '訂單 ' . (string) ( $o->order_number ?? '' ) . '：' . $move . ( [] !== $send ? '（會寄 ' . count( $send ) . ' 封信）' : '' ),
 			'rows'     => $rows,
-			'warnings' => array_values( array_filter( [ 'cancelled' === $to && ! empty( $o->paid_at ) ? self::paid_cancel_warning() : '', '信件與 add-on 動作在狀態改變後由 YS CART 自動執行，改了就收不回。' ] ) ),
+			'warnings' => [ '信件與 add-on 動作在狀態改變後由 YS CART 自動執行，改了就收不回。' ],
 		];
 	}
 
 	/**
-	 * 已付款訂單改取消的提醒（純函式）。YS CART 3.0.2 起已付款訂單要從訂單頁的「取消訂單…」選「退款並取消」或「只取消，不退款」，
-	 * 兩種都決定款項怎麼處理（只取消會保留券、活動名額、購物金折抵，也不作廢發票），YS MCP 不代為操作。
+	 * 還沒收到錢的貨到付款訂單，核准單上多一列（純函式；1.4.9）。
+	 *
+	 * @param string $to 目標狀態。
+	 * @return array{label: string, value: string, tone: string}
+	 */
+	private static function collection_row( string $to ): array {
+		if ( in_array( $to, self::CLOSING, true ) ) {
+			$text = '取貨時才付款，還沒收到錢，不用退款。貨如果已經寄出，請另外聯絡物流商；已取號的物流單不一定會一起取消，改完請看訂單頁的物流資訊。';
+		} elseif ( 'completed' === $to ) {
+			$text = '取貨時才付款；改成「已完成」就是當成已經收到錢，請先確認真的收到款項再核准。';
+		} else {
+			$text = '取貨時才付款，還沒收到錢；這次改狀態不代表收到錢。';
+		}
+		return [ 'label' => '付款', 'value' => $text, 'tone' => 'warning' ];
+	}
+
+	/**
+	 * 這張訂單手上有沒有收到、還沒退的錢（1.4.9；用 YS CART 自己的判斷，狀態表單擋不擋也是看它）。
+	 * 貨到付款、門市自取付款完成才算收到；總額 0 的不算；算不出來（紀錄缺漏或矛盾）當成有，跟 YS CART 一樣不能直接取消。
+	 *
+	 * @param object $o 訂單。
+	 */
+	public static function money_collected( object $o ): bool {
+		$class = '\YangSheep\Ecommerce\Services\Order\YSOrderRefundEligibility';
+		try {
+			if ( class_exists( $class ) && is_callable( [ $class, 'money_held' ] ) ) {
+				return (float) $class::money_held( $o ) > 0.0;
+			}
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+		// YS CART 3.0.0、3.0.1 沒有這個判斷，狀態表單也不擋：照同樣的原則看。
+		$total = (float) ( $o->total ?? 0 );
+		if ( $total <= 0 || (float) ( $o->refunded_amount ?? 0 ) >= $total ) {
+			return false;
+		}
+		return YSCartEnv::is_deferred( $o ) ? 'completed' === (string) ( $o->status ?? '' ) : self::has_payment_record( $o );
+	}
+
+	/**
+	 * 已收款訂單不能直接改成取消、付款失敗、逾時的說明（純函式；1.4.9 起開核准單前就拒絕）。YS CART 3.0.2 起要從訂單頁的
+	 * 「取消訂單…」選「退款並取消」或「只取消，不退款」，兩種都決定款項怎麼處理（只取消會保留券、活動名額、購物金折抵，也不作廢發票），
+	 * YS MCP 不代為操作。
 	 */
 	public static function paid_cancel_warning(): string {
-		return '這張訂單已付款：狀態表單不能直接改成取消，YS CART 會擋下來。YS CART 3.0.2 起要到後台訂單頁按「取消訂單…」，選「退款並取消」或「只取消，不退款」（只取消會保留券、活動使用次數與購物金折抵，也不會自動作廢發票）；這兩種都決定款項怎麼處理，YS MCP 不代為操作，請店家在後台處理。';
+		return '這張訂單已經收款（或算不出收了多少錢），不能直接改成取消、付款失敗或逾時，訂單沒有動。請店家到後台這張訂單按「取消訂單…」，選「退款並取消」或「只取消，不退款」（只取消會保留券、活動使用次數與購物金折抵，也不會自動作廢發票；YS CART 3.0.2 以前沒有這個按鈕，要先在訂單頁退款）；沒有那個按鈕時照訂單頁上的說明處理。這些都決定款項怎麼處理，YS MCP 不代為操作。';
 	}
 
 	/**
@@ -214,16 +270,16 @@ final class YSCartOrderTools {
 		$now      = (string) ( $after->status ?? '' );
 		$warnings = [];
 		if ( $now !== $to ) {
-			$detail = '訂單現在是「' . YSCartEnv::status_label( $now ) . '」。';
+			$detail = '訂單現在是「' . YSCartEnv::order_status_label( $after ) . '」。';
 			if ( $now === (string) $plan['order']->status || ! YSCartAdmin::has_tone( $res['notices'], 'success' ) ) {
-				return YSCartFormOps::refused( $res['notices'], '改訂單狀態', '訂單沒有變成「' . YSCartEnv::status_label( $to ) . '」。', $detail );
+				return YSCartFormOps::refused( $res['notices'], '改訂單狀態', '訂單沒有變成「' . YSCartEnv::order_status_label( $after, $to ) . '」。', $detail );
 			}
 			// 1.4.8：YS CART 說改好了，但接著又變成別的狀態（例：開了「純數位訂單付款後自動完成」）：不是被拒，照現在的狀態回。
-			$warnings[] = 'YS CART 回報狀態已更新成「' . YSCartEnv::status_label( $to ) . '」，讀回時' . $detail . '可能是 YS CART 接著自動改的，或有人同時改了。';
+			$warnings[] = 'YS CART 回報狀態已更新成「' . YSCartEnv::order_status_label( $after, $to ) . '」，讀回時' . $detail . '可能是 YS CART 接著自動改的，或有人同時改了。';
 		}
 		if ( YSCartAdmin::has_tone( $res['notices'], 'danger' ) ) {
 			// 1.4.8：狀態改好了，另有店家要處理的事（例：訂單已取消，但物流單已進入配送、沒有跟著取消）。
-			$warnings[] = YSCartFormOps::landed_note( $res['notices'], false, '訂單現在是「' . YSCartEnv::status_label( $now ) . '」（已經讀回確認）；請把這則訊息告訴使用者，照它說的處理。' );
+			$warnings[] = YSCartFormOps::landed_note( $res['notices'], false, '訂單現在是「' . YSCartEnv::order_status_label( $after ) . '」（已經讀回確認）；請把這則訊息告訴使用者，照它說的處理。' );
 		}
 		YSCartFormOps::log( "YS MCP 改訂單 #{$id} 狀態", [ 'order_id' => $id, 'from' => (string) $plan['order']->status, 'to' => $to ] );
 		$out = [
@@ -231,7 +287,7 @@ final class YSCartOrderTools {
 			'order_number' => (string) ( $after->order_number ?? '' ),
 			'from'         => (string) $plan['order']->status,
 			'status'       => $now,
-			'status_label' => YSCartEnv::status_label( $now ),
+			'status_label' => YSCartEnv::order_status_label( $after ),
 			'notices'      => $res['notices'],
 		];
 		if ( [] !== $warnings ) {
@@ -512,7 +568,7 @@ final class YSCartOrderTools {
 		return [
 			'summary'  => $what . '：訂單 ' . (string) ( $o->order_number ?? '' ),
 			'rows'     => [
-				[ 'label' => '訂單', 'value' => (string) ( $o->order_number ?? '' ) . '（#' . (int) $o->id . '，' . YSCartEnv::status_label( (string) $o->status ) . '，總額 ' . ( '' !== $currency ? $currency . ' ' : '' ) . YSCartEnv::money( $o->total ?? 0 ) . '）' ],
+				[ 'label' => '訂單', 'value' => (string) ( $o->order_number ?? '' ) . '（#' . (int) $o->id . '，' . YSCartEnv::order_status_label( $o ) . '，總額 ' . ( '' !== $currency ? $currency . ' ' : '' ) . YSCartEnv::money( $o->total ?? 0 ) . '）' ],
 				[ 'label' => '付款方式', 'value' => YSCartEnv::payment_name( (string) ( $o->payment_method ?? '' ) ) ],
 				[ 'label' => '運送方式', 'value' => YSCartEnv::shipping_name( (string) ( $o->shipping_method_id ?? '' ) ) ],
 				[ 'label' => '動作', 'value' => $what, 'tone' => 'warning' ],
@@ -526,9 +582,119 @@ final class YSCartOrderTools {
 		return self::simple_preview( $input, '建立物流單（向物流商取號）', '會呼叫物流商 API 建立真實的託運單；建立後要取消得到物流商後台處理。', 'shipment' );
 	}
 
+	/**
+	 * 移到垃圾桶的驗證：訂單存在，而且 YS CART 會收（1.4.9；用 YS CART 自己的判斷，會拒絕的不開核准單）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function validate_trash( $input = null ) {
+		$ok = self::validate_order_exists( $input );
+		if ( is_wp_error( $ok ) ) {
+			return $ok;
+		}
+		$plan = self::trash_plan( self::fresh( (int) $input['order_id'] ) );
+		return 'refuse' === $plan['plan'] ? new \WP_Error( 'ys_mcp_yscart_trash_refused', '這張訂單現在不能移到垃圾桶，訂單沒有動。' . $plan['message'] ) : true;
+	}
+
+	/**
+	 * YS CART 會怎麼處理移到垃圾桶（1.4.9；用 YS CART 自己的判斷，只讀）：direct 直接移入、cancel 先取消再移入、
+	 * query 先向金流查一次再決定（3.0.6 起）、refuse 拒絕（帶原因）；沒有這個判斷的版本（3.0.2.1.5 以前）回空字串。
+	 *
+	 * @param object $o 訂單。
+	 * @return array{plan: string, message: string, cancels: bool, notes: string[], mail: bool, restock: bool|null}
+	 *         cancels 會先改成已取消；notes 核准單上要多寫的句子；mail 取消那一步會不會寄信；restock 會不會補回庫存（null＝照一般取消）。
+	 */
+	private static function trash_plan( object $o ): array {
+		$ns   = '\YangSheep\Ecommerce\Services\Order\\';
+		$text = static fn( $v ): string => trim( wp_strip_all_tags( is_scalar( $v ) ? (string) $v : '' ) );
+		$out  = [ 'plan' => '', 'message' => '', 'cancels' => false, 'notes' => [], 'mail' => ! defined( ltrim( $ns, '\\' ) . 'YSOrderStatusSets::ADMIN_TRASH_EVENT_SOURCE' ), 'restock' => null ];
+		try {
+			$service = $ns . 'YSOrderTrashService';
+			$new     = $ns . 'YSOrderTrashPlan'; // 3.0.6 起。
+			$guard   = $ns . 'YSOrderRefundEligibility';
+			if ( class_exists( $new ) && is_callable( [ $new, 'for_order' ] ) ) {
+				$plan           = (array) $new::for_order( $o );
+				$out['plan']    = (string) ( $plan['plan'] ?? '' );
+				$out['message'] = $text( $plan['message'] ?? '' );
+				if ( 'refuse' !== $out['plan'] && ! empty( $plan['money'] ) ) {
+					// 還有沒處理的款：YS CART 要店家在確認視窗逐筆勾選（確認沒有收到、或已經處理好），不代勾。
+					$rows           = array_filter( array_map( static fn( $r ): string => $text( is_array( $r ) ? ( $r['text'] ?? '' ) : '' ), (array) ( ( (array) $plan['money'] )['rows'] ?? [] ) ) );
+					$out['plan']    = 'refuse';
+					$out['message'] = '還有款項要店家自己核對' . ( [] !== $rows ? '：' . implode( '；', array_slice( $rows, 0, 5 ) ) : '' ) . '。請店家在 YS CART 的訂單列表按「移到垃圾桶」，在確認視窗勾選後移入；YS MCP 不代勾。';
+				}
+				if ( 'refuse' !== $out['plan'] ) {
+					$out['cancels'] = is_callable( [ $new, 'cancels_first' ] ) ? (bool) $new::cancels_first( $o, $plan ) : 'cancel' === $out['plan'];
+					if ( 'query' === $out['plan'] ) {
+						$out['notes'][] = 'YS CART 先向金流查這筆付款：查到已付款就不移入' . ( ! empty( $plan['ack'] ) ? '；查不到結果時，要店家自己在後台確認沒有收到款項，這次不會移入' : '；沒有付款或查不到結果就照下面做完，原本的繳費代碼可能還能繳' );
+					}
+					$out['notes'][] = is_callable( [ $new, 'confirm_note' ] ) ? $text( $new::confirm_note( $o, $plan ) ) : '';
+				}
+			} elseif ( class_exists( $service ) && is_callable( [ $service, 'admin_trash_plan' ] ) ) {
+				$plan           = (array) $service::admin_trash_plan( $o );
+				$out['plan']    = (string) ( $plan['plan'] ?? '' );
+				$out['message'] = $text( $plan['message'] ?? '' );
+				$out['cancels'] = 'cancel' === $out['plan'];
+				// 已經結束的單直接移入，但取消後又收到款、付款監控還沒結束的，移入那一步才擋：先問。
+				$no = 'direct' === $out['plan'] && is_callable( [ $guard, 'deletion_refusal' ] ) ? $guard::deletion_refusal( $o ) : null;
+				if ( is_array( $no ) ) {
+					$out['plan']    = 'refuse';
+					$out['message'] = $text( $no['message'] ?? '' );
+				}
+			}
+			if ( $out['cancels'] && is_callable( [ $service, 'cancel_first_restocks' ] ) ) {
+				$out['restock'] = (bool) $service::cancel_first_restocks( (string) ( $o->status ?? '' ), $o );
+			}
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+		$out['notes'] = array_values( array_filter( $out['notes'] ) );
+		return $out;
+	}
+
 	/** @param mixed $input 輸入。 */
 	public static function preview_trash( $input = null ) {
-		return self::simple_preview( $input, '把訂單移到垃圾桶', '垃圾桶裡的訂單不會出現在列表與報表；可以在後台還原。' );
+		$card = self::simple_preview( $input, '把訂單移到垃圾桶', '移到垃圾桶之後不能還原（YS CART 沒有還原），只能再永久刪除；訂單也不會出現在列表與報表。只是不想出貨的話，改成「已取消」就好。' );
+		if ( is_wp_error( $card ) ) {
+			return $card;
+		}
+		$o    = self::fresh( (int) $input['order_id'] );
+		$plan = self::trash_plan( $o );
+		if ( self::money_collected( $o ) ) {
+			$card['rows'][] = [ 'label' => '付款', 'value' => '這張訂單已經收到錢；移到垃圾桶不會退款，要退款請店家自己處理。', 'tone' => 'warning' ];
+		}
+		foreach ( $plan['notes'] as $note ) {
+			$card['rows'][] = [ 'label' => '會執行', 'value' => $note, 'tone' => 'warning' ];
+		}
+		if ( $plan['cancels'] ) {
+			$card['rows'][] = [ 'label' => '會執行', 'value' => 'YS CART 先把這張訂單改成「已取消」，再移到垃圾桶', 'tone' => 'warning' ];
+			foreach ( $plan['mail'] ? self::emails_for( 'cancelled', $o ) : [] as $e ) {
+				$card['rows'][] = [ 'label' => '寄信', 'value' => $e['label'] . ( $e['enabled'] ? '' : '（範本已停用，不會寄）' ), 'tone' => $e['enabled'] ? 'warning' : 'normal' ];
+			}
+			if ( ! $plan['mail'] ) {
+				$card['rows'][] = [ 'label' => '寄信', 'value' => '移到垃圾桶不寄取消通知' ];
+			}
+			foreach ( self::actions_for( 'cancelled', $o, $plan['restock'] ) as $a ) {
+				$card['rows'][] = [ 'label' => '會執行', 'value' => $a, 'tone' => 'warning' ];
+			}
+			$card['rows'][] = [ 'label' => '物流單', 'value' => '不會向物流商取消；已取號的要到物流商後台作廢' ];
+		}
+		return $card;
+	}
+
+	/**
+	 * 永久刪除的驗證：訂單存在，而且在垃圾桶裡（1.4.9：YS CART 只刪垃圾桶裡的，其他的不開核准單）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function validate_delete( $input = null ) {
+		$ok = self::validate_order_exists( $input );
+		if ( is_wp_error( $ok ) ) {
+			return $ok;
+		}
+		$o = self::fresh( (int) $input['order_id'] );
+		return 'trash' === (string) ( $o->status ?? '' ) ? true : new \WP_Error( 'ys_mcp_yscart_not_in_trash', '只能永久刪除垃圾桶裡的訂單；這張訂單現在是「' . YSCartEnv::order_status_label( $o ) . '」，沒有動。先用 yscart-order-trash 移到垃圾桶。' );
 	}
 
 	/** @param mixed $input 輸入。 */
@@ -644,6 +810,14 @@ final class YSCartOrderTools {
 		if ( $to === (string) $o->status ) {
 			return new \WP_Error( 'ys_mcp_invalid_input', '訂單已經是這個狀態。' );
 		}
+		// 1.4.9：已收款的訂單不能直接取消，YS CART 3.0.2 起會擋；開核准單前就說，不讓人核准一張一定會失敗（或沒退款就取消）的單。
+		if ( in_array( $to, self::CLOSING, true ) && self::money_collected( $o ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_paid_order', self::paid_cancel_warning() );
+		}
+		$back = self::revival_check( $o, $to );
+		if ( $back['blocked'] ) {
+			return new \WP_Error( 'ys_mcp_yscart_stock_returned', '這張訂單不能改成「' . YSCartEnv::order_status_label( $o, $to ) . '」，訂單沒有動。' . $back['message'] );
+		}
 		// 沒有付款紀錄就改成付款後狀態：要明確帶 confirm_unpaid=true，否則在開核准單前就拒絕。
 		$unpaid = self::unpaid_guard( $o, $to, $input );
 		if ( true !== $unpaid ) {
@@ -653,6 +827,30 @@ final class YSCartOrderTools {
 			'order' => $o,
 			'to'    => $to,
 		];
+	}
+
+	/**
+	 * 已取消、付款失敗、逾時的訂單改回來（1.4.9；用 YS CART 自己的判斷）：庫存已經歸還的，YS CART 不讓直接改回；
+	 * 沒有庫存紀錄的舊單可以改，但不會重新扣庫存（message 是那一句提醒）。
+	 *
+	 * @param object $o  訂單。
+	 * @param string $to 目標狀態。
+	 * @return array{blocked: bool, message: string}
+	 */
+	private static function revival_check( object $o, string $to ): array {
+		$class = '\YangSheep\Ecommerce\Services\Checkout\YSStockRestoreService';
+		$out   = [ 'blocked' => false, 'message' => '' ];
+		try {
+			if ( class_exists( $class ) && is_callable( [ $class, 'admin_revival_blocked' ] ) ) {
+				$is = (array) $class::admin_revival_blocked( $o, $to );
+				// 「歸還還沒跑完」是暫時的：YS CART 送出時會先把它跑完再判斷，這裡不擋。
+				$out['blocked'] = ! empty( $is['blocked'] ) && 'stock_restore_pending' !== (string) ( $is['code'] ?? '' );
+				$out['message'] = 'stock_restore_pending' !== (string) ( $is['code'] ?? '' ) ? trim( wp_strip_all_tags( (string) ( $is['message'] ?? '' ) ) ) : '';
+			}
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+		return $out;
 	}
 
 	/* ───────────── 沒有付款紀錄的訂單（純函式，方便測試） ───────────── */
@@ -671,6 +869,16 @@ final class YSCartOrderTools {
 	}
 
 	/**
+	 * 改成這個狀態要不要先確認收到款項：沒有付款紀錄、又要改成付款後狀態。取貨時才收錢的訂單只有改成「已完成」才算收到（1.4.9）。
+	 *
+	 * @param object $o  訂單。
+	 * @param string $to 目標狀態。
+	 */
+	private static function needs_payment_check( object $o, string $to ): bool {
+		return in_array( $to, self::UNPAID_GUARDED, true ) && ! self::has_payment_record( $o ) && ( 'completed' === $to || ! YSCartEnv::is_deferred( $o ) );
+	}
+
+	/**
 	 * 沒有付款紀錄的訂單改成處理中／待出貨／已出貨／已完成：要 confirm_unpaid=true（布林）才放行。
 	 *
 	 * @param object               $o     訂單。
@@ -679,7 +887,7 @@ final class YSCartOrderTools {
 	 * @return true|\WP_Error
 	 */
 	public static function unpaid_guard( object $o, string $to, array $input ) {
-		if ( ! in_array( $to, self::UNPAID_GUARDED, true ) || self::has_payment_record( $o ) ) {
+		if ( ! self::needs_payment_check( $o, $to ) ) {
 			return true;
 		}
 		if ( true === ( $input['confirm_unpaid'] ?? null ) ) {
@@ -701,7 +909,7 @@ final class YSCartOrderTools {
 	 * @return array{label: string, value: string, tone: string}|null
 	 */
 	public static function unpaid_row( object $o, string $to ): ?array {
-		if ( ! in_array( $to, self::UNPAID_GUARDED, true ) || self::has_payment_record( $o ) ) {
+		if ( ! self::needs_payment_check( $o, $to ) ) {
 			return null;
 		}
 		return [
@@ -719,17 +927,48 @@ final class YSCartOrderTools {
 	 * @return string[]
 	 */
 	public static function unpaid_effects( object $o, string $to ): array {
-		$inv = get_option( 'ys_ec_invoice_settings', [] );
-		return self::unpaid_effects_for(
-			(string) ( $o->status ?? '' ),
-			$to,
-			[
-				'affiliate'  => defined( 'YS_AFF_VERSION' ),
-				'content'    => defined( 'YS_CA_VERSION' ),
-				'invoice'    => is_array( $inv ) ? $inv : [],
-				'auto_label' => '1' === (string) self::setting( 'shipping_auto_create_label' ),
-			]
-		);
+		return self::unpaid_effects_for( (string) ( $o->status ?? '' ), $to, self::effects_env( $o, $to ) );
+	}
+
+	/**
+	 * 副作用清單要的設定（讀這個網站的設定、啟用中的 add-on 與這張訂單；1.4.9 從 unpaid_effects() 分出來）。
+	 *
+	 * @param object $o  訂單。
+	 * @param string $to 目標狀態。
+	 * @return array<string, mixed>
+	 */
+	private static function effects_env( object $o, string $to ): array {
+		$inv     = get_option( 'ys_ec_invoice_settings', [] );
+		$paid_at = trim( (string) ( $o->paid_at ?? '' ) );
+		return [
+			'affiliate'  => defined( 'YS_AFF_VERSION' ),
+			'content'    => defined( 'YS_CA_VERSION' ),
+			'invoice'    => is_array( $inv ) ? $inv : [],
+			'auto_label' => '1' === (string) self::setting( 'shipping_auto_create_label' ),
+			'has_paid_at' => '' !== $paid_at && 0 !== strpos( $paid_at, '0000-00-00' ),
+			'deferred'   => YSCartEnv::is_deferred( $o ),
+			'paid_generation' => self::is_paid_generation( (string) ( $o->status ?? '' ), $to ),
+			'revival'    => self::revival_check( $o, $to )['message'],
+		];
+	}
+
+	/**
+	 * 這次改狀態，YS CART 算不算一次付款（算的話購物金回饋、優惠券、訂閱、會員等級、推薦、數位內容、分潤都會跑）。
+	 * YS CART 3.0.2 起有自己的判斷，從「已取消」「訂單異常」改成付款後狀態也算；更早的版本照那時的清單。
+	 *
+	 * @param string $from 目前狀態。
+	 * @param string $to   目標狀態。
+	 */
+	private static function is_paid_generation( string $from, string $to ): bool {
+		$class = '\YangSheep\Ecommerce\Services\Order\YSOrderStatusEventPhasePlan';
+		try {
+			if ( class_exists( $class ) && is_callable( [ $class, 'is_paid_generation' ] ) ) {
+				return (bool) $class::is_paid_generation( $from, $to );
+			}
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+		return in_array( $from, self::NON_PAID_STATUSES, true ) && in_array( $to, self::PAID_STATUSES, true );
 	}
 
 	/**
@@ -737,21 +976,37 @@ final class YSCartOrderTools {
 	 * - 付款世代（從尚未付款狀態進到付款後狀態）的核心消費者 YSOrderStatusEventPhasePlan::paid_core_plan（:78）：
 	 *   購物金折抵確認、優惠券、購物金回饋、訂閱、會員等級、推薦、數位內容；分潤 add-on 的 commission-paid（:104）。
 	 * - YSOrder 寫入付款時間：改成處理中／已完成，或第一次進入付款後狀態。
-	 * - 自動開發票 YSInvoiceManager::status_transition_should_issue（:1326）：mode=auto；觸發 processing＝改成處理中；
-	 *   觸發 paid（預設）＝第一次進入付款後狀態或改成已完成。
+	 * - 自動開發票 YSInvoiceManager::status_transition_should_issue：mode=auto；觸發 processing＝改成處理中；
+	 *   觸發 completed（3.0.6 起）＝改成已完成；觸發 paid（預設）＝第一次進入付款後狀態或改成已完成。
 	 * - 自動建物流單：只在改成處理中、商店設定 shipping_auto_create_label=1（YSShippingAdmin.php:1359）。
 	 *
 	 * @param string               $from 目前狀態。
 	 * @param string               $to   目標狀態。
-	 * @param array<string, mixed> $env  affiliate、content（bool）、invoice（發票設定陣列）、auto_label（bool）。
+	 * @param array<string, mixed> $env  affiliate、content（bool）、invoice（發票設定陣列）、auto_label（bool）；
+	 *                                   has_paid_at（已有付款時間）、deferred（取貨時才收錢）沒給＝否；
+	 *                                   paid_generation（算不算一次付款）沒給＝照 NON_PAID_STATUSES；revival（改回來時的庫存提醒）。
 	 * @return string[]
 	 */
 	public static function unpaid_effects_for( string $from, string $to, array $env ): array {
+		$out = self::paid_effects_for( $from, $to, $env );
+		return [] !== $out ? $out : [ '訂單被當成已付款（依目前設定沒有其他自動動作）' ];
+	}
+
+	/**
+	 * unpaid_effects_for() 的本體：沒有會做的事回空陣列（1.4.9；actions_for() 也用這份，一般訂單與沒付款的訂單同一套規則）。
+	 *
+	 * @param string               $from 目前狀態。
+	 * @param string               $to   目標狀態。
+	 * @param array<string, mixed> $env  同 unpaid_effects_for()。
+	 * @return string[]
+	 */
+	private static function paid_effects_for( string $from, string $to, array $env ): array {
 		$out      = [];
-		$paid_gen = in_array( $from, self::NON_PAID_STATUSES, true ) && in_array( $to, self::PAID_STATUSES, true );
+		$deferred = ! empty( $env['deferred'] );
+		$paid_gen = isset( $env['paid_generation'] ) ? (bool) $env['paid_generation'] : in_array( $from, self::NON_PAID_STATUSES, true ) && in_array( $to, self::PAID_STATUSES, true );
 		$enters   = ! in_array( $from, self::PAID_STATUSES, true ) && in_array( $to, self::PAID_STATUSES, true );
-		if ( $enters || in_array( $to, [ 'processing', 'completed' ], true ) ) {
-			$out[] = '寫入付款時間（之後一律當成已付款訂單）';
+		if ( empty( $env['has_paid_at'] ) && ( $enters || in_array( $to, [ 'processing', 'completed' ], true ) ) ) {
+			$out[] = $deferred && 'completed' !== $to ? '寫入付款時間（取貨時才收錢的訂單，這不代表收到錢）' : '寫入付款時間（之後一律當成已付款訂單）';
 		}
 		if ( $paid_gen ) {
 			$out[] = '購物金折抵確認';
@@ -760,7 +1015,9 @@ final class YSCartOrderTools {
 			$out[] = '訂閱付款處理（訂閱訂單會開始或延長訂閱）';
 			$out[] = '會員等級累計';
 			$out[] = '推薦獎勵';
-			$out[] = '數位內容權限';
+			if ( ! $deferred ) {
+				$out[] = '數位內容權限';
+			}
 			if ( ! empty( $env['affiliate'] ) ) {
 				$out[] = '分潤佣金（affiliate 建立這張訂單的佣金）';
 			}
@@ -768,11 +1025,14 @@ final class YSCartOrderTools {
 				$out[] = '內容權限 add-on 開通購買的內容';
 			}
 		}
+		if ( $deferred && 'completed' === $to ) {
+			$out[] = '數位內容權限（取貨時才收錢的訂單，完成才開放）';
+		}
 		$inv     = is_array( $env['invoice'] ?? null ) ? $env['invoice'] : [];
 		$trigger = (string) ( $inv['auto_issue_trigger'] ?? 'paid' );
 		if ( 'auto' === (string) ( $inv['mode'] ?? '' ) ) {
-			$issue = 'processing' === $trigger
-				? 'processing' === $to && 'processing' !== $from
+			$issue = in_array( $trigger, [ 'processing', 'completed' ], true )
+				? $trigger === $to && $trigger !== $from
 				: $enters || ( 'completed' === $to && 'completed' !== $from );
 			if ( $issue ) {
 				$out[] = '自動開立電子發票（發票設定 auto_issue_trigger=' . $trigger . '，會向發票服務開立真實發票）';
@@ -781,7 +1041,101 @@ final class YSCartOrderTools {
 		if ( 'processing' === $to && ! empty( $env['auto_label'] ) ) {
 			$out[] = '自動建立物流單（商店設定「自動出貨」已開啟，會呼叫物流商 API）';
 		}
-		return [] !== $out ? $out : [ '訂單被當成已付款（依目前設定沒有其他自動動作）' ];
+		if ( '' !== trim( (string) ( $env['revival'] ?? '' ) ) ) {
+			$out[] = trim( (string) $env['revival'] );
+		}
+		return $out;
+	}
+
+	/**
+	 * 改成取消、付款失敗、逾時會做的事（純函式；1.4.9）。YS CART 一項一項各自判斷，這裡照著寫：
+	 * 庫存看 stock_effect()；購物金折抵與優惠券，訂單還占著時（待付款、付款後、訂單異常）三種都退回；數位內容三種都收回；
+	 * 推薦獎勵與分潤佣金只有改成取消才收回，不看原本的狀態；發票只有取消、付款失敗會自動作廢。
+	 *
+	 * @param string $from      目前狀態。
+	 * @param string $to        目標狀態。
+	 * @param bool   $affiliate 分潤 add-on 啟用中。
+	 * @param bool   $void      這張訂單有開立中的發票，而且發票設定會自動作廢（auto_voids_invoice()）。
+	 * @param string $stock     庫存那一句（stock_effect()；空字串＝不寫）。
+	 * @return string[]
+	 */
+	public static function closing_effects( string $from, string $to, bool $affiliate, bool $void = false, string $stock = '' ): array {
+		$ended = in_array( $from, self::CLOSING, true ) || 'refunded' === $from; // 已經結束的訂單：購物金、優惠券、下載權限當時就處理過了。
+		$out   = '' !== $stock ? [ $stock ] : [];
+		if ( ! $ended ) {
+			$out[] = '退回這張訂單折抵的購物金、還原優惠券使用次數、收回數位內容的下載權限';
+		}
+		if ( 'cancelled' === $to ) {
+			$out[] = $ended ? '收回這張訂單的推薦獎勵（還沒收回的話）' : '收回這張訂單的推薦獎勵';
+			if ( $affiliate ) {
+				$out[] = '分潤（affiliate）：取消這張訂單的佣金';
+			}
+		}
+		if ( $void && in_array( $to, [ 'cancelled', 'failed' ], true ) ) {
+			$out[] = '自動作廢這張訂單已開立的發票（發票設定「訂單取消時自動作廢」已開啟）';
+		}
+		return $out;
+	}
+
+	/**
+	 * 改成取消、付款失敗、逾時，庫存會怎樣（1.4.9；用 YS CART 自己的判斷）。
+	 *
+	 * @param object    $o       訂單。
+	 * @param string    $to      目標狀態。
+	 * @param bool|null $restock 已經知道會不會補回（移到垃圾桶）；null＝問 YS CART。
+	 * @return string 跟庫存無關（早就歸還了）回空字串。
+	 */
+	private static function stock_effect( object $o, string $to, ?bool $restock = null ): string {
+		$from  = (string) ( $o->status ?? '' );
+		$class = '\YangSheep\Ecommerce\Services\Checkout\YSStockRestoreService';
+		$back  = $restock ?? in_array( $from, self::RESTOCK_FROM, true );
+		$note  = '';
+		try {
+			if ( null === $restock && class_exists( $class ) && is_callable( [ $class, 'restores_on_status_transition' ] ) ) {
+				$back = (bool) $class::restores_on_status_transition( $from, $to );
+			}
+			if ( class_exists( $class ) && is_callable( [ $class, 'returned_restore_note' ] ) ) {
+				$note = trim( wp_strip_all_tags( (string) $class::returned_restore_note( $o, $to ) ) ); // 3.0.6：包裹退回來了沒有。
+			}
+		} catch ( \Throwable $e ) {
+			unset( $e );
+		}
+		if ( '' !== $note ) {
+			return $note;
+		}
+		if ( $back ) {
+			return '補回這張訂單扣掉的庫存（YS CART 的排程處理，約一分鐘內）';
+		}
+		if ( 'abnormal' === $from ) {
+			return '庫存不會補回（訂單異常直接改成這個狀態時）；要補回庫存，請先改回「待付款」，再改成取消';
+		}
+		return in_array( $from, self::PAID_STATUSES, true ) ? '庫存不會自動補回（這張訂單已經出貨）；貨退回來請自己調整庫存' : '';
+	}
+
+	/**
+	 * 這張訂單取消時 YS CART 會不會自動作廢發票（唯讀；1.4.9）：有啟用中的發票服務、設定開著、這張訂單有開立中的發票。
+	 *
+	 * @param object $o 訂單。
+	 */
+	private static function auto_voids_invoice( object $o ): bool {
+		$registry = '\YangSheep\Ecommerce\Invoice\YSInvoiceRegistry';
+		$manager  = '\YangSheep\Ecommerce\Invoice\YSInvoiceManager';
+		$model    = '\YangSheep\Ecommerce\Models\YSInvoice';
+		try {
+			if ( ! class_exists( $registry ) || ! class_exists( $manager ) || ! class_exists( $model ) ) {
+				return false;
+			}
+			$provider = $registry::get_active();
+			if ( ! $provider || empty( $manager::get_settings()['auto_void_on_cancel'] ) ) {
+				return false;
+			}
+			if ( is_callable( [ $registry, 'unsupported_auto_actions' ] ) && in_array( 'void', (array) $registry::unsupported_auto_actions( $provider ), true ) ) {
+				return false; // 這家發票服務不支援自動作廢。
+			}
+			return ! empty( $model::find_active_for_order( (int) ( $o->id ?? 0 ) ) );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
 	}
 
 	/* ───────────── 帳單與收件資料：已付款或已出貨、或改聯絡資料一律核准（純函式，方便測試） ───────────── */
@@ -840,7 +1194,7 @@ final class YSCartOrderTools {
 	public static function customer_preview_warnings( object $o, array $changes ): array {
 		$out = [];
 		if ( self::customer_locked( $o ) ) {
-			$out[] = '這張訂單已付款或已出貨：收件資料改了可能和已建立的物流單、已開的發票不一致，物流單與發票不會自動跟著改。';
+			$out[] = ( YSCartEnv::awaiting_collection( $o ) ? '這張訂單已經在處理或已出貨（取貨時才付款）' : '這張訂單已付款或已出貨' ) . '：收件資料改了可能和已建立的物流單、已開的發票不一致，物流單與發票不會自動跟著改。';
 		}
 		$contact = self::contact_fields_in( $changes );
 		if ( [] !== $contact ) {
@@ -902,10 +1256,10 @@ final class YSCartOrderTools {
 	 * @return array<int, array{label: string, value: string, tone?: string}>
 	 */
 	public static function customer_preview_rows( object $o, array $changes ): array {
-		$paid  = self::has_payment_record( $o ) ? '有付款紀錄' : '沒有付款紀錄';
+		$paid  = YSCartEnv::awaiting_collection( $o ) ? '還沒收到錢' : ( self::has_payment_record( $o ) ? '有付款紀錄' : '沒有付款紀錄' );
 		$track = trim( (string) ( $o->tracking_number ?? '' ) );
 		$rows  = [
-			[ 'label' => '訂單', 'value' => (string) ( $o->order_number ?? '' ) . '（#' . (int) ( $o->id ?? 0 ) . '，' . YSCartEnv::status_label( (string) ( $o->status ?? '' ) ) . '，' . $paid . ( '' !== $track ? '，追蹤號 ' . $track : '' ) . '）' ],
+			[ 'label' => '訂單', 'value' => (string) ( $o->order_number ?? '' ) . '（#' . (int) ( $o->id ?? 0 ) . '，' . YSCartEnv::order_status_label( $o ) . '，' . $paid . ( '' !== $track ? '，追蹤號 ' . $track : '' ) . '）' ],
 		];
 		foreach ( $changes as $name => $value ) {
 			$before = property_exists( $o, (string) $name ) ? $o->{$name} : null;
@@ -1030,15 +1384,25 @@ final class YSCartOrderTools {
 
 	/**
 	 * 會寄的信（範本是否啟用由 YS CART 判斷）。
+	 * 1.4.9：貨到付款、門市自取付款的訂單，YS CART 3.0.2.1.1 起「處理中」寄的是「貨到付款訂單成立」，待付款、等候付款不寄顧客信。
 	 *
-	 * @param string $to 目標狀態。
+	 * @param string      $to 目標狀態。
+	 * @param object|null $o  訂單。
 	 * @return array<int, array{key:string, label:string, enabled:bool}>
 	 */
-	public static function emails_for( string $to ): array {
-		$out = [];
-		foreach ( self::EMAILS[ $to ] ?? [] as $key => $label ) {
+	public static function emails_for( string $to, ?object $o = null ): array {
+		$out  = [];
+		$mgr  = '\YangSheep\Ecommerce\Email\YSEmailManager';
+		$list = self::EMAILS[ $to ] ?? [];
+		if ( null !== $o && YSCartEnv::is_deferred( $o ) && class_exists( $mgr ) && method_exists( $mgr, 'deferred_payment_method' ) ) {
+			unset( $list['order_pending'], $list['order_offline_payment'] );
+			if ( isset( $list['order_paid'] ) ) {
+				unset( $list['order_paid'] );
+				$list = [ 'order_cod_placed' => '顧客：貨到付款訂單成立' ] + $list;
+			}
+		}
+		foreach ( $list as $key => $label ) {
 			$enabled = true;
-			$mgr     = '\YangSheep\Ecommerce\Email\YSEmailManager';
 			if ( class_exists( $mgr ) && method_exists( $mgr, 'is_template_enabled' ) ) {
 				try {
 					$enabled = (bool) $mgr::is_template_enabled( $key );
@@ -1056,48 +1420,24 @@ final class YSCartOrderTools {
 	}
 
 	/**
-	 * 狀態改變後 YS CART 與 add-on 會做的事（依設定與啟用中的 add-on）。
+	 * 狀態改變後 YS CART 與 add-on 會做的事（依設定、啟用中的 add-on 與訂單現在的狀態）。
+	 * 1.4.9：照訂單從哪個狀態來——付款完成那一套只有從還沒付款的狀態進來才跑；庫存只有出貨前才補回。
 	 *
-	 * @param string $to 目標狀態。
-	 * @param object $o  訂單。
+	 * @param string    $to      目標狀態。
+	 * @param object    $o       訂單。
+	 * @param bool|null $restock 會不會補回庫存（移到垃圾桶時 YS CART 另外判斷；null＝照一般改狀態）。
 	 * @return string[]
 	 */
-	public static function actions_for( string $to, object $o ): array {
-		$out = [];
-		if ( in_array( $to, [ 'cancelled', 'timeout', 'failed' ], true ) ) {
-			$out[] = 'YS CART 回補這張訂單扣掉的庫存、撤銷數位內容權限';
-			if ( defined( 'YS_AFF_VERSION' ) ) {
-				$out[] = '分潤（affiliate）：取消這張訂單的佣金';
-			}
+	public static function actions_for( string $to, object $o, ?bool $restock = null ): array {
+		$from = (string) ( $o->status ?? '' );
+		if ( in_array( $to, self::CLOSING, true ) ) {
+			return self::closing_effects( $from, $to, defined( 'YS_AFF_VERSION' ), self::auto_voids_invoice( $o ), self::stock_effect( $o, $to, $restock ) );
 		}
-		if ( 'processing' === $to ) {
-			$out[] = 'YS CART 付款完成流程：購物金回饋、優惠券使用、會員等級累計、推薦獎勵、數位內容權限';
-			if ( '1' === (string) self::setting( 'shipping_auto_create_label' ) ) {
-				$out[] = '自動建立物流單（商店設定「自動出貨」已開啟，會呼叫物流商 API）';
-			}
-			if ( defined( 'YS_CA_VERSION' ) ) {
-				$out[] = '內容權限（content-access）：開通購買的內容';
-			}
-			if ( defined( 'YS_AFF_VERSION' ) ) {
-				$out[] = '分潤（affiliate）：建立這張訂單的佣金';
-			}
+		if ( in_array( $to, self::PAID_STATUSES, true ) ) {
+			return self::paid_effects_for( $from, $to, self::effects_env( $o, $to ) );
 		}
-		if ( in_array( $to, [ 'processing', 'completed' ], true ) ) {
-			$inv     = get_option( 'ys_ec_invoice_settings', [] );
-			$trigger = is_array( $inv ) ? (string) ( $inv['auto_issue_trigger'] ?? '' ) : '';
-			$mode    = is_array( $inv ) ? (string) ( $inv['mode'] ?? '' ) : '';
-			if ( 'auto' === $mode && ( ( 'paid' === $trigger && 'processing' === $to ) || $trigger === $to ) ) {
-				$out[] = '自動開立電子發票（發票設定 auto_issue_trigger=' . $trigger . '）';
-			}
-		}
-		if ( 'completed' === $to ) {
-			$out[] = 'YS CART 發放數位內容下載權限';
-		}
-		if ( 'shipped' === $to && defined( 'YS_CART_HCT_VERSION' ) ) {
-			$out[] = '新竹物流（hct）：處理延後的託運標籤';
-		}
-		unset( $o );
-		return $out;
+		$back = self::revival_check( $o, $to )['message'];
+		return '' !== $back ? [ $back ] : [];
 	}
 
 	/**

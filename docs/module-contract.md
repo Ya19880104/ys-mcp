@@ -375,6 +375,8 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
  * @param array $values 這組這次送來的值（欄位與輸入，照 schema 清理過；null＝要清空）。沒送的不在裡面。
  * @param array $ctx    object_id（int）、object_type、subtype、group（群組代稱）、
  *                      existing（這組每個 meta 鍵目前的值，沒有的是 null）。
+ *                      WooCommerce 批次匯入時另外有（1.4.9）：row_props（這一列自己給的 props，驗證過的字串）、
+ *                      price_from（使用者選的 on_price_conflict：'row' 照這一列、'computed' 照算出的、'' 沒選）。
  * @return array|WP_Error { meta?: { 鍵: 值 }, props?: { 屬性: 值 } }；WP_Error＝拒絕這次修改（訊息原樣給 AI）。
  */
 function my_module_compute( array $values, array $ctx );
@@ -388,6 +390,7 @@ function my_module_compute( array $values, array $ctx );
   欄位寫完才用 `WC_Product::set_props()`＋`save()` 套到商品，讀回不一致或存不進去時商品改回原值、欄位也還原。
 - 拋出例外或回 `WP_Error` → 整筆不寫，錯誤碼 `ys_mcp_fields_compute`。
 - 計算會跑好幾次（見 0.5），要是純計算。
+- 批次匯入時，這一列自己給了價格、`props` 算出的又不一樣：沒選 `on_price_conflict` 那一列不合格；選 `row` 時原價、特價與特價期間都不套 `props`（`price_from` 是 `row`，模組可以看 `row_props`，讓自己存的結果欄跟這一列的價格一致）；選 `computed` 時照 `props`（1.4.9）。
 
 **範例：代購定價**（模組 `acme-proxy-pricing`，放在 `plugins/acme-proxy-pricing/`）：AI 給美金原價，模組依匯率算台幣售價，順便改商品原價。
 
