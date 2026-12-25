@@ -157,8 +157,7 @@ final class YSApprovalRules {
 		if ( self::admin_only_ability( (string) ( $row['ability'] ?? '' ) ) ) {
 			return '這個工具在「永遠要核准」清單裡';
 		}
-		$reason = YSApprovalPreview::escalation( $row );
-		return '' !== $reason ? '這張單依輸入算破壞性操作（' . $reason . '）' : '';
+		return YSApprovalPreview::escalation( $row );
 	}
 
 	/**

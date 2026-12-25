@@ -1290,6 +1290,7 @@ try {
 		'yscart-settings-update'        => 'src/Tools/YSCart/YSCartSettingsTools.php',
 		'yscart-custom-shipping-update' => 'src/Tools/YSCart/YSCartShippingTools.php',
 		'yscart-products-import'        => 'src/Tools/YSCart/YSCartImportRunner.php',
+		'yscart-products-import-file'   => 'src/Tools/YSCart/YSCartImportRunner.php', // 背景逐件寫入走同一支。
 	];
 	foreach ( [ 'global-tabs-update', 'product-tabs-update' ] as $t_n ) {
 		$t_marked[ 'yscart-' . $t_n ] = 'src/Tools/YSCart/YSCartTabTools.php';
@@ -1328,6 +1329,8 @@ try {
 		'woocommerce-order-note-add', 'woocommerce-order-customer-note-add', 'woocommerce-coupon-upsert', 'woocommerce-import-job-cancel',
 		'yscart-product-create', 'yscart-product-duplicate', 'yscart-product-delete', 'yscart-order-note-add', 'yscart-order-tracking-update', 'yscart-order-customer-update', 'yscart-order-delete',
 		'yscart-order-shipment-create', 'yscart-order-invoice-issue', 'yscart-invoice-refresh', 'yscart-customer-birthday-update', 'yscart-customer-tier-assign',
+		'yscache-settings-update', // 1.6.0：YS CACHE 存設定時自己清快取。
+		'yscart-import-job-cancel',
 	];
 	// 本身就是清快取，或不知道會改什麼、照第三方的算法（外掛的 REST 路由、別的外掛的排程）。
 	$t_other = [ 'cache-flush', 'cache-purge', 'rest-request', 'cron-event-run' ];

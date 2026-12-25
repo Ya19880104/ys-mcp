@@ -96,7 +96,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 			<p class="ysca-field__hint">依核准規則：<?php echo esc_html( YSApprovalRules::LABELS[ YSApprovalRules::NONE ] ); ?>。你的 AI 呼叫大多直接執行、不會在這裡建單；這裡只會出現「永遠要核准」的工具與依輸入算破壞性的呼叫（要網站管理員核准）、寫入原始 HTML 的呼叫（你可以核准），以及系統為了先備份資料庫代為核准的單。</p>
 		<?php endif; ?>
 		<?php if ( $ys_mcp_console ) : ?>
-			<div class="ys-admin-note ys-admin-note--info"><p><?php echo esc_html( YSConsoleAccess::MANAGE === ( $ys_mcp['level'] ?? '' ) ? '「永遠要核准」的工具只有網站管理員能核准；你自己的單照你的角色的核准規則；綁定帳號權限比你高的單要由網站管理員處理。' : '你的主控台權限是「檢視」：可以看核准單，不能核准或拒絕。' ); ?></p></div>
+			<p class="ysca-field__hint"><?php echo esc_html( YSConsoleAccess::MANAGE === ( $ys_mcp['level'] ?? '' ) ? '「永遠要核准」的工具只有網站管理員能核准；你自己的單照你的角色的核准規則；綁定帳號權限比你高的單要由網站管理員處理。' : '你的主控台權限是「檢視」：可以看核准單，不能核准或拒絕。' ); ?></p>
 		<?php endif; ?>
 		<nav class="ys-mcp-filters" aria-label="核准單狀態">
 			<?php foreach ( $ys_mcp_filters as $ys_mcp_key => $ys_mcp_label ) : ?>
@@ -131,13 +131,13 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 						$ys_mcp_bytes   = (int) $ys_mcp_row['preview_bytes'];
 						?>
 						<tr>
-							<td>#<?php echo esc_html( (string) $ys_mcp_id ); ?></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['created_at'] ) ); ?><br><small>有效到 <?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></small></td>
-							<td>
+							<td class="ys-mcp-approval-id">#<?php echo esc_html( (string) $ys_mcp_id ); ?></td>
+							<td data-label="建立"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['created_at'] ) ); ?><br><small>有效到 <?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></small></td>
+							<td data-label="代理">
 								<?php echo esc_html( $ys_mcp['agents'][ (int) $ys_mcp_row['agent_id'] ] ?? '（已刪除的代理 #' . (int) $ys_mcp_row['agent_id'] . '）' ); ?>
 								<br><small><?php echo esc_html( $ys_mcp_user ? $ys_mcp_user->user_login : '' ); ?></small>
 							</td>
-							<td><code class="ys-mcp-toolname"><?php echo esc_html( YSAbilityPolicy::tool_name( (string) $ys_mcp_row['ability'] ) ); ?></code><br><?php echo YSAdminMenu::risk_badge( (string) $ys_mcp_row['risk'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?></td>
+							<td data-label="工具"><code class="ys-mcp-toolname"><?php echo esc_html( YSAbilityPolicy::tool_name( (string) $ys_mcp_row['ability'] ) ); ?></code><br><?php echo YSAdminMenu::risk_badge( (string) $ys_mcp_row['risk'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?></td>
 							<?php
 							$ys_mcp_complete  = YSApprovalRepository::preview_complete_parts( (string) $ys_mcp_row['preview_head'], (string) $ys_mcp_row['preview_tail'] );
 							$ys_mcp_is_masked = YSApprovalRepository::preview_masked( (string) $ys_mcp_row['preview_head'] );
@@ -176,7 +176,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 									</details>
 								<?php endif; ?>
 							</td>
-							<td>
+							<td class="ys-mcp-approval-state">
 								<?php echo YSAdminMenu::approval_badge( (string) $ys_mcp_row['status'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?>
 								<?php if ( ! empty( $ys_mcp_row['decided_at'] ) ) : ?>
 									<?php $ys_mcp_by = get_userdata( (int) $ys_mcp_row['decided_by'] ); ?>
@@ -210,7 +210,7 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 								$ys_mcp_ok_retry   = $ys_mcp_bk['retry'] && $ys_mcp_manage && $ys_mcp_self && ! $ys_mcp_admin_only;
 							}
 							?>
-							<td>
+							<td class="ys-mcp-approval-act">
 								<?php if ( $ys_mcp_ok_retry ) : ?>
 									<div class="ys-mcp-decide">
 										<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--primary" data-ys-mcp-action="<?php echo esc_attr( $ys_mcp_pre . 'approval_decide' ); ?>" data-approval_id="<?php echo esc_attr( (string) $ys_mcp_id ); ?>" data-decision="retry_backup" data-confirm="<?php echo esc_attr( '重新用 UpdraftPlus 備份資料庫（#' . $ys_mcp_id . '）？備份完成後 AI 重送才會執行。' ); ?>">重試備份</button>

@@ -20,7 +20,7 @@
 | `post-delete` | 永久刪除 | 只收垃圾桶裡的；預設要核准。附加的媒體不會刪。 |
 | `post-featured-image-set` | 設定或移除精選圖片 | `media_id=0`＝移除。 |
 | `post-meta-get`／`post-meta-update` | 自訂欄位 | 只能寫「已註冊、show_in_rest」的 key，依 schema 驗證；沒註冊的只能讀（秘密遮蔽）。`null`＝刪除。 |
-| `fields-schema`／`fields-get`／`fields-update` | 自訂欄位（欄位層） | 已註冊 meta、ACF、模組宣告的欄位一起讀寫，文章、分類項目、使用者、ACF 選項頁都可以；要帶 `fields-get` 的 hash。用法見指引 `fields`。 |
+| `fields-schema`／`fields-get`／`fields-update` | 自訂欄位（欄位層） | 已註冊 meta、ACF、模組宣告、網站管理員開放的欄位一起讀寫，文章、分類項目、使用者、ACF 選項頁都可以；要帶 `fields-get` 的 hash。用法見指引 `fields`。 |
 | `revisions-list`／`revision-compare`／`revision-restore` | 修訂版本 | compare 可用 `current` 和目前內容比；restore 前會先存目前內容。 |
 | `preview-link-create`／`preview-link-revoke` | 免登入預覽網址 | 草稿、待審、排程才需要；1～168 小時（預設 48），每篇最多 5 條，搜尋引擎不收錄。 |
 | `posts-import-preview`／`posts-import` | 批次匯入文章（取代 WP All Import） | 一次最多 20 列：分類路徑、主圖與內文圖片下載、自訂欄位、Rank Math 一起寫；用 import_key 比對，重送安全。先讀指引 `posts-import`。 |
@@ -77,8 +77,22 @@
 | `media-sideload` | 從公開網址下載 | 只收 http／https；內部網路位址一律拒絕；實際連線位址和檢查時不同（DNS rebinding）會拒收。回 `ys_mcp_fetch_unverified` 時（伺服器不是 cURL 或走代理，看不到實際連到的位址），改用 `media-upload`。 |
 | `media-update` | 改 alt、標題、說明、描述 | 只改送來的欄位。 |
 | `media-delete` | 永久刪除檔案與所有尺寸 | 預設要核准；預覽列出用到它的文章。 |
+| `spreadsheet-read` | 看 `.xlsx` 或 CSV 的內容 | 給 `attachment_id` 或 `url`。回工作表清單（`rows` 是 null 表示沒有數，不是空的）、欄名、一段一段的列、總列數、`file_hash`。見下面。 |
 
 只收網站允許的檔案類型，依檔案內容判斷；網頁、程式類（html、js、php…）一律不收；SVG 要管理員在設定頁打開才收，收了會淨化。
+
+### 看試算表（`spreadsheet-read`）
+
+- 使用者給 Excel 或 CSV 檔時，先用它看欄名與前幾列，再決定要匯入到哪裡、欄位怎麼對。只讀，不會改檔案。
+- `.xlsx` 有好幾張工作表時用 `sheet` 指定；沒給就用第一張看得到的，並在 `notes` 說用了哪一張。舊的 `.xls`、`.ods`、`.numbers` 與有密碼的檔案不能讀，訊息會說怎麼另存。
+- 欄名在第幾列會自動找（標題、更新日期這種只有一兩格的列會跳過），找錯時用 `header_row` 指定 Excel 左邊的列號。CSV 沒給就是第 1 列。
+- 一次最多 200 列（`limit`，預設 50）。`has_more` 是 true 時，把 `next_row` 放進 `from_row` 接著讀。空白的格子不列出來。
+- 值跟使用者自己打的一樣：價格不含幣別與千分位、日期是 `YYYY-MM-DD`（有時間時 `YYYY-MM-DD HH:MM`）、百分比是 `15%`、格式設成補 0 的編號有補 0。存的比畫面上長時給存的值。
+- **`notes` 要告訴使用者**：錯誤值、公式沒有存結果的格子是空白；檔案裡的圖片讀不到；條碼超過 15 位時 Excel 已經把後面變成 0；隱藏的列也讀進來了；合併儲存格只有第一格有內容。
+- 遮蔽：前 50 列裡有一格是個資的名稱（姓名、電話、地址、Email…）時，那一欄從那裡以下都遮，`header_row` 指錯列也一樣；其他地方整格是 Email 或手機號碼的那一格也遮。欄名在 `masked`，需要看時加 `include_pii: true`（要網站管理員帳號）。
+- 名稱是密碼、金鑰的欄，以及同一列右邊那一格（「名稱｜值」直排的表）也遮，加 `include_pii` 也不顯示。名稱很特別、或寫在一段文字裡的判斷不出來，**看到像密碼的內容不要複述**。
+- 商品那一列（貨號有內容，或售價、庫存是數字）的分類、品名、規格、品牌叫「手機」「密碼」不會被當成名稱；「密碼」右邊那一格看得出是貨號、價格或規格才顯示。沒有貨號、售價、庫存欄的表看不出是不是商品，還是會遮，需要時用 `include_pii: true` 看；匯入不受影響。
+- 一格最多 50,000 字；檔案太大或太複雜（20 秒內讀不完）會請使用者分成幾份。
 
 ## 分類與標籤
 

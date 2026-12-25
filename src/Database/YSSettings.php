@@ -44,6 +44,8 @@ final class YSSettings {
 		'updraft_backup_timeout_minutes' => 30, // 備份超過這麼多分鐘還沒完成就算失敗、不執行（5～240）
 		// 1.2.0：單一入口模式（YSSingleEntry）：擋掉其他 MCP 端點、MCP 代理與 Abilities API 的執行端點，AI 只能經 YS MCP。預設關。
 		'single_entry'                   => 0,
+		// 1.6.0：管理員開放給 AI 的自訂欄位（YSOpenFieldList；MCP 系統設定 → 自訂欄位）。
+		'open_fields'                    => [],
 	];
 
 	/**
@@ -131,7 +133,7 @@ final class YSSettings {
 			],
 			[ '%s', '%s', '%s' ]
 		);
-		self::$cache = null;
+		self::flush_cache();
 		return $ok;
 	}
 
@@ -176,6 +178,8 @@ final class YSSettings {
 				return max( 0, min( 1000, (int) $value ) );
 			case 'console_access':
 				return \YangSheep\MCP\Policy\YSConsoleAccess::normalize( $value );
+			case 'open_fields':
+				return \YangSheep\MCP\Fields\YSOpenFieldList::normalize( $value );
 			case 'updraft_pre_backup':
 			case 'single_entry':
 				return absint( $value ) ? 1 : 0;
@@ -286,8 +290,9 @@ final class YSSettings {
 		);
 	}
 
-	/** 測試或解除安裝後清快取。 */
+	/** 清掉這個請求記住的設定（存檔之後、測試、解除安裝用）。 */
 	public static function flush_cache(): void {
 		self::$cache = null;
+		\YangSheep\MCP\Fields\YSOpenFieldList::forget();
 	}
 }

@@ -70,6 +70,7 @@ final class YSWooBulkStatusTools {
 				'preview'       => [ self::class, 'preview' ],
 				'approval_when' => [ self::class, 'touches_live' ],
 				'risk_when'     => [ self::class, 'risk_when' ],
+				'risk_reason'   => '會把商品上架，或改到已上架的商品',
 			],
 		];
 	}

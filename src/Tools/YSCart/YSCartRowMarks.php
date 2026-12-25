@@ -79,13 +79,22 @@ final class YSCartRowMarks {
 	 * @return array<string, string>
 	 */
 	public static function approved( array $plan ): array {
+		$state = self::state();
+		return null === $state ? self::wanted( $plan ) : array_filter( (array) ( $state['rows'] ?? [] ), 'is_string' );
+	}
+
+	/**
+	 * 正在執行的核准單，開單時記的那一份（YSApprovalPreview::STATE_KEY）；沒有記是空的。不是經核准執行的回 null。
+	 *
+	 * @return array<mixed>|null
+	 */
+	public static function state(): ?array {
 		$id = YSToolCaller::executing_approval();
 		if ( $id <= 0 ) {
-			return self::wanted( $plan );
+			return null;
 		}
 		$ticket = YSApprovalRepository::find( $id );
-		$state  = is_array( $ticket ) ? YSApprovalPreview::tool_state( (string) ( $ticket['human_preview'] ?? '' ) ) : null;
-		return array_filter( (array) ( $state['rows'] ?? [] ), 'is_string' );
+		return ( is_array( $ticket ) ? YSApprovalPreview::tool_state( (string) ( $ticket['human_preview'] ?? '' ) ) : null ) ?? [];
 	}
 
 	/**

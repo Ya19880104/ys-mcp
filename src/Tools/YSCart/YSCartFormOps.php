@@ -618,9 +618,10 @@ final class YSCartFormOps {
 	 * @param string               $path    表單頁。
 	 * @param array<string, mixed> $match   表單條件。
 	 * @param array<string, mixed> $changes 改了什麼。
+	 * @param callable|null        $seen    1.6.0：讀到的那一頁順便交給它（YSCartAdmin::load_form() 的結果）。
 	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[], unread?:string[], lists?:string[], read_error?:string}
 	 */
-	public static function readback( YSCartAdminSession $session, string $path, array $match, array $changes ): array {
+	public static function readback( YSCartAdminSession $session, string $path, array $match, array $changes, ?callable $seen = null ): array {
 		$page = YSCartAdmin::load_form( $session, $path, $match );
 		if ( is_wp_error( $page ) ) {
 			return [
@@ -629,6 +630,9 @@ final class YSCartFormOps {
 				'differs'    => [ '讀回失敗：' . $page->get_error_message() ],
 				'read_error' => $page->get_error_message(),
 			];
+		}
+		if ( null !== $seen ) {
+			$seen( $page );
 		}
 		$stored  = [];
 		$differs = [];

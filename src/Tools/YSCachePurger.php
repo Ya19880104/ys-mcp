@@ -215,6 +215,7 @@ final class YSCachePurger {
 		self::$last      = [];
 		self::forget();
 		self::hooks( 'add_action' );
+		RankMath\YSRankMathSitemapWatch::start(); // Rank Math 的網站地圖：REST 進來的變更它自己不會接到（1.6.0）。
 	}
 
 	/**

@@ -3,7 +3,7 @@
  * 後台頁：YS 工具箱 → MCP 系統設定（0.2.0-beta.2 起；原「YS MCP」）
  *
  * 分頁（?tab=）：總覽、存取政策、核准規則、全站連線、快速建立、稽核紀錄（1.4.3 起核准佇列移到 MCP 主控台的核准單）、SKILLS、模組註冊（0.3.0-beta.1，唯讀＋操作說明）、
- * OAuth 與進階設定。全部需要 manage_options。
+ * 自訂欄位（1.6.0；YSFieldsPage）、OAuth 與進階設定。全部需要 manage_options。
  * 舊網址 tab=agents 視同 tab=connections（舊測試、舊訊息不壞）。快速建立關閉時那個分頁不出現。
  * 頁面只讀資料與輸出（一律 escape）；寫入一律走 YSAdminAjax（nonce＋manage_options）。
  *
@@ -62,6 +62,7 @@ final class YSAdminMenu {
 		'audit'       => '稽核紀錄',
 		'skills'      => 'SKILLS',
 		'modules'     => '模組註冊',
+		'fields'      => '自訂欄位',
 		'settings'    => 'OAuth 與進階設定',
 		'console-access' => '主控台存取', // MCP 主控台的檢視、管理兩級（0.4.0-beta.1；YSConsolePage）。
 	];
@@ -298,7 +299,7 @@ final class YSAdminMenu {
 	 */
 	public static function tabs_nav( string $active, array $tabs, string $page = self::PAGE_SLUG, int $pending = -1, string $approvals_tab = 'approvals' ): string {
 		$pending = $pending < 0 ? YSApprovalRepository::count_pending() : $pending;
-		$out     = '<nav class="ysca-tabs ysca-tabs--navigation" aria-label="' . esc_attr( self::PAGE_SLUG === $page ? 'MCP 系統設定分頁' : '連線 AI 助理分頁' ) . '">';
+		$out     = '<nav class="ysca-tabs ysca-tabs--navigation ys-mcp-tabs" aria-label="' . esc_attr( self::PAGE_SLUG === $page ? 'MCP 系統設定分頁' : '連線 AI 助理分頁' ) . '">';
 		foreach ( $tabs as $key => $label ) {
 			$on    = $active === $key;
 			$badge = $approvals_tab === $key && $pending > 0 ? ' <span class="ysca-badge ysca-badge--warning">' . esc_html( (string) $pending ) . '</span>' : '';
@@ -424,6 +425,15 @@ final class YSAdminMenu {
 					return \YangSheep\MCP\Tools\Modules\YSModuleRegistrations::admin_data();
 				} catch ( \Throwable $e ) {
 					error_log( 'YS MCP：模組註冊分頁讀取失敗 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+					return [ 'failed' => true ];
+				}
+
+			case 'fields':
+				// 自訂欄位（1.6.0）：最近的內容實際有哪些欄位，管理員勾選開放給 AI。
+				try {
+					return YSFieldsPage::data( wp_unslash( $_GET ) );
+				} catch ( \Throwable $e ) {
+					error_log( 'YS MCP：自訂欄位分頁讀取失敗 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 					return [ 'failed' => true ];
 				}
 

@@ -80,6 +80,16 @@ final class YSModulePii {
 	/** 描述「關於秘密的設定」的結尾（token_ttl、password_min_length…），值是這種名稱時不算秘密名稱（和 YSSecretMasker 的設定名稱規則一致）。 */
 	private const SETTING_SUFFIX = '/^(max|min)_|_(endpoint|page|page_id|slug|url|uri|label|text|title|type|mode|method|field|length|len|strength|policy|ttl|expires|expiry|expiration|lifetime|timeout|interval|count|limit|enabled|required|min|max|at|time|issued|reset|rule|rules|placeholder|message|hint)$/';
 
+	/** 值裡有 Email（圖檔名 logo@2x.png 不算）。 */
+	private const EMAIL = '/[a-z0-9._%+\-]+@(?!\dx\.)(?:[a-z0-9\-]+\.)+[a-z]{2,}/i';
+
+	/** 值裡有台灣的電話：手機、兩碼區碼的市話（可以沒有分隔）、三碼以上區碼的市話（要有分隔，不然跟日期分不開）。 */
+	private const PHONES = [
+		'/(?<!\d)(?<!\d[.\-\/])(?:\+?886[\s\-]?0?|0)9\d{2}[\s\-]?\d{3}[\s\-]?\d{3}(?!\d)/',
+		'/(?<!\d)(?<!\d[.\-\/])(?:\+?886[\s\-]?|\(?0)[2-8]\)?[\s\-]?\d{3,4}[\s\-]?\d{4}(?!\d)/',
+		'/(?<!\d)(?<!\d[.\-\/])(?:\+?886[\s\-]?|\(?0)(?:37|49|82|89|826|836)(?:\)[\s\-]?|[\s\-])\d{5,7}(?!\d)/',
+	];
+
 	/** 不算個資的常見欄名（避免 emailed_count、telemetry 被誤判）。 */
 	private const NOT_PII = [ 'mail_sent', 'email_sent', 'emailed', 'emailed_at', 'email_count', 'notice_count', 'balance_notice_count' ];
 
@@ -130,6 +140,18 @@ final class YSModulePii {
 			return true;
 		}
 		return in_array( $name, [ 'firstname', 'lastname', 'fullname', 'realname', 'nickname', 'surname' ], true );
+	}
+
+	/**
+	 * 值裡有沒有 Email 或台灣的電話（沒有名稱可以判斷的值用）。
+	 */
+	public static function has_contact( string $value ): bool {
+		foreach ( array_merge( [ self::EMAIL ], self::PHONES ) as $pattern ) {
+			if ( 1 === preg_match( $pattern, $value ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

@@ -745,6 +745,30 @@
 		} );
 	} );
 
+	/* ───── 自訂欄位（1.6.0）：沒開放的列停用名稱與型別；開放後依型別顯示存法、格式或選項 ───── */
+
+	document.querySelectorAll( '[data-ys-mcp-field-row]' ).forEach( function ( row ) {
+		var access = row.querySelector( '[data-ys-mcp-field-access]' );
+		var type = row.querySelector( '[data-ys-mcp-field-type]' );
+		var sync = function () {
+			row.querySelectorAll( '[data-ys-mcp-field-set]' ).forEach( function ( input ) {
+				input.disabled = 'off' === access.value;
+			} );
+			row.querySelectorAll( '[data-ys-mcp-field-for]' ).forEach( function ( input ) {
+				input.hidden = 'off' === access.value || ! type || input.getAttribute( 'data-ys-mcp-field-for' ) !== type.value;
+			} );
+		};
+		row.addEventListener( 'change', sync );
+		sync(); // 瀏覽器回上一頁時會自己填回選單，畫面要跟著。
+	} );
+
+	// 換內容類型、勾選就直接重新列，不用再按搜尋。
+	document.querySelectorAll( '[data-ys-mcp-autosubmit]' ).forEach( function ( input ) {
+		input.addEventListener( 'change', function () {
+			input.form.submit();
+		} );
+	} );
+
 	/* ───── 表單 ───── */
 
 	document.querySelectorAll( 'form[data-ys-mcp-form]' ).forEach( function ( form ) {
@@ -1504,6 +1528,57 @@
 			} );
 		} );
 	} );
+
+	/* ───── 手機上放不下的表格：一列一塊（樣式是 .ys-mcp-stack）─────
+	 * 寬度 782px 以下、而且表格比外框寬才改；第一欄當標題，其餘每一格前面寫表頭的欄名。沒有 JavaScript 時照舊左右捲。
+	 * 核准單、自訂欄位有自己的窄螢幕寫法，不碰。
+	 */
+	var narrow = window.matchMedia( '(max-width: 782px)' );
+
+	function labelCells( table ) {
+		var heads = Array.prototype.map.call( table.querySelectorAll( ':scope > thead > tr:last-child > th' ), function ( th ) {
+			return th.querySelector( '.screen-reader-text, input' ) ? '' : th.textContent.trim();
+		} );
+		var title = heads.findIndex( function ( text ) {
+			return '' !== text;
+		} );
+		table.querySelectorAll( ':scope > tbody > tr' ).forEach( function ( row ) {
+			var at = 0;
+			Array.prototype.forEach.call( row.children, function ( cell ) {
+				if ( 1 === cell.colSpan && at !== title && heads[ at ] ) {
+					cell.setAttribute( 'data-label', heads[ at ] );
+				}
+				at += cell.colSpan;
+			} );
+		} );
+	}
+
+	function fitTables() {
+		document.querySelectorAll( '.ys-mcp-page .ys-admin-table-frame > table' ).forEach( function ( table ) {
+			var frame = table.parentNode;
+			if ( table.matches( '.ys-mcp-approvals, .ys-mcp-fields__table' ) ) {
+				return;
+			}
+			table.classList.remove( 'ys-mcp-stack' );
+			if ( narrow.matches && frame.clientWidth > 0 && frame.scrollWidth > frame.clientWidth + 1 ) {
+				labelCells( table );
+				table.classList.add( 'ys-mcp-stack' );
+			}
+		} );
+	}
+
+	var fitTimer = 0;
+	fitTables();
+	window.addEventListener( 'resize', function () {
+		window.clearTimeout( fitTimer );
+		fitTimer = window.setTimeout( fitTables, 150 );
+	} );
+	// 收合的區塊打開時才量得到裡面表格的寬度。
+	document.addEventListener( 'toggle', function ( event ) {
+		if ( event.target.querySelector && event.target.querySelector( '.ys-admin-table-frame > table' ) ) {
+			fitTables();
+		}
+	}, true );
 
 	/* ───── 複製 ───── */
 

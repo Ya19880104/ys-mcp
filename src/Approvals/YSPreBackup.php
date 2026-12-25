@@ -4,7 +4,7 @@
  *
  * 哪些單要備份（needs()）：MCP 系統設定「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開、UpdraftPlus 啟用，
  * 而且工具這一次是破壞性（destructive）或在「永遠要核准」清單裡。建單時 backup_state 記 required，核准單預覽加一列
- * 「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」；沒有 UpdraftPlus 的破壞性操作改寫「這是破壞性操作，建議先備份資料庫。」，
+ * 「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」；沒有 UpdraftPlus 的破壞性操作改寫「建議核准前先備份資料庫。」，
  * 改設定這種寫得出原來的值、改得回去的（工具定義的 reversible）不寫（1.5.0）。
  *
  * 時間策略（為什麼這樣排）：
@@ -49,7 +49,7 @@ final class YSPreBackup {
 	public const NOTE_WILL_BACKUP = '核准後會先備份資料庫（UpdraftPlus），完成後才執行。';
 
 	/** 核准單預覽：沒有 UpdraftPlus（或設定關閉）的破壞性操作。 */
-	public const NOTE_SUGGEST = '這是破壞性操作，建議先備份資料庫。';
+	public const NOTE_SUGGEST = '建議核准前先備份資料庫。';
 
 	/**
 	 * 1.4.0：核准規則「不用核准（直接執行）」的帳號，這一次要先備份：系統代為核准（核准就開始備份），備份完成才執行

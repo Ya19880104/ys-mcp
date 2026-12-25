@@ -538,6 +538,14 @@ final class YSCartImportPlanner {
 		if ( [] === $plan['steps'] ) {
 			$err( "這一列對到商品 #{$id}，但沒有要改的欄位。" );
 		}
+		if ( 'update' === ( $plan['steps'][0] ?? '' ) && ! YSCartProductForm::has_status( (string) $product->status ) ) {
+			if ( null === $plan['target_status'] ) {
+				$err( "商品 #{$id} 的" . YSCartProductForm::status_text( (string) $product->status ) . '請在這一列加 status（draft 或 publish），或先用 yscart-product-status-update 改狀態。' );
+				return;
+			}
+			// 這一列本來就要改狀態：表單先存成草稿，價格、庫存都寫好，最後一步才改成要的狀態。
+			$plan['form']['status'] = 'draft';
+		}
 	}
 
 	/* ───────────── 共用 ───────────── */
@@ -614,7 +622,7 @@ final class YSCartImportPlanner {
 	/**
 	 * 規格清單文字。
 	 *
-	 * @param array<int, mixed> $variants 規格（attributes、price、sale_price、sku、stock_qty）。
+	 * @param array<int, mixed> $variants 規格（attributes、price、sale_price、sale_price_from、sale_price_to、sku、stock_qty、weight、cost_price）。
 	 * @param string            $base     商品的價格：沒有給價格的規格會用這個（1.4.8）。
 	 */
 	private static function variant_list( array $variants, string $base = '' ): string {
@@ -626,14 +634,15 @@ final class YSCartImportPlanner {
 				$attrs[] = $k . '=' . YSCartForm::scalar( $val );
 			}
 			$bits = [ '' === (string) ( $v['price'] ?? '' ) ? '價格同商品 ' . YSCartFormOps::show( $base ) : '價格 ' . YSCartFormOps::show( $v['price'] ) ];
-			if ( null !== ( $v['sale_price'] ?? null ) && '' !== ( $v['sale_price'] ?? '' ) ) {
-				$bits[] = '特價 ' . YSCartFormOps::show( $v['sale_price'] );
+			$sale = YSCartForm::scalar( $v['sale_price'] ?? null );
+			if ( '' !== $sale . YSCartImportNew::period( $v ) ) {
+				$bits[] = '特價 ' . YSCartFormOps::show( $sale ) . YSCartImportNew::period( $v );
 			}
 			$bits[] = '庫存 ' . ( isset( $v['stock_qty'] ) ? (string) (int) $v['stock_qty'] : '不管理' );
 			if ( '' !== (string) ( $v['sku'] ?? '' ) ) {
 				$bits[] = 'SKU ' . (string) $v['sku'];
 			}
-			$out[] = implode( '、', $attrs ) . '（' . implode( '、', $bits ) . '）';
+			$out[] = implode( '、', $attrs ) . '（' . implode( '、', $bits ) . YSCartImportNew::extras( $v ) . '）';
 		}
 		return implode( '；', $out ) . ( count( $variants ) > 50 ? '…共 ' . count( $variants ) . ' 個' : '' );
 	}

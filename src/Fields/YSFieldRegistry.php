@@ -2,9 +2,10 @@
 /**
  * 欄位層：合併各提供者的欄位、讀、驗證、寫入與還原（1.4.0）。
  *
- * 提供者順序：meta → 模組宣告（module:<代稱>）→ acf → 其他（filter ys_mcp_field_providers，例 JetEngine 包加的 jetengine）。
+ * 提供者順序：meta → 模組宣告（module:<代稱>）→ acf → 其他（filter ys_mcp_field_providers，例 JetEngine 包加的 jetengine）
+ * → site（管理員在後台開放的，1.6.0；有開放欄位時才有）。
  *
- * schema()：同一個 meta 鍵（或 option 名）被多個提供者認領時只留一個：模組宣告 > ACF／JetEngine／其他 > meta，同級取順序在前的；
+ * schema()：同一個 meta 鍵（或 option 名）被多個提供者認領時只留一個：模組宣告 > ACF／JetEngine／其他 > meta > site，同級取順序在前的；
  * 被蓋掉的不列。名稱撞名（儲存位置不同）時，順序在前的保留原名，後面的加前綴：acf:、jet:、<模組代稱>:、其他用 <提供者 id>:。
  *
  * prepare() 回傳（呼叫端不要依賴沒列出的鍵）：
@@ -56,7 +57,7 @@ final class YSFieldRegistry {
 	public const TYPES = [ 'text', 'textarea', 'wysiwyg', 'number', 'boolean', 'select', 'multiselect', 'checkbox', 'radio', 'date', 'datetime', 'time', 'color', 'url', 'email', 'image', 'gallery', 'file', 'post', 'posts', 'term', 'terms', 'user', 'users', 'repeater', 'group', 'flexible', 'json' ];
 
 	/**
-	 * 提供者（id => 物件），依序 meta → 模組宣告 → acf → filter 加的。
+	 * 提供者（id => 物件），依序 meta → 模組宣告 → acf → filter 加的 → site（管理員在後台開放的）。
 	 *
 	 * @return array<string, YSFieldProvider>
 	 */
@@ -77,10 +78,14 @@ final class YSFieldRegistry {
 				continue;
 			}
 			$id = (string) $provider->id();
-			if ( '' === $id || isset( $out[ $id ] ) || ! preg_match( '/^[a-z0-9_:\-]{1,80}$/', $id ) ) {
+			if ( '' === $id || YSAdminFieldProvider::ID === $id || isset( $out[ $id ] ) || ! preg_match( '/^[a-z0-9_:\-]{1,80}$/', $id ) ) {
 				continue;
 			}
 			$out[ $id ] = $provider;
+		}
+		// 管理員在後台開放的排最後：撞名時別的來源保留原名。
+		if ( [] !== YSOpenFieldList::all() ) {
+			$out[ YSAdminFieldProvider::ID ] = new YSAdminFieldProvider();
 		}
 		return $out;
 	}
@@ -97,6 +102,22 @@ final class YSFieldRegistry {
 			return [];
 		}
 		return array_values( array_map( static fn( array $row ): array => $row['def'], self::map( $obj['object_type'], $obj['subtype'], $obj['object_id'] )['defs'] ) );
+	}
+
+	/**
+	 * 管理員以外的來源已經開放的 meta 鍵 => 提供者 id（1.6.0；後台「自訂欄位」標出來、不讓重複開）。
+	 *
+	 * @return array<int|string, string>
+	 */
+	public static function meta_owners( string $object_type, string $subtype ): array {
+		$out = [];
+		foreach ( self::map( $object_type, $subtype, 0 )['defs'] as $row ) {
+			$claim = self::claim( $row['def'] );
+			if ( YSAdminFieldProvider::ID !== $row['provider'] && 0 === strpos( $claim, 'meta:' ) ) {
+				$out[ substr( $claim, 5 ) ] = $row['provider'];
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -710,10 +731,13 @@ final class YSFieldRegistry {
 		return 'option' === $kind ? 'option:' . $key : '';
 	}
 
-	/** 去重的級數：模組宣告 3、meta 1、其他（ACF、JetEngine…）2。 */
+	/** 去重的級數：模組宣告 3、其他（ACF、JetEngine…）2、meta 1、管理員在後台開放的 0。 */
 	private static function rank( string $pid ): int {
 		if ( 0 === strpos( $pid, 'module:' ) ) {
 			return 3;
+		}
+		if ( YSAdminFieldProvider::ID === $pid ) {
+			return 0;
 		}
 		return 'meta' === $pid ? 1 : 2;
 	}

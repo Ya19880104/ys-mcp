@@ -45,7 +45,7 @@
 | `author` | 使用者 ID；有「列出使用者」權限（`list_users`，通常是管理員）的帳號也可以給登入帳號或 Email。設成別人要有「編輯別人的文章」權限；作者本身要能編輯這個類型。沒給＝新建用綁定帳號、更新不變。 |
 | `taxonomies` | `{分類法: [項目…]}`，見下節。 |
 | `featured_image` | 主圖：`{ "url": "https://…" }` 下載，或 `{ "attachment_id": 123 }`（`0`＝移除）；可加 `alt`、`title`。 |
-| `fields` | 自訂欄位 `{欄位名: 值}`（ACF、JetEngine、已註冊的 meta）。欄位名與格式先用 `fields-schema` 查。 |
+| `fields` | 自訂欄位 `{欄位名: 值}`（ACF、JetEngine、已註冊的 meta、網站管理員開放的欄位）。欄位名與格式先用 `fields-schema` 查。 |
 | `rank_math` | Rank Math SEO，見下節。 |
 | `expected_hash` | 選填：`posts-import-preview` 回的 `hash`。預覽之後文章被別人改過就拒絕這一批。 |
 

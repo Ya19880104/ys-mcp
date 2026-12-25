@@ -354,13 +354,13 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
 |---|---|
 | `object_type`、`subtypes` | `object_type` 只能是 `post`、`term`、`user`。`subtypes` 要存在；文章類型不能是交易類型（訂單、退款、優惠券、訂閱、YS CART 類型），不合的逐一拒收，一個都不剩整組拒收；`user` 不能給 `subtypes`。 |
 | 歸屬 | `compute` 回呼定義的檔案要在這個模組的資料夾裡（身分 id 跟註冊的模組相同，見 0.3「身分」）；不是的整組拒收（`compute 回呼不在這個模組的資料夾裡`），不會只收欄位不收計算。 |
-| meta 鍵 | 格式 `^[A-Za-z_][A-Za-z0-9_-]{0,99}$`；**不能是受保護的鍵**：`_wp_`、`_edit_`、`_ys_mcp_`、`ys_mcp_`、`_rank_math_`、`rank_math_`、`_elementor_`、`_wc_`、`_woocommerce_`、`_transient_`、`_site_transient_`、`_oembed_`、`_menu_item_` 開頭，WooCommerce 的 `_price`、`_regular_price`、`_sale_price`、`_sku`、`_stock`、`_stock_status`、`_manage_stock`、`total_sales` 等內部鍵，使用者的 `*_capabilities`、`*_user_level`（價格請用 `compute` 回 `props`）；**不能像秘密**（名稱含 password、secret、token、api_key…）。meta 鍵不用是模組自己的前綴：模組常常是把站上既有的欄位開放給 AI。 |
+| meta 鍵 | 格式 `^[A-Za-z_][A-Za-z0-9_-]{0,99}$`；**不能是受保護的鍵**：`_wp_`、`_edit_`、`_ys_mcp_`、`ys_mcp_`、`_rank_math_`、`rank_math_`、`_elementor_`、`_wc_`、`_woocommerce_`、`_transient_`、`_site_transient_`、`_oembed_`、`_menu_item_` 開頭，WooCommerce 的 `_price`、`_regular_price`、`_sale_price`、`_sku`、`_stock`、`_stock_status`、`_manage_stock`、`total_sales` 等內部鍵，使用者的 `*capabilities`、`*user_level`（價格請用 `compute` 回 `props`）；**不能像秘密**（名稱含 password、secret、token、api_key…）。meta 鍵不用是模組自己的前綴：模組常常是把站上既有的欄位開放給 AI。 |
 | 撞鍵 | **兩個模組宣告同一個鍵**（同一種物件、`subtypes` 有重疊；`user` 一律算重疊）：兩邊都拒收，請協調由一個模組宣告。同一個模組的兩個群組宣告同一個鍵：後面的拒收。 |
 | 欄位宣告 | `type` 要在上面的清單；`select`、`multiselect`、`checkbox`、`radio` 要給 `options`；`schema` 格式不對拒收。群組裡一個可用的欄位都沒有就整組拒收。 |
 | `input` | 沒有 `compute` 時拒收（欄位照收）；名稱格式不對、跟 meta 鍵同名拒收。 |
 | `self_editable` | 只有 `object_type` 是 `user` 的群組能用，值要是 `true` 或 `false`；不合的只拒收這一項（`群組.self_editable`），群組照常採用、本人不能改。 |
 
-**優先順序**：同一個 meta 鍵也是 ACF 欄位或已註冊 meta 時，欄位層只列模組宣告的那個（模組 > ACF 與其他外掛 > 已註冊 meta）。
+**優先順序**：同一個 meta 鍵也是 ACF 欄位或已註冊 meta 時，欄位層只列模組宣告的那個（模組 > ACF 與其他外掛 > 已註冊 meta > 網站管理員在後台開放的欄位）。
 名稱相同但存在不同地方時，先列的用原名、後面的加前綴（模組的前綴是 `<代稱>:`）。
 
 **權限**：宣告就是「這些鍵可以給 AI 寫」，不再看 `edit_post_meta` 這類逐鍵權限；物件層照常（`edit_post`、`edit_term`、`edit_user`）。

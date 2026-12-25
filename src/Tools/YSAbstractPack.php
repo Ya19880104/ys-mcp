@@ -46,7 +46,11 @@ abstract class YSAbstractPack {
 	 * - changes_options：bool（選填，1.4.7；true＝這個工具直接改網站設定，執行期間改到任何 option 都清整站的頁面快取；
 	 *   沒寫＝只有每一頁都會用到的設定才算，別的外掛順帶寫的 option 不算。YSAbilityPolicy::option_scope()）
 	 * - reversible：bool（選填，1.5.0；true＝改前的值都寫在核准單上、再改回去就好的工具，例如改設定。沒有 UpdraftPlus 時，
-	 *   核准單不寫「這是破壞性操作，建議先備份資料庫。」；有 UpdraftPlus 的照樣先備份）
+	 *   核准單不寫「建議核准前先備份資料庫。」；有 UpdraftPlus 的照樣先備份）
+	 * - approval_when：callable( array $input ): bool（選填，這一次是不是一定要核准）
+	 * - risk_when：callable( array $input ): string|null（選填，依輸入把風險升級）；risk_reason：升級時核准單上寫的原因（1.6.0，
+	 *   一句給網站管理員看的白話，不寫程式裡的名稱）
+	 * - preview_when：callable( array $input ): bool（選填，1.6.0；這次呼叫是不是只預覽、什麼都不寫，例 dry_run：不用核准）
 	 * - category：string（選填，這個包 categories() 裡的子類別；沒寫＝包的預設類別）
 	 * - policy：callable( array $input )（選填，動態政策）：回 ['risk' => read|write|destructive, 'mode' => auto|approval]
 	 *   或 WP_Error（拒絕）。核心在權限與驗證之後、核准之前呼叫，用算出來的風險與模式取代授權存的模式（例：REST 通道依路由授權）。

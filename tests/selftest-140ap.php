@@ -807,7 +807,7 @@ try {
 				$n0  = $ap_calls( $short );
 				$r   = $ap_call( $ap_ns . $short, $input + [ YSToolCatalog::APPROVAL_ARG => $tid ] );
 				$mid = $r['error'] && 'approval_invalid' === $r['code'] && $n0 === $ap_calls( $short ) && YSApprovalRepository::STATUS_APPROVED === $ap_status( $tid )
-					&& false !== mb_strpos( $r['text'], '代為核准' ) && false !== mb_strpos( $r['text'], '破壞性' );
+					&& false !== mb_strpos( $r['text'], '代為核准' ) && false !== mb_strpos( $r['text'], '要網站管理員親自核准' );
 				if ( ! $mid ) {
 					return '帶代核單重送：' . wp_json_encode( [ $r, 'calls' => $ap_calls( $short ) - $n0, 'status' => $ap_status( $tid ) ], JSON_UNESCAPED_UNICODE );
 				}

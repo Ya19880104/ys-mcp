@@ -577,7 +577,7 @@ $ys_f3_try( '[4] 優惠券啟用預覽：列出折扣類型與值、門檻、上
 	$p   = YSCartRecordTools::promotion_preview( 'coupon', $row, true );
 	$t   = $ys_f3_text( $p['rows'] );
 	$ys_f3_say( $t );
-	foreach ( [ '15%', '1,000', '300', '2026-12-01', '2026-12-31', '3', '50', '首購' ] as $need ) {
+	foreach ( [ '15%', '1,000', '300', '2026-12-01', '2026-12-31', '3', '50', '初次消費' ] as $need ) {
 		if ( false === strpos( $t, $need ) ) {
 			$ys_f3_say( "少了：{$need}" );
 			return false;

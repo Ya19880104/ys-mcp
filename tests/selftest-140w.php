@@ -1527,6 +1527,9 @@ try {
 		'on_existing'   => 'skip',
 	];
 	$e   = $t_call( 'products-import-file', $fx2 );
+	$t_ok( '[13] 檔案正式執行、每一件都略過：不開核准單，直接說原因', 'ys_mcp_import_nothing' === $e['code'] && 0 === $e['approval_id'] && false !== strpos( $e['text'], '略過 2 個' ), $e['code'] . ' ' . $e['text'] );
+	$fx2['on_existing'] = 'update';
+	$e                  = $t_call( 'products-import-file', $fx2 );
 	$t_ok( '[13] 檔案正式執行：一律開核准單', 'approval_required' === $e['code'] && $e['approval_id'] > 0, $e['code'] . ' ' . $e['text'] );
 	if ( $e['approval_id'] > 0 ) {
 		YSApprovalRepository::approve( $e['approval_id'], $t_admin, 24 );
@@ -1544,7 +1547,7 @@ try {
 			'text'  => '',
 			'sc'    => [],
 		];
-		$t_ok( '[13] 核准後重送：建立背景工作、跑完；import-job-get 讀得到（既有的都略過）', '' !== $job && is_array( $j ) && YSImportJobs::STATUS_DONE === $j['status'] && false === $e3['error'] && 2 === (int) ( $e3['sc']['progress']['skipped'] ?? 0 ), $e2['code'] . ' ' . $e2['text'] . ' / ' . $e3['text'] );
+		$t_ok( '[13] 核准後重送：建立背景工作、跑完；import-job-get 讀得到（既有的都更新）', '' !== $job && is_array( $j ) && YSImportJobs::STATUS_DONE === $j['status'] && false === $e3['error'] && 2 === (int) ( $e3['sc']['progress']['updated'] ?? 0 ), $e2['code'] . ' ' . $e2['text'] . ' / ' . $e3['text'] );
 	}
 	$x1 = $t_prod( 'x1' );
 	if ( $x1 ) {

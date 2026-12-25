@@ -376,11 +376,15 @@ final class YSCartPack extends YSAbstractPack {
 		$variant  = [
 			'type'       => 'object',
 			'properties' => [
-				'attributes' => [ 'type' => 'object', 'description' => '屬性名 → 值（每個屬性都要給）。' ],
-				'price'      => [ 'type' => [ 'number', 'string' ], 'description' => '不給＝用商品的價格（商品也沒有價格就不能新增）；要 0 元請寫明 0。' ],
-				'sale_price' => [ 'type' => [ 'number', 'string', 'null' ] ],
-				'sku'        => [ 'type' => 'string', 'maxLength' => 100 ],
-				'stock_qty'  => [ 'type' => 'integer', 'minimum' => -1, 'description' => '-1＝不管理庫存。' ],
+				'attributes'      => [ 'type' => 'object', 'description' => '屬性名 → 值（每個屬性都要給）。' ],
+				'price'           => [ 'type' => [ 'number', 'string' ], 'description' => '不給＝用商品的價格（商品也沒有價格就不能新增）；要 0 元請寫明 0。' ],
+				'sale_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
+				'sale_price_from' => [ 'type' => [ 'string', 'null' ], 'description' => '特價開始 YYYY-MM-DD；特價開始、結束都不給＝特價立刻生效。' ],
+				'sale_price_to'   => [ 'type' => [ 'string', 'null' ], 'description' => '特價結束 YYYY-MM-DD。' ],
+				'sku'             => [ 'type' => 'string', 'maxLength' => 100 ],
+				'stock_qty'       => [ 'type' => 'integer', 'minimum' => -1, 'description' => '-1＝不管理庫存。' ],
+				'weight'          => [ 'type' => [ 'number', 'string', 'null' ] ],
+				'cost_price'      => [ 'type' => [ 'number', 'string', 'null' ], 'description' => '成本；網站有開成本功能才能給。' ],
 			],
 			'required'   => [ 'attributes' ],
 		];
@@ -409,8 +413,8 @@ final class YSCartPack extends YSAbstractPack {
 					'sale_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
 					'cost_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
 					'sku'             => [ 'type' => 'string', 'maxLength' => 100 ],
-					'sale_price_from' => [ 'type' => [ 'string', 'null' ] ],
-					'sale_price_to'   => [ 'type' => [ 'string', 'null' ] ],
+					'sale_price_from' => [ 'type' => [ 'string', 'null' ], 'description' => '特價開始 YYYY-MM-DD；null＝清除。' ],
+					'sale_price_to'   => [ 'type' => [ 'string', 'null' ], 'description' => '特價結束 YYYY-MM-DD；null＝清除。' ],
 					'weight'          => [ 'type' => [ 'number', 'string', 'null' ] ],
 					'expected_price'  => [ 'type' => [ 'number', 'string' ] ],
 				],
@@ -493,8 +497,8 @@ final class YSCartPack extends YSAbstractPack {
 					'type'            => [ 'type' => 'string', 'enum' => [ 'simple', 'variable' ], 'default' => 'simple', 'description' => '只建立一般（simple）或多規格（variable）商品；訂閱、數位、贈品類型請到 YS CART 後台建立。' ],
 					'price'           => [ 'type' => [ 'number', 'string' ] ],
 					'sale_price'      => [ 'type' => [ 'number', 'string', 'null' ] ],
-					'sale_price_from' => [ 'type' => [ 'string', 'null' ] ],
-					'sale_price_to'   => [ 'type' => [ 'string', 'null' ] ],
+					'sale_price_from' => [ 'type' => [ 'string', 'null' ], 'description' => '特價開始 YYYY-MM-DD；特價開始、結束都不給＝特價立刻生效。' ],
+					'sale_price_to'   => [ 'type' => [ 'string', 'null' ], 'description' => '特價結束 YYYY-MM-DD。' ],
 					'stock_qty'       => [ 'type' => 'integer', 'minimum' => -1 ],
 					'attributes'      => $attrs,
 					'variants'        => [ 'type' => 'array', 'maxItems' => 100, 'items' => $variant ],
@@ -502,6 +506,7 @@ final class YSCartPack extends YSAbstractPack {
 				[ 'title' ]
 			),
 			'execute'      => [ YSCartProductTools::class, 'create' ],
+			'validate'     => [ YSCartProductTools::class, 'validate_create' ],
 			'permission'   => [ YSCartProductTools::class, 'can_create' ],
 		];
 		$t['product-update']          = [
@@ -524,7 +529,7 @@ final class YSCartPack extends YSAbstractPack {
 		];
 		$t['product-variants-update'] = [
 			'label'           => '修改商品規格',
-			'description'     => '多規格商品的規格：update 改既有規格的價格、特價、成本、SKU、特價期間、重量（可帶 expected_price）；add 新增規格（新的屬性值會自動補進屬性）；delete 刪除規格。走後台編輯頁同一張表單。影響顧客付的錢，永遠要管理員核准；預覽列出每個規格的改前改後。',
+			'description'     => '多規格商品的規格：update 改既有規格的價格、特價、成本、SKU、特價期間、重量（可帶 expected_price）；add 新增規格（新的屬性值會自動補進屬性；可帶特價期間、重量、成本）；delete 刪除規格。走後台編輯頁同一張表單。影響顧客付的錢，永遠要管理員核准；預覽列出每個規格的改前改後。',
 			'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
 			'capability'      => 'manage_options',
 			'always_approval' => true,
@@ -786,16 +791,18 @@ final class YSCartPack extends YSAbstractPack {
 		];
 		$t['promotion-create']     = [
 			'label'        => '建立優惠（停用狀態）',
-			'description'  => '用 YS CART 後台的新增表單建立優惠券、折扣、加價購、購物金活動或規則、會員等級。建立時一律停用（不准帶啟用欄位）；確認內容後用 yscart-promotion-set-active 啟用（要核准）。fields 的欄位名用 yscart-admin-form-get（id=0）查；規則列的佔位字（__i__ 等）換成新索引。',
+			'description'  => '用 YS CART 後台的新增表單建立優惠券、折扣、加價購、購物金活動或規則、會員等級。建立時一律停用（不准帶啟用欄位）；確認內容後用 yscart-promotion-set-active 啟用（要核准）。fields 的欄位名用 yscart-admin-form-get（id=0）查，要核准時一定要先讀過（核准單上的欄位名稱從那裡來）；規則列的佔位字（__i__ 等）換成新索引。選的類型用不到的欄位不要給，會被擋下。',
 			'risk'         => YSAbilityPolicy::RISK_WRITE,
 			'capability'   => 'manage_options',
 			'input_schema' => $obj( [ 'kind' => $promo, 'fields' => $fields ], [ 'kind', 'fields' ] ),
 			'execute'      => [ YSCartRecordTools::class, 'create' ],
 			'permission'   => [ YSCartRecordTools::class, 'can' ],
+			'validate'     => [ YSCartRecordTools::class, 'validate_create' ],
+			'preview'      => [ YSCartRecordTools::class, 'preview_create' ],
 		];
 		$t['promotion-update']     = [
 			'label'           => '修改優惠',
-			'description'     => '修改優惠或會員等級的內容（金額、條件、期間、適用範圍…）；changes 只放要改的欄位，expected 放 yscart-admin-form-get 讀到的現值。啟用停用用 promotion-set-active。永遠要管理員核准，預覽列出前後值。',
+			'description'     => '修改優惠或會員等級的內容（金額、條件、期間、適用範圍…）；changes 只放要改的欄位，expected 放 yscart-admin-form-get 讀到的現值（一定要先讀過那一筆）。現在的類型用不到的欄位不能改，要改就在同一次把類型一起改。啟用停用用 promotion-set-active。永遠要管理員核准，預覽列出前後值。',
 			'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
 			'capability'      => 'manage_options',
 			'always_approval' => true,
@@ -1011,7 +1018,7 @@ final class YSCartPack extends YSAbstractPack {
 			'sale_price_to'   => [ 'type' => [ 'string', 'null' ], 'description' => '特價結束 YYYY-MM-DD；null＝清除。' ],
 			'stock_qty'       => [ 'type' => 'integer', 'minimum' => -1, 'description' => '新增時的庫存（-1＝不管理）。更新時用 stock。' ],
 			'attributes'      => $attrs + [ 'description' => '新增多規格商品時：[{name, values[]}]。' ],
-			'variants'        => [ 'type' => 'array', 'maxItems' => 100, 'items' => $variant, 'description' => '新增多規格商品時：[{attributes:{屬性名:值}, price, sale_price, sku, stock_qty}]。' ],
+			'variants'        => [ 'type' => 'array', 'maxItems' => 100, 'items' => $variant, 'description' => '新增多規格商品時：[{attributes:{屬性名:值}, price, sale_price, sale_price_from, sale_price_to, sku, stock_qty, weight, cost_price}]。' ],
 			'status'          => [ 'type' => 'string', 'enum' => [ 'draft', 'publish' ], 'description' => 'draft＝草稿（新增預設）；publish＝上架（一律要核准）。更新時不給＝狀態不變。' ],
 			'expected_hash'   => array_merge( $hash, [ 'description' => '更新既有商品時必帶：yscart-products-import-preview 或 yscart-product-get 回的 hash。' ] ),
 			'manage_stock'    => [ 'type' => 'boolean', 'description' => '更新時：true＝開始管理庫存（要給 initial_stock）；false＝不管理（-1）。' ],
@@ -1096,7 +1103,10 @@ final class YSCartPack extends YSAbstractPack {
 			'preview'       => [ YSCartImportTools::class, 'approval_preview' ],
 			'approval_when' => [ YSCartImportTools::class, 'approval_when' ],
 			'risk_when'     => [ YSCartImportTools::class, 'risk_when' ],
+			'risk_reason'   => '會改到現有商品的價格或規格',
 		];
+		/* ── 用檔案匯入（1.6.0） ── */
+		$t += YSCartImportFileTools::definitions();
 
 		/* ── 自訂物流 ── */
 		if ( YSCartShippingTools::available() ) {

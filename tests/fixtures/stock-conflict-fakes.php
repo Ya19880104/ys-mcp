@@ -533,7 +533,7 @@ namespace YangSheep\Ecommerce\Models {
 
 		/** @return array<string, string> */
 		public static function get_status_labels(): array {
-			return [ 'publish' => '已上架' ];
+			return [ 'publish' => '已上架', 'hidden' => '隱藏', 'draft' => '草稿', 'pending' => '待審核', 'private' => '私人', 'trash' => '已刪除' ];
 		}
 
 		/**

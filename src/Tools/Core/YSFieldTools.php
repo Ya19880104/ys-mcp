@@ -2,7 +2,8 @@
 /**
  * core：欄位層工具（1.4.0）——fields-schema、fields-get、fields-update。
  *
- * 欄位來自 YangSheep\MCP\Fields\YSFieldRegistry：已註冊的 meta、模組宣告（ys_mcp_register 的 fields）、ACF、其他工具包加的（例 JetEngine）。
+ * 欄位來自 YangSheep\MCP\Fields\YSFieldRegistry：已註冊的 meta、模組宣告（ys_mcp_register 的 fields）、ACF、其他工具包加的（例 JetEngine）、
+ * 網站管理員在後台「自訂欄位」開放的（1.6.0）。
  * - 物件：post（subtype＝文章類型，含商品與變體）、term（subtype＝分類法）、user、option（ACF PRO 選項頁，subtype＝選項頁的 post_id）。
  * - 權限：物件層（edit_post／edit_term／edit_user／選項頁的 capability）＋提供者逐欄檢查；include_pii 要 manage_options。
  * - fields-update：要帶 fields-get 的 hash（expected_hash，樂觀鎖）；先全部驗證，有一個不過就整批不寫；寫入失敗會還原已寫的。
@@ -66,7 +67,7 @@ final class YSFieldTools {
 		return [
 			'fields-schema' => [
 				'label'        => '欄位清單',
-				'description'  => '列出一個物件可以用的自訂欄位（已註冊的 meta、模組宣告的欄位、ACF、其他外掛的欄位）：每個欄位的 name（fields-get／fields-update 用這個）、type、label、options（選項）、schema（值的格式）、writable 與不能寫的原因、pii（個資）、secret、storage（存在哪裡）。ACF 依欄位群組的位置規則判斷，給 object_id 才準（例：只套某個分類的文章）。object_type 是 option 時不帶 subtype 會列出 ACF 選項頁。',
+				'description'  => '列出一個物件可以用的自訂欄位（已註冊的 meta、模組宣告的欄位、ACF、網站管理員開放的其他外掛欄位）：每個欄位的 name（fields-get／fields-update 用這個）、type、label、options（選項）、schema（值的格式）、writable 與不能寫的原因、pii（個資）、secret、storage（存在哪裡）。ACF 依欄位群組的位置規則判斷，給 object_id 才準（例：只套某個分類的文章）。object_type 是 option 時不帶 subtype 會列出 ACF 選項頁。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -138,6 +139,7 @@ final class YSFieldTools {
 				'preview'       => [ self::class, 'preview_update' ],
 				'approval_when' => [ self::class, 'approval_when_update' ],
 				'risk_when'     => [ self::class, 'risk_when_update' ],
+				'risk_reason'   => '會清空原本有內容的欄位，或讓清單變少',
 			],
 		];
 	}
@@ -218,7 +220,7 @@ final class YSFieldTools {
 			'object_id'   => $obj['object_id'],
 			'count'       => count( $fields ),
 			'fields'      => $fields,
-			'note'        => [] === $fields ? '這個物件沒有可用的自訂欄位（meta 要 register_meta 且 show_in_rest；ACF 要欄位群組的位置規則對得上；模組要在 ys_mcp_register 宣告 fields）。' : '寫入用 fields-update（先 fields-get 拿 hash）。',
+			'note'        => [] === $fields ? '這個物件沒有可用的自訂欄位（meta 要 register_meta 且 show_in_rest；ACF 要欄位群組的位置規則對得上；模組要在 ys_mcp_register 宣告 fields；其他外掛寫的欄位，請網站管理員到「MCP 系統設定 → 自訂欄位」開放）。' : '寫入用 fields-update（先 fields-get 拿 hash）。',
 		];
 	}
 
@@ -354,7 +356,7 @@ final class YSFieldTools {
 		}
 		$warnings = $prep['warnings'];
 		if ( [] !== $danger ) {
-			$warnings[] = '會清空或縮短：' . implode( '、', array_keys( $danger ) ) . '（破壞性操作，只有網站管理員能核准）。';
+			$warnings[] = '會清空或變少的欄位：' . implode( '、', array_keys( $danger ) ) . '。';
 		}
 		$hidden = [];
 		foreach ( $prep['after'] as $name => $after ) {

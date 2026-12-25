@@ -4,7 +4,7 @@
  *
  * 類型：只收 WordPress 允許的類型（get_allowed_mime_types）並依檔案內容判斷（wp_check_filetype_and_ext），
  * 圖片再用 wp_get_image_mime 確認；另外一律拒收網頁與程式類（html、js、xml…，就算帳號有 unfiltered_html）；
- * 內容含 <?php 一律拒收（<?= 在文字檔整份檢查、二進位檔只查前 64 KB：二進位資料隨機出現這三個位元組的機率不低）。
+ * 內容含 <?php 一律拒收（<?= 在文字檔整份檢查；二進位檔只查前 64 KB，而且後面要接得上程式碼：二進位資料隨機出現這三個位元組的機率不低）。
  * SVG 預設拒收；設定打開時先過 YSSvgSanitizer。
  * 大小上限：設定 media_max_mb 與伺服器 wp_max_upload_size() 取小的。
  *
@@ -79,6 +79,12 @@ final class YSMediaUploader {
 
 	/** <?= 在二進位檔只檢查前幾個位元組。 */
 	private const SHORT_TAG_SCAN_BYTES = 65536;
+
+	/**
+	 * 二進位檔裡的 <?= 後面要接 8 個以上看得懂的字才算程式（1.6.0）：圖片、試算表的壓縮資料平均每 256 個檔就有一個在前 64 KB
+	 * 剛好出現這三個位元組，之前會被誤認成 PHP 而拒收；能用的程式碼最短也超過這個長度。
+	 */
+	private const SHORT_TAG_CODE = '/<\?=[\t\r\n\x20-\x7e]{8}/';
 
 	/**
 	 * 這次上傳的大小上限（位元組）。
@@ -713,12 +719,12 @@ final class YSMediaUploader {
 				$found = true;
 				break;
 			}
-			if ( ( $text || $offset < self::SHORT_TAG_SCAN_BYTES ) && false !== strpos( $text ? $data : substr( $data, 0, self::SHORT_TAG_SCAN_BYTES - $offset + strlen( $tail ) ), '<?=' ) ) {
+			if ( $text ? false !== strpos( $data, '<?=' ) : ( $offset < self::SHORT_TAG_SCAN_BYTES && 1 === preg_match( self::SHORT_TAG_CODE, substr( $data, 0, self::SHORT_TAG_SCAN_BYTES - $offset + strlen( $tail ) ) ) ) ) {
 				$found = true;
 				break;
 			}
 			$offset += strlen( $chunk );
-			$tail    = substr( $data, -8 );
+			$tail    = substr( $data, -16 );
 		}
 		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 		return $found ? new \WP_Error( 'ys_mcp_php_in_file', '檔案內容含 PHP 程式標記（<?php 或 <?=），已拒收。' ) : true;

@@ -183,7 +183,7 @@ $t_mine_html = static function ( int $uid ): string {
 };
 // 某張單那一列的動作欄。
 $t_row_actions = static function ( string $html, int $id ): string {
-	return preg_match( '/<td>#' . $id . '<\/td>[\s\S]*?<\/tr>/u', $html, $m ) ? $m[0] : '';
+	return preg_match( '/<td[^>]*>#' . $id . '<\/td>[\s\S]*?<\/tr>/u', $html, $m ) ? $m[0] : '';
 };
 
 try {

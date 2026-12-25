@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.5.0（變更見 `CHANGELOG.md`）
+- 版本：1.6.0（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -114,6 +114,7 @@ claude mcp add --transport http ys-mcp "https://你的網站/wp-json/ys-mcp/v1/m
 - 排程事件：`ys-mcp/cron-event-run`
 - YS CART：`ys-mcp/yscart-order-status-update`、`ys-mcp/yscart-product-delete`、`ys-mcp/yscart-settings-update`、`ys-mcp/yscart-addon-write`、`ys-mcp/yscart-promotion-set-active`、`ys-mcp/yscart-global-tabs-update`、`ys-mcp/yscart-custom-shipping-update`（另外 12 個 yscart 工具在定義裡標 `always_approval`，合計 19 個：商品垃圾桶與規格、分類與品牌刪除、活動修改與刪除、會員生日與等級、建物流單、訂單垃圾桶與刪除、補開發票）
 - JetEngine（1.4.0）：`ys-mcp/jetengine-cct-item-delete`（定義裡標 `always_approval`）。另外依輸入一定要核准、而且只限網站管理員核准的（`ys_risk_when` 升成破壞性）：WooCommerce 檔案匯入正式執行、商品匯入或批次改狀態會上架或改到已上架商品、YS CART 批次上架改既有商品的價格或規格、欄位清空或項目變少
+- YS CACHE（1.6.0）：`ys-mcp/yscache-settings-update`（定義裡標 `always_approval`）
 - 預留給之後的工具：`users-delete`、`user-delete`、`users-set-role`、`site-url-update`、`posts-bulk-delete`、`posts-bulk-trash`、`terms-bulk-delete`、`media-bulk-delete`、`comments-bulk-delete`（都在 `ys-mcp/` 底下）
 
 ability 的 meta 帶 `ys_always_approval: true` 也算。
@@ -230,12 +231,13 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 
 | 工具包 | 依賴 | 工具數 | 內容 |
 |--------|------|-------:|------|
-| core | 無（永遠註冊） | 100 | 網站概況、指引、站方說明（SKILLS）；自訂欄位（`fields-schema`／`-get`／`-update`：已註冊 meta、ACF、JetEngine meta box、模組宣告的欄位，1.4.0）；文章批次匯入（`posts-import-preview`、`posts-import`：分類、主圖與內文圖片下載、Rank Math、自訂欄位，1.4.0）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（物件快取、頁面快取單頁或整站清除、transient、排程、除錯記錄）；受控 REST 通道 |
+| core | 無（永遠註冊） | 101 | 網站概況、指引、站方說明（SKILLS）；自訂欄位（`fields-schema`／`-get`／`-update`：已註冊 meta、ACF、JetEngine meta box、模組宣告的欄位，1.4.0；網站管理員開放的其他外掛欄位，1.6.0）；文章批次匯入（`posts-import-preview`、`posts-import`：分類、主圖與內文圖片下載、Rank Math、自訂欄位，1.4.0）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；看試算表（`spreadsheet-read`：媒體庫或網址的 `.xlsx`、CSV，1.6.0）；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（物件快取、頁面快取單頁或整站清除、transient、排程、除錯記錄）；受控 REST 通道 |
 | module | 無（永遠註冊） | 9 | 自建模組自動學習：偵測、側寫、區塊真實範例、文件（唯讀）；模組設定的讀取與葉節點修改（永遠要核准）；模組資料表的結構與唯讀查詢（個資預設遮蔽）。沒有資料表寫入工具 |
 | ys-components | 無（永遠註冊，全部唯讀） | 8 | （舊版，已由 module 取代，保留給 0.1 的授權相容）站上 ys-* 外掛的區塊、短代碼、文章類型、樣板與檔案 |
-| yscart | YS CART 3.0 以上 | 最多 65 | 後台能做的都能做、動錢的不做：商品（含多規格、批次上架 `yscart-products-import`（每列可帶頁籤，1.4.0）、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；後台每一個設定頁（1.5.0：供應商總開關、金流與物流設置、各家設定、發票、通知信、頁面對應、限制規則、Webhook、社群登入、附加外掛…；金鑰、密碼只看得到填了沒有，商店代號、匯款帳號只看得到後 4 碼，都不能改）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
+| yscart | YS CART 3.0 以上 | 最多 68 | 後台能做的都能做、動錢的不做：商品（含多規格、批次上架 `yscart-products-import`（每列可帶頁籤，1.4.0）、用檔案匯入 `yscart-products-import-file`（`.xlsx` 或 CSV，背景執行，最多 5,000 件，1.6.0）、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；後台每一個設定頁（1.5.0：供應商總開關、金流與物流設置、各家設定、發票、通知信、頁面對應、限制規則、Webhook、社群登入、附加外掛…；金鑰、密碼只看得到填了沒有，商店代號、匯款帳號只看得到後 4 碼，都不能改）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
 | ysmenu | YS MENU（API v1） | 3 | 狀態、設定、權限檢查（全部唯讀） |
-| woocommerce | WooCommerce | 22 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准；批次上架與匯入（1.4.0）：`woocommerce-products-import-preview`／`-import`（列資料，最多 50 列）、`-import-file`（CSV，背景分段）、`import-job-get`／`-cancel`、`products-bulk-status`；上架或改已上架商品只限網站管理員核准 |
+| yscache | YS CACHE（0.2.0 起可以改；更舊的只能看） | 2 | 後台設定頁的全部設定（`yscache-settings-get`，唯讀：名稱、現值、選項、上下限、頁面快取由誰負責）與修改（`yscache-settings-update`，永遠要核准）。金鑰、編號、人工確認的勾選、由伺服器接管頁面快取、新增或移除 CDN 層不能改，要到後台做。清快取在 core 的 `cache-purge`、`cache-flush` |
+| woocommerce | WooCommerce | 22 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准；批次上架與匯入（1.4.0）：`woocommerce-products-import-preview`／`-import`（列資料，最多 50 列）、`-import-file`（`.xlsx`（1.6.0）或 CSV，背景分段）、`import-job-get`／`-cancel`、`products-bulk-status`；上架或改已上架商品只限網站管理員核准 |
 | elementor | Elementor | 13 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。動態標籤（`dynamic` 參數與 `elementor-dynamic-tags-list`：文章欄位、ACF、JetEngine；會執行程式或讀網址參數、使用者資料的標籤與資料來源不開放，1.4.0）；JetEngine listing 範本可編。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
 | jetengine | JetEngine | 8～12 | 自訂內容類型（CCT 模組開著才有：列表、項目列表、存、刪（永遠核准））、選項頁讀寫、關聯查詢與連結、Query Builder 與 listing 範本列表；寫入預設要核准；meta box 欄位接到 core 的欄位工具（1.4.0） |
 | greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別是破壞性、預設要核准（全域類別 1.4.0 起不在永遠要核准，可以改自動；`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
@@ -276,10 +278,19 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
   - 結果頂層 `status` 是 `error`（Elementor 把整批失敗包在成功的結果裡）時回錯誤（isError，代碼 `tool_reported_error`，訊息列出失敗的項目），稽核記失敗；`partial_error` 照舊算成功，稽核註明部分失敗。只看 `elementor/`：其他提供者的 `status` 可能是資料本身，要套用的用 filter `ys_mcp_status_error_namespaces` 加命名空間（以 `/` 結尾，只能加）。
   - Elementor 的官方工具改已發布的頁面時先存成待發布內容（自動儲存修訂版），要 `elementor/publish-document` 才上線。這時 YS 的 `ys-mcp/elementor-*` 寫入工具拒絕這一頁（`elementor_pending_draft`），請 AI 先發布或請使用者在編輯器捨棄，避免之後發布時把 YS 的改動蓋掉。待發布內容是別人留下的時候，綁定帳號發布不到也捨棄不了，訊息改成請使用者聯絡那個人到編輯器處理。
   - 指引：V4（原子元件）頁面用官方工具、V3 頁面用 YS 工具，同一頁不要混用（`elementor` 指引）。
-- **依輸入升級風險（給工具作者，1.2.0）**：ability 的 meta 可宣告 `ys_risk_when`（callable，參數是輸入，回 `read`／`write`／`destructive`，null 或空字串＝不改）。只會升不會降，在唯讀守門裡執行、丟例外當破壞性；判成破壞性就一定要核准，而且只有網站管理員能核准（核准單警示寫「工具依這次的輸入判定為破壞性操作」）。內建規則（上面的 Elementor 官方工具）也適用時兩邊都跑、取較嚴的。本外掛的 `rest-request` 由動態政策決定，不套這個。
+- **依輸入升級風險（給工具作者，1.2.0）**：ability 的 meta 可宣告 `ys_risk_when`（callable，參數是輸入，回 `read`／`write`／`destructive`，null 或空字串＝不改）。只會升不會降，在唯讀守門裡執行、丟例外當破壞性；判成破壞性就一定要核准，而且只有網站管理員能核准（1.6.0：核准單上的原因用 meta `ys_risk_reason`，一句給網站管理員看的白話，例「會改到已上架的商品」；沒宣告寫「這次改的內容影響比較大」）。內建規則（上面的 Elementor 官方工具）也適用時兩邊都跑、取較嚴的。本外掛的 `rest-request` 由動態政策決定，不套這個。
 - **封鎖 `mcp-adapter/`**：官方 MCP Adapter 的 `mcp-adapter/execute-ability` 能執行任何已註冊的 ability，等於繞過逐工具的授權與核准，所以整個 `mcp-adapter/` 命名空間不列、不能授權、不在任何預設組合（含「全部」），已存的授權也叫不到（呼叫回 `not_granted`，訊息說明是封鎖）。filter `ys_mcp_blocked_abilities`（完整名稱或以 `/` 結尾的命名空間）只能再加封鎖，本外掛自己的工具不受影響。`wp ys-mcp grant set` 遇到封鎖的 ability 跟後台一樣不存，並印出原因（1.2.0）。
 - **inputSchema 攤平**：最上層用 `oneOf`／`anyOf`／`allOf` 的 schema（例 WooCommerce 的 `product-create`、`product-update` 依 `product_type_alias` 分組），列給客戶端時攤平成一個物件：參數取聯集、`enum` 合併、必填取所有分組共同的（`allOf` 取聯集），每個分組都禁止額外參數時才禁止；工具說明補一句「參數依類型有不同組合」。執行時照 ability 原本的 schema 驗證。
 - 實測（WooCommerce 10.9.1）：`products-query`、`orders-query` 唯讀；`order-add-note`、`product-create` 寫入；`order-update-status`、`product-delete`、`product-update` 破壞性。WooCommerce 10.9 以前沒有這些 ability。
+
+### 管理員開放的自訂欄位
+
+別的外掛自己寫、沒有註冊的自訂欄位，AI 預設看不到。網站管理員在「MCP 系統設定 → 自訂欄位」選內容類型（文章類型、商品與變體、分類、使用者），看最近 300 件實際有哪些欄位，把要用的開成「只讀」或「可讀可改」、取名稱、選型別（1.6.0）：
+
+- 開放後用同一組欄位工具與批次匯入的 `fields` 讀寫；關掉後立刻看不到。寫入照網站原本的存法（是／否、日期格式）。
+- 現有的值是陣列、整包資料、同一件有好幾筆，或存的是程式碼（CSS、JavaScript、PHP）的只能開只讀。密碼、金鑰、登入驗證與付款資料、交易資料、商品變體的 `attribute_*`，以及 WordPress、WooCommerce、Rank Math、Elementor、YS MCP 內部用的欄位不能開。
+- 只有 `manage_options` 能改清單；清單存在 `ys_mcp_settings` 的 `open_fields`，每次變更寫一筆稽核（`open_fields_changed`）。
+- 使用者的欄位，讀和改都要綁定帳號有 `edit_users`。`_` 開頭的欄位，寫它的外掛在 `register_meta` 給了 `auth_callback` 時照它的規定；沒給的照管理員開放的。
 
 ### 受控 REST 通道
 
@@ -370,6 +381,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - 快取表單筆值上限 8 MB（JSON），超過就不快取、每次重算；資料庫的 `max_allowed_packet` 比這個小時，寫入語句超過 1 MB 才讀一次 `@@max_allowed_packet`，超過（扣 64 KB 餘裕）就不寫、同鍵的舊值刪掉；寫入失敗也刪舊值，不會留著過時的值。
 - 資料庫 `GET_LOCK`（結構化內容寫入鎖、AI 翻譯鎖）要在主庫上拿：裝了 HyperDB／LudicrousDB 這類讀寫分離的 drop-in 時，拿鎖與放鎖前呼叫 `send_reads_to_primaries()`（新版 LudicrousDB）或 `send_reads_to_masters()`（HyperDB、舊版 LudicrousDB），那個請求之後的讀取也都走主庫。兩個方法都沒有的讀寫分離 drop-in 不支援（鎖可能拿在讀庫上、擋不住同時寫入）。
 - `media-upload` 收 base64，受 MCP 請求大小限制（約 1 MB），大檔請用 `media-sideload`（公開網址）。
+- 讀 `.xlsx`（1.6.0）要 PHP 有 XMLReader 與 zip 擴充，沒有時請另存成 CSV。公式不重算，用檔案裡存好的結果；放在檔案裡的圖片讀不到。一格最多 50,000 字，20 秒內讀不完的檔案要分成幾份。`spreadsheet-read` 用前 50 列的欄名、以及整格是 Email 或手機號碼來判斷要遮的內容，沒有欄名、名稱很特別或夾在一段文字裡的擋不到。
 - `media-sideload` 與 yscart 的圖片網址要 WordPress 用 cURL 傳輸、而且沒設 HTTP 代理（要鎖定與核對實際連線的 IP 防 DNS rebinding）；不符合時一律拒收，請改用 base64 或媒體庫 ID。
 - YS CART 的供應商總開關關著時，YS CART 不產生它的設定頁，`yscart-settings-get` 回 `ys_mcp_yscart_provider_disabled`；先用 `providers`（電子發票是 `invoice_providers`）打開，1.5.0 起可以經 MCP 做。
 - YS CART 3.0.1～3.0.3 的後台訂單備註沒存進資料庫；`yscart-order-note-add` 讀回失敗時照實回報，要等 YS CART 修正。
@@ -486,7 +498,7 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 
 | 資料 | 放哪裡 |
 |------|--------|
-| 設定、存取政策、核准規則、MCP 主控台存取（`console_access`） | `ys_mcp_settings`（值是 JSON） |
+| 設定、存取政策、核准規則、MCP 主控台存取（`console_access`）、開放的自訂欄位（`open_fields`） | `ys_mcp_settings`（值是 JSON） |
 | 資料表版本 | `ys_mcp_settings` 的 `_db_version` 列（不在設定預設值裡，設定頁與 `YSSettings::set()` 碰不到）。表還沒建時讀不到這一列＝要建表；表被刪或還原成舊備份時下一次載入會自己重建。同表的 `_tables_checked_at` 列記上次檢查表在不在的時間：超過一天就查一次，只刪了某張表（例如快取表）也會補建 |
 | 代理、授權、核准單、稽核、OAuth、結構化內容的寫前備份 | 各自的表（agents、grants、approvals、audit、clients、codes、tokens、backups） |
 | 自建模組靜態掃描（`module_scan_<簽章>`，12 小時）、模組後台頁快照（`module_admin_pages`，不過期，啟用清單變了或超過一天重拍）、SKILLS 索引（`skills_index_<雜湊>`，12 小時）、工具元件掃描（`component_scan_<雜湊>`，12 小時）、模組前台 `.css` 的類別選擇器（`module_front_css:<代稱>:<簽章>`，12 小時）、UpdraftPlus 備份工作紀錄（`updraft_job:<工作 ID>`，7 天，1.1.0） | `ys_mcp_cache`（`YSCacheStore`）：鍵（主鍵，小寫英數與 `_:.-`，191 字內）、值（longtext，JSON，不用 PHP 序列化）、到期時間（UTC，NULL＝不過期，有索引）、寫入時間。過期的讀到當沒有並順手刪；每日清理再整批刪過期的列 |

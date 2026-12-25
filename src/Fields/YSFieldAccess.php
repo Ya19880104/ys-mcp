@@ -221,6 +221,25 @@ final class YSFieldAccess {
 	}
 
 	/**
+	 * 有沒有外掛自己規定這個 meta 鍵誰能改（register_meta 的 auth_callback）。
+	 * _ 開頭的鍵沒寫 auth_callback 時，WordPress 自己補 __return_false（一律不准），那不是外掛的規定，不算。
+	 */
+	public static function has_meta_rule( string $object_type, string $subtype, string $key ): bool {
+		global $wp_filter;
+		$hook = "auth_{$object_type}_meta_{$key}";
+		foreach ( [ $hook, $hook . '_for_' . ( 'user' === $object_type ? 'user' : $subtype ) ] as $name ) {
+			foreach ( isset( $wp_filter[ $name ] ) ? $wp_filter[ $name ]->callbacks : [] as $callbacks ) {
+				foreach ( $callbacks as $callback ) {
+					if ( '__return_false' !== $callback['function'] ) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * 受保護的 meta 鍵（模組宣告不能認領；meta 提供者只讀）。
 	 *
 	 * @param string $key meta 鍵。
@@ -235,8 +254,8 @@ final class YSFieldAccess {
 				return true;
 			}
 		}
-		// 多站的使用者能力鍵（wp_2_capabilities）與核心使用者偏好。
-		return 1 === preg_match( '/^[a-z0-9_]*_(capabilities|user_level|user-settings|user-settings-time|dashboard_quick_press_last_post_id)$/', $lower );
+		// 使用者的角色、等級與核心偏好：前面是資料表前綴（wp_、wp_2_；前綴不一定用底線結尾）。
+		return 1 === preg_match( '/^[a-z0-9_]*(capabilities|user_level|user-settings|user-settings-time|dashboard_quick_press_last_post_id)$/', $lower );
 	}
 
 	/**

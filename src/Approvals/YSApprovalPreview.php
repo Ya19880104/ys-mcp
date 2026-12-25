@@ -58,11 +58,17 @@ final class YSApprovalPreview {
 	public const ADMIN_ONLY_KEY = 'ys_admin_only';
 	public const REASON_KEY     = 'ys_escalation';
 
+	/** 只有網站管理員能核准、而工具沒有寫原因時的說法（1.6.0）。 */
+	public const ESCALATED = '這次改的內容影響比較大';
+
 	/**
 	 * 1.4.0：工具預覽回的伺服器端紀錄（例：商品匯入每列預覽時的比對結果），鍵 ys_state、值是陣列。
 	 * 不經 normalize()、不顯示（decode() 會丟掉），原樣存進核准單；執行時工具用 tool_state() 讀回比對。
 	 */
 	public const STATE_KEY = 'ys_state';
+
+	/** 1.6.0：工具預覽回的 WP_Error，data 有這個鍵（true）＝寫不出核准的人看得懂的內容，這張單不開，錯誤直接回給 AI。 */
+	public const NO_TICKET = 'ys_no_ticket';
 
 	/**
 	 * 1.4.0：系統依核准規則「不用核准」代為核准的單（YSToolCaller::rule_ticket）：存檔 JSON 標 ys_by_rule＝true。
@@ -80,7 +86,7 @@ final class YSApprovalPreview {
 	 * @param mixed       $input       已驗證的輸入。
 	 * @param string      $backup_note 1.1.0：執行前備份的說明（YSPreBackup::plan()；空字串＝不加）。
 	 * @param string      $escalation  1.2.0：依輸入判成破壞性的原因（YSToolCaller::input_escalation()；空字串＝沒有）。
-	 * @return array{summary: string, alert: bool, json: string}
+	 * @return array{summary: string, alert: bool, json: string, stop?: \WP_Error} stop：工具說不要開這張單（NO_TICKET）。
 	 */
 	public static function build( \WP_Ability $ability, $input, string $backup_note = '', string $escalation = '' ): array {
 		$name = $ability->get_name();
@@ -104,6 +110,9 @@ final class YSApprovalPreview {
 			error_log( 'YS MCP：核准預覽 ' . $name . ' 拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			$raw     = new \WP_Error( 'preview_exception', '產生預覽時發生未預期的錯誤。' );
 			$blocked = 0;
+		}
+		if ( self::no_ticket( $raw ) ) {
+			return [ 'summary' => '', 'alert' => false, 'json' => '', 'stop' => $raw ];
 		}
 		$preview = self::with_escalation( self::with_backup_note( self::with_raw_html( self::normalize( $raw ), YSHtmlGuard::pending() ), $backup_note ), $escalation );
 		if ( null === $preview ) {
@@ -132,6 +141,16 @@ final class YSApprovalPreview {
 			'alert'   => self::is_alert( $preview ),
 			'json'    => is_string( $json ) ? $json : '',
 		];
+	}
+
+	/**
+	 * 1.6.0：工具的預覽是不是說「先不要開核准單」（NO_TICKET；純函式）。其他錯誤照舊開單，在單上寫沒有預覽。
+	 *
+	 * @param mixed $preview 工具回的預覽。
+	 */
+	public static function no_ticket( $preview ): bool {
+		$data = is_wp_error( $preview ) ? $preview->get_error_data() : null;
+		return is_array( $data ) && true === ( $data[ self::NO_TICKET ] ?? null );
 	}
 
 	/**
@@ -226,9 +245,9 @@ final class YSApprovalPreview {
 			];
 		}
 		$reason = self::cut( self::one_line( $reason ), 300 );
-		array_unshift( $preview['warnings'], '依這次的輸入算破壞性操作：' . $reason . '。這張單只有網站管理員能核准。' );
+		array_unshift( $preview['warnings'], $reason . '。這張單只有網站管理員能核准。' );
 		if ( '' === (string) $preview['summary'] ) {
-			$preview['summary'] = self::cut( '破壞性操作：' . $reason, self::MAX_SUMMARY );
+			$preview['summary'] = self::cut( $reason, self::MAX_SUMMARY );
 		}
 		$preview[ self::ADMIN_ONLY_KEY ] = true;
 		$preview[ self::REASON_KEY ]     = $reason;
@@ -254,9 +273,9 @@ final class YSApprovalPreview {
 				return '';
 			}
 			$reason = is_string( $data[ self::REASON_KEY ] ?? null ) ? trim( $data[ self::REASON_KEY ] ) : '';
-			return '' !== $reason ? self::cut( self::one_line( $reason ), 300 ) : '依這次的輸入算破壞性操作';
+			return '' !== $reason ? self::cut( self::one_line( $reason ), 300 ) : self::ESCALATED;
 		}
-		return ! empty( $row[ self::ADMIN_ONLY_KEY ] ) ? '依這次的輸入算破壞性操作' : '';
+		return ! empty( $row[ self::ADMIN_ONLY_KEY ] ) ? self::ESCALATED : '';
 	}
 
 	/**

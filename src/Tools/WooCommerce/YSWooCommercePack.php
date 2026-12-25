@@ -45,7 +45,7 @@ final class YSWooCommercePack extends YSAbstractPack {
 			// 0.4.0-beta.1：給 AI 的 WooCommerce 入門（initialize 在有 WooCommerce、沒有 YS CART 時提示先讀）。
 			'woocommerce-basics' => [ 'WooCommerce 入門', '動商品、訂單、優惠券之前先讀：商品類型、規格與變體、價格與庫存、訂單狀態、退款、優惠券、運送與稅、常見陷阱，附 YS MCP 工具與 WooCommerce 官方 abilities。' ],
 			// 1.4.0：批次上架與匯入（取代 CSV 匯入）。
-			'woocommerce-import' => [ 'WooCommerce 批次上架與匯入', '一次建立或更新很多商品、從 CSV 檔匯入（WooCommerce／WebToffee／自訂對應）、匯出改價再匯回、背景工作怎麼查，以及跟 WebToffee、WP All Import 的欄位對照。' ],
+			'woocommerce-import' => [ 'WooCommerce 批次上架與匯入', '一次建立或更新很多商品、從 Excel 或 CSV 檔匯入（WooCommerce／WebToffee／自訂對應）、匯出改價再匯回、背景工作怎麼查，以及跟 WebToffee、WP All Import 的欄位對照。' ],
 		];
 	}
 
@@ -386,7 +386,7 @@ final class YSWooCommercePack extends YSAbstractPack {
 				'validate'     => [ YSWooCouponTools::class, 'validate_upsert' ],
 			],
 			],
-			// 1.4.0：批次上架與匯入（列匯入、CSV 檔匯入、背景工作、批次改狀態）。
+			// 1.4.0：批次上架與匯入（列匯入、Excel 與 CSV 檔匯入、背景工作、批次改狀態）。
 			Import\YSWooImportTools::definitions(),
 			Import\YSWooImportFileTools::definitions(),
 			Import\YSWooBulkStatusTools::definitions()

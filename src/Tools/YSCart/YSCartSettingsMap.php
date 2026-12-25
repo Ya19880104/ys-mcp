@@ -299,6 +299,10 @@ final class YSCartSettingsMap {
 	 * @return array<string, mixed>|null
 	 */
 	public static function rule( string $key ): ?array {
+		if ( 0 === strpos( $key, YSCartPromotionMap::PREFIX ) ) {
+			$kind = substr( $key, strlen( YSCartPromotionMap::PREFIX ) );
+			return YSCartPromotionMap::has( $kind ) ? YSCartPromotionMap::rule( $kind ) : null; // 優惠的編輯表單；分類、品牌沒有定義。
+		}
 		if ( 0 !== strpos( $key, 'store_' ) ) {
 			return self::SECTIONS[ $key ] ?? null;
 		}

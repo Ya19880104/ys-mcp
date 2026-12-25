@@ -132,6 +132,21 @@ final class YSCartProductTools {
 	/* ───────────── 新增 ───────────── */
 
 	/**
+	 * product-create 的開單前驗證：商品與每個規格的特價期間（規格連重量、成本）有沒有寫錯。其他檢查在 plan_create()。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function validate_create( $input = null ) {
+		$input = is_array( $input ) ? $input : [];
+		$bad   = YSCartSalePeriod::problem( $input, '商品的' );
+		foreach ( (array) ( $input['variants'] ?? [] ) as $v ) {
+			$bad = $bad ?? self::new_variant_problem( (array) $v, self::attr_text( (array) ( $v['attributes'] ?? [] ) ) );
+		}
+		return $bad ?? true;
+	}
+
+	/**
 	 * product-create：一律存成草稿（按「儲存草稿」）。
 	 *
 	 * @param mixed $input 輸入。
@@ -153,15 +168,14 @@ final class YSCartProductTools {
 		$since  = [ YSCartImportRunner::max_product_id(), (string) current_time( 'mysql' ) ];
 		$result = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $changes, $media ) {
-				return YSCartFormOps::submit_form(
+				return YSCartProductForm::submit(
 					$s,
-					'admin.php?page=' . YSCartEnv::PAGE_PRODUCTS . '&action=new',
-					self::MATCH,
+					0,
+					$changes,
 					static function ( YSCartForm $form ) use ( $changes, $media ) {
 						$ok = YSCartFormOps::apply( $form, $changes, null, self::HIDDEN_OK );
 						return is_wp_error( $ok ) ? $ok : self::apply_media( $form, $media );
-					},
-					[ 'save_draft', '1' ]
+					}
 				);
 			}
 		);
@@ -186,7 +200,7 @@ final class YSCartProductTools {
 		}
 		$payload = self::payload( $id );
 		$payload['created']  = true;
-		$payload['warnings'] = self::redirect_warnings( $result['query'] );
+		$payload['warnings'] = array_merge( self::redirect_warnings( $result['query'] ), array_filter( [ $result['short'] ] ) );
 		$payload['media']    = self::media_report( $media );
 		self::log( $id, '新增商品（草稿）', [ 'title' => $changes['title'] ?? '' ] );
 		return $payload;
@@ -258,6 +272,10 @@ final class YSCartProductTools {
 				return $bad;
 			}
 		}
+		$bad = YSCartSalePeriod::problem( $input, '商品的' );
+		if ( null !== $bad ) {
+			return $bad;
+		}
 		foreach ( [ 'price', 'sale_price', 'sale_price_from', 'sale_price_to', 'stock_qty' ] as $key ) {
 			if ( array_key_exists( $key, $input ) && null !== $input[ $key ] ) {
 				// 金額送正規化後的值（上面已檢查過位數），不送原始字串。
@@ -294,8 +312,9 @@ final class YSCartProductTools {
 	 * @return true|\WP_Error
 	 */
 	public static function validate_update( $input = null ) {
-		$plan = self::plan_common( is_array( $input ) ? $input : [], true );
-		return is_wp_error( $plan ) ? $plan : true;
+		$input = is_array( $input ) ? $input : [];
+		$plan  = self::plan_common( $input, true );
+		return is_wp_error( $plan ) ? $plan : ( YSCartProductForm::status_problem( (int) ( $input['product_id'] ?? 0 ) ) ?? true );
 	}
 
 	/**
@@ -325,18 +344,17 @@ final class YSCartProductTools {
 		$changes = $plan['changes'];
 		$result  = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $id, $changes, $media ) {
-				$res = YSCartFormOps::submit_form(
+				$res = YSCartProductForm::submit(
 					$s,
-					self::edit_path( $id ),
-					self::MATCH,
+					$id,
+					$changes,
 					static function ( YSCartForm $form ) use ( $id, $changes, $media ) {
 						if ( (string) $id !== (string) $form->value( 'product_id' ) ) {
 							return new \WP_Error( 'ys_mcp_yscart_form_missing', '後台編輯頁開的不是這個商品。' );
 						}
 						$ok = YSCartFormOps::apply( $form, $changes, null, self::HIDDEN_OK );
 						return is_wp_error( $ok ) ? $ok : self::apply_media( $form, $media );
-					},
-					null
+					}
 				);
 				if ( is_wp_error( $res ) ) {
 					return $res;
@@ -369,11 +387,11 @@ final class YSCartProductTools {
 		if ( null !== $recheck ) {
 			$rest = array_diff( array_keys( $changes ), array_keys( $old ) );
 			$tail = ( [] === $rest && [] === $media ? '' : '這次其他欄位（' . implode( '、', array_slice( array_merge( $rest, [] === $media ? [] : [ 'image／gallery' ] ), 0, 10 ) ) . '）的修改' . ( null === $halt ? '已經存了' : '可能已經存了' ) . '，沒有還原，請用 yscart-product-get 確認。' )
-				. ( null === $halt ? '' : 'YS CART 這次送出停在半路（' . mb_substr( $halt['text'], 0, 60 ) . '），其他部分可能只寫了一部分，請先重讀核對，不要直接再送一次。' );
+				. ( null === $halt ? '' : 'YS CART 這次送出停在半路（' . mb_substr( $halt['text'], 0, 60 ) . '），其他部分可能只寫了一部分，請先重讀核對，不要直接再送一次。' ) . $result['short'];
 			return '' === $tail ? $recheck : new \WP_Error( $recheck->get_error_code(), $recheck->get_error_message() . $tail, $recheck->get_error_data() );
 		}
 		if ( null !== $halt ) {
-			return self::halt_error( $halt, '修改商品', 'yscart-product-get（頁籤用 yscart-product-tabs-get）' );
+			return self::halt_error( $halt, '修改商品', 'yscart-product-get（頁籤用 yscart-product-tabs-get）', $result['short'] );
 		}
 		$payload = self::payload( $id );
 		// YS CART 3.0.5 起，庫存可能為了不蓋掉存檔期間的訂單扣量而沒有套用（其他欄位照存）：不算失敗、不重送，另外回報。
@@ -382,7 +400,7 @@ final class YSCartProductTools {
 		$readback            = YSCartDescriptionReadback::apply( is_array( $result['readback'] ?? null ) ? $result['readback'] : null, $id, $changes ); // 描述看資料庫（表單顯示值不準）。
 		unset( $readback['lists'] ); // 1.5.0：只給設定比對用。
 		$payload['readback'] = null === $stock || ! is_array( $readback ) ? $readback : self::readback_without_stock( $readback );
-		$payload['warnings'] = array_merge( (array) ( $plan['warnings'] ?? [] ), self::redirect_warnings( $result['query'] ) );
+		$payload['warnings'] = array_merge( (array) ( $plan['warnings'] ?? [] ), self::redirect_warnings( $result['query'] ), array_filter( [ $result['short'] ] ) );
 		$payload['media']    = self::media_report( $media );
 		$log                 = [ 'fields' => $payload['changed'] ];
 		if ( null !== $stock ) {
@@ -425,7 +443,7 @@ final class YSCartProductTools {
 	 */
 	public static function validate_variants( $input = null ) {
 		$plan = self::plan_variants( is_array( $input ) ? $input : [] );
-		return is_wp_error( $plan ) ? $plan : true;
+		return is_wp_error( $plan ) ? $plan : ( YSCartProductForm::status_problem( (int) $plan['product']->id ) ?? true );
 	}
 
 	/**
@@ -455,7 +473,7 @@ final class YSCartProductTools {
 		foreach ( $plan['add'] as $i => $v ) {
 			$rows[]  = [
 				'label' => '新增規格',
-				'value' => self::attr_text( (array) $v['attributes'] ) . '：' . ( in_array( $i, $plan['same_price'], true ) ? '價格同商品 ' : '價格 ' ) . YSCartFormOps::show( $v['price'] ?? null ) . '、特價 ' . YSCartFormOps::show( $v['sale_price'] ?? null ) . '、庫存 ' . YSCartFormOps::show( $v['stock_qty'] ?? -1 ),
+				'value' => self::attr_text( (array) $v['attributes'] ) . '：' . ( in_array( $i, $plan['same_price'], true ) ? '價格同商品 ' : '價格 ' ) . YSCartFormOps::show( $v['price'] ?? null ) . '、特價 ' . YSCartFormOps::show( $v['sale_price'] ?? null ) . YSCartImportNew::period( $v ) . '、庫存 ' . YSCartFormOps::show( $v['stock_qty'] ?? -1 ) . YSCartImportNew::extras( $v ),
 				'tone'  => 'warning',
 			];
 			$parts[] = '新增 ' . self::attr_text( (array) $v['attributes'] );
@@ -489,17 +507,16 @@ final class YSCartProductTools {
 		$id     = (int) $plan['product']->id;
 		$result = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $id, $plan ) {
-				return YSCartFormOps::submit_form(
+				return YSCartProductForm::submit(
 					$s,
-					self::edit_path( $id ),
-					self::MATCH,
+					$id,
+					[],
 					static function ( YSCartForm $form ) use ( $id, $plan ) {
 						if ( (string) $id !== (string) $form->value( 'product_id' ) ) {
 							return new \WP_Error( 'ys_mcp_yscart_form_missing', '後台編輯頁開的不是這個商品。' );
 						}
 						return self::apply_variant_plan( $form, $plan );
-					},
-					null
+					}
 				);
 			}
 		);
@@ -511,11 +528,11 @@ final class YSCartProductTools {
 			$halt = self::form_halt( $result );
 			if ( null !== $halt ) {
 				YSCartPageCache::product( $id ); // 1.4.7：可能已經寫了一部分，照樣清。
-				return self::halt_error( $halt, '修改規格', 'yscart-product-get（看 variants）' );
+				return self::halt_error( $halt, '修改規格', 'yscart-product-get（看 variants）', $result['short'] );
 			}
 			return YSCartFormOps::refused( $result['notices'], '修改規格', 'YS CART 沒有儲存這次規格修改。' );
 		}
-		$warnings = self::redirect_warnings( $result['query'] );
+		$warnings = array_merge( self::redirect_warnings( $result['query'] ), array_filter( [ $result['short'] ] ) );
 		$payload  = self::payload( $id );
 		$payload['warnings'] = $warnings;
 		$payload['summary']  = [
@@ -1127,6 +1144,10 @@ final class YSCartProductTools {
 			if ( [] === $fields ) {
 				return new \WP_Error( 'ys_mcp_invalid_input', "規格 #{$vid} 沒有要改的欄位（可改 price、sale_price、cost_price、sku、sale_price_from、sale_price_to、weight；庫存用 yscart-product-stock-update）。" );
 			}
+			$bad = YSCartSalePeriod::problem( $fields, "規格 #{$vid}「{$current[ $vid ]->label}」的", (array) $current[ $vid ] );
+			if ( null !== $bad ) {
+				return $bad;
+			}
 			// 0.3.0-beta.10：修改的規格欄位（sku 這類前台與信件看得到）也跑不安全 HTML 檢查，跟這個規格原本的值比。
 			$old = [];
 			foreach ( array_keys( $fields ) as $k ) {
@@ -1168,7 +1189,7 @@ final class YSCartProductTools {
 				return new \WP_Error( 'ys_mcp_invalid_input', '新增的規格要為每個屬性都給值：' . implode( '、', array_keys( $attrs ) ) . '。' );
 			}
 			// 新增規格的金額在計畫裡就檢查並正規化，核准畫面顯示的就是會送出的值。
-			foreach ( [ 'price', 'sale_price' ] as $money ) {
+			foreach ( [ 'price', 'sale_price', 'cost_price' ] as $money ) {
 				if ( ! array_key_exists( $money, $item ) ) {
 					continue;
 				}
@@ -1178,7 +1199,7 @@ final class YSCartProductTools {
 				}
 				$item[ $money ] = self::money_form_value( $item[ $money ], YSCartEnv::money_decimals() );
 			}
-			$price = self::new_variant_price( $item['price'] ?? null, $base, (string) ( $item['sale_price'] ?? '' ), self::attr_text( $map ) );
+			$price = self::new_variant_problem( $item, self::attr_text( $map ) ) ?? self::new_variant_price( $item['price'] ?? null, $base, (string) ( $item['sale_price'] ?? '' ), self::attr_text( $map ) );
 			if ( is_wp_error( $price ) ) {
 				return $price;
 			}
@@ -1363,13 +1384,13 @@ final class YSCartProductTools {
 				return new \WP_Error( 'ys_mcp_invalid_input', '有兩個規格的屬性組合一樣：' . self::attr_text( $map ) . '。' );
 			}
 			$seen[ $key ] = true;
-			foreach ( [ 'price', 'sale_price' ] as $money ) {
+			foreach ( [ 'price', 'sale_price', 'cost_price' ] as $money ) {
 				$bad = self::money_input_error( $v[ $money ] ?? null, "規格的 {$money}", YSCartEnv::money_decimals() );
 				if ( null !== $bad ) {
 					return $bad;
 				}
 			}
-			$price = self::new_variant_price( $v['price'] ?? null, $base, (string) ( $v['sale_price'] ?? '' ), self::attr_text( $map ) );
+			$price = self::new_variant_problem( $v, self::attr_text( $map ) ) ?? self::new_variant_price( $v['price'] ?? null, $base, (string) ( $v['sale_price'] ?? '' ), self::attr_text( $map ) );
 			if ( is_wp_error( $price ) ) {
 				return $price;
 			}
@@ -1380,6 +1401,15 @@ final class YSCartProductTools {
 			$fields[ "variants[{$j}][sale_price]" ]               = self::money_form_value( $v['sale_price'] ?? null, YSCartEnv::money_decimals() );
 			$fields[ "variants[{$j}][sku]" ]                      = (string) ( $v['sku'] ?? '' );
 			$fields[ "variants[{$j}][stock_qty]" ]                = isset( $v['stock_qty'] ) ? (string) (int) $v['stock_qty'] : '-1';
+			// 1.6.0：檔案匯入的新規格把特價期間、重量、成本跟特價一起送（YS CART 建立規格的那一次存檔就收）；分兩次存，中間那段時間特價會馬上生效。
+			foreach ( [ 'sale_price_from', 'sale_price_to', 'weight' ] as $k ) {
+				if ( '' !== (string) ( $v[ $k ] ?? '' ) ) {
+					$fields[ "variants[{$j}][{$k}]" ] = (string) $v[ $k ];
+				}
+			}
+			if ( '' !== (string) ( $v['cost_price'] ?? '' ) ) {
+				$fields[ "variants[{$j}][cost_price]" ] = self::money_form_value( $v['cost_price'], YSCartEnv::money_decimals() );
+			}
 			$rows[] = $map;
 			++$j;
 		}
@@ -1736,12 +1766,13 @@ final class YSCartProductTools {
 	 * @param array{saved: bool, part: string, text: string} $halt   form_halt()。
 	 * @param string                                          $what   做什麼（新增商品、修改商品、修改規格、修改商品頁籤）。
 	 * @param string                                          $reread 重讀用的工具（例：yscart-product-get）。
+	 * @param string                                          $more   接在後面的說明（YSCartProductForm::submit() 的 short）。
 	 */
-	public static function halt_error( array $halt, string $what, string $reread ): \WP_Error {
+	public static function halt_error( array $halt, string $what, string $reread, string $more = '' ): \WP_Error {
 		$head = $halt['saved']
 			? 'YS CART 回報這次' . $what . '時商品本體（名稱、描述等主欄位）已儲存，但' . ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好，或停在半路沒有寫完'
 			: 'YS CART 回報這次' . $what . '的結果待確認（可能已經寫入，也可能沒有）';
-		return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '（YS CART：' . mb_substr( $halt['text'], 0, 160 ) . '）。請先用 ' . $reread . ' 重讀核對，不要直接再送一次。' );
+		return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '（YS CART：' . mb_substr( $halt['text'], 0, 160 ) . '）。請先用 ' . $reread . ' 重讀核對，不要直接再送一次。' . $more );
 	}
 
 	/**
@@ -1802,6 +1833,27 @@ final class YSCartProductTools {
 			return new \WP_Error( 'ys_mcp_yscart_price_required', "規格「{$name}」的特價 {$sale} 比商品的價格 {$base} 高，又沒有給 price。請一起給 price。" );
 		}
 		return $base;
+	}
+
+	/**
+	 * 新增的規格帶的特價期間、重量、成本有沒有寫錯：開核准單之前就要擋。
+	 *
+	 * @param array<string, mixed> $v    規格。
+	 * @param string               $name 規格名稱（訊息用）。
+	 */
+	private static function new_variant_problem( array $v, string $name ): ?\WP_Error {
+		$bad = YSCartSalePeriod::problem( $v, "規格「{$name}」的" );
+		if ( null !== $bad ) {
+			return $bad;
+		}
+		$given = array_filter( array_intersect_key( $v, array_flip( [ 'weight', 'cost_price' ] ) ), static fn( $x ): bool => null !== $x && '' !== $x );
+		if ( isset( $given['weight'] ) && ( ! is_numeric( $given['weight'] ) || (float) $given['weight'] < 0 ) ) {
+			return new \WP_Error( 'ys_mcp_invalid_input', "規格「{$name}」的重量（weight）「" . YSCartForm::scalar( $given['weight'] ) . '」要是 0 以上的數字。請改好再送。' );
+		}
+		if ( isset( $given['cost_price'] ) && ! YSCartImportSite::costs() ) {
+			return new \WP_Error( 'ys_mcp_invalid_input', "規格「{$name}」帶了成本（cost_price），這個網站沒有開成本功能，商品頁沒有這一欄，存不進去。請拿掉 cost_price，或先到 YS CART 後台開啟成本功能。" );
+		}
+		return null;
 	}
 
 	/**

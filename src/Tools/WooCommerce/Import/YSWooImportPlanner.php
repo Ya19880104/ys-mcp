@@ -96,7 +96,8 @@ final class YSWooImportPlanner {
 	 * 工具參數 → 選項。
 	 *
 	 * @param mixed $input 輸入。
-	 * @return array{match_by: string, on_existing: string, on_missing: string, update_fields: string[]|null, create_missing_terms: bool, on_price_conflict: string}
+	 * @return array{match_by: string, on_existing: string, on_missing: string, update_fields: string[]|null, create_missing_terms: bool, on_price_conflict: string, format: string}
+	 *         format：檔案匯入的格式（跟著工作存；不是檔案匯入時是空字串）。custom 的列多看幾件事（YSWooImportStoreSheet）。
 	 */
 	public static function options( $input ): array {
 		$input  = is_array( $input ) ? $input : [];
@@ -111,6 +112,7 @@ final class YSWooImportPlanner {
 			'update_fields'        => $fields,
 			'create_missing_terms' => ! empty( $input['create_missing_terms'] ),
 			'on_price_conflict'    => in_array( $input['on_price_conflict'] ?? '', self::PRICE_RULES, true ) ? (string) $input['on_price_conflict'] : 'error',
+			'format'               => in_array( $input['format'] ?? '', YSWooImportCsv::FORMATS, true ) ? (string) $input['format'] : '',
 		];
 	}
 
@@ -565,6 +567,7 @@ final class YSWooImportPlanner {
 		}
 
 		// 類型。
+		$shop = 'custom' === $opts['format'];
 		$type = null !== $product ? (string) $product->get_type() : 'simple';
 		if ( array_key_exists( 'type', $row ) ) {
 			$want = is_string( $row['type'] ) ? strtolower( trim( $row['type'] ) ) : '';
@@ -575,6 +578,8 @@ final class YSWooImportPlanner {
 			} else {
 				$type = $want;
 			}
+		} elseif ( $shop && null === $product && ! empty( $row['variations'] ) ) {
+			$type = 'variable'; // 店家的表格多半沒有類型欄：底下有規格的新商品就是可變商品。
 		}
 		if ( ! in_array( $type, self::TYPES, true ) ) {
 			$p['errors'][] = "商品 #{$p['product_id']} 的類型 {$type} 不支援匯入（只支援 " . implode( '、', self::TYPES ) . '）。';
@@ -595,6 +600,10 @@ final class YSWooImportPlanner {
 		// 一般欄位。
 		$errors   = [];
 		$warnings = [];
+		if ( $shop ) {
+			$apply = YSWooImportStoreSheet::auto_stock( $apply, 'variable' === $type );
+			$apply = YSWooImportStoreSheet::row( $apply, $product, '', $errors, $p['notes'] );
+		}
 		$props    = YSWooImportProps::product( $apply, $product, $type, $errors, $warnings );
 		if ( null === $product && ! isset( $props['status'] ) ) {
 			$props['status'] = 'draft';
@@ -740,14 +749,12 @@ final class YSWooImportPlanner {
 			$errors[] = 'status：綁定的 WordPress 帳號沒有權限上架商品（需要 ' . YSWooPermission::type_cap( 'publish_posts', 'product' ) . '）。';
 		}
 
-		// 一般欄位的前 → 後（顯示）。
-		foreach ( $props as $prop => $value ) {
-			$before = null !== $product ? self::prop_value( $product, $prop ) : '';
-			$after  = self::show( $value );
-			if ( null === $product || $before !== $after ) {
-				$p['changes'][] = [ $prop, $before, $after ];
-			}
+		if ( $shop ) {
+			$props = YSWooImportStoreSheet::stored( $props, $product, '', $warnings );
 		}
+
+		// 一般欄位的前 → 後（顯示）。
+		$p['changes'] = array_merge( $p['changes'], self::prop_changes( $product, $props ) );
 
 		$p['props']    = $props;
 		$p['errors']   = array_values( array_unique( array_merge( $p['errors'], $errors ) ) );
@@ -936,6 +943,9 @@ final class YSWooImportPlanner {
 				}
 			}
 			$ve    = [];
+			if ( 'custom' === $opts['format'] ) {
+				$fv = YSWooImportStoreSheet::row( YSWooImportStoreSheet::auto_stock( $fv, false ), $match, $label . '.', $ve, $p['notes'] );
+			}
 			$props = YSWooImportProps::variation( array_diff_key( $fv, [ 'image' => true, 'fields' => true ] ), $match, $label, $ve, $warnings );
 			if ( null === $match && ! isset( $props['status'] ) ) {
 				$props['status'] = 'publish';
@@ -977,6 +987,9 @@ final class YSWooImportPlanner {
 			if ( null === $match && ! isset( $props['regular_price'] ) ) {
 				$warnings[] = "{$label}：新的變體沒有 regular_price，前台不能購買。";
 			}
+			if ( 'custom' === $opts['format'] ) {
+				$props = YSWooImportStoreSheet::stored( $props, $match, $label . '.', $warnings );
+			}
 			$errors = array_merge( $errors, $ve );
 			if ( [] !== $ve ) {
 				continue;
@@ -996,6 +1009,8 @@ final class YSWooImportPlanner {
 				'image'  => $slots,
 				'fields' => $fields,
 				'live'   => null !== $match && 'publish' === $match->get_status(),
+				'name'   => self::variation_name( $match, (array) $values, $vsku ),
+				'changes' => self::prop_changes( $match, $props ),
 			];
 		}
 		if ( $created + $updated > 0 ) {
@@ -1147,6 +1162,45 @@ final class YSWooImportPlanner {
 			return '';
 		}
 		return self::show( $product->{$getter}( 'edit' ) );
+	}
+
+	/**
+	 * 屬性要改的：前 → 後（一樣的不列）。
+	 *
+	 * @param \WC_Product|null     $product 商品或變體（null＝新的）。
+	 * @param array<string, mixed> $props   要寫的屬性。
+	 * @return array<int, array{0: string, 1: string, 2: string}>
+	 */
+	private static function prop_changes( ?\WC_Product $product, array $props ): array {
+		$out = [];
+		foreach ( $props as $prop => $value ) {
+			$before = null !== $product ? self::prop_value( $product, $prop ) : '';
+			$after  = self::show( $value );
+			if ( null === $product || $before !== $after ) {
+				$out[] = [ $prop, $before, $after ];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 變體的稱呼（給人看）：屬性的值「紅 / M」；沒有就用貨號。
+	 *
+	 * @param \WC_Product|null      $match  既有的變體。
+	 * @param array<string, string> $values 這一列給的屬性值。
+	 * @param string                $sku    這一列給的貨號。
+	 */
+	private static function variation_name( ?\WC_Product $match, array $values, string $sku ): string {
+		if ( [] === $values && $match instanceof \WC_Product_Variation ) {
+			$name = str_replace( ', ', ' / ', wp_strip_all_tags( (string) wc_get_formatted_variation( $match, true, false ) ) );
+			$sku  = '' !== $sku ? $sku : (string) $match->get_sku( 'edit' );
+		} else {
+			$name = implode( ' / ', array_map( static fn( string $one ): string => '' === $one ? '任何' : $one, $values ) );
+		}
+		if ( '' === trim( $name ) ) {
+			$name = '' !== $sku ? $sku : '#' . ( null !== $match ? $match->get_id() : 0 );
+		}
+		return mb_substr( $name, 0, 80 );
 	}
 
 	/**

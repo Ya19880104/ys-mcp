@@ -182,7 +182,7 @@ final class YSConsolePage {
 	 */
 	public static function tabs_nav( string $active ): string {
 		$pending = YSApprovalRepository::count_pending();
-		$out     = '<nav class="ysca-tabs ysca-tabs--navigation" aria-label="' . esc_attr( 'MCP 主控台分頁' ) . '">';
+		$out     = '<nav class="ysca-tabs ysca-tabs--navigation ys-mcp-tabs" aria-label="' . esc_attr( 'MCP 主控台分頁' ) . '">';
 		foreach ( self::TABS as $key => $label ) {
 			$on    = $active === $key;
 			$badge = 'approvals' === $key && $pending > 0 ? ' <span class="ysca-badge ysca-badge--warning">' . esc_html( (string) $pending ) . '</span>' : '';

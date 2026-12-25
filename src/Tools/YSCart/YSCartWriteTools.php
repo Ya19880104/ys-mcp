@@ -106,7 +106,7 @@ final class YSCartWriteTools {
 	 *
 	 * 規則：只收單一規格商品；金額是 0 以上、位數不超過商店幣別的數字（新台幣整數元；YS CART 3.0.2 起美元可到分）；特價 0 不收（YS CART 視為沒有特價，
 	 * 取消特價要傳 null）；特價不得高於原價（以改完後的原價、特價比較）；特價期間 YYYY-MM-DD，起日存 00:00:00、迄日存 23:59:59
-	 * （與後台存檔同一個規則），起日不得晚於迄日。
+	 * （與後台存檔同一個規則），起日不得晚於迄日（YSCartSalePeriod；這次沒有送日期的不看）。
 	 *
 	 * @param array<string, mixed> $input   輸入（只看 price、sale_price、sale_price_from、sale_price_to 有沒有送）。
 	 * @param object               $product 目前的商品列。
@@ -143,19 +143,14 @@ final class YSCartWriteTools {
 				$data['sale_price'] = $amount;
 			}
 		}
-		foreach ( [ 'sale_price_from' => false, 'sale_price_to' => true ] as $key => $is_end ) {
-			if ( ! array_key_exists( $key, $input ) ) {
-				continue;
+		$bad = YSCartSalePeriod::problem( $input, '商品的', (array) $product );
+		if ( null !== $bad ) {
+			return $bad;
+		}
+		foreach ( [ 'sale_price_from' => ' 00:00:00', 'sale_price_to' => ' 23:59:59' ] as $key => $time ) {
+			if ( array_key_exists( $key, $input ) ) {
+				$data[ $key ] = null === $input[ $key ] || '' === $input[ $key ] ? null : $input[ $key ] . $time;
 			}
-			$value = $input[ $key ];
-			if ( null === $value || '' === $value ) {
-				$data[ $key ] = null;
-				continue;
-			}
-			if ( ! YSCartEnv::valid_date( $value ) ) {
-				return new \WP_Error( 'ys_mcp_yscart_sale_dates', "{$key} 要是 YYYY-MM-DD（網站時區）或 null。" );
-			}
-			$data[ $key ] = $value . ( $is_end ? ' 23:59:59' : ' 00:00:00' );
 		}
 		if ( [] === $data ) {
 			return new \WP_Error( 'ys_mcp_yscart_nothing_to_change', '沒有要改的欄位：至少給 price、sale_price、sale_price_from、sale_price_to 其中一個。' );
@@ -168,9 +163,6 @@ final class YSCartWriteTools {
 		}
 		$from = array_key_exists( 'sale_price_from', $data ) ? $data['sale_price_from'] : ( $product->sale_price_from ?? null );
 		$to   = array_key_exists( 'sale_price_to', $data ) ? $data['sale_price_to'] : ( $product->sale_price_to ?? null );
-		if ( is_string( $from ) && '' !== $from && is_string( $to ) && '' !== $to && $from > $to ) {
-			return new \WP_Error( 'ys_mcp_yscart_sale_dates', '特價期間的起日不能晚於迄日。' );
-		}
 
 		if ( null !== $price && 0.0 === (float) $price ) {
 			$warnings[] = '原價是 0 元：沒有特價時顧客可以免費購買。';
@@ -712,7 +704,7 @@ final class YSCartWriteTools {
 	 * @param array<string, ?string> $data 欄位。
 	 * @return true|\WP_Error
 	 */
-	private static function save( int $id, array $data ) {
+	public static function save( int $id, array $data ) {
 		$uncertain = '\YangSheep\Ecommerce\Services\Projection\YSCatalogMutationUncertain';
 		try {
 			$ok = YSProduct::update( $id, $data );

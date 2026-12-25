@@ -509,6 +509,215 @@ code.ys-mcp-nowrap {
 	background: var(--ysca-card, #fff);
 }
 
+/* 分頁列，窄螢幕：放不下就換行。原本要左右滑，最後一個分頁和待核准數在畫面外（1.6.0） */
+@media (max-width: 782px) {
+	.ys-mcp-screen .ys-mcp-tabs.ysca-tabs {
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+	.ys-mcp-screen .ys-mcp-tabs .ysca-tab {
+		padding: 0 10px;
+	}
+}
+
+/* 窄螢幕：一張單一塊，編號與狀態在最上面，接著是內容，按鈕在最下面，不用左右捲（1.6.0）。
+   1100：左邊選單展開時，這張表要到這個寬度才放得下。 */
+@media (max-width: 1100px) {
+	.ys-mcp-approvals,
+	.ys-mcp-approvals > tbody,
+	.ys-mcp-approvals > tbody > .ys-mcp-detail-row:not([hidden]),
+	.ys-mcp-approvals > tbody > .ys-mcp-detail-row > td {
+		display: block;
+	}
+	.ys-mcp-approvals > thead {
+		display: none;
+	}
+	.ys-mcp-approvals > tbody > tr:not(.ys-mcp-detail-row) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 8px 12px;
+		padding: 14px;
+		border-bottom: 1px solid var(--ysca-line);
+	}
+	.ys-mcp-approvals > tbody > tr.is-expanded {
+		border-bottom-color: transparent;
+	}
+	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > td {
+		grid-column: 1 / -1;
+		order: 2;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+	}
+	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > .ys-mcp-approval-id {
+		grid-column: 1;
+		order: 0;
+	}
+	/* 狀態只有徽章時跟編號同一行；有備份或附註時文字也放得下 */
+	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > .ys-mcp-approval-state {
+		grid-column: 2;
+		order: 0;
+		max-width: 60vw;
+		text-align: right;
+	}
+	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > .ys-mcp-approval-content {
+		order: 1;
+	}
+	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > .ys-mcp-approval-act {
+		order: 3;
+	}
+	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > td[data-label] {
+		display: grid;
+		grid-template-columns: 44px minmax(0, 1fr);
+		column-gap: 12px;
+	}
+	.ys-mcp-approvals > tbody > tr > td[data-label]::before {
+		content: attr(data-label);
+		grid-row: 1 / span 4;
+		color: var(--ysca-muted);
+		font-size: 13px;
+	}
+	.ys-mcp-approvals > tbody > tr > td[data-label] > br {
+		display: none;
+	}
+	.ys-mcp-approvals > tbody > tr > td[data-label] > * {
+		grid-column: 2;
+		justify-self: start;
+	}
+	.ys-mcp-approval-summary,
+	.ys-mcp-approval-warnings {
+		max-width: none;
+	}
+	.ys-mcp-approval-act .ys-mcp-decide .ysca-btn {
+		flex: 1 1 120px;
+		max-width: 240px;
+		min-height: 44px;
+	}
+	/* 還沒有訊息的狀態欄不佔位（不然「拒絕」會比「核准」窄）；不用 display:none，螢幕閱讀器才讀得到之後的訊息 */
+	.ys-mcp-approval-act .ys-mcp-decide {
+		position: relative;
+	}
+	.ys-mcp-approval-act .ys-mcp-decide > .ys-mcp-status:empty {
+		position: absolute;
+	}
+	.ys-mcp-approval-act .ys-mcp-decide > small,
+	.ys-mcp-approval-act .ys-mcp-decide > .ys-mcp-status:not(:empty) {
+		flex: 1 1 100%;
+	}
+	.ys-mcp-detail-row > td {
+		padding: 0 14px 14px;
+	}
+	.ys-mcp-detail-panel {
+		padding: 12px;
+	}
+	/* 展開的內容：欄名在上、值在下，值有整個寬度 */
+	.ys-mcp-detail-row .ys-mcp-human-preview__rows,
+	.ys-mcp-detail-row .ys-mcp-human-preview__rows tbody,
+	.ys-mcp-detail-row .ys-mcp-human-preview__rows tr {
+		display: block;
+	}
+	.ys-mcp-detail-row .ys-mcp-human-preview__rows tr {
+		border-bottom: 1px solid var(--ysca-line);
+	}
+	.ys-mcp-detail-row .ys-mcp-human-preview__rows tr:last-child {
+		border-bottom: 0;
+	}
+	.ys-mcp-detail-row .ysca-table.ys-mcp-human-preview__rows tbody > tr > * {
+		display: block;
+		width: auto;
+		padding: 0 12px 10px;
+		border: 0;
+		overflow-wrap: anywhere;
+	}
+	.ys-mcp-detail-row .ysca-table.ys-mcp-human-preview__rows tbody > tr > th {
+		padding: 10px 12px 2px;
+	}
+}
+
+/* 手機上放不下的表格（ys-mcp-admin.js 量過才加 .ys-mcp-stack）：一列一塊，第一欄當標題，其餘每一格前面寫欄名（1.6.0） */
+.ys-mcp-stack,
+.ys-mcp-stack > tbody {
+	display: block;
+}
+.ys-mcp-stack > thead {
+	display: none;
+}
+.ys-mcp-stack > tbody > tr {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 8px 12px;
+	padding: 14px;
+	border-bottom: 1px solid var(--ysca-line);
+}
+.ys-mcp-stack > tbody > tr:last-child {
+	border-bottom: 0;
+}
+.ys-mcp-stack.ysca-table.ys-admin-table--compact > tbody > tr > * {
+	position: relative;
+	display: block;
+	grid-column: 1 / -1;
+	width: auto;
+	min-width: 0;
+	max-width: none;
+	padding: 0;
+	border: 0;
+	overflow-wrap: anywhere;
+	text-align: left;
+	white-space: normal;
+}
+.ys-mcp-stack.ysca-table.ys-admin-table--compact > tbody > tr > [data-label] {
+	min-height: 22px;
+	padding-left: 104px;
+}
+.ys-mcp-stack > tbody > tr > [data-label]::before {
+	content: attr(data-label);
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 92px;
+	color: var(--ysca-muted);
+	font-size: 13px;
+	font-weight: 400;
+}
+/* 小字自己一行就好，前面的 <br> 不再多空一行；標籤放不下可以折行 */
+.ys-mcp-stack small {
+	display: block;
+}
+.ys-mcp-stack br:has(+ small) {
+	display: none;
+}
+.ys-mcp-stack .ys-mcp-tag {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+/* 勾選欄放在標題右邊；表頭只留「全選」 */
+.ys-mcp-stack.ysca-table.ys-admin-table--compact > tbody > tr > .ys-mcp-col-pick {
+	grid-column: 2;
+	grid-row: 1;
+}
+.ys-mcp-stack.ysca-table.ys-admin-table--compact > tbody > tr > .ys-mcp-col-pick + td {
+	grid-column: 1;
+	grid-row: 1;
+}
+.ys-mcp-stack > thead:has(.ys-mcp-col-pick),
+.ys-mcp-stack > thead:has(.ys-mcp-col-pick) > tr {
+	display: block;
+}
+.ys-mcp-stack > thead > tr > th:not(.ys-mcp-col-pick) {
+	display: none;
+}
+.ys-mcp-stack.ysca-table > thead > tr > .ys-mcp-col-pick {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	width: auto;
+	padding: 10px 14px;
+}
+.ys-mcp-stack > thead > tr > .ys-mcp-col-pick::before {
+	content: '全選這一頁';
+}
+
 /* 全站的代理：勾選欄與批次操作列（1.2.2） */
 .ys-mcp-col-pick {
 	width: 36px;
@@ -638,6 +847,11 @@ code.ys-mcp-nowrap {
 	cursor: default;
 }
 
+/* 開關說明裡有很長的網址路徑，320px 寬時要折得斷 */
+.ys-mcp-page .ys-admin-switch {
+	overflow-wrap: anywhere;
+}
+
 /* 表格裡的狀態標籤不換行（窄欄時「待核准」會被拆成兩行） */
 .ys-mcp-page .ysca-table .ysca-badge {
 	white-space: nowrap;
@@ -691,4 +905,120 @@ code.ys-mcp-nowrap {
 .ys-mcp-picker__item:focus-visible {
 	background: var(--ysca-primary-soft, #eef5ff);
 	outline: none;
+}
+
+/* 自訂欄位（1.6.0）：搜尋框、內容類型、搜尋鈕固定同一行；勾選放得下就接在後面，放不下自己一行 */
+.ys-mcp-fields__find {
+	display: grid;
+	grid-template-columns: minmax(0, 300px) minmax(0, 280px) auto 1fr;
+	align-items: center;
+	gap: 12px;
+}
+.ys-mcp-fields__find > .ysca-input,
+.ys-mcp-fields__find > .ysca-select {
+	width: 100%;
+	min-width: 0;
+	max-width: none;
+	margin: 0;
+}
+.ys-mcp-fields__find > .ysca-btn {
+	white-space: nowrap;
+}
+.ys-mcp-fields__internal {
+	display: inline-flex;
+	align-items: center;
+	justify-self: start;
+	gap: 8px;
+	min-height: 44px;
+}
+.ys-mcp-fields__internal input[type=checkbox] {
+	margin: 0;
+}
+
+/* 表格：控制項填滿自己那一欄，每一列的左右邊都對齊 */
+.ys-mcp-fields__table {
+	table-layout: fixed;
+}
+.ys-mcp-fields__table :is(th, td) {
+	box-sizing: border-box;
+	overflow-wrap: anywhere;
+}
+.ys-mcp-fields__table th:nth-child(1) { width: 21%; }
+.ys-mcp-fields__table th:nth-child(2) { width: 84px; }
+.ys-mcp-fields__table th:nth-child(3) { width: 21%; }
+.ys-mcp-fields__table th:nth-child(4) { width: 156px; }
+.ys-mcp-fields__table th:nth-child(6) { width: 20%; }
+.ys-mcp-fields__table :is(.ysca-select, .ysca-input, .ysca-textarea) {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	max-width: none;
+	margin: 0;
+}
+.ys-mcp-fields__table :is(.ysca-select, .ysca-input, .ysca-textarea):disabled {
+	background-color: var(--ysca-bg, #f8fafc);
+	color: var(--ysca-soft, #8a94a6);
+}
+.ys-mcp-fields__key code {
+	padding: 0;
+	background: none;
+	color: var(--ysca-text, #09090a);
+	font-size: 13px;
+}
+.ys-mcp-fields__table .ys-mcp-fields__note {
+	margin: 4px 0 0;
+	color: var(--ysca-muted);
+	font-size: 13px;
+}
+.ys-mcp-fields__type {
+	display: grid;
+	gap: 8px;
+}
+.ys-mcp-fields__type textarea {
+	min-height: 84px;
+}
+
+/* 窄螢幕：一個欄位一塊，名稱在左、內容在右，不用橫向捲動 */
+@media (max-width: 960px) {
+	.ys-mcp-fields__find {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+		gap: 8px;
+	}
+	.ys-mcp-fields__internal {
+		grid-column: 1 / -1;
+	}
+	.ys-mcp-fields__table,
+	.ys-mcp-fields__table tbody {
+		display: block;
+	}
+	.ys-mcp-fields__table thead {
+		display: none;
+	}
+	.ys-mcp-fields__table tbody tr {
+		display: block;
+		padding: 12px 14px;
+		border-bottom: 1px solid var(--ysca-line);
+	}
+	.ys-mcp-fields__table tbody tr:last-child {
+		border-bottom: 0;
+	}
+	.ys-mcp-fields__table.ysca-table.ys-admin-table--compact td {
+		display: grid;
+		grid-template-columns: 112px minmax(0, 1fr);
+		align-items: center;
+		gap: 12px;
+		padding: 5px 0;
+		border: 0;
+	}
+	.ys-mcp-fields__table td[data-label]::before {
+		content: attr(data-label);
+		color: var(--ysca-muted);
+		font-size: 13px;
+	}
+	.ys-mcp-fields__table.ysca-table.ys-admin-table--compact .ys-mcp-fields__key {
+		display: block;
+	}
+	.ys-mcp-fields__table td > input[type=hidden] {
+		display: none;
+	}
 }

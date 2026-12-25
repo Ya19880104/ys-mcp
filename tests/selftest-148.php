@@ -1056,7 +1056,7 @@ try {
 		);
 
 		/* ───── 8 每一支寫入工具都有歸類 ───── */
-		$t_quiet = [ 'order-status-update', 'order-trash', 'order-note-add', 'order-tracking-update', 'order-customer-update', 'order-delete', 'order-shipment-create', 'order-invoice-issue', 'invoice-refresh', 'customer-birthday-update', 'customer-tier-assign', 'product-create', 'product-duplicate', 'product-restore', 'product-delete', 'products-import', 'promotion-create' ];
+		$t_quiet = [ 'order-status-update', 'order-trash', 'order-note-add', 'order-tracking-update', 'order-customer-update', 'order-delete', 'order-shipment-create', 'order-invoice-issue', 'invoice-refresh', 'customer-birthday-update', 'customer-tier-assign', 'product-create', 'product-duplicate', 'product-restore', 'product-delete', 'products-import', 'products-import-file', 'import-job-cancel', 'promotion-create' ];
 		$t_item  = [ 'product-content-update', 'product-price-update', 'product-update', 'product-variants-update', 'product-stock-update', 'product-tabs-update' ];
 		$t_whole = [ 'product-status-update', 'product-trash', 'global-tabs-update', 'settings-update', 'custom-shipping-update', 'addon-write', 'category-save', 'category-delete', 'brand-save', 'brand-delete', 'promotion-update', 'promotion-set-active', 'promotion-delete' ];
 		$t_try(

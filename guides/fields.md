@@ -11,8 +11,9 @@
 | `module:<代稱>` | 自建模組在 `ys_mcp_register` 宣告的 `fields` | 模組可以宣告「輸入欄位」與計算（compute），見下面「模組的計算」。 |
 | `acf` | ACF 欄位群組裡、位置規則對得上這個物件的欄位 | 依欄位 key 寫入；格式見下面「值的格式」。 |
 | 其他 | 其他工具包加的（例 JetEngine） | 看各工具包的指引。 |
+| `site` | 別的外掛自己寫、沒有註冊的 meta，網站管理員在後台「MCP 系統設定 → 自訂欄位」開放的（1.6.0） | 只讀或可讀可改、`label`、型別由管理員設，見下面「管理員開放的欄位」。 |
 
-同一個 meta 鍵被幾個來源認領時只列一個：模組宣告 > ACF（與其他外掛）> 已註冊 meta。名稱相同但存在不同地方時，先列的用原名，後面的加前綴（`acf:`、`jet:`、`<模組代稱>:`）；**寫入請照 `fields-schema` 回的 `name`**，前綴也要帶。
+同一個 meta 鍵被幾個來源認領時只列一個：模組宣告 > ACF（與其他外掛）> 已註冊 meta > 管理員開放的。名稱相同但存在不同地方時，先列的用原名，後面的加前綴（`acf:`、`jet:`、`<模組代稱>:`、`site:`）；**寫入請照 `fields-schema` 回的 `name`**，前綴也要帶。
 
 ## 物件
 
@@ -74,6 +75,19 @@
 - **ACF 雙向關聯**（描述寫「ACF 雙向關聯」的文章、分類、使用者欄位）：寫入時 ACF 也會改對方物件的反向欄位，所以**這次加入和移除的每個對方，你都要能編輯**（文章要能編輯那篇、使用者要能編輯那個人、分類項目要能指派也能編輯），不然回 `ys_mcp_fields_invalid`。對方的反向欄位跟著一起還原。group、repeater、flexible 裡面有雙向關聯的，整個欄位只能讀（請在後台編輯）。
 - ACF 的 clone、icon picker、message 這類欄位只能讀或不列。WordPress、WooCommerce、Rank Math、Elementor、YS MCP 自己的內部 meta（`_wp_*`、`_price`、`_sku`、`rank_math_*`、`_elementor_*`…）不能用欄位工具改：價格用 woocommerce 工具，SEO 用 rankmath 工具。
 
+## 管理員開放的欄位
+
+來源是 `site` 的欄位，`name` 就是 meta 鍵，`label` 是管理員取的名稱。
+
+- 值照上面「值的格式」給，存回去時換成網站原本的存法：是／否照 `yes`／`no`、`1`／`0` 這類原本的寫法，日期照原本的格式（例 `20261231`）。
+- `writable: false` 時看 `readonly_reason`：管理員只開放讀取，或現有的值是陣列、整包資料、同一個欄位有好幾筆。存程式碼（CSS、JavaScript、PHP）的欄位只會開放讀取。
+- 整個網站的這個欄位都是文字、只有你要改的那一件存的是陣列時，那一件也只能讀。
+- 不能寫成陣列、JSON、序列化資料或金鑰，會回 `ys_mcp_fields_invalid`。
+- 使用者的欄位要綁定帳號能編輯其他使用者（`edit_users`）才能讀和改，本人看自己的也一樣；沒有這個權限時 `fields-schema` 不會列出來。
+- `_` 開頭的欄位，寫它的外掛有規定誰能改時照它的規定，權限不夠會列成 `writable: false`。
+- 陣列和 JSON 裡的電話、Email 沒有鍵名也會遮蔽，要看原值帶 `include_pii`。
+- 找不到要用的欄位時，請網站管理員到「MCP 系統設定 → 自訂欄位」開放；你不能自己開。密碼、金鑰、登入驗證與付款資料、商品變體的 `attribute_*`，以及 WordPress、WooCommerce、Rank Math、Elementor 內部用的欄位不能開放。
+
 ## 模組的計算
 
 模組宣告的欄位群組可以有：
@@ -89,6 +103,6 @@
 
 ## 和其他工具的分工
 
-- `post-meta-get`／`post-meta-update` 仍可用（只管已註冊的 meta）；ACF、模組宣告的欄位請用本指引的工具。
+- `post-meta-get`／`post-meta-update` 仍可用（只管已註冊的 meta）；ACF、模組宣告、管理員開放的欄位請用本指引的工具。
 - 有內容模型的類型（`content-models-list`）照內容模型的工具（`content-get`、`content-update`）寫；欄位層不取代它。
 - Rank Math 的 SEO 欄位、Elementor 的資料、WooCommerce 的價格庫存請用各自的工具包。

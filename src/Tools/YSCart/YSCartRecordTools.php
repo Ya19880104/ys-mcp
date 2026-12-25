@@ -145,6 +145,70 @@ final class YSCartRecordTools {
 	/* ───────────── 建立 ───────────── */
 
 	/**
+	 * 1.6.0：建立優惠的檢查（只讀）。讀過空白表單的才看得出欄位、選項、用不用得到；沒讀過的送出時照當下的表單檢查。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return true|\WP_Error
+	 */
+	public static function validate_create( $input = null ) {
+		$plan = self::plan_create( is_array( $input ) ? $input : [] );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$memo = self::memo( $plan['kind'], 0 );
+		return null === $memo ? true : ( YSCartPromotionCheck::error( $plan['kind'], self::with_schedule_mode( $memo['fields'], $plan['changes'] ), [], $memo ) ?? true );
+	}
+
+	/**
+	 * 1.6.0：建立優惠的核准單；沒讀過空白表單就不開（寫不出欄位叫什麼、沒給的會存成什麼）。
+	 *
+	 * @param mixed $input 輸入。
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	public static function preview_create( $input = null ) {
+		$plan = self::plan_create( is_array( $input ) ? $input : [] );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		$memo = self::memo( $plan['kind'], 0 );
+		return null === $memo ? self::read_first( $plan['kind'], 0 ) : YSCartPromotionCard::create( $plan['kind'], self::KINDS[ $plan['kind'] ]['label'], self::with_schedule_mode( $memo['fields'], $plan['changes'] ), $memo );
+	}
+
+	/**
+	 * 建立計畫（只讀）。
+	 *
+	 * @param array<string, mixed> $input 輸入。
+	 * @return array{kind: string, changes: array<string, mixed>}|\WP_Error
+	 */
+	private static function plan_create( array $input ) {
+		$kind = self::kind_of( $input, null );
+		if ( is_wp_error( $kind ) ) {
+			return $kind;
+		}
+		$changes = (array) ( $input['fields'] ?? [] );
+		// 0.3.0-beta.12：名稱、標題、說明（YSCartFormOps::TEXT_FIELDS）不看危險網址，其他欄位第 1 層不管鍵名都看。
+		$ok = YSCartFormOps::check_input( $changes, null, true );
+		if ( is_wp_error( $ok ) ) {
+			return $ok;
+		}
+		$clash = YSCartPromotionSchedule::conflict( $changes );
+		if ( null !== $clash ) {
+			return $clash;
+		}
+		$active = self::ACTIVE_FIELD[ $kind ] ?? 'is_active';
+		if ( ! empty( self::KINDS[ $kind ]['promotion'] ) ) {
+			if ( array_key_exists( $active, $changes ) && YSCartForm::truthy( $changes[ $active ] ) ) {
+				return new \WP_Error( 'ys_mcp_invalid_input', self::KINDS[ $kind ]['label'] . '建立時一律停用；確認內容後用 yscart-promotion-set-active 啟用（要核准）。' );
+			}
+			$changes[ $active ] = false;
+		}
+		return [
+			'kind'    => $kind,
+			'changes' => $changes,
+		];
+	}
+
+	/**
 	 * 建立（優惠、活動一律停用；分類、品牌照給的值）。
 	 *
 	 * @param mixed $input 輸入。
@@ -152,34 +216,23 @@ final class YSCartRecordTools {
 	 */
 	public static function create( $input = null ) {
 		$input = is_array( $input ) ? $input : [];
-		$kind  = self::kind_of( $input, null );
-		if ( is_wp_error( $kind ) ) {
-			return $kind;
+		$plan  = self::plan_create( $input );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
 		}
-		$def     = self::KINDS[ $kind ];
-		$changes = (array) ( $input['fields'] ?? [] );
-		// 0.3.0-beta.12：名稱、標題、說明（YSCartFormOps::TEXT_FIELDS）不看危險網址，其他欄位第 1 層不管鍵名都看。
-		$ok = YSCartFormOps::check_input( $changes, null, true );
-		if ( is_wp_error( $ok ) ) {
-			return $ok;
-		}
-		$active = self::ACTIVE_FIELD[ $kind ] ?? 'is_active';
-		if ( ! empty( $def['promotion'] ) ) {
-			if ( array_key_exists( $active, $changes ) && YSCartForm::truthy( $changes[ $active ] ) ) {
-				return new \WP_Error( 'ys_mcp_invalid_input', $def['label'] . '建立時一律停用；確認內容後用 yscart-promotion-set-active 啟用（要核准）。' );
-			}
-			$changes[ $active ] = false;
-		}
+		$kind       = $plan['kind'];
+		$changes    = $plan['changes'];
+		$def        = self::KINDS[ $kind ];
 		$max_before = self::max_id( $kind );
 		$floor      = (int) $max_before;
 		$path       = self::form_path( $kind, 0, $input );
 		$result     = YSCartAdminSession::with(
-			static function ( YSCartAdminSession $s ) use ( $path, $def, $changes ) {
+			static function ( YSCartAdminSession $s ) use ( $path, $def, $kind, $changes ) {
 				return YSCartFormOps::submit_form(
 					$s,
 					$path,
 					[ 'id' => $def['form'] ],
-					static fn( YSCartForm $form ) => YSCartFormOps::apply( $form, self::with_schedule_mode( $form, $changes ), null, self::HIDDEN_OK ),
+					static fn( YSCartForm $form ) => self::fill( $form, $kind, $changes, [], YSCartPromotionSeen::approved() ),
 					null
 				);
 			}
@@ -266,29 +319,33 @@ final class YSCartRecordTools {
 	 * @return true|\WP_Error
 	 */
 	public static function validate_update( $input = null ) {
-		$plan = self::plan_update( is_array( $input ) ? $input : [] );
+		$plan = self::plan_update( is_array( $input ) ? $input : [], true );
 		return is_wp_error( $plan ) ? $plan : true;
 	}
 
 	/**
-	 * 修改的預覽：每個欄位改前改後。
+	 * 修改的預覽：每個欄位改前改後（六種優惠寫後台畫面上的名稱，1.6.0）。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function preview_update( $input = null ) {
-		$plan = self::plan_update( is_array( $input ) ? $input : [] );
+		$plan = self::plan_update( is_array( $input ) ? $input : [], true );
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
-		$diff  = YSCartFormOps::diff_rows( $plan['changes'], $plan['expected'] );
 		$head  = self::KINDS[ $plan['kind'] ]['label'] . ' #' . $plan['id'] . '「' . (string) ( $plan['row'][ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) . '」';
 		$marks = YSCartRowMarks::wanted( $plan );
+		$state = [] !== $marks ? [ YSApprovalPreview::STATE_KEY => [ 'rows' => $marks ] ] : [];
+		if ( YSCartPromotionMap::has( $plan['kind'] ) ) {
+			return array_merge_recursive( YSCartPromotionCard::update( $plan, $head ), $state );
+		}
+		$diff = YSCartFormOps::diff_rows( $plan['changes'], $plan['expected'] );
 		return [
 			'summary'  => $head . '：改 ' . ( [] !== $diff['parts'] ? implode( '、', $diff['parts'] ) : '（值都和現在一樣）' ),
 			'rows'     => array_merge( [ [ 'label' => '對象', 'value' => $head . '（' . ( ! empty( $plan['row']['is_active'] ) ? '啟用中' : '停用中' ) . '）' ] ], $diff['rows'] ),
-			'warnings' => ! empty( $plan['row']['is_active'] ) && ! empty( self::KINDS[ $plan['kind'] ]['promotion'] ) ? [ '這筆目前是啟用中，改完立刻影響顧客結帳金額。' ] : [],
-		] + ( [] !== $marks ? [ YSApprovalPreview::STATE_KEY => [ 'rows' => $marks ] ] : [] );
+			'warnings' => [],
+		] + $state;
 	}
 
 	/**
@@ -307,29 +364,30 @@ final class YSCartRecordTools {
 		$kind   = $plan['kind'];
 		$def    = self::KINDS[ $kind ];
 		$path   = self::form_path( $kind, $plan['id'], $input );
+		YSCartFormMemo::forget_rows( $plan['section'] );
 		$result = YSCartAdminSession::with(
-			static function ( YSCartAdminSession $s ) use ( $path, $def, $plan ) {
+			static function ( YSCartAdminSession $s ) use ( $path, $def, $kind, $plan ) {
 				$res = YSCartFormOps::submit_form(
 					$s,
 					$path,
 					[ 'id' => $def['form'] ],
-					static function ( YSCartForm $form ) use ( $plan ) {
+					static function ( YSCartForm $form ) use ( $kind, $plan ) {
 						// 1.5.0：樣板裡有、表單上沒有的欄位，expected 有值就不是新增一列，是那一列已經不見了。
 						$ok = YSCartFormOps::check_expected( $form, $plan['expected'], array_keys( array_filter( $plan['changes'], static fn( $k ) => null !== $form->template_for( (string) $k ) && null === $form->field( (string) $k ) && self::blank( $plan['expected'][ $k ] ?? null ), ARRAY_FILTER_USE_KEY ) ) );
 						if ( ! is_wp_error( $ok ) ) {
 							$ok = YSCartRowMarks::error( $form, $plan['section'], $plan, [ 'meta' => array_fill_keys( $form->names(), true ), 'rows' => [] ] ); // 1.5.0：每一列的值都一樣時，只比要改的那一格看不出來換了一列。
 						}
-						return is_wp_error( $ok ) ? $ok : YSCartFormOps::apply( $form, self::with_schedule_mode( $form, $plan['changes'] ), null, self::HIDDEN_OK );
+						return is_wp_error( $ok ) ? $ok : self::fill( $form, $kind, $plan['changes'], $plan['expected'], YSCartPromotionSeen::approved() );
 					},
 					null
 				);
 				if ( ! is_wp_error( $res ) ) {
-					$res['readback'] = YSCartFormOps::readback( $s, $path, [ 'id' => $def['form'] ], $plan['changes'] );
+					// 1.6.0：存好後的表單重記一次（下一次修改不用再讀）；列的內容不記，要改列得重讀。
+					$res['readback'] = YSCartFormOps::readback( $s, $path, [ 'id' => $def['form'] ], $plan['changes'], static fn( array $page ): bool => ! YSCartPromotionMap::has( $kind ) || self::remember( $kind, $plan['id'], $page, false ) );
 				}
 				return $res;
 			}
 		);
-		YSCartFormMemo::forget_rows( $plan['section'] );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -384,226 +442,54 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
+		$kind   = $plan['kind'];
+		$def    = self::KINDS[ $kind ];
 		$to     = ! empty( $input['active'] );
-		$rows   = [];
+		$cards  = [];
 		$danger = [];
+		$starts = [];
+		$seen   = [];
 		foreach ( $plan['rows'] as $id => $row ) {
-			$rows[] = [
-				'label' => self::KINDS[ $plan['kind'] ]['label'] . ' #' . $id,
-				'value' => '「' . (string) ( $row[ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) . '」' . ( ! empty( $row['is_active'] ) ? '啟用' : '停用' ) . ' → ' . ( $to ? '啟用' : '停用' ),
-				'tone'  => 'warning',
+			$full = YSCartPromotionRow::load( $kind, $def['table'], $id );
+			if ( null === $full ) {
+				return new \WP_Error( 'ys_mcp_yscart_uncertain', "讀{$def['label']} #{$id} 的內容時資料庫沒有正常回覆，寫不出核准單。這次沒有送出，請再試一次。", [ YSApprovalPreview::NO_TICKET => true ] );
+			}
+			$detail        = self::promotion_preview( $kind, $full[0], $to, $full[1] );
+			$starts[ $id ] = $detail['starts'];
+			$seen[ $id ]   = $detail['seen'];
+			$cards[ $id ]  = [
+				[
+					'label' => $def['label'] . ' #' . $id,
+					'value' => '「' . (string) ( $row[ $def['title'] ] ?? '' ) . '」' . ( ! empty( $row['is_active'] ) ? '啟用' : '停用' ) . ' → ' . ( $to ? '啟用' : '停用' ),
+					'tone'  => 'warning',
+				],
 			];
-			$detail = self::promotion_preview( $plan['kind'], $row, $to );
 			foreach ( $detail['rows'] as $line ) {
-				$line['label'] = '　' . $line['label'];
-				$rows[]        = $line;
+				$cards[ $id ][] = [ 'label' => '　' . $line['label'] ] + $line;
 			}
 			foreach ( $detail['danger'] as $text ) {
 				$danger[] = '#' . $id . '：' . $text;
 			}
 		}
 		return [
-			'summary'  => ( $to ? '啟用 ' : '停用 ' ) . count( $plan['rows'] ) . ' 筆' . self::KINDS[ $plan['kind'] ]['label'] . ( [] !== $danger ? '（有 ' . count( $danger ) . ' 項高風險，請逐條確認）' : '' ),
-			'rows'     => $rows,
-			'warnings' => $to ? array_merge( $danger, [ '啟用後立刻影響顧客結帳金額。' ] ) : [],
-		];
+			'summary'  => ( $to ? '啟用 ' : '停用 ' ) . count( $plan['rows'] ) . ' 筆' . $def['label'] . ( [] !== $danger ? '（有 ' . count( $danger ) . ' 項高風險，請逐條確認）' : '' ),
+			'rows'     => YSCartPromotionActive::pack( $cards ),
+			'warnings' => $to ? array_merge( $danger, YSCartPromotionActive::notes( $starts ) ) : [],
+		] + ( $to ? [ YSApprovalPreview::STATE_KEY => [ 'active' => $seen ] ] : [] ); // 啟用前要再比一次（YSCartPromotionSame）。
 	}
 
-	/** 固定金額折抵到這個數字以上就標高風險（fix3）。 */
-	public const BIG_FIXED_AMOUNT = 1000;
-
-	/** 折扣活動類型（YS CART YSDiscountAdmin）。 */
-	private const DISCOUNT_TYPES = [
-		'simple'         => '基本折扣',
-		'product_amount' => '商品滿額',
-		'product_qty'    => '商品滿件',
-		'bundle'         => '組合價',
-		'nth_item'       => '第 N 件',
-		'set'            => 'Set 組合',
-		'order_amount'   => '訂單滿額',
-		'order_qty'      => '訂單滿件',
-		'step_discount'  => '階梯折扣',
-		'cross_category' => '紅配綠',
-		'buy_x_get_y'    => '買 X 送 Y',
-		'free_shipping'  => '免運',
-		'gift'           => '贈品',
-		'second_half'    => '第二件半價',
-	];
-
-	/** 適用範圍（YS CART YSDiscountAdmin）。 */
-	private const APPLY_SCOPES = [
-		'all'        => '全部商品',
-		'products'   => '指定商品',
-		'categories' => '指定分類',
-		'brands'     => '指定品牌',
-		'mixed'      => '指定商品與分類',
-	];
-
-	/** 加價購觸發條件（YS CART YSAddonCampaignAdmin）。 */
-	private const ADDON_TRIGGERS = [
-		'always'   => '永遠顯示',
-		'amount'   => '滿額觸發',
-		'qty'      => '滿件觸發',
-		'product'  => '指定商品觸發',
-		'category' => '指定分類觸發',
-	];
-
-	/** 購物金活動類型與事件規則觸發（YS CART YSCreditCampaignAdmin）。 */
-	private const CREDIT_TYPES = [
-		'multiplier'     => '倍率加碼',
-		'bonus'          => '固定加碼',
-		'fixed'          => '額外定額加碼（舊類型）',
-		'earn'           => '消費回饋',
-		'paid'           => '訂單付款',
-		'register'       => '會員註冊',
-		'first_purchase' => '第一次購物',
-		'birthday'       => '生日',
-		'birthday_fill'  => '第一次填寫生日',
-		'referral'       => '推薦',
-	];
-
 	/**
-	 * 促銷啟用停用的明細列與高風險提醒（純函式，fix3）：折扣類型與值、門檻、上限、期間、使用次數、適用範圍。
-	 * 高風險（只在啟用時）：百分比折扣 100% 以上、固定金額折抵 BIG_FIXED_AMOUNT 以上或大於等於門檻、
-	 * 購物金活動與事件規則（發放型，例「註冊送購物金」）、會員等級的生日或訂單購物金、全站折扣 100% 以上、預設等級帶優惠。
+	 * 一筆優惠啟用、停用時的明細列與高風險（fix3；1.6.0 起跟修改、建立的核准單同一套寫法，看 YSCartPromotionActive）。
 	 *
-	 * @param string               $kind 種類（KINDS 的鍵）。
-	 * @param array<string, mixed> $row  這筆的資料（KINDS 的 cols）。
-	 * @param bool                 $to   要啟用（true）或停用。
-	 * @return array{rows: array<int, array{label: string, value: string, tone?: string}>, danger: string[]}
+	 * @param string                           $kind 種類（KINDS 的鍵）。
+	 * @param array<string, mixed>             $row  資料表的一列。
+	 * @param bool                             $to   要啟用（true）或停用。
+	 * @param array<int, array<string, mixed>> $rows 它的規則或加價購商品。
+	 * @param string                           $now  現在的站台時間；空字串＝當下。
+	 * @return array{rows: array<int, array{label: string, value: string, tone?: string}>, danger: string[], starts: string, seen: array<string, mixed>}
 	 */
-	public static function promotion_preview( string $kind, array $row, bool $to ): array {
-		$g      = static fn( string $key ): string => trim( (string) ( $row[ $key ] ?? '' ) );
-		$num    = static fn( string $key ): float => is_numeric( $row[ $key ] ?? null ) ? (float) $row[ $key ] : 0.0;
-		$money  = static fn( float $v ): string => '$' . number_format( $v, floor( $v ) === $v ? 0 : 2 );
-		$period = static function ( string $from, string $until ): string {
-			$from  = '' !== $from && 0 !== strpos( $from, '0000' ) ? $from : '';
-			$until = '' !== $until && 0 !== strpos( $until, '0000' ) ? $until : '';
-			if ( '' === $from && '' === $until ) {
-				return '不限期間';
-			}
-			return ( '' !== $from ? $from : '立即' ) . ' ～ ' . ( '' !== $until ? $until : '不限' );
-		};
-		$uses   = static function ( float $used, float $max ): string {
-			return '已用 ' . number_format( $used ) . ' 次／' . ( $max > 0 ? '上限 ' . number_format( $max ) . ' 次' : '不限次數' );
-		};
-		$rows   = [];
-		$danger = [];
-		$add    = static function ( string $label, string $value ) use ( &$rows ): void {
-			$rows[] = [
-				'label' => $label,
-				'value' => $value,
-			];
-		};
-		// 折抵的值：百分比 100% 以上、固定金額太大或大於等於門檻。
-		$check_value = static function ( string $method, float $value, float $threshold ) use ( &$danger, $money ): void {
-			if ( 'percent' === $method && $value >= 100 ) {
-				$danger[] = '百分比折扣 ' . rtrim( rtrim( number_format( $value, 2 ), '0' ), '.' ) . '%：商品等於免費。';
-			}
-			if ( 'fixed' === $method && $value >= self::BIG_FIXED_AMOUNT ) {
-				$danger[] = '固定折抵 ' . $money( $value ) . '（' . $money( (float) self::BIG_FIXED_AMOUNT ) . ' 以上）。';
-			}
-			if ( 'fixed' === $method && $threshold > 0 && $value >= $threshold ) {
-				$danger[] = '固定折抵 ' . $money( $value ) . ' 大於等於門檻 ' . $money( $threshold ) . '：剛好達門檻的訂單幾乎不用付錢。';
-			}
-		};
-		$value_text = static function ( string $method, float $value ) use ( $money ): string {
-			if ( 'percent' === $method ) {
-				return '百分比 ' . rtrim( rtrim( number_format( $value, 2 ), '0' ), '.' ) . '%（折抵小計的 ' . rtrim( rtrim( number_format( $value, 2 ), '0' ), '.' ) . '%）';
-			}
-			if ( 'fixed' === $method ) {
-				return '固定金額 ' . $money( $value );
-			}
-			if ( 'fixed_price' === $method ) {
-				return '固定售價 ' . $money( $value );
-			}
-			if ( 'free_shipping' === $method ) {
-				return '免運';
-			}
-			return '' !== $method ? $method . ' ' . $value : '（未設定）';
-		};
-
-		switch ( $kind ) {
-			case 'coupon':
-				$method = $g( 'discount_type' );
-				$add( '折扣', $value_text( $method, $num( 'discount_value' ) ) );
-				$add( '門檻', $num( 'min_amount' ) > 0 ? '訂單滿 ' . $money( $num( 'min_amount' ) ) : '無門檻' );
-				if ( 'percent' === $method ) {
-					$add( '折抵上限', $num( 'max_discount' ) > 0 ? $money( $num( 'max_discount' ) ) : '不限' );
-				}
-				$add( '期間', $period( $g( 'valid_from' ), $g( 'valid_to' ) ) );
-				$add( '使用次數', $uses( $num( 'used_count' ), $num( 'max_uses' ) ) );
-				$add( '適用範圍', ! empty( $row['first_purchase_only'] ) ? '限首購' : '所有顧客（輸入代碼即可用）' );
-				$check_value( $method, $num( 'discount_value' ), $num( 'min_amount' ) );
-				break;
-			case 'discount':
-				$method = $g( 'discount_method' );
-				$add( '活動類型', self::DISCOUNT_TYPES[ $g( 'type' ) ] ?? $g( 'type' ) );
-				$add( '折扣', $value_text( $method, $num( 'discount_value' ) ) );
-				$add( '門檻', trim( ( $num( 'min_amount' ) > 0 ? '滿 ' . $money( $num( 'min_amount' ) ) . ' ' : '' ) . ( $num( 'min_qty' ) > 0 ? '滿 ' . number_format( $num( 'min_qty' ) ) . ' 件' : '' ) ) ?: '無門檻' );
-				if ( $num( 'max_discount' ) > 0 ) {
-					$add( '折抵上限', $money( $num( 'max_discount' ) ) );
-				}
-				$add( '期間', $period( $g( 'start_at' ), $g( 'end_at' ) ) );
-				$add( '使用次數', $uses( $num( 'used_count' ), $num( 'max_uses' ) ) );
-				$add( '適用範圍', ( self::APPLY_SCOPES[ $g( 'apply_scope' ) ] ?? ( '' !== $g( 'apply_scope' ) ? $g( 'apply_scope' ) : '全部商品' ) ) . ( ! empty( $row['auto_apply'] ) ? '，自動套用' : '' ) . ( ! empty( $row['exclusive'] ) ? '，不與其他活動併用' : '' ) );
-				$check_value( $method, $num( 'discount_value' ), $num( 'min_amount' ) );
-				break;
-			case 'addon_campaign':
-				$trigger = $g( 'trigger_type' );
-				$add( '觸發條件', ( self::ADDON_TRIGGERS[ $trigger ] ?? $trigger ) . ( 'amount' === $trigger && $num( 'trigger_amount' ) > 0 ? ' ' . $money( $num( 'trigger_amount' ) ) : '' ) . ( 'qty' === $trigger && $num( 'trigger_qty' ) > 0 ? ' ' . number_format( $num( 'trigger_qty' ) ) . ' 件' : '' ) );
-				$add( '每筆訂單上限', $num( 'max_per_order' ) > 0 ? number_format( $num( 'max_per_order' ) ) . ' 件' : '不限' );
-				$add( '期間', $period( $g( 'start_at' ), $g( 'end_at' ) ) );
-				$add( '加價購價格', '各加購品的價格在活動編輯頁（啟用前請確認）' );
-				break;
-			case 'credit_campaign':
-				$type = $g( 'campaign_type' );
-				$add( '活動類型', self::CREDIT_TYPES[ $type ] ?? $type );
-				$add( '加碼', 'multiplier' === $type ? '購物金 ×' . rtrim( rtrim( number_format( $num( 'multiplier' ), 2 ), '0' ), '.' ) . ' 倍' : $money( $num( 'bonus_amount' ) ) );
-				$add( '門檻', $num( 'min_order_amount' ) > 0 ? '訂單滿 ' . $money( $num( 'min_order_amount' ) ) : '無門檻' );
-				$add( '期間', $period( $g( 'start_at' ), $g( 'end_at' ) ) );
-				$danger[] = '購物金加碼活動會直接發放購物金（等同現金折抵），啟用期間每筆符合的訂單都會發。';
-				break;
-			case 'credit_rule':
-				$type = $g( 'rule_type' );
-				$add( '觸發', self::CREDIT_TYPES[ $type ] ?? $type );
-				$add( '發放金額', $money( $num( 'fixed_amount' ) ) );
-				$add( '門檻', $num( 'min_order_amount' ) > 0 ? '訂單滿 ' . $money( $num( 'min_order_amount' ) ) : '無門檻' );
-				$add( '有效天數', $num( 'expire_days' ) > 0 ? number_format( $num( 'expire_days' ) ) . ' 天' : '不過期' );
-				$add( '期間', $period( $g( 'valid_from' ), $g( 'valid_to' ) ) );
-				$danger[] = 'register' === $type
-					? '註冊送購物金：任何人註冊帳號就能領，容易被大量註冊套利。'
-					: '購物金事件規則會自動發放購物金（等同現金折抵）給每個符合條件的會員。';
-				break;
-			case 'member_tier':
-				$add( '等級', 'Lv ' . $g( 'level' ) . ( ! empty( $row['is_default'] ) ? '（預設等級：所有會員含新註冊都套用）' : '' ) );
-				$add( '升級條件', trim( $g( 'upgrade_type' ) . ' ' . ( $num( 'upgrade_amount' ) > 0 ? $money( $num( 'upgrade_amount' ) ) : '' ) ) ?: '（未設定）' );
-				$add( '全站折扣', $num( 'default_discount_percent' ) > 0 ? rtrim( rtrim( number_format( $num( 'default_discount_percent' ), 2 ), '0' ), '.' ) . '%' : '無' );
-				$add( '生日購物金', $num( 'birthday_credit' ) > 0 ? $money( $num( 'birthday_credit' ) ) : '無' );
-				$add( '訂單購物金回饋', $num( 'order_credit_percent' ) > 0 ? rtrim( rtrim( number_format( $num( 'order_credit_percent' ), 2 ), '0' ), '.' ) . '%' : '無' );
-				$check_value( 'percent', $num( 'default_discount_percent' ), 0.0 );
-				if ( $num( 'birthday_credit' ) > 0 || $num( 'order_credit_percent' ) > 0 ) {
-					$danger[] = '會員等級帶生日購物金或訂單購物金回饋：啟用後會自動發放購物金給這個等級的會員。';
-				}
-				if ( ! empty( $row['is_default'] ) && $num( 'default_discount_percent' ) > 0 ) {
-					$danger[] = '預設等級帶全站折扣：所有會員（含新註冊）都會打折。';
-				}
-				break;
-		}
-		if ( ! $to ) {
-			$danger = [];
-		}
-		foreach ( $danger as $text ) {
-			$rows[] = [
-				'label' => '高風險',
-				'value' => $text,
-				'tone'  => 'danger',
-			];
-		}
-		return [
-			'rows'   => $rows,
-			'danger' => $danger,
-		];
+	public static function promotion_preview( string $kind, array $row, bool $to, array $rows = [], string $now = '' ): array {
+		return YSCartPromotionActive::lines( $kind, $row, $to, $rows, '' !== $now ? $now : (string) current_time( 'mysql' ) );
 	}
 
 	/**
@@ -621,6 +507,10 @@ final class YSCartRecordTools {
 		$kind = $plan['kind'];
 		$def  = self::KINDS[ $kind ];
 		$to   = ! empty( $input['active'] );
+		$same = $to ? YSCartPromotionSame::error( $kind, array_keys( $plan['rows'] ), YSCartRowMarks::state() ) : null;
+		if ( null !== $same ) {
+			return $same; // 有一筆被改過，整批都不啟用。
+		}
 		if ( isset( $def['bulk'] ) ) {
 			$res = self::bulk_submit( $kind, array_keys( $plan['rows'] ), $to ? 'activate' : 'deactivate' );
 		} else {
@@ -976,36 +866,83 @@ final class YSCartRecordTools {
 	/* ───────────── 內部 ───────────── */
 
 	/**
-	 * 給了起訖日期、沒指定排程模式時，表單有「指定期間」選項就自動選它。
-	 * YS CART 表單預設是「永久」，送出時會把起訖清空，日期會無聲消失。
+	 * 排程模式跟後台藏起來的 schedule_mode 一起補好（YSCartPromotionSchedule::filled()）。
 	 *
-	 * @param YSCartForm           $form    表單。
-	 * @param array<string, mixed> $changes 要改的欄位。
+	 * @param array<string, array<string, mixed>> $fields  表單上的欄位說明（看排程模式有哪些選項）。
+	 * @param array<string, mixed>                $changes 要改的欄位。
 	 * @return array<string, mixed>
 	 */
-	private static function with_schedule_mode( YSCartForm $form, array $changes ): array {
-		if ( array_key_exists( 'schedule_ui_mode', $changes ) || null === $form->field( 'schedule_ui_mode' ) ) {
-			return $changes;
-		}
-		if ( ! in_array( 'scheduled', array_column( $form->choices( 'schedule_ui_mode' ), 'value' ), true ) ) {
-			return $changes;
-		}
-		foreach ( [ 'valid_from', 'valid_to', 'start_at', 'end_at' ] as $key ) {
-			if ( isset( $changes[ $key ] ) && is_scalar( $changes[ $key ] ) && '' !== trim( (string) $changes[ $key ] ) ) {
-				$changes['schedule_ui_mode'] = 'scheduled';
-				break;
+	private static function with_schedule_mode( array $fields, array $changes ): array {
+		return YSCartPromotionSchedule::filled( $fields, $changes );
+	}
+
+	/**
+	 * 把要改的填進表單（還沒送出）：優惠先看核准單靠的那幾欄有沒有變、值行不行（用不用得到、是不是數字、少了什麼），再把改了類型就會打開的那幾格打開。
+	 *
+	 * @param YSCartForm           $form    當下的表單。
+	 * @param string               $kind    種類。
+	 * @param array<string, mixed> $changes 要改的欄位。
+	 * @param array<string, mixed> $was     原來的值（建立時沒有）。
+	 * @param array<string, mixed> $seen    核准單靠的那幾欄當時的值（YSCartPromotionSeen::approved()）。
+	 * @return true|\WP_Error
+	 */
+	public static function fill( YSCartForm $form, string $kind, array $changes, array $was, array $seen = [] ) {
+		if ( YSCartPromotionMap::has( $kind ) ) {
+			$parts   = YSCartPromotionForm::parts( $form, $kind );
+			$changes = self::with_schedule_mode( $parts['meta'], $changes );
+			$bad     = YSCartPromotionSeen::error( $seen, $parts['meta'] ) ?? YSCartPromotionCheck::values( $kind, $changes, $was, $parts['meta'], $parts['new'] );
+			if ( null !== $bad ) {
+				return $bad;
+			}
+			foreach ( array_intersect( YSCartPromotionMap::rule( $kind )['opens'] ?? [], array_map( 'strval', array_keys( $changes ) ) ) as $name ) {
+				$form->enable( $name );
 			}
 		}
-		return $changes;
+		return YSCartFormOps::apply( $form, $changes, null, self::HIDDEN_OK );
+	}
+
+	/**
+	 * AI 讀過一次優惠的編輯表單：記下每一欄叫什麼、有哪些選項、每一列的內容（YSCartFormMemo）。
+	 *
+	 * @param string               $kind 種類。
+	 * @param int                  $id   ID；0＝新增表單。
+	 * @param array<string, mixed> $page YSCartAdmin::load_form() 的結果。
+	 * @param bool                 $rows 要不要記每一列的內容（剛存完的不記）。
+	 * @return bool 有沒有存起來。
+	 */
+	public static function remember( string $kind, int $id, array $page, bool $rows = true ): bool {
+		return YSCartFormMemo::remember( self::section( $kind, $id ), $page + YSCartPromotionForm::parts( $page['form'], $kind ), $rows );
+	}
+
+	/**
+	 * 上面記的那一份；不是優惠、沒讀過、太久以前讀的回 null。
+	 *
+	 * @param string $kind 種類。
+	 * @param int    $id   ID；0＝新增表單。
+	 * @return array<string, mixed>|null
+	 */
+	private static function memo( string $kind, int $id ): ?array {
+		return YSCartPromotionMap::has( $kind ) ? YSCartFormMemo::recall( self::section( $kind, $id ) ) : null;
+	}
+
+	/**
+	 * 要先讀過才能開核准單：核准單要寫欄位在後台叫什麼、選項是哪一個。
+	 *
+	 * @param string $kind 種類。
+	 * @param int    $id   ID；0＝新增表單。
+	 */
+	private static function read_first( string $kind, int $id ): \WP_Error {
+		return new \WP_Error( 'ys_mcp_yscart_read_first', ( $id > 0 ? '這一筆要先讀過才能改' : '建立優惠要核准時，要先讀過新增表單' ) . "：先用 yscart-admin-form-get（kind={$kind}，id={$id}）讀一次，再送同樣的內容；已經核准的不用重新核准。", [ YSApprovalPreview::NO_TICKET => true ] );
 	}
 
 	/**
 	 * 修改計畫（只讀）。
 	 *
 	 * @param array<string, mixed> $input 輸入。
+	 * @param bool                 $check 送核准前的檢查與核准單才給 true：優惠要讀過才行，並檢查欄位、選項、用不用得到（執行時看當下的表單）。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function plan_update( array $input ) {
+	private static function plan_update( array $input, bool $check = false ) {
 		$kind = self::kind_of( $input, null );
 		if ( is_wp_error( $kind ) ) {
 			return $kind;
@@ -1025,7 +962,7 @@ final class YSCartRecordTools {
 		if ( ! empty( self::KINDS[ $kind ]['promotion'] ) && array_key_exists( $active, $changes ) ) {
 			return new \WP_Error( 'ys_mcp_invalid_input', '啟用或停用請用 yscart-promotion-set-active。' );
 		}
-		$ok = YSCartFormOps::require_expected( $changes, $expected, static fn( string $n ) => 1 === preg_match( '/\[(new|n)\d*\]/', $n ) );
+		$ok = YSCartPromotionSchedule::conflict( $changes ) ?? YSCartFormOps::require_expected( $changes, $expected, static fn( string $n ) => 1 === preg_match( '/\[(new|n)\d*\]/', $n ) );
 		if ( is_wp_error( $ok ) ) {
 			return $ok;
 		}
@@ -1034,7 +971,11 @@ final class YSCartRecordTools {
 				return new \WP_Error( 'ys_mcp_yscart_secret_field', "「{$name}」是秘密或憑證欄位，不能經 MCP 修改。" );
 			}
 		}
-		$sec   = self::section( $kind, $id );
+		$sec  = self::section( $kind, $id );
+		$memo = $check ? self::memo( $kind, $id ) : null;
+		if ( null === $memo && $check && YSCartPromotionMap::has( $kind ) ) {
+			return self::read_first( $kind, $id );
+		}
 		$marks = YSCartFormMemo::rows( $sec );
 		$names = array_map( 'strval', array_keys( $changes ) );
 		if ( null === $marks && [] !== preg_grep( YSCartRowMarks::ROW, $names ) ) {
@@ -1045,6 +986,13 @@ final class YSCartRecordTools {
 				return new \WP_Error( 'ys_mcp_yscart_content_changed', "上次讀到的沒有「{$hit[1]}」這一列。要改原有的列，請用 yscart-admin-form-get 重讀，照讀到的號碼給；要新增一列，編號用 new1，不用給 expected。" );
 			}
 		}
+		if ( null !== $memo ) {
+			$changes = self::with_schedule_mode( $memo['fields'], $changes );
+			$bad     = YSCartPromotionCheck::error( $kind, $changes, $expected, $memo );
+			if ( null !== $bad ) {
+				return $bad;
+			}
+		}
 		return [
 			'kind'     => $kind,
 			'id'       => $id,
@@ -1053,10 +1001,7 @@ final class YSCartRecordTools {
 			'expected' => $expected,
 			'section'  => $sec,
 			'remove'   => [],
-			'memo'     => [
-				'marks'  => (array) $marks,
-				'fields' => array_fill_keys( $names, true ),
-			],
+			'memo'     => [ 'marks' => (array) $marks ] + ( $memo ?? [ 'fields' => array_fill_keys( $names, true ) ] ),
 		];
 	}
 

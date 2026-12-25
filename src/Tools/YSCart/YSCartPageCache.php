@@ -177,13 +177,14 @@ final class YSCartPageCache {
 	 * - 改既有商品的內容、價格、庫存、規格：照 product()；頁籤只在商品自己的頁上。隱藏的商品改網址代稱：改之前的網址已經不知道了，照整站算。
 	 *   改上下架、丟垃圾桶看不出原本是不是上架，照整站算。
 	 * - 批次上架：每一列自己標記過了（YSCartImportRunner::run_row()），什麼都沒標記就是沒有人看得到的商品，不清。
+	 * - 從檔案匯入、取消匯入工作（1.6.0）：這次呼叫只建立或停掉背景工作，沒有改商品，不清；背景寫每一件時自己標記。
 	 *
 	 * @param string $ability ability 名稱。
 	 * @param mixed  $input   這次的輸入。
 	 * @return bool 是不是處理好了；false＝不是這裡認得的（設定、優惠、分類、全站頁籤、別的工具），由呼叫端清整站。
 	 */
 	public static function unsure( string $ability, $input ): bool {
-		if ( in_array( $ability, [ 'ys-mcp/yscart-products-import', 'ys-mcp/yscart-promotion-create' ], true ) ) {
+		if ( in_array( $ability, [ 'ys-mcp/yscart-products-import', 'ys-mcp/yscart-products-import-file', 'ys-mcp/yscart-import-job-cancel', 'ys-mcp/yscart-promotion-create' ], true ) ) {
 			return true;
 		}
 		if ( 1 !== preg_match( '#^ys-mcp/yscart-(order|customer|invoice|product)-([a-z-]+)$#', $ability, $m ) ) {

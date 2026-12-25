@@ -1304,6 +1304,19 @@ final class YSCartForm {
 	}
 
 	/**
+	 * 1.6.0：後台現在鎖住的那一格打開（改了類型，後台的 JS 就會打開它）；值另外用 set() 填。
+	 *
+	 * @param string $name 欄位名。
+	 */
+	public function enable( string $name ): void {
+		foreach ( $this->controls as $i => $c ) {
+			if ( $c['name'] === $name ) {
+				$this->controls[ $i ]['disabled'] = false;
+			}
+		}
+	}
+
+	/**
 	 * 加一個表單上原本沒有的欄位（給 JS 才會產生的列用，例如新增規格列；呼叫端自己負責欄位名）。
 	 *
 	 * @param string $name  欄位名。

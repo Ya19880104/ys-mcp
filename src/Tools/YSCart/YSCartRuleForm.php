@@ -231,7 +231,7 @@ final class YSCartRuleForm {
 		switch ( $rule['condition_type'] ) {
 			case 'product':
 			case 'category':
-				$known = $look ? self::lookup( $rule['condition_type'], $values ) : null;
+				$known = $look ? YSCartIdNames::of( $rule['condition_type'], $values ) : null;
 				$gone  = null === $known ? [] : array_values( array_diff( $values, array_map( 'strval', array_keys( $known ) ) ) );
 				return [] === $gone ? null : '的' . ( 'product' === $rule['condition_type'] ? '商品' : '分類' ) . ' ID 找不到：' . implode( '、', $gone ) . '。';
 			case 'country':
@@ -332,29 +332,8 @@ final class YSCartRuleForm {
 	 * @param string[] $ids  值。
 	 */
 	private static function shown( string $type, array $ids ): string {
-		$names = in_array( $type, [ 'product', 'category' ], true ) ? (array) self::lookup( $type, $ids ) : [];
+		$names = in_array( $type, [ 'product', 'category' ], true ) ? (array) YSCartIdNames::of( $type, $ids ) : [];
 		return implode( '、', array_map( static fn( string $id ): string => isset( $names[ $id ] ) ? $names[ $id ] . '（#' . $id . '）' : $id, $ids ) );
-	}
-
-	/**
-	 * 商品或分類的名稱。
-	 *
-	 * @param string   $type product 或 category。
-	 * @param string[] $ids  ID。
-	 * @return array<int|string, string>|null ID => 名稱；查不到資料表回 null。
-	 */
-	private static function lookup( string $type, array $ids ): ?array {
-		global $wpdb;
-		$ids = array_values( array_filter( array_unique( $ids ), static fn( string $id ): bool => 1 === preg_match( '/^[1-9]\d*$/D', $id ) ) );
-		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) ) {
-			return null;
-		}
-		if ( [] === $ids ) {
-			return [];
-		}
-		[ $table, $label ] = 'product' === $type ? [ 'ys_ec_products', 'title' ] : [ 'ys_ec_categories', 'name' ];
-		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT id, {$label} AS name FROM {$wpdb->prefix}{$table} WHERE id IN (" . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', $ids ), ARRAY_A ); // phpcs:ignore WordPress.DB
-		return is_array( $rows ) && '' === (string) $wpdb->last_error ? array_column( $rows, 'name', 'id' ) : null;
 	}
 
 	/**

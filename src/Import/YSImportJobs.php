@@ -72,6 +72,7 @@ final class YSImportJobs {
 	 */
 	public const RUNNERS = [
 		'woocommerce-products' => \YangSheep\MCP\Tools\WooCommerce\Import\YSWooImportFileRunner::class,
+		'yscart-products'      => \YangSheep\MCP\Tools\YSCart\YSCartImportFileRunner::class,
 	];
 
 	/** @var bool run_now() 進行中（不排重試與接續，直接再跑）。 */
@@ -339,13 +340,14 @@ final class YSImportJobs {
 	}
 
 	/**
-	 * 現在的帳號能不能看、取消這個工作：建立的人自己，或有 manage_woocommerce。
+	 * 現在的帳號能不能看、取消這個工作：建立的人自己，或有看全部工作的能力。
 	 *
 	 * @param array<string, mixed> $job 工作紀錄。
+	 * @param string               $cap 看全部工作的能力。
 	 */
-	public static function owner_ok( array $job ): bool {
+	public static function owner_ok( array $job, string $cap = 'manage_woocommerce' ): bool {
 		$uid = get_current_user_id();
-		return $uid > 0 && ( (int) ( $job['user_id'] ?? 0 ) === $uid || current_user_can( 'manage_woocommerce' ) );
+		return $uid > 0 && ( (int) ( $job['user_id'] ?? 0 ) === $uid || current_user_can( $cap ) );
 	}
 
 	/**
@@ -508,7 +510,7 @@ final class YSImportJobs {
 		$progress = ( is_array( $state ) ? (int) ( $state['cursor'] ?? 0 ) : 0 ) . '|' . YSImportImageJob::pending_objects( $id );
 		$requeued = false;
 		if ( self::TYPE_FILE === ( $job['type'] ?? '' ) ) {
-			if ( ! ( is_array( $state ) && ! empty( $state['rows_done'] ) ) && [] === self::live_actions( self::HOOK_RUN, $id ) && ! YSImportLock::held( 'run_' . $id ) ) {
+			if ( ! ( is_array( $state ) && ! empty( $state['rows_done'] ) ) && [] === self::live_actions( self::HOOK_RUN, $id ) && ! YSImportLock::held( self::lock_name( $job ) ) ) {
 				$next = is_array( $state ) ? (int) ( $state['runs'] ?? 0 ) : 0;
 				self::enqueue( self::HOOK_RUN, [ $id, $next ] );
 				$requeued = true;
@@ -529,7 +531,7 @@ final class YSImportJobs {
 			if ( $count > self::MAX_REQUEUES ) {
 				self::unschedule( $id );
 				YSImportImageJob::cancel_plans( $id );
-				self::mark_finished( $id, self::STATUS_FAILED, '背景工作一直沒有進展（看門狗重排了 ' . self::MAX_REQUEUES . ' 次），已停止。請看 WooCommerce → 狀態 → 記錄（來源 ys-mcp-import）。' );
+				self::mark_finished( $id, self::STATUS_FAILED, '背景工作一直沒有進展（看門狗重排了 ' . self::MAX_REQUEUES . ' 次），已停止。' . ( function_exists( 'wc_get_logger' ) || 'yscart-products' !== ( $job['runner'] ?? '' ) ? '請看 WooCommerce → 狀態 → 記錄（來源 ys-mcp-import）。' : '請網站管理員確認網站的排程（WP-Cron 或 Action Scheduler）有在執行。' ) );
 				return;
 			}
 			self::update(
@@ -557,6 +559,17 @@ final class YSImportJobs {
 		$runners = (array) apply_filters( 'ys_mcp_import_runners', self::RUNNERS );
 		$class   = $runners[ (string) ( $job['runner'] ?? '' ) ] ?? null;
 		return is_string( $class ) && class_exists( $class ) && method_exists( $class, 'run' ) ? $class : null;
+	}
+
+	/**
+	 * 這個工作執行時拿的鎖（YS CART 匯入跟一次 20 列的批次上架用同一把，其他的一個工作一把）。
+	 *
+	 * @param array<string, mixed> $job 工作紀錄。
+	 */
+	private static function lock_name( array $job ): string {
+		$runner = self::runner( $job );
+		$id     = (string) ( $job['id'] ?? '' );
+		return null !== $runner && is_callable( [ $runner, 'lock_name' ] ) ? (string) call_user_func( [ $runner, 'lock_name' ], $id ) : 'run_' . $id;
 	}
 
 	/* ───────────── 清理 ───────────── */
@@ -678,27 +691,52 @@ final class YSImportJobs {
 		}
 		// WP-Cron 退路排的事件。
 		wp_clear_scheduled_hook( self::HOOK_WATCH, [ $id ] );
-		$crons = function_exists( '_get_cron_array' ) ? _get_cron_array() : [];
-		foreach ( (array) $crons as $ts => $hooks ) {
-			foreach ( [ self::HOOK_RUN, self::HOOK_IMAGES ] as $hook ) {
-				foreach ( (array) ( $hooks[ $hook ] ?? [] ) as $event ) {
-					$args = (array) ( $event['args'] ?? [] );
-					if ( (string) ( $args[0] ?? '' ) === $id ) {
-						wp_unschedule_event( (int) $ts, $hook, $args );
-					}
-				}
+		foreach ( [ self::HOOK_RUN, self::HOOK_IMAGES ] as $hook ) {
+			foreach ( self::cron_events( $hook, $id ) as [ $ts, $args ] ) {
+				wp_unschedule_event( $ts, $hook, $args );
 			}
 		}
 	}
 
 	/**
-	 * 這個工作還沒跑完的動作（pending、in-progress），附參數與狀態。
+	 * 這個工作在 WP-Cron 排著的事件（沒有 Action Scheduler 時用的）。
 	 *
 	 * @param string $hook   hook。
 	 * @param string $job_id 工作 id。
-	 * @return array<int, array{id: int, status: string, args: array<int, mixed>}>
+	 * @return array<int, array{0: int, 1: array<int, mixed>}> 時間、參數。
+	 */
+	private static function cron_events( string $hook, string $job_id ): array {
+		$out = [];
+		foreach ( (array) ( function_exists( '_get_cron_array' ) ? _get_cron_array() : [] ) as $ts => $hooks ) {
+			foreach ( (array) ( $hooks[ $hook ] ?? [] ) as $event ) {
+				$args = (array) ( $event['args'] ?? [] );
+				if ( (string) ( $args[0] ?? '' ) === $job_id ) {
+					$out[] = [ (int) $ts, $args ];
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 這個工作還沒跑完的動作（pending、in-progress），附參數與狀態。
+	 * 沒有 Action Scheduler 時看 WP-Cron 排著的事件：前面還有別的工作時，後面那個只是在等，不能當成沒有人排。
+	 *
+	 * @param string $hook   hook。
+	 * @param string $job_id 工作 id。
+	 * @return array<int, array{id: int, status: string, args: array<int, mixed>}> WP-Cron 的事件沒有編號，id 是 0。
 	 */
 	public static function live_actions( string $hook, string $job_id ): array {
+		if ( ! self::scheduler_ready() ) {
+			return array_map(
+				static fn( array $event ): array => [
+					'id'     => 0,
+					'status' => 'pending',
+					'args'   => array_values( $event[1] ),
+				],
+				self::cron_events( $hook, $job_id )
+			);
+		}
 		if ( ! function_exists( 'as_get_scheduled_actions' ) ) {
 			return [];
 		}

@@ -433,7 +433,7 @@ final class YSCartTabTools {
 	 */
 	public static function validate_product_update( $input = null ) {
 		$prep = self::product_plan_input( is_array( $input ) ? $input : [] );
-		return is_wp_error( $prep ) ? $prep : true;
+		return is_wp_error( $prep ) ? $prep : ( YSCartProductForm::status_problem( (int) $prep['product_id'] ) ?? true );
 	}
 
 	/**
@@ -543,10 +543,10 @@ final class YSCartTabTools {
 		$baseline = (string) $prep['state']['baseline'];
 		$result   = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $id, $plan, $baseline ) {
-				return YSCartFormOps::submit_form(
+				return YSCartProductForm::submit(
 					$s,
-					YSCartProductTools::edit_path( $id ),
-					YSCartProductTools::MATCH,
+					$id,
+					[],
 					static function ( YSCartForm $form ) use ( $id, $plan, $baseline ) {
 						if ( (string) $id !== (string) $form->value( 'product_id' ) ) {
 							return new \WP_Error( 'ys_mcp_yscart_form_missing', '後台編輯頁開的不是這個商品。' );
@@ -559,8 +559,7 @@ final class YSCartTabTools {
 						}
 						self::apply_product( $form, $plan );
 						return true;
-					},
-					null
+					}
 				);
 			}
 		);
@@ -581,7 +580,7 @@ final class YSCartTabTools {
 				if ( null !== $recheck ) {
 					return $recheck;
 				}
-				return is_wp_error( $seen ) && 'ys_mcp_yscart_uncertain' === $seen->get_error_code() ? $seen : YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get' );
+				return is_wp_error( $seen ) && 'ys_mcp_yscart_uncertain' === $seen->get_error_code() ? $seen : YSCartProductTools::halt_error( $halt, '修改商品頁籤', 'yscart-product-tabs-get', $result['short'] );
 			}
 			// 讀回還是送出前的內容就是沒存（不用再檢查）；其他情況頁籤可能已經寫了，先照上面再檢查一次再回。
 			$same = $seen;
@@ -613,7 +612,7 @@ final class YSCartTabTools {
 			'baseline'   => is_wp_error( $after ) ? null : (string) $after['state']['baseline'],
 			'verified'   => $verified,
 			// 0.4.0 合併主線：計畫的警告（舊內容本來就有的不安全 HTML、被 WordPress 過濾調整過）放在 YS CART 的提示前面。
-			'warnings'   => array_values( array_merge( (array) ( $plan['warnings'] ?? [] ), YSCartProductTools::redirect_warnings( $query ) ) ),
+			'warnings'   => array_values( array_merge( (array) ( $plan['warnings'] ?? [] ), YSCartProductTools::redirect_warnings( $query ), array_filter( [ $result['short'] ] ) ) ),
 		];
 		if ( '' !== $same ) {
 			$out['warnings'][] = $same;
@@ -736,10 +735,10 @@ final class YSCartTabTools {
 		];
 		$res  = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $id, $plan, $baseline ) {
-				return YSCartFormOps::submit_form(
+				return YSCartProductForm::submit(
 					$s,
-					YSCartProductTools::edit_path( $id ),
-					YSCartProductTools::MATCH,
+					$id,
+					[],
 					static function ( YSCartForm $form ) use ( $id, $plan, $baseline ) {
 						if ( (string) $id !== (string) $form->value( 'product_id' ) || ! $form->has( 'ys_ec_tabs_present' ) ) {
 							return new \WP_Error( 'ys_mcp_yscart_form_missing', '後台編輯頁上找不到這件商品的頁籤區塊' );
@@ -749,15 +748,14 @@ final class YSCartTabTools {
 						}
 						self::apply_product( $form, $plan );
 						return true;
-					},
-					null
+					}
 				);
 			}
 		);
 		$now   = self::product_read( $id );
 		$ok    = ! is_wp_error( $now ) && hash_equals( (string) ( $old['baseline'] ?? '' ), (string) $now['state']['baseline'] );
 		$row   = class_exists( '\YangSheep\Ecommerce\Models\YSProduct' ) ? \YangSheep\Ecommerce\Models\YSProduct::find( $id ) : null;
-		$purge = is_object( $row ) ? YSCartWriteTools::purge_product( $row, true ) : '';
+		$purge = ( is_wp_error( $res ) ? '' : $res['short'] ) . ( is_object( $row ) ? YSCartWriteTools::purge_product( $row, true ) : '' );
 		if ( $ok ) {
 			return '已換回寫入前的頁籤（讀回核對過）。' . $purge;
 		}

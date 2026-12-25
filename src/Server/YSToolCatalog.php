@@ -175,7 +175,7 @@ final class YSToolCatalog {
 	}
 
 	/**
-	 * MCP 的 inputSchema：ability 是物件 schema 就直接用；沒有 schema 給空物件；其他型別包成 { input: … }。
+	 * MCP 的 inputSchema：ability 是物件 schema 就直接用；不收輸入的給空物件；其他型別包成 { input: … }。
 	 * 呼叫可能要核准時（may_need_approval）加上 _ys_approval_id。
 	 * 0.4.0-beta.1：最上層的 oneOf／anyOf／allOf 攤平（flatten_combinators），有的 MCP 客戶端（例：Claude）不收最上層的組合關鍵字，
 	 * 整個連線的工具清單會被拒。只改給 AI 看的 schema，執行時照 ability 原本的 schema 驗證。
@@ -186,7 +186,7 @@ final class YSToolCatalog {
 	 */
 	public static function input_schema( \WP_Ability $ability, string $mode ): array {
 		$schema = $ability->get_input_schema();
-		if ( empty( $schema ) ) {
+		if ( self::takes_nothing( $schema ) ) {
 			$out = [
 				'type'       => 'object',
 				'properties' => [],
@@ -226,13 +226,22 @@ final class YSToolCatalog {
 	public static function build_input( \WP_Ability $ability, array $arguments ) {
 		unset( $arguments[ self::APPROVAL_ARG ] );
 		$schema = $ability->get_input_schema();
-		if ( empty( $schema ) ) {
+		if ( self::takes_nothing( $schema ) ) {
 			return null;
 		}
 		if ( 'object' === ( $schema['type'] ?? '' ) ) {
 			return $arguments;
 		}
 		return array_key_exists( 'input', $arguments ) ? $arguments['input'] : null;
+	}
+
+	/**
+	 * 不收任何輸入：沒有寫 schema，或寫 type: null（ACF 的「列出自訂文章類型」是這種）。AI 不用帶東西，帶了也不理。
+	 *
+	 * @param mixed $schema ability 的 input_schema。
+	 */
+	private static function takes_nothing( $schema ): bool {
+		return empty( $schema ) || 'null' === ( $schema['type'] ?? '' );
 	}
 
 	/** 0.4.0-beta.1：攤平的最上層組合關鍵字。 */

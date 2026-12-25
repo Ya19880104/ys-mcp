@@ -2050,7 +2050,7 @@ if ( ! $t_site || ! YSCartEnv::available() ) {
 					'核准單'       => is_array( $card ) && 1 === count( $card['rows'] ) && $days . ' → ' . $new === $card['rows'][0]['value'],
 					'改好了'       => is_array( $did ) && true === $did['readback']['verified'] && $new === ( $mid['temp_retention_days'] ?? '' ) && [ 'temp_retention_days' ] === array_keys( array_diff_assoc( array_map( 'wp_json_encode', $old ), array_map( 'wp_json_encode', $mid ) ) ),
 					'改回來'       => is_array( $back ) && true === $back['readback']['verified'] && $old === $read(),
-					'不叫人先備份' => [ 'ys-mcp/yscart-settings-update' ] === array_values( $plain ) && in_array( YSPreBackup::plan( $all['ys-mcp/yscart-settings-update'], 'destructive' )['note'], [ '', YSPreBackup::NOTE_WILL_BACKUP ], true ) && '' !== YSPreBackup::plan( $all['ys-mcp/yscart-order-refund'] ?? $all['ys-mcp/post-trash'], 'destructive' )['note'],
+					'不叫人先備份' => [ 'ys-mcp/yscart-settings-update' ] === array_values( array_diff( $plain, [ 'ys-mcp/yscache-settings-update' ] ) ) && in_array( YSPreBackup::plan( $all['ys-mcp/yscart-settings-update'], 'destructive' )['note'], [ '', YSPreBackup::NOTE_WILL_BACKUP ], true ) && '' !== YSPreBackup::plan( $all['ys-mcp/yscart-order-refund'] ?? $all['ys-mcp/post-trash'], 'destructive' )['note'],
 				]
 			);
 			return true === $bad ? true : $bad . ' ' . $t_dump( $card ) . $t_dump( $did ) . $t_dump( $back ) . $t_dump( $plain );

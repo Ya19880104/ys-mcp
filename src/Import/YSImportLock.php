@@ -111,12 +111,15 @@ final class YSImportLock {
 	}
 
 	/**
-	 * 資料庫裡的鎖名：前綴＋（資料庫名稱、資料表前綴、名稱）的雜湊前 24 碼。
+	 * 資料庫裡的鎖名：前綴＋（資料庫名稱、資料表前綴、名稱）的雜湊前 24 碼。已經是完整鎖名的（ys_mcp_ 開頭，跟別的工具共用的鎖）照用。
 	 *
 	 * @param string $name 鎖的名稱。
 	 */
 	public static function lock_name( string $name ): string {
 		global $wpdb;
+		if ( 0 === strpos( $name, 'ys_mcp_' ) ) {
+			return $name;
+		}
 		$db = defined( 'DB_NAME' ) ? (string) DB_NAME : '';
 		return self::PREFIX . substr( md5( $db . '|' . $wpdb->prefix . '|' . strtolower( $name ) ), 0, 24 );
 	}

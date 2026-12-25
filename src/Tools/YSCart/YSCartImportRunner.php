@@ -102,13 +102,15 @@ final class YSCartImportRunner {
 	}
 
 	/**
-	 * 一列。
+	 * 一列（1.6.0 起檔案匯入的背景執行也用；呼叫端要先拿到 YSCartImportTools::lock_name() 的鎖）。
 	 *
 	 * @param array<string, mixed> $plan     YSCartImportPlanner::plan_row()。
 	 * @param float                $deadline 截止時間（microtime(true)）。
+	 * @param bool                 $hold     圖片都下載好、但過了截止時間：true＝先不寫商品（回 not_run，圖片在 media，下次直接用）；false＝照寫。
 	 * @return array<string, mixed>
 	 */
-	private static function run_row( array $plan, float $deadline ): array {
+	public static function run_row( array $plan, float $deadline, bool $hold = false ): array {
+		$plan['hold'] = $hold;
 		$out = self::blank(
 			(int) $plan['index'],
 			[
@@ -296,13 +298,7 @@ final class YSCartImportRunner {
 		$since = [ self::max_product_id(), (string) current_time( 'mysql' ) ];
 		$res   = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $plan, $media ) {
-				return YSCartFormOps::submit_form(
-					$s,
-					'admin.php?page=' . YSCartEnv::PAGE_PRODUCTS . '&action=new',
-					YSCartProductTools::MATCH,
-					static fn( YSCartForm $form ) => self::fill( $form, $plan, $media ),
-					[ 'save_draft', '1' ]
-				);
+				return YSCartProductForm::submit( $s, 0, (array) $plan['form'], static fn( YSCartForm $form ) => self::fill( $form, $plan, $media ) );
 			}
 		);
 		if ( [] !== $media ) {
@@ -323,9 +319,10 @@ final class YSCartImportRunner {
 		$out['product_id'] = $id;
 		$recheck           = self::recheck_row( $plan, $out, null );
 		if ( null !== $recheck ) {
+			$out['warnings'] = array_merge( $out['warnings'], array_filter( [ $res['short'] ] ) );
 			return $recheck;
 		}
-		return self::after_form( $plan, $out, $res['query'], 'create' );
+		return self::after_form( $plan, $out, $res, 'create' );
 	}
 
 	/**
@@ -345,17 +342,16 @@ final class YSCartImportRunner {
 		$prior = YSCartProductTools::fresh_product( $id ); // 1.4.0 複審 D1：存完讀回再檢查不過時換回的值。
 		$res   = YSCartAdminSession::with(
 			static function ( YSCartAdminSession $s ) use ( $plan, $media, $id ) {
-				$r = YSCartFormOps::submit_form(
+				$r = YSCartProductForm::submit(
 					$s,
-					YSCartProductTools::edit_path( $id ),
-					YSCartProductTools::MATCH,
+					$id,
+					(array) $plan['form'],
 					static function ( YSCartForm $form ) use ( $plan, $media, $id ) {
 						if ( (string) $id !== (string) $form->value( 'product_id' ) ) {
 							return new \WP_Error( 'ys_mcp_yscart_form_missing', '後台編輯頁開的不是這個商品。' );
 						}
 						return self::fill( $form, $plan, $media );
-					},
-					null
+					}
 				);
 				if ( is_wp_error( $r ) ) {
 					return $r;
@@ -382,19 +378,20 @@ final class YSCartImportRunner {
 				if ( $halt['saved'] ) {
 					$out['partially_written'] = 'update';
 				}
-				return YSCartProductTools::halt_error( $halt, '修改商品', 'yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ) );
+				return YSCartProductTools::halt_error( $halt, '修改商品', 'yscart-product-get' . ( null !== $plan['tabs'] ? ' 與 yscart-product-tabs-get' : '' ), $res['short'] );
 			}
 			return YSCartFormOps::refused( $res['notices'], '修改商品', 'YS CART 沒有儲存這次修改。' );
 		}
 		$recheck = self::recheck_row( $plan, $out, $prior ? $prior : null );
 		if ( null !== $recheck ) {
+			$out['warnings'] = array_merge( $out['warnings'], array_filter( [ $res['short'] ] ) );
 			return $recheck;
 		}
 		$res['readback'] = YSCartDescriptionReadback::apply( is_array( $res['readback'] ?? null ) ? $res['readback'] : null, $id, (array) $plan['form'] ); // 描述看資料庫（表單顯示值不準）。
 		if ( is_array( $res['readback'] ?? null ) && ! $res['readback']['verified'] ) {
 			$out['warnings'][] = '已儲存，但讀回這些欄位和送出的不同（YS CART 可能正規化或過濾了內容）：' . implode( '、', array_slice( (array) $res['readback']['differs'], 0, 10 ) ) . '。';
 		}
-		return self::after_form( $plan, $out, $res['query'], 'update' );
+		return self::after_form( $plan, $out, $res, 'update' );
 	}
 
 	/**
@@ -454,15 +451,16 @@ final class YSCartImportRunner {
 	}
 
 	/**
-	 * 表單送出之後：YS CART 回報子項目沒存好就算這一步失敗（商品本體已存）；頁籤讀回比對 baseline。
+	 * 表單送出之後：YS CART 回報子項目沒存好、簡短描述的格式沒有保住，就算這一步失敗（商品本體已存）；頁籤讀回比對 baseline。
 	 *
-	 * @param array<string, mixed>  $plan  計畫。
-	 * @param array<string, mixed>  $out   結果。
-	 * @param array<string, string> $query 送出後的網址參數。
-	 * @param string                $step  哪一步（create｜update）。
+	 * @param array<string, mixed> $plan 計畫。
+	 * @param array<string, mixed> $out  結果。
+	 * @param array<string, mixed> $res  YSCartProductForm::submit() 的結果。
+	 * @param string               $step 哪一步（create｜update）。
 	 * @return true|\WP_Error
 	 */
-	private static function after_form( array $plan, array &$out, array $query, string $step ) {
+	private static function after_form( array $plan, array &$out, array $res, string $step ) {
+		$query           = $res['query'];
 		$out['warnings'] = array_merge( $out['warnings'], YSCartProductTools::redirect_warnings( $query ) );
 		$out['warnings'] = array_merge( $out['warnings'], array_map( 'strval', (array) ( $plan['form_warnings'] ?? [] ) ) );
 		if ( null !== $plan['tabs'] ) {
@@ -478,7 +476,11 @@ final class YSCartImportRunner {
 		if ( '' !== $failed ) {
 			// 商品本體已存：這一步算寫入了一部分，列標 partial（written 不含這一步，partially_written 與 failed_step 是它）。
 			$out['partially_written'] = $step;
-			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 回報商品本體已存，但這部分沒有存成：' . $failed . '（attributes＝屬性、variants＝規格、digital＝數位檔案、tabs＝頁籤）。請到後台或用讀取工具核對。' );
+			return new \WP_Error( 'ys_mcp_yscart_write_refused', 'YS CART 回報商品本體已存，但這部分沒有存成：' . $failed . '（attributes＝屬性、variants＝規格、digital＝數位檔案、tabs＝頁籤）。請到後台或用讀取工具核對。' . $res['short'] );
+		}
+		if ( '' !== $res['short'] ) {
+			$out['partially_written'] = $step;
+			return new \WP_Error( 'ys_mcp_yscart_short_description', '其他要改的已經存了。' . $res['short'] );
 		}
 		return true;
 	}
@@ -533,8 +535,26 @@ final class YSCartImportRunner {
 			if ( [] !== self::media_ids( $done ) ) {
 				$out['media'] = YSCartProductTools::media_report( $done );
 			}
+		} elseif ( ! empty( $plan['hold'] ) && microtime( true ) >= $deadline && self::downloaded( $media ) ) {
+			// 1.6.0：下載圖片就把時間用完了，這一列留到下一段再寫。
+			$out['media'] = YSCartProductTools::media_report( $media );
+			return new \WP_Error( 'ys_mcp_yscart_time_budget', '圖片下載好了，這次執行的時間預算也用完了。' );
 		}
 		return $media;
+	}
+
+	/**
+	 * 這一列有沒有剛下載進媒體庫的圖片。
+	 *
+	 * @param array<string, mixed> $media 圖片。
+	 */
+	private static function downloaded( array $media ): bool {
+		foreach ( array_merge( [ $media['image'] ?? null ], (array) ( $media['gallery'] ?? [] ) ) as $img ) {
+			if ( is_array( $img ) && ! empty( $img['sideloaded'] ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

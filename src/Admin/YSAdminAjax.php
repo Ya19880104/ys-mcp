@@ -60,6 +60,8 @@ final class YSAdminAjax {
 		'ys_mcp_wizard_preview'      => 'wizard_preview',
 		'ys_mcp_quick_wizard'        => 'quick_wizard',
 		'ys_mcp_assistant_delete'    => 'assistant_delete',
+		// 1.6.0：開放給 AI 的自訂欄位。
+		'ys_mcp_fields_save'         => 'fields_save',
 	];
 
 	/** nonce＋能力。 */
@@ -792,6 +794,18 @@ final class YSAdminAjax {
 		}
 		YSApprovalRules::save( $rules );
 		wp_send_json_success( [ 'message' => '已儲存核准規則。' ] );
+	}
+
+	/** 自訂欄位（1.6.0）：存這一頁的列；每一筆的檢查在 YSFieldsPage::save()。 */
+	public static function fields_save(): void {
+		self::guard();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- guard() 已驗；鍵要照原樣比對，由 YSOpenFieldRules 檢查
+		$rows  = isset( $_POST['rows'] ) && is_array( $_POST['rows'] ) ? wp_unslash( $_POST['rows'] ) : [];
+		$saved = YSFieldsPage::save( self::post_text( 'object_type' ), self::post_text( 'subtype' ), $rows );
+		if ( is_wp_error( $saved ) ) {
+			self::fail( $saved );
+		}
+		wp_send_json_success( [ 'message' => $saved ] );
 	}
 
 	/** 快速建立：最高權限 MCP（要勾警告確認）。 */

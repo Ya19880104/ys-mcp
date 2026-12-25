@@ -12,9 +12,7 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
-use YangSheep\MCP\Approvals\YSApprovalPreview;
-use YangSheep\MCP\Approvals\YSApprovalRepository;
-use YangSheep\MCP\Server\YSToolCaller;
+use YangSheep\MCP\Import\YSImportApproval;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -27,7 +25,7 @@ final class YSWooImportApproval {
 	 * 這次執行用的核准單號（不是經核准執行回 0）。
 	 */
 	public static function approval_id(): int {
-		return class_exists( YSToolCaller::class ) ? YSToolCaller::executing_approval() : 0;
+		return YSImportApproval::approval_id();
 	}
 
 	/**
@@ -37,7 +35,7 @@ final class YSWooImportApproval {
 	 * @return array<string, mixed>
 	 */
 	public static function state( array $fingerprints ): array {
-		return [ 'fp' => array_values( array_map( 'strval', $fingerprints ) ) ];
+		return YSImportApproval::state( $fingerprints );
 	}
 
 	/**
@@ -47,12 +45,7 @@ final class YSWooImportApproval {
 	 * @return string[]|null
 	 */
 	public static function fingerprints( int $approval_id ): ?array {
-		if ( $approval_id <= 0 ) {
-			return null;
-		}
-		$row   = YSApprovalRepository::find( $approval_id );
-		$state = is_array( $row ) ? YSApprovalPreview::tool_state( (string) ( $row['human_preview'] ?? '' ) ) : null;
-		return is_array( $state ) && is_array( $state['fp'] ?? null ) ? array_values( array_map( 'strval', $state['fp'] ) ) : null;
+		return YSImportApproval::fingerprints( $approval_id );
 	}
 
 	/**

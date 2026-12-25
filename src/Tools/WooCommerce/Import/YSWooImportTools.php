@@ -32,6 +32,9 @@ final class YSWooImportTools {
 	/** 預覽每列最多列幾個前 → 後。 */
 	private const MAX_CHANGES = 40;
 
+	/** dry_run 一件商品最多列幾個變體的前 → 後。 */
+	private const MAX_VARIATIONS = 20;
+
 	/** @var array<string, array<string, mixed>> 同一個請求裡驗證、核准判斷、預覽共用的規劃（執行時一律重新規劃）。 */
 	private static array $cache = [];
 
@@ -75,6 +78,7 @@ final class YSWooImportTools {
 				'preview'        => [ self::class, 'approval_preview' ],
 				'approval_when'  => [ self::class, 'approval_when' ],
 				'risk_when'      => [ self::class, 'risk_when' ],
+				'risk_reason'    => '會把商品上架，或改到已上架的商品',
 			],
 		];
 	}
@@ -393,7 +397,7 @@ final class YSWooImportTools {
 		}
 		if ( $changes && in_array( $p['action'], [ 'create', 'update' ], true ) ) {
 			$out['changes'] = [];
-			foreach ( array_slice( $p['changes'], 0, self::MAX_CHANGES ) as [ $field, $before, $after ] ) {
+			foreach ( array_slice( YSWooImportLabels::sort( $p['changes'] ), 0, self::MAX_CHANGES ) as [ $field, $before, $after ] ) {
 				$out['changes'][] = [
 					'field'  => $field,
 					'before' => $before,
@@ -402,6 +406,13 @@ final class YSWooImportTools {
 			}
 			if ( count( $p['changes'] ) > self::MAX_CHANGES ) {
 				$out['changes_more'] = count( $p['changes'] ) - self::MAX_CHANGES;
+			}
+			$list = self::variation_changes( (array) $p['variations'] );
+			if ( [] !== $list ) {
+				$out['variations']['changes'] = array_slice( $list, 0, self::MAX_VARIATIONS );
+				if ( count( $list ) > self::MAX_VARIATIONS ) {
+					$out['variations']['changes_more'] = count( $list ) - self::MAX_VARIATIONS;
+				}
 			}
 		}
 		return $out;
@@ -427,6 +438,35 @@ final class YSWooImportTools {
 	}
 
 	/**
+	 * 變體的價格、庫存、狀態、貨號前 → 後（dry_run 給 AI 看）；都不動的不列。
+	 *
+	 * @param array<int, array<string, mixed>> $list 規劃的變體。
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function variation_changes( array $list ): array {
+		$out = [];
+		foreach ( $list as $v ) {
+			$changes = YSWooImportLabels::variation_changes( $v );
+			if ( [] === $changes ) {
+				continue;
+			}
+			$out[] = [
+				'id'      => (int) $v['id'] > 0 ? (int) $v['id'] : null,
+				'name'    => $v['name'],
+				'changes' => array_map(
+					static fn( array $c ): array => [
+						'field'  => $c[0],
+						'before' => $c[1],
+						'after'  => $c[2],
+					],
+					$changes
+				),
+			];
+		}
+		return $out;
+	}
+
+	/**
 	 * 核准單的一行。
 	 *
 	 * @param array<string, mixed> $p 規劃。
@@ -443,8 +483,11 @@ final class YSWooImportTools {
 		if ( 'error' === $p['action'] ) {
 			$parts[] = implode( ' ', array_slice( (array) $p['errors'], 0, 3 ) );
 		} else {
-			foreach ( array_slice( $p['changes'], 0, 25 ) as [ $field, $before, $after ] ) {
-				$parts[] = $field . '：' . ( '' === $before ? '（空）' : mb_substr( $before, 0, 120 ) ) . ' → ' . ( '' === $after ? '（空）' : mb_substr( $after, 0, 160 ) );
+			foreach ( array_slice( YSWooImportLabels::sort( $p['changes'] ), 0, 25 ) as [ $field, $before, $after ] ) {
+				$parts[] = YSWooImportLabels::line( $field, $before, $after, 'create' === $p['action'] );
+				if ( 'variations' === $field ) {
+					$parts = array_merge( $parts, YSWooImportLabels::variations( (array) $p['variations'] ) );
+				}
 			}
 			if ( count( $p['changes'] ) > 25 ) {
 				$parts[] = '…還有 ' . ( count( $p['changes'] ) - 25 ) . ' 項';

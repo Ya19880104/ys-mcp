@@ -202,6 +202,10 @@ if [ "$PHASE" = "1" ]; then
 	B=$(max_approval)
 	call promotion-update "{\"kind\":\"coupon\",\"id\":$W2_COUPON,\"changes\":{\"is_active\":true},\"expected\":{\"is_active\":false}}"
 	check "promotion-update 夾帶啟用欄位 → 開單前就拒絕" "$(both "$(err)" "$(eq "$(max_approval)" "$B")")"
+	B=$(max_approval)
+	call promotion-update "{\"kind\":\"coupon\",\"id\":$W2_COUPON,\"changes\":{\"description\":\"ysmcptest W2（MCP 改）\"},\"expected\":{\"description\":\"ysmcptest W2\"}}"
+	check "promotion-update 沒讀過那一筆 → 不開核准單" "$(both "$(err)" "$(eq "$(max_approval)" "$B")")"
+	call admin-form-get "{\"kind\":\"coupon\",\"id\":$W2_COUPON}"
 	approved promotion-update "{\"kind\":\"coupon\",\"id\":$W2_COUPON,\"changes\":{\"description\":\"ysmcptest W2（MCP 改）\"},\"expected\":{\"description\":\"ysmcptest W2\"}}"
 	check "promotion-update 走核准單 #$LAST_AP，預覽列出新值" "$(pv_has 'ysmcptest W2（MCP 改）')"
 	check "核准後 DB 讀回新說明、仍是停用" "$(both "$(ok)" "$(eq "$(db1 "SELECT CONCAT(description,'|',is_active) FROM ${PREFIX}ys_ec_coupons WHERE id=$W2_COUPON")" 'ysmcptest W2（MCP 改）|0')")"

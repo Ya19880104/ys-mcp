@@ -58,6 +58,7 @@ use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCachePurger;
 use YangSheep\MCP\Tools\YSCart\YSCartMaskedInput;
 use YangSheep\MCP\Tools\YSCart\YSCartPageCache;
+use YangSheep\MCP\Tools\YSCart\YSCartReadWatch;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -69,7 +70,7 @@ final class YSToolCaller {
 	public const COND_ERROR    = 'error';
 
 	/** 1.4.0：條件核准判斷出錯時記在核准單的原因（照依輸入升級處理：算破壞性、只限網站管理員核准）。 */
-	public const COND_ERROR_REASON = '工具判斷這一次要不要核准時出錯，看不出會動到什麼，當成破壞性處理';
+	public const COND_ERROR_REASON = '工具出錯，看不出這次會改到什麼';
 
 	/** @var string 1.1.0：這次消耗的核准單的執行前備份說明（稽核用）。 */
 	private static string $backup_note = '';
@@ -259,6 +260,14 @@ final class YSToolCaller {
 			$mode = YSAbilityPolicy::MODE_APPROVAL;
 		}
 
+		// 1.6.0：只預覽、什麼都不寫的呼叫（例：檔案匯入的 dry_run）：授權設「每次核准」也直接回結果，在唯讀防護下執行；
+		// 真的要寫的那一次照樣核准。工具說這次要核准、依輸入算破壞性、永遠要核准、有不安全的 HTML 都不算。
+		$preview = YSAbilityPolicy::MODE_APPROVAL === $mode && null === $dynamic && '' === $escalation && self::COND_NONE === $cond
+			&& [] === YSHtmlGuard::pending() && self::preview_only( $ability, $input );
+		if ( $preview ) {
+			$mode = YSAbilityPolicy::MODE_AUTO;
+		}
+
 		// 1.4.0：核准規則「不用核准（直接執行）」：上面決定要核准的（授權設要核准、破壞性、條件核准、動態政策、核准鎖）直接執行，
 		// 稽核標 NONE_NOTE。永遠要核准、依輸入判成破壞性、寫入原始 HTML 照常開單；要先備份資料庫的由系統代為核准、備份完成才執行。
 		$rule_note = '';
@@ -305,7 +314,12 @@ final class YSToolCaller {
 		$start                    = microtime( true );
 		self::$executing_approval = $approval_id;
 		try {
-			$result = $ability->execute( $input );
+			// 只預覽的呼叫什麼都不寫，YS CART 讀取失敗也要說（跟讀取工具一樣）。
+			$result = self::run_watched(
+				$ability->get_name(),
+				$writes && ! $preview,
+				static fn() => $preview ? YSReadOnlyGuard::run( [ $ability, 'execute' ], $input )['result'] : $ability->execute( $input )
+			);
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $name . ' 拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			$result = new \WP_Error( 'tool_exception', '工具執行時發生未預期的錯誤。' );
@@ -444,7 +458,7 @@ final class YSToolCaller {
 		// 1.4.0 第四次審查 C：系統依「不用核准」代為核准的單（核准者記成綁定帳號本人）不能拿來執行升級成破壞性的呼叫，
 		// 不管綁定帳號是不是網站管理員：升級的呼叫一定要有網站管理員親自核准。
 		if ( YSApprovalPreview::by_rule( $row ) ) {
-			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次的輸入算破壞性操作（{$escalation}），要網站管理員親自核准，所以沒有執行、核准單也沒有消耗。"
+			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次要網站管理員親自核准（原因：{$escalation}），所以沒有執行、核准單也沒有消耗。"
 				. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。';
 		}
 		if ( YSApprovalRules::admin_only_row( $row ) ) {
@@ -454,7 +468,7 @@ final class YSToolCaller {
 		if ( $by > 0 && user_can( $by, 'manage_options' ) ) {
 			return '';
 		}
-		return "核准單 #{$approval_id} 開的時候不是只限網站管理員核准的單，但這次的輸入算破壞性操作（{$escalation}），要網站管理員核准，所以沒有執行、核准單也沒有消耗。"
+		return "核准單 #{$approval_id} 開的時候不是只限網站管理員核准的單，但這次要網站管理員核准（原因：{$escalation}），所以沒有執行、核准單也沒有消耗。"
 			. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。';
 	}
 
@@ -474,7 +488,8 @@ final class YSToolCaller {
 	 * 1.2.0：依輸入升級（YSAbilityPolicy::risk_when）：回升級後的風險，與這一次被判成破壞性的原因（沒有判成破壞性回空字串）。
 	 * 原因不是空字串時這一次一定要核准，而且只有網站管理員能核准（審查 S4；本來就是破壞性的工具也一樣，例：改頁首的 update-page-settings）。
 	 * 原因：Elementor 官方工具用內建規則的說明（例「operations 第 2 項是 delete（刪除元素）」「post_id 的目標 #12 是全站區塊（…header）」），
-	 * 其他是工具自己宣告的 ys_risk_when 判的。唯讀防護下跑；回呼拋例外＝破壞性。
+	 * 其他用工具宣告的 ys_risk_reason（1.6.0，沒有宣告用一般說法）。核准單會原樣給店家看，不寫程式裡的名稱。
+	 * 唯讀防護下跑；回呼拋例外＝破壞性。
 	 *
 	 * @param \WP_Ability $ability ability。
 	 * @param mixed       $input   已驗證的輸入。
@@ -492,15 +507,15 @@ final class YSToolCaller {
 			$raw = $run['result'];
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $name . ' 的風險判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			return [ 'risk' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'reason' => '風險判斷失敗，當成破壞性操作' ];
+			return [ 'risk' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'reason' => '沒辦法判斷這次會影響什麼' ];
 		}
 		if ( YSAbilityPolicy::RISK_DESTRUCTIVE !== YSAbilityPolicy::strictest_risk( [ $raw ] ) ) {
 			return [ 'risk' => YSAbilityPolicy::stricter_risk( $risk, $raw ), 'reason' => '' ];
 		}
-		$reason = YSElementorOfficial::is_official( $name ) && is_array( $input ) ? YSElementorOfficial::destructive_reason( $name, $input ) : '';
+		$reason = YSElementorOfficial::is_official( $name ) && is_array( $input ) ? YSElementorOfficial::destructive_reason( $name, $input ) : $ability->get_meta_item( 'ys_risk_reason', '' );
 		return [
 			'risk'   => YSAbilityPolicy::RISK_DESTRUCTIVE,
-			'reason' => '' !== $reason ? $reason : '工具依這次的輸入判定為破壞性操作（ys_risk_when）',
+			'reason' => is_string( $reason ) && '' !== trim( $reason ) ? trim( $reason ) : YSApprovalPreview::ESCALATED,
 		];
 	}
 
@@ -626,6 +641,25 @@ final class YSToolCaller {
 	}
 
 	/**
+	 * 1.6.0：這次呼叫是不是只預覽、什麼都不寫（工具宣告 ys_preview_when）。永遠要核准的工具不算；判斷出錯當作不是。唯讀防護下跑。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 * @param mixed       $input   已驗證的輸入。
+	 */
+	private static function preview_only( \WP_Ability $ability, $input ): bool {
+		$callback = YSAbilityPolicy::is_always_approval( $ability ) ? null : YSAbilityPolicy::preview_when( $ability );
+		if ( null === $callback ) {
+			return false;
+		}
+		try {
+			return true === YSReadOnlyGuard::run( $callback, $input )['result'];
+		} catch ( \Throwable $e ) {
+			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 判斷是不是只預覽時拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			return false;
+		}
+	}
+
+	/**
 	 * 核准關卡。回傳 int＝可以執行（消耗掉的核准單號）；回傳陣列＝已經回應（開單或拒絕）。
 	 *
 	 * @param mixed                $id        JSON-RPC id。
@@ -736,6 +770,9 @@ final class YSToolCaller {
 		// 人看得懂的預覽（工具包提供；只准讀，失敗也照樣開單）。1.1.0：破壞性操作加一列資料庫備份的說明。
 		$plan   = YSPreBackup::plan( $ability, $risk );
 		$human  = YSApprovalPreview::build( $ability, $input, $plan['note'], $escalation );
+		if ( isset( $human['stop'] ) ) { // 1.6.0：工具寫不出核准的人看得懂的內容（還沒讀過表單）：不開單，請 AI 先做完那一步。
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, (string) $human['stop']->get_error_code(), $human['stop']->get_error_message() );
+		}
 		$ttl    = (int) YSSettings::get( 'approval_ttl_hours' );
 		$new_id = YSApprovalRepository::create(
 			[
@@ -757,7 +794,7 @@ final class YSToolCaller {
 		}
 		$row  = YSApprovalRepository::find( $new_id );
 		$text = "這個操作需要核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
-			. ( '' !== $escalation ? '這次的輸入算破壞性操作（' . $escalation . '）。' : '' )
+			. ( '' !== $escalation ? '原因：' . $escalation . '。' : '' )
 			. ( '' === $escalation && YSApprovalRules::can_self_approve_ability( (int) $user_id, (string) $name )
 				? '請告訴使用者：到 WordPress 後台' . \YangSheep\MCP\Admin\YSApprovalRoute::place( (int) $user_id ) . '核准。'
 				: '這張單只有網站管理員能核准，請告訴使用者：請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准（不是網站管理員的人在「我的核准單」只能拒絕）。' )
@@ -816,6 +853,9 @@ final class YSToolCaller {
 			return new \WP_Error( 'approval_preview_failed', '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有先備份、也沒有執行。' );
 		}
 		$human  = YSApprovalPreview::build( $ability, $input, YSPreBackup::NOTE_BY_RULE );
+		if ( isset( $human['stop'] ) ) {
+			return $human['stop'];
+		}
 		$new_id = YSApprovalRepository::create(
 			[
 				'agent_id'        => $agent_id,
@@ -935,6 +975,18 @@ final class YSToolCaller {
 				? "綁定的 WordPress 帳號沒有使用這個工具需要的權限（{$cap}）。"
 				: '綁定的 WordPress 帳號沒有使用這個工具的權限。'
 		);
+	}
+
+	/**
+	 * 1.6.0：執行工具；YS CART 的讀取工具中間有查詢失敗時，結果多一個說明（YSCartReadWatch）。其他工具照原樣執行。
+	 *
+	 * @param string   $name   ability 名稱。
+	 * @param bool     $writes 這一次會不會寫入。
+	 * @param callable $run    執行。
+	 * @return mixed 工具的結果。
+	 */
+	public static function run_watched( string $name, bool $writes, callable $run ) {
+		return ! $writes && YSCartReadWatch::covers( $name ) ? YSCartReadWatch::run( $run ) : $run();
 	}
 
 	/**

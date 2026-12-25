@@ -1,12 +1,13 @@
 <?php
 /**
- * 商品匯入：讀 CSV 檔、轉成列格式（同 woocommerce-products-import 的 rows）。
+ * 商品匯入：讀 .xlsx 或 CSV 檔、轉成列格式（同 woocommerce-products-import 的 rows）。
  *
- * 來源：媒體庫的附件（attachment_id）或網址（走 YSMediaUploader::fetch 的 SSRF 安全下載）。
+ * 來源：媒體庫的附件（attachment_id）或網址；讀檔、拆成一列一列在 YangSheep\MCP\Import\Sheet，這裡只管欄位怎麼對。
  * 格式：
  * - woocommerce：WooCommerce 內建匯出（欄名可以是英文或網站語系的翻譯；「父 > 子」分類、Attribute N …、Meta: …、變體列用 Parent 掛到父商品）。
  * - webtoffee：WebToffee 匯出（post_title… 欄、tax:分類法、meta:欄位、attribute:屬性、變體列用 parent_sku／post_parent）。
- * - custom：mapping 指定「欄名 → 列格式欄位」。
+ * - custom：mapping 指定「欄名 → 列格式欄位」；店家表格的寫法（1,200、2027/1/31、是／否…）用 YSWooImportCell 轉；
+ *   只有庫存數量、沒有管理庫存的欄時，有數字的列一起打開管理庫存（多規格商品的商品那一列除外）；特價是 0 或跟原價一樣的當成沒有特價。
  * 空白儲存格預設＝不改（empty_cells=clear 才清掉）；數字、價格、日期欄裡的 null 當空白（匯出工具與試算表常見）。
  * 狀態收代碼（publish…）也收匯出檔印的標籤（已發佈、草稿…，照網站語系與常見寫法）。
  * 變體列併進父商品那一列的 variations；父商品不在檔案裡時用站上的商品。
@@ -17,7 +18,13 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
-use YangSheep\MCP\Tools\Core\YSMediaUploader;
+use YangSheep\MCP\Import\Sheet\YSSheet;
+use YangSheep\MCP\Import\Sheet\YSSheetCsv;
+use YangSheep\MCP\Import\Sheet\YSSheetHeader;
+use YangSheep\MCP\Import\Sheet\YSSheetRef;
+use YangSheep\MCP\Import\Sheet\YSSheetSource;
+use YangSheep\MCP\Import\Sheet\YSSheetStrings;
+use YangSheep\MCP\Import\YSImportListHint;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -26,13 +33,7 @@ final class YSWooImportCsv {
 	public const FORMATS = [ 'woocommerce', 'webtoffee', 'custom' ];
 
 	/** 檔案最多幾列資料（不含表頭）。 */
-	public const MAX_FILE_ROWS = 5000;
-
-	/** 檔案大小上限。 */
-	public const MAX_BYTES = 20971520;
-
-	/** 最多幾欄。 */
-	public const MAX_COLUMNS = 400;
+	public const MAX_FILE_ROWS = YSSheetCsv::MAX_ROWS;
 
 	/** 一格最多幾個位元組。 */
 	public const MAX_CELL = 60000;
@@ -224,12 +225,12 @@ final class YSWooImportCsv {
 	/**
 	 * 讀檔並轉成列。
 	 *
-	 * @param array<string, mixed> $input 工具輸入（attachment_id 或 url、format、mapping、encoding、list_separator、empty_cells、match_by）。
-	 * @return array{items: array<int, array<string, mixed>>, total: int, csv_rows: int, hash: string, encoding: string, delimiter: string, columns: array<string, mixed>, warnings: string[]}|\WP_Error
+	 * @param array<string, mixed> $input 工具輸入（attachment_id 或 url、sheet、header_row、format、mapping、encoding、list_separator、empty_cells、match_by）。
+	 * @return array{items: array<int, array<string, mixed>>, total: int, csv_rows: int, hash: string, encoding?: string, delimiter?: string, sheet?: string, header_row?: int, notes?: string[], columns: array<string, mixed>, warnings: string[]}|\WP_Error
 	 *         items：每個商品一筆 { line, vlines（變體所在的行）, row, error }。
 	 */
 	public static function load( array $input ) {
-		$key = md5( (string) wp_json_encode( array_intersect_key( $input, array_flip( [ 'attachment_id', 'url', 'format', 'mapping', 'encoding', 'list_separator', 'empty_cells', 'match_by' ] ) ) ) . '|' . get_current_user_id() );
+		$key = md5( (string) wp_json_encode( array_intersect_key( $input, array_flip( [ 'attachment_id', 'url', 'sheet', 'header_row', 'format', 'mapping', 'encoding', 'list_separator', 'empty_cells', 'match_by' ] ) ) ) . '|' . get_current_user_id() );
 		if ( isset( self::$cache[ $key ] ) ) {
 			return self::$cache[ $key ];
 		}
@@ -256,18 +257,14 @@ final class YSWooImportCsv {
 			return new \WP_Error( 'ys_mcp_import_format', 'format 只能是 ' . implode( '、', self::FORMATS ) . '。' );
 		}
 		if ( 'custom' === $format && ( ! is_array( $input['mapping'] ?? null ) || [] === $input['mapping'] ) ) {
-			return new \WP_Error( 'ys_mcp_import_mapping', 'format=custom 要給 mapping（{ CSV 欄名: 列格式欄位 }）。' );
+			return new \WP_Error( 'ys_mcp_import_mapping', 'format=custom 要給 mapping（{ 檔案的欄名: 列格式欄位 }）。' );
 		}
-		$raw = self::read_source( $input );
-		if ( is_wp_error( $raw ) ) {
-			return $raw;
+		$source = YSSheetSource::read( $input );
+		if ( is_wp_error( $source ) ) {
+			return $source;
 		}
-		$hash = hash( 'sha256', $raw );
-		$text = self::to_utf8( $raw, (string) ( $input['encoding'] ?? 'auto' ) );
-		if ( is_wp_error( $text ) ) {
-			return $text;
-		}
-		$parsed = self::records( $text['text'] );
+		$hash   = hash( 'sha256', $source['raw'] );
+		$parsed = YSSheet::parse( $source, $input );
 		if ( is_wp_error( $parsed ) ) {
 			return $parsed;
 		}
@@ -291,188 +288,60 @@ final class YSWooImportCsv {
 		if ( [] === $columns['used'] ) {
 			return new \WP_Error( 'ys_mcp_import_columns', "檔案裡沒有 {$format} 格式認得的欄（format 選對了嗎？檔案的欄名：" . implode( '、', array_slice( $parsed['header'], 0, 30 ) ) . '）。' );
 		}
-		$items = self::group( $items, (string) ( $input['match_by'] ?? 'sku' ), $warnings );
-		return [
-			'items'     => $items,
-			'total'     => count( $items ),
-			'csv_rows'  => count( $parsed['records'] ),
-			'hash'      => $hash,
-			'encoding'  => $text['encoding'],
+		$lost = 'clear' === $empty ? self::lost_cells( $parsed, $columns, 'custom' === $format ? (array) $input['mapping'] : [] ) : null;
+		if ( null !== $lost ) {
+			return $lost;
+		}
+		$items = self::group( $items, (string) ( $input['match_by'] ?? 'sku' ), 'custom' === $format );
+		$about = isset( $parsed['sheet'] ) ? [
+			'sheet'      => $parsed['sheet'],
+			'header_row' => $parsed['header_row'],
+			'notes'      => $parsed['notes'],
+		] : [
+			'encoding'  => $parsed['encoding'],
 			'delimiter' => $parsed['delimiter'],
-			'columns'   => $columns,
-			'warnings'  => array_values( array_unique( $warnings ) ),
 		];
-	}
-
-	/* ───────────── 來源 ───────────── */
-
-	/**
-	 * 讀來源檔的內容。
-	 *
-	 * @param array<string, mixed> $input 輸入。
-	 * @return string|\WP_Error
-	 */
-	private static function read_source( array $input ) {
-		$att = (int) ( $input['attachment_id'] ?? 0 );
-		$url = is_string( $input['url'] ?? null ) ? trim( (string) $input['url'] ) : '';
-		if ( ( $att > 0 ) === ( '' !== $url ) ) {
-			return new \WP_Error( 'ys_mcp_import_source', '要給 attachment_id（媒體庫裡的 CSV）或 url（CSV 網址）其中一個。' );
-		}
-		if ( $att > 0 ) {
-			if ( 'attachment' !== get_post_type( $att ) ) {
-				return new \WP_Error( 'ys_mcp_import_source', "媒體庫沒有附件 #{$att}。" );
-			}
-			if ( ! current_user_can( 'edit_post', $att ) ) {
-				return new \WP_Error( 'ys_mcp_import_source', "綁定的 WordPress 帳號沒有權限讀附件 #{$att}。" );
-			}
-			$file = (string) get_attached_file( $att );
-			$ext  = strtolower( (string) pathinfo( $file, PATHINFO_EXTENSION ) );
-			if ( '' === $file || ! in_array( $ext, [ 'csv', 'txt', 'tsv' ], true ) ) {
-				return new \WP_Error( 'ys_mcp_import_source', "附件 #{$att} 不是 CSV（副檔名要是 .csv、.txt 或 .tsv）。" );
-			}
-			if ( ! is_readable( $file ) ) {
-				return new \WP_Error( 'ys_mcp_import_source', "附件 #{$att} 的檔案讀不到。" );
-			}
-			$size = (int) filesize( $file );
-			if ( $size > self::MAX_BYTES ) {
-				return new \WP_Error( 'ys_mcp_import_too_large', '檔案超過 ' . size_format( self::MAX_BYTES ) . '，請分成幾個檔案。' );
-			}
-			$raw = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-		} else {
-			if ( ! preg_match( '#^https?://#i', $url ) || strlen( $url ) > 2048 ) {
-				return new \WP_Error( 'ys_mcp_import_source', 'url 要是 http 或 https 網址。' );
-			}
-			$got = YSMediaUploader::fetch( $url );
-			if ( is_wp_error( $got ) ) {
-				return $got;
-			}
-			$size = (int) filesize( $got['path'] );
-			$raw  = $size <= self::MAX_BYTES ? (string) file_get_contents( $got['path'] ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-			wp_delete_file( $got['path'] );
-			if ( $size > self::MAX_BYTES ) {
-				return new \WP_Error( 'ys_mcp_import_too_large', '檔案超過 ' . size_format( self::MAX_BYTES ) . '，請分成幾個檔案。' );
-			}
-		}
-		if ( '' === $raw ) {
-			return new \WP_Error( 'ys_mcp_import_empty', '檔案是空的。' );
-		}
-		return $raw;
-	}
-
-	/**
-	 * 轉成 UTF-8（auto：UTF-8／UTF-16 BOM，不是 UTF-8 就當 Big5）。
-	 *
-	 * @param string $raw      原始內容。
-	 * @param string $encoding auto、utf-8、big5。
-	 * @return array{text: string, encoding: string}|\WP_Error
-	 */
-	private static function to_utf8( string $raw, string $encoding ) {
-		if ( "\xFF\xFE" === substr( $raw, 0, 2 ) || "\xFE\xFF" === substr( $raw, 0, 2 ) ) {
-			$from = "\xFF\xFE" === substr( $raw, 0, 2 ) ? 'UTF-16LE' : 'UTF-16BE';
-			$text = (string) mb_convert_encoding( substr( $raw, 2 ), 'UTF-8', $from );
-			return [
-				'text'     => $text,
-				'encoding' => strtolower( $from ),
-			];
-		}
-		if ( "\xEF\xBB\xBF" === substr( $raw, 0, 3 ) ) {
-			$raw = substr( $raw, 3 );
-		}
-		if ( false !== strpos( $raw, "\0" ) ) {
-			return new \WP_Error( 'ys_mcp_import_not_text', '這不是 CSV 文字檔（有二進位內容）。' );
-		}
-		if ( 'big5' === $encoding || ( 'auto' === $encoding && ! mb_check_encoding( $raw, 'UTF-8' ) ) ) {
-			$text = mb_convert_encoding( $raw, 'UTF-8', 'CP950' );
-			if ( ! is_string( $text ) || ! mb_check_encoding( $text, 'UTF-8' ) ) {
-				return new \WP_Error( 'ys_mcp_import_encoding', '檔案編碼認不出來（請存成 UTF-8 的 CSV）。' );
-			}
-			return [
-				'text'     => $text,
-				'encoding' => 'big5',
-			];
-		}
-		if ( ! mb_check_encoding( $raw, 'UTF-8' ) ) {
-			return new \WP_Error( 'ys_mcp_import_encoding', '檔案不是 UTF-8（Excel 存的中文 CSV 通常是 Big5，改用 encoding: big5）。' );
-		}
 		return [
-			'text'     => $raw,
-			'encoding' => 'utf-8',
+			'items'    => $items,
+			'total'    => count( $items ),
+			'csv_rows' => count( $parsed['records'] ),
+			'hash'     => $hash,
+		] + $about + [
+			'columns'  => $columns,
+			'warnings' => array_values( array_unique( $warnings ) ),
 		];
 	}
 
 	/**
-	 * 拆成表頭與資料列（RFC 4180；分隔符號從表頭判斷：逗號、分號、Tab）。
+	 * CSV 拆成表頭與資料列（YSSheetCsv::records）。
 	 *
 	 * @param string $text UTF-8 內容。
 	 * @return array{header: string[], records: array<int, array{line: int, cells: string[]}>, delimiter: string}|\WP_Error
 	 */
 	public static function records( string $text ) {
-		$first = strtok( $text, "\n" );
-		$first = false === $first ? '' : $first;
-		$delim = ',';
-		$best  = substr_count( $first, ',' );
-		foreach ( [ ';', "\t" ] as $d ) {
-			if ( substr_count( $first, $d ) > $best ) {
-				$best  = substr_count( $first, $d );
-				$delim = $d;
+		return YSSheetCsv::records( $text );
+	}
+
+	/**
+	 * 空白儲存格要清掉資料時（empty_cells: clear），「空白但本來不是空的」格子不能當空白：會把商品原本的資料清掉。
+	 *
+	 * @param array<string, mixed> $parsed  YSSheet::parse() 的結果。
+	 * @param array<string, mixed> $columns 欄位對應（ignored 的欄不看）。
+	 * @param array<string, mixed> $mapping format=custom 的對應。
+	 * @return \WP_Error|null
+	 */
+	private static function lost_cells( array $parsed, array $columns, array $mapping ): ?\WP_Error {
+		$where = [];
+		foreach ( $parsed['lost'] ?? [] as $col => $cells ) {
+			$name = $parsed['header'][ $col ] ?? '';
+			if ( '' !== $name && 'skip' !== ( $mapping[ $name ] ?? '' ) && ! in_array( $name, $columns['ignored'], true ) ) {
+				$where[] = "「{$name}」" . implode( '、', $cells );
 			}
 		}
-		$fh = fopen( 'php://temp', 'w+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-		if ( false === $fh ) {
-			return new \WP_Error( 'ys_mcp_import_parse', '無法讀取 CSV。' );
+		if ( [] === $where ) {
+			return null;
 		}
-		fwrite( $fh, $text ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
-		rewind( $fh );
-		$header  = null;
-		$records = [];
-		// 行號用檔案裡的實體行（儲存格裡有換行時，一筆資料會跨好幾行；審查 17）：讀之前的位置之前有幾個換行 +1。
-		$next = 1;
-		$pos  = 0;
-		while ( true ) {
-			$at    = ftell( $fh );
-			$at    = false === $at ? $pos : (int) $at;
-			if ( $at > $pos ) {
-				$next += substr_count( $text, "\n", $pos, $at - $pos );
-			}
-			$pos   = $at;
-			$line  = $next;
-			$cells = fgetcsv( $fh, 0, $delim, '"', '' );
-			if ( false === $cells ) {
-				break;
-			}
-			if ( null === $header ) {
-				$header = array_map( static fn( $h ): string => trim( (string) $h ), (array) $cells );
-				if ( count( $header ) > self::MAX_COLUMNS ) {
-					fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-					return new \WP_Error( 'ys_mcp_import_columns', '欄位超過 ' . self::MAX_COLUMNS . ' 欄。' );
-				}
-				continue;
-			}
-			$cells = array_map( static fn( $c ): string => (string) $c, (array) $cells );
-			if ( '' === trim( implode( '', $cells ) ) ) {
-				continue;
-			}
-			if ( count( $records ) >= self::MAX_FILE_ROWS ) {
-				fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-				return new \WP_Error( 'ys_mcp_import_too_many_rows', '檔案超過 ' . self::MAX_FILE_ROWS . ' 列，請分成幾個檔案。' );
-			}
-			$records[] = [
-				'line'  => $line,
-				'cells' => $cells,
-			];
-		}
-		fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-		if ( null === $header || [] === array_filter( $header, static fn( string $h ): bool => '' !== $h ) ) {
-			return new \WP_Error( 'ys_mcp_import_parse', '檔案沒有表頭（第一列要是欄名）。' );
-		}
-		if ( [] === $records ) {
-			return new \WP_Error( 'ys_mcp_import_empty', '檔案只有表頭，沒有資料列。' );
-		}
-		return [
-			'header'    => $header,
-			'records'   => $records,
-			'delimiter' => "\t" === $delim ? 'tab' : $delim,
-		];
+		return new \WP_Error( 'ys_mcp_sheet_blank', '這些格子讀到的是空白，但不是真的空的（錯誤值、公式沒有存結果、放在格子裡的圖片，或被合併儲存格蓋住）：' . implode( '；', array_slice( $where, 0, 10 ) ) . '。empty_cells 是 clear，照匯入會把商品原本的資料清掉，所以整個檔案先不匯入。請在 Excel 補好這些格子再試，或改用 empty_cells: skip（空白不改）。' );
 	}
 
 	/* ───────────── WooCommerce 格式 ───────────── */
@@ -941,21 +810,42 @@ final class YSWooImportCsv {
 		if ( [] !== $missing ) {
 			return new \WP_Error( 'ys_mcp_import_mapping', 'mapping 裡的欄名在檔案表頭找不到：' . implode( '、', array_slice( $missing, 0, 20 ) ) . '（檔案的欄名：' . implode( '、', array_slice( $header, 0, 40 ) ) . '）。' );
 		}
+		$twice = [];
+		foreach ( YSSheetHeader::twice( $header ) as $h => $cols ) {
+			if ( isset( $map[ $cols[0] ] ) ) {
+				$twice[] = '「' . mb_substr( (string) $h, 0, 60 ) . '」（' . implode( '、', array_map( [ YSSheetRef::class, 'letters' ], array_slice( $cols, 0, 10 ) ) ) . ' 欄）';
+			}
+		}
+		if ( [] !== $twice ) {
+			return new \WP_Error( 'ys_mcp_import_mapping', 'mapping 對應到的欄名重複，分不出要用哪一欄：' . implode( '、', array_slice( $twice, 0, 10 ) ) . '。請把其中一欄改名，或刪掉不要的那一欄，再重新對應。' );
+		}
 		foreach ( $map as $i => [ $key ] ) {
 			$columns['used'][ $header[ $i ] ] = $key;
 		}
-		$null  = in_array( 'fields', array_column( $map, 0 ), true ) ? YSWooImportFields::nullable()['name'] : [];
+		$to    = array_column( $map, 0 );
+		$null  = in_array( 'fields', $to, true ) ? YSWooImportFields::nullable()['name'] : [];
 		$items = [];
+		// 店家的表格多半只有「庫存」、沒有「管理庫存」：有數字的列當成要管理庫存（同 WooCommerce 內建匯入），空白的不動。多規格商品的商品那一列不算，規劃時才看得出來。
+		$auto  = ! in_array( 'manage_stock', $to, true );
+		$hint  = new YSImportListHint( $sep );
+		$sales = [
+			'zero' => 0,
+			'same' => 0,
+		];
 		foreach ( $records as $rec ) {
+			$cells = array_filter( $rec['cells'], static fn( string $v ): bool => ! YSSheetStrings::blank( $v ) ); // 只有空白（含全形空白）的格子當空白。
+			if ( [] === $cells ) {
+				continue;
+			}
 			$row   = [];
 			$attrs = [];
 			$ref   = '';
 			$error = '';
 			$own   = 0;
 			foreach ( $map as $i => [ $key, $n ] ) {
-				$v = self::cell( $rec['cells'][ $i ] ?? '', $error, (string) $key, 'fields' === $key && isset( $null[ $n ] ) );
-				if ( '' === $v && 'clear' !== $empty ) {
-					continue;
+				$v = self::cell( $cells[ $i ] ?? '', $error, (string) $key, 'fields' === $key && isset( $null[ $n ] ) );
+				if ( '' === $v && ( 'clear' !== $empty || 'type' === $key ) ) {
+					continue; // 類型清不掉：空白就是沒寫。
 				}
 				if ( 'fields' === $key ) {
 					$row['fields'][ $n ] = $v;
@@ -968,7 +858,7 @@ final class YSWooImportCsv {
 						$row['rank_math'][ $n ] = '' === $decoded ? null : $decoded;
 						continue;
 					}
-					$row['rank_math'][ $n ] = in_array( $n, [ 'focus_keywords', 'robots' ], true ) ? self::split( $v, ',', false ) : ( in_array( $n, [ 'pillar_content', 'twitter_use_facebook' ], true ) ? self::bool_or_text( $v ) : ( in_array( $n, [ 'facebook_image_id', 'twitter_image_id' ], true ) ? self::int_or_text( $v ) : $v ) );
+					$row['rank_math'][ $n ] = in_array( $n, [ 'focus_keywords', 'robots' ], true ) ? self::split( $v, ',', false ) : ( in_array( $n, [ 'pillar_content', 'twitter_use_facebook' ], true ) ? YSWooImportCell::flag( $v ) : ( in_array( $n, [ 'facebook_image_id', 'twitter_image_id' ], true ) ? self::int_or_text( $v ) : $v ) );
 					continue;
 				}
 				if ( 'attribute' === $key ) {
@@ -985,6 +875,7 @@ final class YSWooImportCsv {
 				$type = self::TARGETS[ $key ];
 				if ( 'int' === $type ) {
 					$v = self::int_or_text( $v );
+					$v = is_int( $v ) ? $v : YSWooImportCell::int( $v );
 					if ( 'id' === $key ) {
 						$own = is_int( $v ) ? $v : 0;
 					}
@@ -992,12 +883,15 @@ final class YSWooImportCsv {
 					if ( '' === $v ) {
 						continue;
 					}
-					$v = self::bool_or_text( $v );
+					$v = YSWooImportCell::flag( $v );
 				} elseif ( 'list' === $type ) {
+					$hint->look( (string) $header[ $i ], (string) $v );
 					$v = self::split( (string) $v, $sep, false );
 					if ( 'images' === $key ) {
 						$v = self::images( $v );
 					}
+				} else {
+					$v = YSWooImportCell::read( (string) $key, $v );
 				}
 				if ( 0 === strpos( $key, 'dimensions.' ) ) {
 					$row['dimensions'][ substr( $key, 11 ) ] = $v;
@@ -1005,11 +899,20 @@ final class YSWooImportCsv {
 				}
 				$row[ $key ] = $v;
 			}
+			if ( $auto && is_int( $row['stock_quantity'] ?? null ) ) {
+				$row['manage_stock'] = YSWooImportStoreSheet::AUTO_STOCK;
+			}
+			$none = YSWooImportStoreSheet::no_sale( $row );
+			if ( '' !== $none ) {
+				$row['sale_price'] = '';
+				++$sales[ $none ];
+			}
 			$kind = '' !== $ref ? 'variation' : 'product';
 			foreach ( $attrs as $name => $v ) {
 				if ( 'variation' === $kind ) {
 					$row['attributes'][ $name ] = trim( (string) $v );
 				} elseif ( '' !== trim( (string) $v ) ) {
+					$hint->look( (string) $name, (string) $v, true );
 					$row['attributes'][] = [
 						'name'    => (string) $name,
 						'options' => self::split( (string) $v, $sep, false ),
@@ -1018,7 +921,16 @@ final class YSWooImportCsv {
 			}
 			$items[] = self::item( $rec['line'], $kind, $row, $ref, $own, $error );
 		}
-		unset( $warnings );
+		if ( [] === $items ) {
+			return new \WP_Error( 'ys_mcp_import_empty', '檔案只有表頭，沒有資料列。' );
+		}
+		if ( $sales['zero'] > 0 ) {
+			$warnings[] = "特價是 0 的 {$sales['zero']} 列當成沒有特價，不會以 0 元販售。";
+		}
+		if ( $sales['same'] > 0 ) {
+			$warnings[] = "特價跟原價一樣的 {$sales['same']} 列當成沒有特價。";
+		}
+		$warnings = array_merge( $warnings, $hint->notes() );
 		return $items;
 	}
 
@@ -1029,10 +941,10 @@ final class YSWooImportCsv {
 	 *
 	 * @param array<int, array<string, mixed>> $items    item()。
 	 * @param string                           $match_by 比對方式。
-	 * @param string[]                         $warnings （傳址）。
+	 * @param bool                             $shop     格式是 custom。
 	 * @return array<int, array<string, mixed>> 每個商品一筆 { line, vlines, row, error }。
 	 */
-	private static function group( array $items, string $match_by, array &$warnings ): array {
+	private static function group( array $items, string $match_by, bool $shop ): array {
 		$out     = [];
 		$by_sku  = [];
 		$by_id   = [];
@@ -1070,7 +982,7 @@ final class YSWooImportCsv {
 				$pid = YSWooImportLinks::resolve( $ref );
 				if ( $pid > 0 ) {
 					if ( ! isset( $synth[ $pid ] ) ) {
-						$row = self::parent_row( $pid, $match_by );
+						$row = self::parent_row( $pid, $match_by, $shop );
 						if ( is_wp_error( $row ) ) {
 							$out[] = [
 								'line'   => $it['line'],
@@ -1117,7 +1029,6 @@ final class YSWooImportCsv {
 			$out[ $pos ]['row']['variations'][] = $v;
 			$out[ $pos ]['vlines'][]            = $it['line'];
 		}
-		unset( $warnings );
 		return array_values( $out );
 	}
 
@@ -1126,12 +1037,13 @@ final class YSWooImportCsv {
 	 *
 	 * @param int    $pid      商品。
 	 * @param string $match_by 比對方式。
+	 * @param bool   $shop     格式是 custom。
 	 * @return array<string, mixed>|\WP_Error
 	 */
-	private static function parent_row( int $pid, string $match_by ) {
+	private static function parent_row( int $pid, string $match_by, bool $shop ) {
 		$product = wc_get_product( $pid );
 		if ( ! $product instanceof \WC_Product || ! $product->is_type( 'variable' ) ) {
-			return new \WP_Error( 'ys_mcp_import_parent', "變體的父商品 #{$pid} 不是可變商品。" );
+			return new \WP_Error( 'ys_mcp_import_parent', $shop ? YSWooImportStoreSheet::not_variable( $pid ) : "變體的父商品 #{$pid} 不是可變商品。" );
 		}
 		switch ( $match_by ) {
 			case 'id':
@@ -1364,7 +1276,7 @@ final class YSWooImportCsv {
 		}
 		if ( [] !== $skipped ) {
 			$columns['ignored'] = array_merge( $columns['ignored'], array_map( static fn( string $n ): string => 'meta:' . $n, $skipped ) );
-			$warnings[]         = 'meta 欄位不是欄位層認得的欄位，略過：' . implode( '、', array_slice( $skipped, 0, 30 ) ) . ( count( $skipped ) > 30 ? '…' : '' ) . '（要匯入請先註冊成 show_in_rest 的 meta，或在模組、ACF、JetEngine 宣告；用 fields-schema 查）。';
+			$warnings[]         = 'meta 欄位不是欄位層認得的欄位，略過：' . implode( '、', array_slice( $skipped, 0, 30 ) ) . ( count( $skipped ) > 30 ? '…' : '' ) . '（要匯入請網站管理員到「MCP 系統設定 → 自訂欄位」開放，或註冊成 show_in_rest 的 meta、在模組、ACF、JetEngine 宣告；用 fields-schema 查）。';
 		}
 		return [
 			'targets' => $out,

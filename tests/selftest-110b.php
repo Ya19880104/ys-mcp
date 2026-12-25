@@ -16,7 +16,7 @@
  * 8 10 分鐘內第二次：引用剛才那次、核准單寫明、不派新工作，重送直接執行。
  * 9 備份失敗（備份目錄不可寫）：核准單標 failed 寫原因、重送回 approval_backup_failed、沒執行；列表出「重試備份」；
  *   修好後重試 → 跑完 → 重送才執行。
- * 10 設定關閉：破壞性工具的核准單寫「這是破壞性操作，建議先備份資料庫。」、不備份。
+ * 10 設定關閉：破壞性工具的核准單寫「建議核准前先備份資料庫。」、不備份。
  * V 版本 1.1.0、CHANGELOG 最上面是 1.1.0、guides/updraftplus.md。
  * 自建資料一律 ysmcp03-110b 前綴（文章、代理）；設定表的三個新鍵與 approval_ttl_hours 先備份原始列，結束逐列還原。
  * 這個測試觸發的 UpdraftPlus 備份，結束時連檔案、備份紀錄、工作資料一起刪掉。每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
@@ -185,7 +185,7 @@ try {
 		}
 	);
 	$u_try(
-		'[3] 預覽文字：會備份＝「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」；沒有 UpdraftPlus 或設定關＝「這是破壞性操作，建議先備份資料庫。」；寫入＝空',
+		'[3] 預覽文字：會備份＝「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」；沒有 UpdraftPlus 或設定關＝「建議核准前先備份資料庫。」；寫入＝空',
 		static function () use ( $u_class_ok, $u_json ) {
 			if ( ! $u_class_ok ) {
 				return 'YSPreBackup 不存在';
@@ -197,7 +197,7 @@ try {
 				YSPreBackup::preview_note( $d, false, false, true ),
 				YSPreBackup::preview_note( YSAbilityPolicy::RISK_WRITE, false, true, true ),
 			];
-			return [ '核准後會先備份資料庫（UpdraftPlus），完成後才執行。', '這是破壞性操作，建議先備份資料庫。', '這是破壞性操作，建議先備份資料庫。', '' ] === $got ? true : $u_json( $got );
+			return [ '核准後會先備份資料庫（UpdraftPlus），完成後才執行。', '建議核准前先備份資料庫。', '建議核准前先備份資料庫。', '' ] === $got ? true : $u_json( $got );
 		}
 	);
 	$u_try(
@@ -528,7 +528,7 @@ try {
 
 			/* ───── 10 設定關閉 ───── */
 			$u_try(
-				'[10] 設定關閉：破壞性工具的核准單寫「這是破壞性操作，建議先備份資料庫。」、backup_state 是空的、核准不派工',
+				'[10] 設定關閉：破壞性工具的核准單寫「建議核准前先備份資料庫。」、backup_state 是空的、核准不派工',
 				static function () use ( $u_rpc, $u_mkpost, $u_admin, $u_json ) {
 					YSSettings::set( 'updraft_pre_backup', 0 );
 					$p    = $u_mkpost( 'ysmcp03-110b 刪除測試四' );

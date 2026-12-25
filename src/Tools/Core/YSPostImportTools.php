@@ -95,6 +95,7 @@ final class YSPostImportTools {
 				'validate'      => [ self::class, 'validate' ],
 				'approval_when' => [ self::class, 'approval_when' ],
 				'risk_when'     => [ self::class, 'risk_when' ],
+				'risk_reason'   => '會清空文章原本有內容的欄位，或讓清單變少',
 				'preview'       => [ self::class, 'approval_preview' ],
 			],
 		];
@@ -368,7 +369,7 @@ final class YSPostImportTools {
 		}
 		$message = '預覽 ' . count( $plan['rows'] ) . ' 列：新建 ' . $counts['create'] . '、更新 ' . $counts['update'] . '、略過 ' . $counts['skip'] . '、有問題 ' . $counts['invalid'] . '。'
 			. ( $valid ? ( $needs ? '可以匯入，這一批要管理員核准（有列會發佈、排程、私密，或改到已上線的文章，或會清空、縮短自訂欄位）。' : '可以匯入，全部是草稿或待審，照授權執行。' ) : '有問題的列要先修正（整批要全部通過才會執行）。' )
-			. ( $valid && $danger ? '有列的 fields 會清空或縮短既有的自訂欄位（看各列 clears_fields）：算破壞性操作，只有網站管理員能核准。' : '' );
+			. ( $valid && $danger ? '有列的 fields 會清空或縮短既有的自訂欄位（看各列 clears_fields），只有網站管理員能核准。' : '' );
 		return [
 			'message'        => $message,
 			'valid'          => $valid,
@@ -414,7 +415,7 @@ final class YSPostImportTools {
 			$cleared = self::cleared_fields( $r );
 			if ( [] !== $cleared ) {
 				$value     .= "\n" . '會清空或縮短的欄位：' . implode( '、', $cleared );
-				$warnings[] = '第 ' . ( $r['index'] + 1 ) . ' 列的 fields 會清空或縮短 ' . implode( '、', $cleared ) . '（破壞性操作，只有網站管理員能核准）。';
+				$warnings[] = '第 ' . ( $r['index'] + 1 ) . ' 列會清空或變少的欄位：' . implode( '、', $cleared ) . '。只有網站管理員能核准。';
 			}
 			$rows[] = [
 				'label' => '第 ' . ( $r['index'] + 1 ) . ' 列：' . self::ACTION_LABELS[ $r['action'] ],

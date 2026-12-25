@@ -496,6 +496,17 @@ final class YSAbilityPolicy {
 	}
 
 	/**
+	 * 1.6.0：判斷這次呼叫是不是只預覽、什麼都不寫的回呼（meta.ys_preview_when：callable( mixed $input ): bool，例：檔案匯入的
+	 * dry_run）。會放寬核准，所以只認本外掛的工具，別的外掛宣告了不算。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 */
+	public static function preview_when( \WP_Ability $ability ): ?callable {
+		$declared = self::is_own( $ability->get_name() ) ? $ability->get_meta_item( 'ys_preview_when', null ) : null;
+		return null !== $declared && is_callable( $declared ) ? $declared : null;
+	}
+
+	/**
 	 * 1.2.0：幾個依輸入升級的結果取最嚴的（null、空字串、false＝不改；不認得的值當破壞性）。全部都不改回 null。
 	 *
 	 * @param array<int, mixed> $values 各規則的回傳值。

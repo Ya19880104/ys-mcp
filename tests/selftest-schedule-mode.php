@@ -15,6 +15,7 @@
 defined( 'ABSPATH' ) || exit;
 
 use YangSheep\MCP\Tools\YSCart\YSCartForm;
+use YangSheep\MCP\Tools\YSCart\YSCartPromotionForm;
 use YangSheep\MCP\Tools\YSCart\YSCartRecordTools;
 
 $ys_mcp_fail  = 0;
@@ -48,7 +49,8 @@ $ys_mcp_form = static function ( bool $with_radio, bool $with_scheduled = true )
 
 $ys_mcp_m = new \ReflectionMethod( YSCartRecordTools::class, 'with_schedule_mode' );
 $ys_mcp_m->setAccessible( true );
-$ys_mcp_call = static fn( YSCartForm $f, array $c ): array => $ys_mcp_m->invoke( null, $f, $c );
+// 1.6.0：改成看表單的欄位說明（核准前的檢查沒有開後台，只有記下來的說明）。
+$ys_mcp_call = static fn( YSCartForm $f, array $c ): array => $ys_mcp_m->invoke( null, YSCartPromotionForm::parts( $f, 'coupon' )['meta'], $c );
 
 $ys_mcp_f = $ys_mcp_form( true );
 $ys_mcp_check( '表單解析成功', $ys_mcp_f instanceof YSCartForm );

@@ -220,6 +220,7 @@ final class YSJetEnginePack extends YSAbstractPack {
 				'validate'         => [ $cct, 'validate_save' ],
 				'preview'          => [ $cct, 'preview_save' ],
 				'risk_when'        => [ $cct, 'risk_when_save' ],
+				'risk_reason'      => '會清空原本有內容的欄位，或讓清單變少',
 			],
 			'cct-item-delete' => [
 				'label'           => '刪除 JetEngine 內容類型的一筆資料',
@@ -316,6 +317,7 @@ final class YSJetEnginePack extends YSAbstractPack {
 				'validate'         => [ $opt, 'validate_update' ],
 				'preview'          => [ $opt, 'preview_update' ],
 				'risk_when'        => [ $opt, 'risk_when_update' ],
+				'risk_reason'      => '會清空原本有內容的欄位，或讓清單變少',
 			],
 		];
 	}
@@ -408,6 +410,7 @@ final class YSJetEnginePack extends YSAbstractPack {
 				'validate'         => [ $rel, 'validate_update' ],
 				'preview'          => [ $rel, 'preview_update' ],
 				'risk_when'        => [ $rel, 'risk_when_update' ],
+				'risk_reason'      => '會拿掉原本的關聯，或換成別的',
 			],
 		];
 	}

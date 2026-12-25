@@ -39,6 +39,7 @@ final class YSPackRegistry {
 		\YangSheep\MCP\Tools\Content\YSContentPack::class, // 0.3.0-beta.1：結構化內容（有宣告內容模型時才註冊）。
 		\YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftPack::class, // 1.1.0：UpdraftPlus 備份（啟用時才註冊）。
 		\YangSheep\MCP\Tools\JetEngine\YSJetEnginePack::class, // 1.4.0：JetEngine（啟用時才註冊）。
+		\YangSheep\MCP\Tools\YSCache\YSCachePack::class, // 1.6.0：YS CACHE 的設定（啟用時才註冊）。
 	];
 
 	/** 授權頁裡自建模組的第三方 ability 群組前綴（ys-module:<模組代稱>）。 */
@@ -202,13 +203,19 @@ final class YSPackRegistry {
 	 *   回 true 時就算授權設自動也要開核准單，只會更嚴（YSToolCaller::conditional_approval）。
 	 * - risk_when → ys_risk_when（1.4.0）：依輸入把風險升級，只會更嚴（例：fields-update 清空欄位、repeater 變少；
 	 *   批次上架裡改既有商品的價格或規格 → destructive，只限網站管理員核准；YSToolCaller::input_escalation）。
+	 * - preview_when → ys_preview_when（1.6.0）：這次呼叫是不是只預覽、什麼都不寫（例：檔案匯入的 dry_run）；回 true 時授權設
+	 *   「每次核准」也不開單，在唯讀防護下執行（YSToolCaller::preview_only）。
+	 * - risk_reason → ys_risk_reason（1.6.0，文字）：升級的時候核准單上寫的原因，給店家看的一句話（例「會改到已上架的商品」）。
 	 *
 	 * @param array<string, mixed> $def 工具定義。
-	 * @return array<string, callable>
+	 * @return array<string, callable|string>
 	 */
 	public static function optional_meta( array $def ): array {
 		$out = [];
-		foreach ( [ 'validate' => 'ys_validate', 'preview' => 'ys_preview', 'policy' => 'ys_dynamic_policy', 'approval_when' => 'ys_approval_when', 'risk_when' => 'ys_risk_when' ] as $key => $meta ) {
+		if ( isset( $def['risk_reason'] ) && is_string( $def['risk_reason'] ) && '' !== trim( $def['risk_reason'] ) ) {
+			$out['ys_risk_reason'] = trim( $def['risk_reason'] );
+		}
+		foreach ( [ 'validate' => 'ys_validate', 'preview' => 'ys_preview', 'policy' => 'ys_dynamic_policy', 'approval_when' => 'ys_approval_when', 'risk_when' => 'ys_risk_when', 'preview_when' => 'ys_preview_when' ] as $key => $meta ) {
 			if ( isset( $def[ $key ] ) && is_callable( $def[ $key ] ) ) {
 				$out[ $meta ] = $def[ $key ];
 			}

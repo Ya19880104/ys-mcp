@@ -462,7 +462,12 @@ final class YSCartSettingsTools {
 			return $res;
 		}
 		$form = $res['form'];
-		$kept = $id <= 0 || ! isset( YSCartRecordTools::KINDS[ $kind ] ) || YSCartFormMemo::remember_rows( YSCartRecordTools::section( $kind, $id ), $form );
+		$promo = YSCartPromotionMap::has( $kind );
+		if ( $promo ) {
+			$kept = YSCartRecordTools::remember( $kind, max( 0, $id ), $res ); // 1.6.0：核准單上的名稱、選項從這裡來。
+		} else {
+			$kept = $id <= 0 || ! isset( YSCartRecordTools::KINDS[ $kind ] ) || YSCartFormMemo::remember_rows( YSCartRecordTools::section( $kind, $id ), $form );
+		}
 		$templates = [];
 		foreach ( $form->row_templates as $proto ) {
 			$templates[] = $proto['name'];
@@ -473,7 +478,7 @@ final class YSCartSettingsTools {
 			'fields'        => YSCartFormOps::fields( $form, null, (int) ( $input['max_choices'] ?? 60 ) ),
 			'hash'          => YSCartFormOps::hash( $form ),
 			'row_templates' => array_slice( $templates, 0, 80 ),
-			'note'          => '這是 YS CART 後台表單的現況（checkbox 是 true／false，name[] 與多選是陣列）。要改用 ' . $use . '，並把這裡的 value 原樣放進 expected。row_templates 是可以新增的列（__i__ 等佔位字換成新索引，例如 new1）。' . ( $kept ? '' : '這次讀到的沒有記下來（資料庫沒有寫進去），用第幾列當編號的欄位（例如 rules[0] 開頭的）要再讀一次才能改。' ),
+			'note'          => '這是 YS CART 後台表單的現況（checkbox 是 true／false，name[] 與多選是陣列）。要改用 ' . $use . '，並把這裡的 value 原樣放進 expected。row_templates 是可以新增的列（__i__ 等佔位字換成新索引，例如 new1）。' . ( $kept ? '' : '這次讀到的沒有記下來（資料庫沒有寫進去），' . ( $promo ? '送核准之前要再讀一次。' : '用第幾列當編號的欄位（例如 rules[0] 開頭的）要再讀一次才能改。' ) ),
 		];
 	}
 }

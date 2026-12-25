@@ -74,6 +74,13 @@ final class YSAcfFieldProvider implements YSFieldProvider, YSFieldRestorable {
 	}
 
 	/**
+	 * ACF 現在有沒有這個欄位（例 field_abc；1.6.0）。
+	 */
+	public static function has_field( string $code ): bool {
+		return '' !== $code && function_exists( 'acf_get_field' ) && is_array( acf_get_field( $code ) );
+	}
+
+	/**
 	 * ACF PRO 選項頁（綁定帳號有權限的）：post_id => { title, capability, pages }。沒有 PRO 回空陣列。
 	 *
 	 * @return array<string, array{title: string, capability: string, pages: string[]}>

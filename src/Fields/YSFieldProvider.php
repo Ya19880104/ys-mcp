@@ -29,7 +29,7 @@ defined( 'ABSPATH' ) || exit;
 
 interface YSFieldProvider {
 
-	/** 提供者代稱：meta、module:<代稱>、acf、jetengine。 */
+	/** 提供者代稱：meta、module:<代稱>、acf、jetengine、site（管理員在後台開放的）。 */
 	public function id(): string;
 
 	/** 這個提供者有沒有這種物件的欄位（外掛沒裝、沒有群組就回 false）。 */

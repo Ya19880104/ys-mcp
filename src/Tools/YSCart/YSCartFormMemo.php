@@ -6,7 +6,8 @@
  * 把那張表單每個欄位的名稱、選項、限制記在 YS MCP 自己的快取表（YSCacheStore），之後：
  * - 送核准前就能擋下不存在的欄位、選項與超出範圍的值；
  * - 核准單寫得出「執行環境：測試環境 → 正式環境」，不是欄位代號。
- * 欄位的值不記（新增一列、新增一筆時，後台預先填好的值除外：核准單要寫得出整筆長怎樣），一列一列的只記內容的 md5（YSCartRowMarks）。沒有讀過、超過 30 天、YS CART 換了版本，都要重讀一次。執行時一律以當下的後台表單為準。
+ * 1.6.0：優惠的編輯表單（YSCartRecordTools）也是，AI 用 yscart-admin-form-get 讀的時候記。
+ * 欄位的值不記（新增一列、新增一筆時，後台預先填好的值除外：核准單要寫得出整筆長怎樣；優惠的欄位、決定別的欄位用不用得到的那幾欄也記），一列一列的只記內容的 md5（YSCartRowMarks）。沒有讀過、超過 30 天、YS CART 換了版本，都要重讀一次。執行時一律以當下的後台表單為準。
  *
  * @package YangSheep\MCP\Tools\YSCart
  */
@@ -25,21 +26,23 @@ final class YSCartFormMemo {
 	/** 記多久（秒）：30 天。 */
 	private const TTL = 2592000;
 
-	/** 一個欄位最多記幾個選項；超過的不記選項（執行時照後台表單擋）。 */
-	private const MAX_CHOICES = 500;
+	/** 一個欄位最多記幾個選項；超過的不記選項（執行時照後台表單擋）。YS CART 的商品選單列 500 個，加上已經選了、沒列到的。 */
+	private const MAX_CHOICES = 700;
 
 	/**
 	 * 記下剛讀到的表單。
 	 *
 	 * @param array<string, mixed> $sec  YSCartSettingsLocator::find() 的結果。
 	 * @param array<string, mixed> $page YSCartSettingsForm::load() 的結果。
+	 * @param bool                 $rows 要不要記每一列的內容（1.6.0：優惠剛存完重記的不記，要改列之前得再讀一次）。
 	 * @return bool 有沒有存起來（太大、資料庫寫不進去時沒有）。
 	 */
-	public static function remember( array $sec, array $page ): bool {
+	public static function remember( array $sec, array $page, bool $rows = true ): bool {
 		$lists  = [];
 		$fields = self::pack( $page['meta'], $lists, YSCartAppForms::has( $sec['key'] ) ? [ 'value', 'info', 'notes' ] : ( 'new' === $sec['item'] ? [ 'value' ] : [] ) );
 		$rule   = (array) YSCartSettingsMap::rule( $sec['key'] );
-		foreach ( array_merge( [ (string) ( $rule['enable'] ?? '' ) ], YSCartOnlyWhen::switches( $sec['key'], array_keys( $page['meta'] ) ), YSCartGoesTogether::needed( $sec['key'], array_map( 'strval', array_keys( $page['meta'] ) ) ), array_keys( (array) ( $rule['last'] ?? [] ) ), array_values( (array) ( $rule['last'] ?? [] ) ) ) as $switch ) {
+		$names  = array_map( 'strval', array_keys( $page['meta'] ) );
+		foreach ( array_merge( [ (string) ( $rule['enable'] ?? '' ) ], isset( $rule['keep'] ) ? preg_grep( $rule['keep'], $names ) : [], YSCartOnlyWhen::switches( $sec['key'], $names ), YSCartGoesTogether::needed( $sec['key'], $names ), array_keys( (array) ( $rule['last'] ?? [] ) ), array_values( (array) ( $rule['last'] ?? [] ) ) ) as $switch ) {
 			if ( isset( $fields[ $switch ] ) ) {
 				$fields[ $switch ]['value'] = $page['meta'][ $switch ]['value']; // 這一家自己的開關、決定用哪幾列或哪一筆的欄位：核准前的檢查與核准單要看現在的值。
 			}
@@ -51,7 +54,7 @@ final class YSCartFormMemo {
 				'fields' => $fields,
 				'new'    => self::pack( $page['new'], $lists, [ 'value', 'info' ] ),
 				'rows'   => array_map( 'md5', $page['rows'] ),
-				'marks'  => YSCartRowMarks::of( $page['form'], $sec ),
+				'marks'  => $rows ? YSCartRowMarks::of( $page['form'], $sec ) : null,
 				'lists'  => $lists,
 			],
 			self::TTL
@@ -101,7 +104,7 @@ final class YSCartFormMemo {
 	}
 
 	/**
-	 * 優惠、活動的編輯表單（YSCartRecordTools）只記一列一列的內容：階梯折扣的規則、加價購的商品也是用第幾列當編號。
+	 * 分類、品牌的編輯表單（YSCartRecordTools）只記一列一列的內容（優惠用 remember()）。
 	 *
 	 * @param array<string, mixed> $sec  YSCartRecordTools::section() 的結果。
 	 * @param YSCartForm           $form 剛讀到的表單。
@@ -112,7 +115,7 @@ final class YSCartFormMemo {
 	}
 
 	/**
-	 * 改過之後就不算讀過：列的內容與順序都可能變了，下一次要改列之前先重讀。
+	 * 改過之後就不算讀過：列的內容與順序都可能變了。
 	 *
 	 * @param array<string, mixed> $sec YSCartRecordTools::section() 的結果。
 	 */
@@ -121,7 +124,7 @@ final class YSCartFormMemo {
 	}
 
 	/**
-	 * remember_rows() 記的那一份；沒有讀過回 null（讀過但一列都沒有是空陣列）。
+	 * 讀到的每一列的內容；沒有讀過、改過之後還沒重讀回 null（讀過但一列都沒有是空陣列）。
 	 *
 	 * @param array<string, mixed> $sec YSCartRecordTools::section() 的結果。
 	 * @return array<string, string>|null
