@@ -261,29 +261,29 @@ try {
 		return $tk > 0 && is_array( $p ) && '' === (string) ( $p['error'] ?? '' ) && [] === (array) ( $p['notes'] ?? [] ) && $rej && $re['error'] && $ys_d_s0 === $ys_d_s_crc();
 	} );
 
-	// ═══════ 4. 設定白名單（全部在開單前擋，或只開單後拒絕） ═══════
-	$ys_d_try( '[4] 安全分頁、管理員信箱、折扣設定的不明欄位：開單前就拒絕', static function () use ( $ys_d_call, $ys_d_appr_n, $ys_d_agent, $ys_d_say, $ys_d_short ): bool {
+	// ═══════ 4. 設定（1.5.0 起後台每一個設定頁都能改；不認得的在開單前就擋） ═══════
+	$ys_d_try( '[4] 不明的欄位、沒有開放的設定頁（權限設置）：開單前就拒絕', static function () use ( $ys_d_call, $ys_d_appr_n, $ys_d_agent, $ys_d_say, $ys_d_short ): bool {
 		$n0 = $ys_d_appr_n( $ys_d_agent );
 		$a  = $ys_d_call( 'settings-update', [ 'section' => 'store_security', 'changes' => [ 'ysmcp302_x' => '1' ], 'expected' => [ 'ysmcp302_x' => '' ] ] );
-		$b  = $ys_d_call( 'settings-update', [ 'section' => 'store_general', 'changes' => [ 'admin_email' => 'ysmcp302@example.invalid' ], 'expected' => [ 'admin_email' => '' ] ] );
+		$b  = $ys_d_call( 'settings-update', [ 'section' => 'permissions', 'changes' => [ 'ysmcp302_x' => '1' ], 'expected' => [ 'ysmcp302_x' => '' ] ] );
 		$c  = $ys_d_call( 'settings-update', [ 'section' => 'discount_settings', 'changes' => [ 'ysmcp302_unknown' => '1' ], 'expected' => [ 'ysmcp302_unknown' => '' ] ] );
 		foreach ( [ $a, $b, $c ] as $x ) {
 			$ys_d_say( $ys_d_short( $x ) );
 		}
 		return $a['error'] && $b['error'] && $c['error'] && $n0 === $ys_d_appr_n( $ys_d_agent );
 	} );
-	$ys_d_try( '[4] settings-get：安全分頁每一欄都不可寫；結帳分頁的訪客免 Email 可寫', static function () use ( $ys_d_call, $ys_d_say ): bool {
+	$ys_d_try( '[4] settings-get：安全分頁讀得到、有可以改的欄位；結帳分頁的訪客免 Email 可以改，YS CART 鎖住時寫原因', static function () use ( $ys_d_call, $ys_d_say ): bool {
 		$sec = $ys_d_call( 'settings-get', [ 'section' => 'store_security' ] );
 		$chk = $ys_d_call( 'settings-get', [ 'section' => 'store_checkout' ] );
 		$sw  = array_filter( (array) ( $sec['data']['fields'] ?? [] ), static fn( $f ) => ! empty( $f['writable'] ) );
 		$gue = null;
 		foreach ( (array) ( $chk['data']['fields'] ?? [] ) as $f ) {
 			if ( 'ys_ec_guest_email_optional' === ( $f['name'] ?? '' ) ) {
-				$gue = ! empty( $f['writable'] );
+				$gue = ! empty( $f['writable'] ) || '' !== (string) ( $f['why_not'] ?? '' );
 			}
 		}
-		$ys_d_say( '安全分頁 ' . count( (array) ( $sec['data']['fields'] ?? [] ) ) . ' 欄、可寫 ' . count( $sw ) . '；訪客免 Email 可寫：' . var_export( $gue, true ) );
-		return ! $sec['error'] && ! $chk['error'] && [] !== (array) ( $sec['data']['fields'] ?? [] ) && [] === $sw && ( null === $gue || true === $gue );
+		$ys_d_say( '安全分頁 ' . count( (array) ( $sec['data']['fields'] ?? [] ) ) . ' 欄、可寫 ' . count( $sw ) . '；訪客免 Email 可以改或有原因：' . var_export( $gue, true ) );
+		return ! $sec['error'] && ! $chk['error'] && [] !== $sw && ( null === $gue || true === $gue );
 	} );
 
 	// ═══════ 5. 商品頁籤：只改自己建的測試商品 ═══════

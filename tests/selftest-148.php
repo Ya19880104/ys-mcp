@@ -449,8 +449,8 @@ $t_try(
 $t_try(
 	'[3] same_value()：開頭有 0 或 +、科學記號的照文字比（電話、郵遞區號、統編），位數很多的整數不會算成一樣；金額 100 與 100.00、0.5 與 0.50 照舊算一樣',
 	static function () use ( $t_json ) {
-		$same = [ [ '100', '100.00' ], [ '0.5', '0.50' ], [ 5, '5' ], [ '-1', -1 ], [ '0', 0 ], [ 1, true ], [ '0912345678', '0912345678' ], [ [ '2', '1' ], [ 1, 2 ] ], [ ' 100 ', '100' ], [ '.5', '0.50' ], [ '-0.5', '-0.50' ], [ '+886912345678', '+886912345678' ] ];
-		$not  = [ [ '0912345678', '912345678' ], [ '00123', '123' ], [ '12345678901234567890', '12345678901234567891' ], [ '100', '101' ], [ '0', '' ], [ '+886912345678', '886912345678' ], [ '1E5', '100000' ], [ '0e5', '0e9' ], [ '-1', '1' ], [ '1.5', '1.6' ] ];
+		$same = [ [ '100', '100.00' ], [ '0.5', '0.50' ], [ 5, '5' ], [ '-1', -1 ], [ '0', 0 ], [ 1, true ], [ '0912345678', '0912345678' ], [ [ '2', '1' ], [ 1, 2 ] ], [ ' 100 ', '100' ], [ '.5', '0.50' ], [ '-0.5', '-0.50' ], [ '+886912345678', '+886912345678' ], [ '2027-01-31T10:00', '2027-01-31T10:00:00' ], [ '2027-01-31 10:00:00', '2027-01-31T10:00' ] ];
+		$not  = [ [ '0912345678', '912345678' ], [ '00123', '123' ], [ '12345678901234567890', '12345678901234567891' ], [ '100', '101' ], [ '0', '' ], [ '+886912345678', '886912345678' ], [ '1E5', '100000' ], [ '0e5', '0e9' ], [ '-1', '1' ], [ '1.5', '1.6' ], [ '2027-01-31T10:00', '2027-01-31T10:00:30' ], [ '2027-01-31', '2027-01-31T00:00' ] ];
 		$bad  = array_merge( array_filter( $same, static fn( $p ) => ! YSCartForm::same_value( $p[0], $p[1] ) ), array_filter( $not, static fn( $p ) => YSCartForm::same_value( $p[0], $p[1] ) ) );
 		return [] === $bad ? true : $t_json( $bad );
 	}
@@ -497,7 +497,7 @@ $t_try(
 				'here' => $fine( [], true, [ YSCartFormOps::landed_note( [ $t_n( 'danger', '別的欄位有錯' ) ], false ) ] ) !== $here,
 				'noop' => 'ys_mcp_yscart_write_refused：YS CART 拒絕了這次儲存設定：名稱必填。' !== $t_dump( $noop ),
 				'new'  => ! is_wp_error( $new ) || 'ys_mcp_yscart_write_refused' !== $new->get_error_code() || ! $t_has( $t_dump( $new ), [ '門檻要填數字。' ] ),
-				'went' => $fine( [], false, [ '這些欄位讀回沒辦法比對（新增的一列存檔後編號會換），請用讀取工具看一次，不要直接再送：rows[new1][min]。（YS CART：門檻要填數字。）' ] ) !== $went,
+				'went' => $fine( [], false, [ '這些欄位讀回沒辦法比對（新增的一列存檔後編號會換；也可能是別的設定改了，頁面不再顯示這一格），請用讀取工具看一次，不要直接再送：rows[new1][min]。（YS CART：門檻要填數字。）' ] ) !== $went,
 				'lost' => ! is_wp_error( $lost ) || 'ys_mcp_yscart_uncertain' !== $lost->get_error_code() || ! $t_has( $t_dump( $lost ), [ '讀不到列表。', 'rows[new1][min]', '請先讀一次。' ] ),
 				'mute' => ! is_wp_error( $mute ) || 'ys_mcp_yscart_uncertain' !== $mute->get_error_code(),
 				'some' => ! is_wp_error( $some ) || 'ys_mcp_yscart_uncertain' !== $some->get_error_code() || ! $t_has( $t_dump( $some ), [ '還是原來的值：x。讀回沒辦法比對：rows[new1][min]。' ] ),
@@ -1332,17 +1332,22 @@ try {
 			$t_skipped( '[11] 設定只存了一部分', '這個版本的 YS CART 基本設定沒有統一編號與電話' );
 		} else {
 			$t_try(
-				'[11] 統一編號不合規則、電話照存：回 updated、verified＝false，warnings 寫出沒改到的欄位與 YS CART 的原因；只送統一編號：回被拒，帶原因與欄位；最後改回原樣',
+				'[11] 統一編號不合規則、電話照存：回 updated、verified＝false，warnings 寫出沒改到的欄位與 YS CART 的原因；只送統一編號：回被拒，帶原因與欄位；最後改回原樣。1.5.0 起頁面寫了格式的，送出之前就擋',
 				static function () use ( $t_shop_get, $t_was, $t_dump, $t_has, $t_json ) {
+					$early = YSCartSettingsTools::validate_update( [ 'section' => 'store_general', 'changes' => [ 'shop_tax_id' => '1234567' ], 'expected' => [ 'shop_tax_id' => $t_was['shop_tax_id'] ] ] );
+					$blind = static fn( $res ) => is_array( $res ) && isset( $res['body'] ) ? [ 'body' => str_replace( ' pattern="\d{8}"', '', (string) $res['body'] ) ] + $res : $res; // 拿掉頁面上的格式，才走得到 YS CART 自己擋。
+					add_filter( 'http_response', $blind );
+					$t_shop_get();
 					$tel  = '02-0000-' . wp_rand( 1000, 9999 );
 					$save = static fn( array $changes, array $from ) => YSCartSettingsTools::update( [ 'section' => 'store_general', 'changes' => $changes, 'expected' => array_intersect_key( $from, $changes ) ] );
 					$a    = $save( [ 'shop_tax_id' => '1234567', 'shop_phone' => $tel ], $t_was );
 					$mid  = $t_shop_get();
 					$b    = $save( [ 'shop_tax_id' => '7654321' ], $mid );
 					$c    = $save( [ 'shop_phone' => $t_was['shop_phone'] ], $mid );
+					remove_filter( 'http_response', $blind );
 					$end  = $t_shop_get();
 					$why  = '統一編號';
-					$ok   = is_array( $a ) && true === $a['updated'] && false === $a['readback']['verified'] && [ 'shop_tax_id' ] === $a['readback']['differs'] && 1 === count( (array) ( $a['warnings'] ?? [] ) )
+					$ok   = is_wp_error( $early ) && 'ys_mcp_yscart_bad_value' === $early->get_error_code() && $t_has( $early->get_error_message(), [ $why, '格式不對' ] ) && is_array( $a ) && true === $a['updated'] && false === $a['readback']['verified'] && [ 'shop_tax_id' ] === $a['readback']['differs'] && 1 === count( (array) ( $a['warnings'] ?? [] ) )
 						&& $t_has( (string) $a['warnings'][0], [ '這些欄位沒有改到，讀回還是原來的值：shop_tax_id。', '（YS CART：', $why ] ) && $tel === $mid['shop_phone'] && $t_was['shop_tax_id'] === $mid['shop_tax_id']
 						&& is_wp_error( $b ) && 'ys_mcp_yscart_write_refused' === $b->get_error_code() && $t_has( $b->get_error_message(), [ $why, '要改的欄位都還是原來的值：shop_tax_id。' ] )
 						&& is_array( $c ) && $t_was === $end;

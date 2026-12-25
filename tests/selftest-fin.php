@@ -23,6 +23,7 @@ use YangSheep\MCP\Tools\Modules\YSModuleOptionGuard;
 use YangSheep\MCP\Tools\Modules\YSModuleRegistry;
 use YangSheep\MCP\Tools\Modules\YSModuleSource;
 use YangSheep\MCP\Tools\YSCart\YSCartFormOps;
+use YangSheep\MCP\Tools\YSCart\YSCartSettingsMap;
 use YangSheep\MCP\Tools\YSCart\YSCartSettingsTools;
 
 $ys_fin_fail  = 0;
@@ -51,76 +52,26 @@ $ys_fin_say  = static function ( string $text ): void {
 $ys_fin_admins = get_users( [ 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ] );
 wp_set_current_user( (int) ( $ys_fin_admins[0] ?? 0 ) );
 
-// ═══════════════ 1. 電子發票設定白名單 ═══════════════
+// ═══════════════ 1. 電子發票設定（1.5.0 起後台頁上的欄位都能改，金鑰與帳號除外） ═══════════════
 
-$ys_fin_try( '[1] invoice_settings 只開放 auto_issue_trigger、auto_issue_delay_days、max_retries', static function () use ( $ys_fin_say ): bool {
-	foreach ( [ 'auto_issue_trigger', 'auto_issue_delay_days', 'max_retries' ] as $name ) {
-		$e = YSCartSettingsTools::field_write_error( 'invoice_settings', $name );
-		if ( null !== $e ) {
-			$ys_fin_say( "invoice_settings {$name} 被擋：{$e}" );
-			return false;
-		}
-	}
-	return true;
-} );
-$ys_fin_try( '[1] invoice_settings：mode（手動／自動開立）、切換發票服務、取消自動作廢、沒列的欄位一律不可寫', static function () use ( $ys_fin_say ): bool {
-	foreach ( [ 'mode', 'active_provider', 'active_provider_set', 'auto_void_on_cancel', 'ysmcpfin_new_field', 'invoice_test_mode', 'sandbox' ] as $name ) {
-		if ( null === YSCartSettingsTools::field_write_error( 'invoice_settings', $name ) ) {
-			$ys_fin_say( "沒擋：invoice_settings {$name}" );
-			return false;
-		}
-	}
-	return true;
-} );
-$ys_fin_try( '[1] giveme 只開放四個載具與捐贈開關', static function () use ( $ys_fin_say ): bool {
-	foreach ( [ 'enable_member_carrier', 'enable_mobile_carrier', 'enable_cdc_carrier', 'enable_donate' ] as $name ) {
-		$e = YSCartSettingsTools::field_write_error( 'giveme', $name );
-		if ( null !== $e ) {
-			$ys_fin_say( "giveme {$name} 被擋：{$e}" );
-			return false;
-		}
-	}
-	return true;
-} );
-$ys_fin_try( '[1] giveme：provider 總開關、課稅別、API 紀錄、統編、帳號、密碼、沒列的欄位一律不可寫', static function () use ( $ys_fin_say ): bool {
-	foreach ( [ 'ys_ec_giveme_enabled', 'default_tax_type', 'oversea_tax_type', 'debug_log', 'uncode', 'idno', 'password', 'ysmcpfin_new_field' ] as $name ) {
-		if ( null === YSCartSettingsTools::field_write_error( 'giveme', $name ) ) {
-			$ys_fin_say( "沒擋：giveme {$name}" );
-			return false;
-		}
-	}
-	return true;
-} );
-$ys_fin_try( '[1] 所有發票區塊：測試、沙盒、環境、模式、通知、返回、回呼、webhook、網址、端點、網域類欄位一律拒絕（就算像白名單裡的名字）', static function () use ( $ys_fin_say ): bool {
-	$sections = ( new \ReflectionClassConstant( YSCartSettingsTools::class, 'SECTIONS' ) )->getValue();
-	$found    = 0;
-	foreach ( $sections as $key => $def ) {
-		if ( 'invoice' !== ( $def['group'] ?? '' ) ) {
-			continue;
-		}
-		++$found;
-		foreach ( [ 'enable_donate_test', 'max_retries_sandbox', 'auto_issue_env', 'auto_issue_mode', 'notify_url', 'return_url', 'callback', 'webhook', 'api_url', 'endpoint', 'domain' ] as $name ) {
-			if ( null === YSCartSettingsTools::field_write_error( (string) $key, $name ) ) {
-				$ys_fin_say( "沒擋：{$key} {$name}" );
+$ys_fin_try( '[1] 電子發票設定、Giveme：開立時機、開立方式、發票服務、課稅別、載具與捐贈都可以改', static function () use ( $ys_fin_say ): bool {
+	foreach ( [ 'invoice_settings' => [ 'auto_issue_trigger', 'auto_issue_delay_days', 'max_retries', 'mode', 'active_provider' ], 'giveme' => [ 'enable_member_carrier', 'enable_mobile_carrier', 'enable_cdc_carrier', 'enable_donate', 'default_tax_type', 'ys_ec_giveme_enabled' ] ] as $sec => $names ) {
+		foreach ( $names as $name ) {
+			$e = YSCartSettingsMap::write_error( $sec, $name );
+			if ( null !== $e ) {
+				$ys_fin_say( "{$sec} {$name} 被擋：{$e}" );
 				return false;
 			}
 		}
 	}
-	$ys_fin_say( "發票區塊 {$found} 個" );
-	return $found >= 2;
-} );
-$ys_fin_try( '[1] 發票區塊沒有白名單就整個不能寫（只能讀）', static function (): bool {
-	$m = new \ReflectionMethod( YSCartSettingsTools::class, 'field_write_error' );
-	// 用一個假的區塊名驗不了（不在 SECTIONS 回 null＝商店分頁）；改驗規則：發票類別一律守門。
-	$guarded = ( new \ReflectionClassConstant( YSCartSettingsTools::class, 'GUARDED_GROUPS' ) )->getValue();
-	return $m->isPublic() && in_array( 'invoice', $guarded, true ) && in_array( 'payment', $guarded, true ) && in_array( 'shipping', $guarded, true );
+	return true;
 } );
 $ys_fin_try( '[1] 憑證與金鑰維持不能寫：統編、帳號、Grvc、密碼、verify_key', static function (): bool {
-	return YSCartFormOps::is_credential( 'uncode' ) && YSCartFormOps::is_credential( 'idno' )
+	return YSCartFormOps::is_credential( 'uncode' ) && YSCartFormOps::is_credential( 'idno' ) && YSCartFormOps::is_credential( 'grvc' )
 		&& YSCartFormOps::is_secret( 'password' ) && YSCartFormOps::is_secret( 'verify_key', 'password' );
 } );
-$ys_fin_try( '[1] smilepay、Amego 沒有開放的設定區塊：settings-update 直接拒絕（不開核准單）', static function () use ( $ys_fin_code, $ys_fin_say ): bool {
-	foreach ( [ 'smilepay', 'amego', 'ys-ec-amego', 'ys-provider-smilepay' ] as $sec ) {
+$ys_fin_try( '[1] 後台頁的代稱不是區塊代碼：直接拒絕（不開核准單）', static function () use ( $ys_fin_code, $ys_fin_say ): bool {
+	foreach ( [ 'ys-ec-amego', 'ys-provider-smilepay' ] as $sec ) {
 		$r = YSCartSettingsTools::validate_update( [ 'section' => $sec, 'changes' => [ 'enable_donate' => true ], 'expected' => [ 'enable_donate' => false ] ] );
 		if ( 'ys_mcp_invalid_input' !== $ys_fin_code( $r ) ) {
 			$ys_fin_say( "{$sec}：" . ( true === $r ? 'true' : $ys_fin_code( $r ) ) );
@@ -128,11 +79,6 @@ $ys_fin_try( '[1] smilepay、Amego 沒有開放的設定區塊：settings-update
 		}
 	}
 	return true;
-} );
-$ys_fin_try( '[1] 金流物流白名單照舊（sec2 第 7 項沒被改壞）', static function (): bool {
-	return null === YSCartSettingsTools::field_write_error( 'payuni', 'payuni_credit_enabled' )
-		&& null !== YSCartSettingsTools::field_write_error( 'payuni', 'payuni_test_mode' )
-		&& null !== YSCartSettingsTools::field_write_error( 'payuni', 'payuni_invoice_enabled' );
 } );
 
 // ═══════════════ 2. REST：ys- 開頭的 namespace ═══════════════

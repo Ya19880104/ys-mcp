@@ -119,10 +119,10 @@ if ( null !== $ys_w2_form ) {
 foreach ( [ 'payuni_hash_key', 'payuni_hash_iv', 'shopline_api_key', 'shopline_sandbox_sign_key', 'shopline_client_key', 'test_password', 'ys_ec_ecpay_payment_credit_check_code', 'webhook_secret', 'access_token' ] as $ys_w2_n ) {
 	$ys_w2_check( "秘密欄位：{$ys_w2_n}", YSCartFormOps::is_secret( $ys_w2_n ) );
 }
-foreach ( [ 'payuni_merchant_id', 'ys_ec_ecpay_logistics_b2c_home_source', 'live_company', 'customer_code', 'bank_methods[ys_ec_bank_transfer][account_no]', 'bank_methods[x][bank_code]', 'shopline_apple_verify_env' ] as $ys_w2_n ) {
+foreach ( [ 'payuni_merchant_id', 'live_company', 'customer_code', 'bank_methods[ys_ec_bank_transfer][account_no]', 'bank_methods[x][bank_code]', 'shopline_apple_verify_env' ] as $ys_w2_n ) {
 	$ys_w2_check( "憑證欄位：{$ys_w2_n}", YSCartFormOps::is_credential( $ys_w2_n ) );
 }
-foreach ( [ 'shop_name', 'shipping_base_fee[ys_ec_payuni_ship_711]', 'gateway_enabled[]', 'discount_apply_mode', 'credit_expire_days', 'payuni_test_mode' ] as $ys_w2_n ) {
+foreach ( [ 'shop_name', 'shipping_base_fee[ys_ec_payuni_ship_711]', 'gateway_enabled[]', 'discount_apply_mode', 'credit_expire_days', 'payuni_test_mode', 'ys_ec_ecpay_logistics_b2c_home_source' ] as $ys_w2_n ) {
 	$ys_w2_check( "一般欄位：{$ys_w2_n}", ! YSCartFormOps::is_secret( $ys_w2_n ) && ! YSCartFormOps::is_credential( $ys_w2_n ) );
 }
 $ys_w2_check( '遮蔽：4 碼以內全遮', '•••' === YSCartFormOps::mask_tail( 'abc' ) && '' === YSCartFormOps::mask_tail( '' ) );
@@ -174,20 +174,23 @@ if ( defined( 'YS_MT_VERSION' ) ) {
 
 // ── 設定區塊驗證（只走 plan，不送出） ─────────────────────────
 $ys_w2_check( '設定：不認得的區塊拒絕', 'ys_mcp_invalid_input' === $ys_w2_code( YSCartSettingsTools::validate_update( [ 'section' => 'nope', 'changes' => [ 'a' => 1 ], 'expected' => [ 'a' => 0 ] ] ) ) );
-$ys_w2_check( '設定：秘密欄位拒絕', 'ys_mcp_yscart_secret_field' === $ys_w2_code( YSCartSettingsTools::validate_update( [ 'section' => 'payuni', 'changes' => [ 'payuni_hash_key' => 'x' ], 'expected' => [ 'payuni_hash_key' => '' ] ] ) ) );
-$ys_w2_check( '設定：憑證欄位拒絕', 'ys_mcp_yscart_credential_field' === $ys_w2_code( YSCartSettingsTools::validate_update( [ 'section' => 'payuni', 'changes' => [ 'payuni_merchant_id' => 'x' ], 'expected' => [ 'payuni_merchant_id' => '' ] ] ) ) );
-$ys_w2_check( '設定：金流設置只開放 gateway_enabled[]', 'ys_mcp_yscart_field_not_allowed' === $ys_w2_code( YSCartSettingsTools::validate_update( [ 'section' => 'payment_setup', 'changes' => [ 'gateway_order' => 'x' ], 'expected' => [ 'gateway_order' => '' ] ] ) ) );
-$ys_w2_check( '設定：少 expected 拒絕', 'ys_mcp_invalid_input' === $ys_w2_code( YSCartSettingsTools::validate_update( [ 'section' => 'store_general', 'changes' => [ 'shop_name' => 'x' ] ] ) ) );
+// 1.5.0 起要先讀過那一區才能檢查；這一家沒有開著時讀不到，兩種代碼都算對。
+$ys_w2_set = static fn( string $sec, array $changes, array $expected = [] ) => YSCartSettingsTools::validate_update( array_filter( [ 'section' => $sec, 'changes' => $changes, 'expected' => $expected ] ) );
+YSCartSettingsTools::get( [ 'section' => 'payuni' ] );
+$ys_w2_check( '設定：秘密欄位拒絕', in_array( $ys_w2_code( $ys_w2_set( 'payuni', [ 'payuni_hash_key' => 'x' ], [ 'payuni_hash_key' => '' ] ) ), [ 'ys_mcp_yscart_secret_field', 'ys_mcp_yscart_provider_disabled' ], true ) );
+$ys_w2_check( '設定：憑證欄位拒絕', in_array( $ys_w2_code( $ys_w2_set( 'payuni', [ 'payuni_merchant_id' => 'x' ], [ 'payuni_merchant_id' => '' ] ) ), [ 'ys_mcp_yscart_credential_field', 'ys_mcp_yscart_provider_disabled' ], true ) );
+YSCartSettingsTools::get( [ 'section' => 'store_general' ] );
+$ys_w2_check( '設定：少 expected 拒絕', 'ys_mcp_invalid_input' === $ys_w2_code( $ys_w2_set( 'store_general', [ 'shop_name' => 'x' ] ) ) );
 $ys_w2_check( '設定：沒有分頁的區塊帶 tab 拒絕', 'ys_mcp_invalid_input' === $ys_w2_code( YSCartSettingsTools::validate_update( [ 'section' => 'discount_settings', 'tab' => 'x', 'changes' => [ 'a' => 1 ], 'expected' => [ 'a' => 0 ] ] ) ) );
-$ys_w2_check( '設定：商店設定分頁可解析', true === YSCartSettingsTools::validate_update( [ 'section' => 'store_general', 'changes' => [ 'shop_name' => 'x' ], 'expected' => [ 'shop_name' => 'y' ] ] ) );
-// 物流方式鍵要是這個站的物流方式（讀得到清單時）；用站上第一個，沒有就用 x（讀不到清單時只核格式）。
-$ys_w2_ship_ids = ( new \ReflectionMethod( YSCartSettingsTools::class, 'shipping_method_ids' ) )->invoke( null );
-$ys_w2_ship     = is_array( $ys_w2_ship_ids ) && [] !== $ys_w2_ship_ids ? (string) $ys_w2_ship_ids[0] : 'x';
-$ys_w2_prev     = YSCartSettingsTools::preview_update( [ 'section' => 'shipping_enabled', 'changes' => [ "shipping_free_threshold[{$ys_w2_ship}]" => '1000' ], 'expected' => [ "shipping_free_threshold[{$ys_w2_ship}]" => '800' ] ] );
-if ( is_array( $ys_w2_ship_ids ) && [] === $ys_w2_ship_ids ) {
-	$ys_w2_check( '設定：這個站沒有物流方式，物流方式鍵一律拒絕', 'ys_mcp_yscart_field_not_allowed' === $ys_w2_code( $ys_w2_prev ) );
+$ys_w2_check( '設定：商店設定分頁可解析', true === $ys_w2_set( 'store_general', [ 'shop_name' => 'x' ], [ 'shop_name' => 'y' ] ) );
+$ys_w2_ship = YSCartSettingsTools::get( [ 'section' => 'shipping_enabled' ] );
+$ys_w2_free = preg_grep( '/^shipping_free_threshold\[/', is_array( $ys_w2_ship ) ? array_column( $ys_w2_ship['fields'], 'name' ) : [] );
+if ( [] === $ys_w2_free ) {
+	echo "SKIP  設定：這個站沒有物流方式，不驗免運門檻的核准單\n";
 } else {
-	$ys_w2_check( '設定：預覽列前後值與物流提醒', is_array( $ys_w2_prev ) && '800 → 1000' === ( $ys_w2_prev['rows'][0]['value'] ?? '' ) && false !== strpos( implode( '', $ys_w2_prev['warnings'] ), '物流' ) );
+	$ys_w2_name = (string) reset( $ys_w2_free );
+	$ys_w2_prev = YSCartSettingsTools::preview_update( [ 'section' => 'shipping_enabled', 'changes' => [ $ys_w2_name => '1000' ], 'expected' => [ $ys_w2_name => '800' ] ] );
+	$ys_w2_check( '設定：核准單列前後值', is_array( $ys_w2_prev ) && '800 → 1000' === ( $ys_w2_prev['rows'][0]['value'] ?? '' ) );
 }
 $ys_w2_secs = array_column( YSCartSettingsTools::sections()['sections'], 'section' );
 $ys_w2_check( '設定：區塊列表含商店設定與金流物流', in_array( 'store_general', $ys_w2_secs, true ) && in_array( 'payment_setup', $ys_w2_secs, true ) && in_array( 'shipping_enabled', $ys_w2_secs, true ) );

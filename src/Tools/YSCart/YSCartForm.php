@@ -53,6 +53,22 @@ final class YSCartForm {
 	 */
 	public array $row_templates = [];
 
+	/**
+	 * 1.5.0：樣板列整列的欄位（一個樣板一組，包括同名的 hidden＋checkbox；add_row() 用）。
+	 *
+	 * @var array<int, array<int, array<string, mixed>>>
+	 */
+	private array $row_sets = [];
+
+	/** 1.5.0：頁面的 XPath 與每個欄位名的元素，describe() 需要時才查（商品頁有幾百個欄位，不在解析時全部算）。 */
+	private ?\DOMXPath $xpath = null;
+
+	/** @var array<string, \DOMElement[]> 欄位名 => 元素。 */
+	private array $nodes = [];
+
+	/** @var array<string, \DOMNode>|null 頁面上的 id => 元素（by_ids() 第一次用到時建）。 */
+	private ?array $ids = null;
+
 	/** 樣板欄位名裡的佔位字（__YS_VI__、__i__、__INDEX__、{{index}}…）。 */
 	private const PLACEHOLDER = '/__[A-Za-z][A-Za-z0-9_]*?__|\{\{\s*[A-Za-z_]+\s*\}\}/';
 
@@ -69,14 +85,23 @@ final class YSCartForm {
 	 *
 	 * @param string               $html     頁面 HTML。
 	 * @param string               $page_url 頁面網址。
-	 * @param array<string, mixed> $match    has_field（表單裡要有這個欄位名，可以是陣列＝全部都要有）、id、action_contains。
+	 * @param array<string, mixed> $match    has_field（表單裡要有這個欄位名，可以是陣列＝全部都要有）、id、action_contains、method、values（欄位名 → 送出的值要相同；同一頁有好幾張一樣的表單時用）、
+	 *                                       visible（true＝至少有一個看得到的欄位；跳過只有按鈕的表單）、any（好幾組條件，符合一組就好；同一頁在新舊版的表單認法不同時用）。
 	 * @return self|\WP_Error|null 找不到回 null；頁面讀不到回 WP_Error（UNREADABLE），呼叫端不能送出。
 	 */
 	public static function from_html( string $html, string $page_url, array $match ) {
 		$dom = self::form_dom( $html );
-		if ( ! $dom instanceof \DOMDocument ) {
-			return $dom;
-		}
+		return $dom instanceof \DOMDocument ? self::from_dom( $dom, $page_url, $match ) : $dom;
+	}
+
+	/**
+	 * 從已經載好的頁面找出一張表單（1.5.0：YSCartAppForms 先把用 JS 存檔的頁面整理成一張表單再交進來）。
+	 *
+	 * @param \DOMDocument         $dom      頁面。
+	 * @param string               $page_url 頁面網址。
+	 * @param array<string, mixed> $match    同 from_html()。
+	 */
+	public static function from_dom( \DOMDocument $dom, string $page_url, array $match ): ?self {
 		$xpath = new \DOMXPath( $dom );
 		foreach ( $dom->getElementsByTagName( 'form' ) as $form ) {
 			if ( ! $form instanceof \DOMElement || self::in_template( $form ) ) {
@@ -84,7 +109,7 @@ final class YSCartForm {
 			}
 			$candidate = self::build( $form, $xpath, $page_url );
 			if ( $candidate->matches( $match ) ) {
-				$candidate->collect_templates( $dom, $xpath );
+				$candidate->collect_templates( $dom, $xpath, $form );
 				return $candidate;
 			}
 		}
@@ -97,15 +122,21 @@ final class YSCartForm {
 	 * @param \DOMDocument $dom   DOM。
 	 * @param \DOMXPath    $xpath XPath。
 	 */
-	private function collect_templates( \DOMDocument $dom, \DOMXPath $xpath ): void {
+	private function collect_templates( \DOMDocument $dom, \DOMXPath $xpath, \DOMElement $form ): void {
 		$sources = [];
+		$other   = static function ( \DOMElement $el ) use ( $form ): bool { // 在別張表單裡的樣板，是那張表單的。
+			for ( $own = $el->parentNode; $own instanceof \DOMElement && 'form' !== strtolower( $own->tagName ); ) {
+				$own = $own->parentNode;
+			}
+			return $own instanceof \DOMElement && ! $own->isSameNode( $form );
+		};
 		foreach ( $dom->getElementsByTagName( 'template' ) as $tpl ) {
-			if ( $tpl instanceof \DOMElement ) {
+			if ( $tpl instanceof \DOMElement && ! $other( $tpl ) ) {
 				$sources[] = [ $xpath, $tpl ];
 			}
 		}
 		foreach ( $xpath->query( '//*[@*[contains(name(), "template")]]' ) ?: [] as $el ) {
-			if ( ! $el instanceof \DOMElement ) {
+			if ( ! $el instanceof \DOMElement || $other( $el ) ) {
 				continue;
 			}
 			foreach ( $el->attributes as $attr ) {
@@ -122,17 +153,22 @@ final class YSCartForm {
 			}
 		}
 		foreach ( $sources as [ $sx, $root ] ) {
-			$proto = self::build_controls( $root, $sx );
-			foreach ( $proto as $c ) {
+			$set = [];
+			foreach ( self::build_controls( $root, $sx ) as [ $c, $el ] ) {
 				if ( 1 !== preg_match( self::PLACEHOLDER, $c['name'] ) ) {
 					continue;
 				}
-				$regex = self::template_regex( $c['name'] );
+				$c['disabled'] = false;
+				$set[]         = $c;
+				$regex         = self::template_regex( $c['name'] );
 				if ( ! isset( $this->row_templates[ $regex ] ) ) {
-					$c['disabled']                 = false;
 					$this->row_templates[ $regex ] = $c;
 				}
+				if ( $sx === $xpath ) {
+					$this->nodes[ $c['name'] ][] = $el;
+				}
 			}
+			$this->row_sets[] = $set;
 		}
 	}
 
@@ -227,10 +263,32 @@ final class YSCartForm {
 		}
 		$out = preg_replace_callback(
 			'~<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->|(<textarea\b[^>]*>)(.*?)(</textarea\s*>)~is',
-			static fn( array $m ): string => isset( $m[1] ) && '' !== $m[1] ? $m[1] . str_replace( '<', '&lt;', (string) $m[2] ) . $m[3] : $m[0],
+			static fn( array $m ): string => isset( $m[1] ) && '' !== $m[1] ? $m[1] . str_replace( '<', '&lt;', self::printed_raw( $m[1] ) ? self::keep_entities( (string) $m[2] ) : (string) $m[2] ) . $m[3] : $m[0],
 			$html
 		);
 		return is_string( $out ) ? $out : null;
+	}
+
+	/**
+	 * 這個 textarea 的內容是不是照原文印出來的（1.5.0）。
+	 *
+	 * WordPress 的 wp_editor() 只在能用視覺模式時才跳脫內容（那時標籤會帶 autocomplete="off"）；不認得瀏覽器、或這個帳號關掉「視覺化編輯器」時
+	 * 直接印原文。照一般 textarea 讀，內容裡寫成文字的 &lt;b&gt; 會變成真的標籤，再存回去就改到了沒有要改的內容。
+	 *
+	 * @param string $tag textarea 的開始標籤。
+	 */
+	private static function printed_raw( string $tag ): bool {
+		return 1 === preg_match( '~\sclass\s*=\s*(["\'])[^"\']*\bwp-editor-area\b~i', $tag ) && 1 !== preg_match( '~\sautocomplete\s*=~i', $tag );
+	}
+
+	/**
+	 * 原文裡的 & 改成 &amp;，讀出來才會跟存的一樣；WordPress 印原文時只會把 </textarea 換成 &lt;/textarea，那一種照舊還原
+	 * （後面接 &gt; 的是內容自己寫的文字，照原樣）。
+	 *
+	 * @param string $text textarea 裡的原文。
+	 */
+	private static function keep_entities( string $text ): string {
+		return (string) preg_replace( '~&(?!lt;/textarea(?!&gt;))~i', '&amp;', $text );
 	}
 
 	/**
@@ -285,11 +343,13 @@ final class YSCartForm {
 		}
 		if ( '' !== $self->id ) {
 			$quoted = '"' . str_replace( '"', '', $self->id ) . '"';
+			$own = count( $nodes );
 			foreach ( $xpath->query( '//input[@form=' . $quoted . ']|//select[@form=' . $quoted . ']|//textarea[@form=' . $quoted . ']|//button[@form=' . $quoted . ']' ) ?: [] as $el ) {
 				$nodes[] = $el;
 			}
-			// 依文件順序排（表單外的欄位插回正確位置）。
-			usort( $nodes, static fn( \DOMNode $a, \DOMNode $b ): int => $a->getLineNo() <=> $b->getLineNo() );
+			if ( count( $nodes ) > $own ) { // 依文件順序排（表單外的欄位插回正確位置）。
+				usort( $nodes, static fn( \DOMNode $a, \DOMNode $b ): int => $a->getLineNo() <=> $b->getLineNo() );
+			}
 		}
 		$labels = self::labels( $xpath );
 		$seen   = [];
@@ -304,9 +364,11 @@ final class YSCartForm {
 			}
 			$control = self::control_from( $el, $xpath, $labels );
 			if ( null !== $control ) {
-				$self->controls[] = $control;
+				$self->controls[]                  = $control;
+				$self->nodes[ $control['name'] ][] = $el;
 			}
 		}
+		$self->xpath = $xpath;
 		return $self;
 	}
 
@@ -315,7 +377,7 @@ final class YSCartForm {
 	 *
 	 * @param \DOMNode  $root  根節點。
 	 * @param \DOMXPath $xpath XPath。
-	 * @return array<int, array<string, mixed>>
+	 * @return array<int, array{0: array<string, mixed>, 1: \DOMElement}> 欄位描述與元素。
 	 */
 	private static function build_controls( \DOMNode $root, \DOMXPath $xpath ): array {
 		$labels = self::labels( $xpath );
@@ -324,7 +386,7 @@ final class YSCartForm {
 			if ( $el instanceof \DOMElement ) {
 				$control = self::control_from( $el, $xpath, $labels, true );
 				if ( null !== $control ) {
-					$out[] = $control;
+					$out[] = [ $control, $el ];
 				}
 			}
 		}
@@ -397,7 +459,7 @@ final class YSCartForm {
 		$out = [];
 		foreach ( $xpath->query( '//label[@for]' ) ?: [] as $label ) {
 			if ( $label instanceof \DOMElement ) {
-				$text = trim( preg_replace( '/\s+/u', ' ', (string) $label->textContent ) ?? '' );
+				$text = self::words( self::label_text( $label ) );
 				if ( '' !== $text ) {
 					$out[ (string) $label->getAttribute( 'for' ) ] = mb_substr( $text, 0, 120 );
 				}
@@ -419,7 +481,7 @@ final class YSCartForm {
 		}
 		for ( $p = $el->parentNode; null !== $p; $p = $p->parentNode ) {
 			if ( $p instanceof \DOMElement && 'label' === strtolower( $p->tagName ) ) {
-				return mb_substr( trim( preg_replace( '/\s+/u', ' ', (string) $p->textContent ) ?? '' ), 0, 120 );
+				return mb_substr( self::words( self::label_text( $p ) ), 0, 120 );
 			}
 			if ( $p instanceof \DOMElement && 'form' === strtolower( $p->tagName ) ) {
 				break;
@@ -432,6 +494,23 @@ final class YSCartForm {
 			}
 		}
 		return '';
+	}
+
+	/**
+	 * label 自己的字（1.5.0）：包在裡面的下拉與輸入框不算，不然下拉的選項會整串混進名稱。
+	 *
+	 * @param \DOMElement $label label 元素。
+	 */
+	private static function label_text( \DOMElement $label ): string {
+		$text = '';
+		foreach ( $label->childNodes as $n ) {
+			if ( $n instanceof \DOMText ) {
+				$text .= $n->textContent;
+			} elseif ( $n instanceof \DOMElement && ! in_array( strtolower( $n->tagName ), [ 'select', 'textarea' ], true ) ) {
+				$text .= ( 1 === preg_match( '/(^|\s)d-block(\s|$)/', $n->getAttribute( 'class' ) ) ? ' ' : '' ) . self::label_text( $n ); // 說明自成一行的，不要跟標題黏在一起。
+			}
+		}
+		return $text;
 	}
 
 	/**
@@ -469,6 +548,9 @@ final class YSCartForm {
 	 * @param array<string, mixed> $match 條件。
 	 */
 	public function matches( array $match ): bool {
+		if ( isset( $match['any'] ) && [] === array_filter( (array) $match['any'], fn( $one ): bool => is_array( $one ) && $this->matches( $one ) ) ) {
+			return false;
+		}
 		if ( isset( $match['id'] ) && (string) $match['id'] !== $this->id ) {
 			return false;
 		}
@@ -482,6 +564,15 @@ final class YSCartForm {
 			if ( ! $this->has( (string) $name ) ) {
 				return false;
 			}
+		}
+		foreach ( (array) ( $match['values'] ?? [] ) as $name => $value ) {
+			if ( (string) $value !== $this->value( (string) $name ) ) {
+				return false;
+			}
+		}
+		if ( ! empty( $match['visible'] ) ) {
+			$hidden = array_merge( self::SKIP_TYPES, self::BUTTON_TYPES, [ 'hidden' ] );
+			return [] !== array_filter( $this->controls, static fn( array $c ): bool => ! in_array( $c['type'], $hidden, true ) );
 		}
 		return true;
 	}
@@ -524,13 +615,14 @@ final class YSCartForm {
 	/**
 	 * 欄位的可選值（select 的 option、checkbox／radio 群組的 value）。
 	 *
-	 * @param string $name 欄位名。
+	 * @param string $name  欄位名。
+	 * @param bool   $first 1.5.0：只看第一個同名欄位（好幾個同名下拉的選項都一樣）。
 	 * @return array<int, array{value:string, label:string}>
 	 */
-	public function choices( string $name ): array {
+	public function choices( string $name, bool $first = false ): array {
 		$out = [];
 		foreach ( $this->controls as $c ) {
-			if ( $c['name'] !== $name ) {
+			if ( $c['name'] !== $name || ( $first && [] !== $out ) ) {
 				continue;
 			}
 			if ( 'select' === $c['tag'] ) {
@@ -550,7 +642,7 @@ final class YSCartForm {
 	 * 一個欄位給 AI 看的樣子（canonical 值）：
 	 * - 單一 checkbox（可能前面有同名 hidden 當「沒勾送 0」）→ kind=checkbox，value=bool。
 	 * - checkbox 群組（name[] 或多個同名）→ kind=checkbox_group，value=勾選值陣列。
-	 * - select → select（字串）／select_multiple（陣列）；radio → radio（字串或 null）。
+	 * - select → select（字串）／select_multiple（陣列）／select_list（好幾個同名的下拉，陣列照順序）；radio → radio（字串或 null）。
 	 * - 其他 → 字串（同名多個時陣列）。
 	 *
 	 * @param string $name 欄位名。
@@ -581,11 +673,13 @@ final class YSCartForm {
 			'disabled' => (bool) array_product( array_map( static fn( $c ) => $c['disabled'] ? 1 : 0, $main ) ),
 		];
 		if ( 'select' === $first['tag'] ) {
-			$out['kind']    = $first['multiple'] ? 'select_multiple' : 'select';
+			// 1.5.0：好幾個同名的下拉（一列一個，例如購物金階梯的上限類型）是清單，照順序一筆一個值；以前只讀得到最後一個。
+			$list           = ! $first['multiple'] && count( $main ) > 1;
+			$out['kind']    = $first['multiple'] ? 'select_multiple' : ( $list ? 'select_list' : 'select' );
 			$out['type']    = $out['kind'];
 			$picked         = $this->value( $name );
-			$out['value']   = $first['multiple'] ? array_values( (array) ( $picked ?? [] ) ) : ( is_array( $picked ) ? (string) end( $picked ) : $picked );
-			$out['choices'] = $this->choices( $name );
+			$out['value']   = $first['multiple'] || $list ? array_values( (array) ( $picked ?? [] ) ) : ( is_array( $picked ) ? (string) end( $picked ) : $picked );
+			$out['choices'] = $this->choices( $name, $list );
 			return $out;
 		}
 		if ( 'checkbox' === $first['type'] ) {
@@ -615,9 +709,244 @@ final class YSCartForm {
 	}
 
 	/**
+	 * 1.5.0：一個欄位在後台畫面上的標題、說明與限制（給 AI 與核准單看；沒有的項目不回）。
+	 * - title：欄位標題。單選與多選的 label 是第一個選項的字，開關的 label 常常只有「啟用」，所以另外找。
+	 * - area：所在小節的標題（同一頁有好幾個「執行環境」時分得出是哪一個）。
+	 * - hint：YS CART 寫在欄位旁邊的說明（說明文字、問號提示）。
+	 * - notes：單選每個選項自己的說明（選項值 => 說明）。
+	 * - input：輸入框的種類（number、email、url、color、date、time；一般文字不回）。
+	 * - min、max、step、maxlength、required、readonly、placeholder：欄位的限制；pattern、format：格式（正則）與後台寫的格式說明。
+	 *
+	 * @param string $name 欄位名。
+	 * @return array<string, mixed>
+	 */
+	public function describe( string $name ): array {
+		$nodes = $this->nodes[ $name ] ?? [];
+		if ( null === $this->xpath || [] === $nodes ) {
+			return [];
+		}
+		$shown = array_values( array_filter( $nodes, static fn( \DOMElement $e ): bool => 'hidden' !== strtolower( $e->getAttribute( 'type' ) ) ) );
+		$el    = $shown[0] ?? $nodes[0];
+		$out   = [];
+		$radio = 'radio' === strtolower( $el->getAttribute( 'type' ) );
+		$each  = $radio || ( 'checkbox' === strtolower( $el->getAttribute( 'type' ) ) && '[]' === substr( $name, -2 ) ); // 一個選項一個輸入框：aria-describedby 說的是那個選項。
+		$group = self::up( $el, static fn( \DOMElement $p ): bool => in_array( $p->getAttribute( 'role' ), [ 'radiogroup', 'group' ], true ) || 'fieldset' === strtolower( $p->tagName ) );
+		$cell  = static fn( \DOMElement $p ): bool => self::has_class( $p, [ 'ysca-field', 'ysca-wl-field', 'ysca-form-field', 'ysch-field', 'ys-ec-form-group' ] );
+		$named = static fn( \DOMElement $p ): bool => self::has_class( $p, [ 'ysca-field__label', 'ysca-wl-field__label', 'ysca-form-field__label', 'form-label', 'fw-bold' ] );
+		$box   = self::up( $el, $cell );
+		$title = '';
+		$quiet = '';
+		if ( null !== $group ) {
+			$legend = 'fieldset' === strtolower( $group->tagName ) ? $group->getElementsByTagName( 'legend' )->item( 0 ) : null;
+			$title  = null !== $legend ? self::words( $legend->textContent ) : $this->by_ids( $group->getAttribute( 'aria-labelledby' ) );
+			$title  = '' !== $title ? $title : self::words( $group->getAttribute( 'aria-label' ) );
+			if ( null !== $legend && ! $each && self::has_class( $legend, [ 'visually-hidden', 'screen-reader-text' ] ) ) {
+				$quiet = $title; // 畫面上看不到的標題，說的是這一區，不是這個欄位。
+				$title = '';
+			}
+		}
+		if ( '' === $title && null !== $box ) {
+			foreach ( $this->xpath->query( './/*[self::label or self::span or self::strong]', $box ) ?: [] as $n ) {
+				if ( $n instanceof \DOMElement && $named( $n ) ) {
+					$title = self::words( $n->textContent );
+					break;
+				}
+			}
+			if ( '' === $title ) { // 沒有 class 的標題：這一格最前面那個 label，不是指到別的欄位、裡面也沒有輸入框。
+				$first = $this->xpath->query( './label[not(.//input) and (not(@for) or @for=' . self::quoted( $el->getAttribute( 'id' ) ) . ')]', $box );
+				$title = $first && $first->length > 0 ? self::words( $first->item( 0 )->textContent ) : '';
+			}
+		}
+		for ( $more = $each && null !== $box ? self::up( $box, $cell ) : null; '' === $title && null !== $more; $more = self::up( $more, $cell ) ) {
+			foreach ( $this->xpath->query( './/*[self::label or self::span or self::strong]', $more ) ?: [] as $n ) {
+				if ( $n instanceof \DOMElement && $named( $n ) && self::up( $n, $cell ) === $more ) {
+					$title = self::words( $n->textContent ); // 一個選項一格的勾選清單（指定商品、指定分類）：標題和說明都在外面那一格。
+					$box   = $more;
+					break;
+				}
+			}
+		}
+		if ( '' !== $title ) {
+			$out['title'] = mb_substr( $title, 0, 120 );
+		}
+		$area = '' !== $quiet ? mb_substr( $quiet, 0, 60 ) : $this->area( $el );
+		if ( '' !== $area ) {
+			$out['area'] = $area;
+		}
+		$input = strtolower( $el->getAttribute( 'type' ) );
+		if ( in_array( $input, [ 'number', 'email', 'url', 'color', 'date', 'time', 'datetime-local' ], true ) ) {
+			$out['input'] = $input;
+		}
+		$whose = $each && count( $shown ) > 1 ? $group : ( $radio && null !== $group ? $group : $el );
+		$hint  = [ null === $whose ? '' : $this->by_ids( $whose->getAttribute( 'aria-describedby' ) ) ];
+		if ( null !== $box ) {
+			foreach ( $this->xpath->query( './/*[@data-ys-help]', $box ) ?: [] as $n ) {
+				$hint[] = $n instanceof \DOMElement ? self::words( $n->getAttribute( 'data-ys-help' ) ) : '';
+			}
+			foreach ( $this->xpath->query( './/*[contains(@class, "hint") or contains(@class, "__help") or contains(@class, "form-text") or contains(@class, "description")]', $box ) ?: [] as $n ) {
+				if ( $n instanceof \DOMElement && self::has_class( $n, [ 'ysca-field__hint', 'ysca-wl-field__hint', 'ysca-form-field__help', 'form-text', 'description' ] ) && ! self::has_class( $n, [ 'ysca-radio-note' ] ) ) {
+					$hint[] = self::words( $n->textContent );
+				}
+			}
+		}
+		$hint = implode( ' ', array_unique( array_filter( $hint ) ) );
+		if ( '' !== $hint ) {
+			$out['hint'] = mb_substr( $hint, 0, 400 );
+		}
+		foreach ( $each ? $shown : [] as $n ) {
+			$note = $this->by_ids( $n->getAttribute( 'aria-describedby' ) );
+			if ( '' !== $note && ( $radio || null !== $group ) ) {
+				$out['notes'][ $n->getAttribute( 'value' ) ] = mb_substr( $note, 0, 200 );
+			}
+		}
+		foreach ( $this->xpath->query( './/option[@title]', $el ) ?: [] as $n ) {
+			$out['notes'][ $n->getAttribute( 'value' ) ] = mb_substr( self::words( $n->getAttribute( 'title' ) ), 0, 200 );
+		}
+		foreach ( [ 'min', 'max', 'step', 'maxlength', 'placeholder', 'pattern' ] as $attr ) {
+			$v = trim( $el->getAttribute( $attr ) );
+			if ( '' !== $v ) {
+				$out[ $attr ] = mb_substr( $v, 0, 120 );
+			}
+		}
+		if ( isset( $out['pattern'] ) && '' !== trim( $el->getAttribute( 'title' ) ) ) {
+			$out['format'] = mb_substr( self::words( $el->getAttribute( 'title' ) ), 0, 200 );
+		}
+		foreach ( [ 'required', 'readonly' ] as $attr ) {
+			if ( $el->hasAttribute( $attr ) ) {
+				$out[ $attr ] = true;
+			}
+		}
+		if ( $el->hasAttribute( 'data-ys-mcp-list' ) ) {
+			$out['csv'] = true; // 一格放好幾個、用逗號分開的（YSCartRuleForm 自己加的記號）。
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.5.0：勾選清單與單選的每個選項，那一列上的說明（付款方式、運送方式、貨到付款：供應商、目前狀態、還缺什麼設定；單選：選項自己的說明）與鎖住沒有。
+	 *
+	 * @param string $name 欄位名。
+	 * @return array<string, array{info?: string, locked?: bool}> 選項值 => 說明；都沒有的不回。
+	 */
+	public function rows( string $name ): array {
+		$out = [];
+		foreach ( null === $this->xpath ? [] : ( $this->nodes[ $name ] ?? [] ) as $el ) {
+			$radio = 'radio' === strtolower( $el->getAttribute( 'type' ) );
+			if ( ! $radio && 'checkbox' !== strtolower( $el->getAttribute( 'type' ) ) ) {
+				continue;
+			}
+			$one  = $el->hasAttribute( 'disabled' ) ? [ 'locked' => true ] : [];
+			$row  = $radio ? null : self::up( $el, static fn( \DOMElement $p ): bool => 'listitem' === $p->getAttribute( 'role' ) || 'tr' === strtolower( $p->tagName ) );
+			$info = [ $this->by_ids( $el->getAttribute( 'aria-describedby' ) ) ];
+			foreach ( null === $row ? [] : ( $this->xpath->query( './/*[contains(@class, "ysca-badge") or @data-ys-ec-shipping-setup-note]', $row ) ?: [] ) as $n ) {
+				$info[] = self::words( $n->textContent );
+			}
+			$info = implode( '｜', array_unique( array_filter( $info ) ) );
+			if ( '' !== $info ) {
+				$one['info'] = mb_substr( $info, 0, 200 );
+			}
+			if ( [] !== $one ) {
+				$out[ $el->getAttribute( 'value' ) ] = $one;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 1.5.0：表單所在那一頁上，第一個符合的元素的文字；沒有回空字串。
+	 *
+	 * @param string $query XPath。
+	 */
+	public function page_text( string $query ): string {
+		$found = null === $this->xpath ? false : $this->xpath->query( $query );
+		return $found && $found->length > 0 ? self::words( (string) $found->item( 0 )->textContent ) : '';
+	}
+
+	/**
+	 * 所在小節的標題：往外找第一個自己有標題的小節或卡片（裡面另一個小節的標題不算）。
+	 *
+	 * @param \DOMElement $el 欄位元素。
+	 */
+	private function area( \DOMElement $el ): string {
+		$is = static fn( \DOMElement $p ): bool => in_array( strtolower( $p->tagName ), [ 'section', 'details' ], true ) || self::has_class( $p, [ 'ysca-section', 'ysca-card', 'ysch-card', 'card' ] );
+		for ( $p = self::up( $el, $is ); null !== $p; $p = self::up( $p, $is ) ) {
+			foreach ( $this->xpath->query( './/*[self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::summary]', $p ) ?: [] as $h ) {
+				if ( $h instanceof \DOMElement && self::up( $h, $is ) === $p ) {
+					return mb_substr( self::words( $h->textContent ), 0, 60 );
+				}
+				break;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 往外找第一個符合的元素（到表單為止）。
+	 *
+	 * @param \DOMElement $el   元素。
+	 * @param callable    $test function( \DOMElement $p ): bool。
+	 */
+	private static function up( \DOMElement $el, callable $test ): ?\DOMElement {
+		for ( $p = $el->parentNode; $p instanceof \DOMElement && 'form' !== strtolower( $p->tagName ); $p = $p->parentNode ) {
+			if ( $test( $p ) ) {
+				return $p;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * XPath 裡的字串（帶單引號的 id 不存在，直接拿掉）。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function quoted( string $text ): string {
+		return "'" . str_replace( "'", '', $text ) . "'";
+	}
+
+	/**
+	 * 有沒有其中一個 class。
+	 *
+	 * @param \DOMElement $el      元素。
+	 * @param string[]    $classes class。
+	 */
+	private static function has_class( \DOMElement $el, array $classes ): bool {
+		return [] !== array_intersect( $classes, (array) preg_split( '/\s+/', $el->getAttribute( 'class' ), -1, PREG_SPLIT_NO_EMPTY ) );
+	}
+
+	/**
+	 * 這幾個 id 的文字（aria-labelledby、aria-describedby）。
+	 *
+	 * @param string $ids 空白分隔的 id。
+	 */
+	private function by_ids( string $ids ): string {
+		if ( null === $this->ids ) {
+			$this->ids = [];
+			foreach ( null === $this->xpath ? [] : ( $this->xpath->query( '//@id' ) ?: [] ) as $attr ) {
+				$this->ids += [ (string) $attr->nodeValue => $attr->parentNode ];
+			}
+		}
+		$out = [];
+		foreach ( (array) preg_split( '/\s+/', $ids, -1, PREG_SPLIT_NO_EMPTY ) as $id ) {
+			$out[] = isset( $this->ids[ $id ] ) ? self::words( $this->ids[ $id ]->textContent ) : '';
+		}
+		return implode( ' ', array_filter( $out ) );
+	}
+
+	/**
+	 * 連續空白收成一個。
+	 *
+	 * @param string $text 文字。
+	 */
+	private static function words( string $text ): string {
+		return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+	}
+
+	/**
 	 * 兩個 canonical 值是否相同（數字比數值、陣列不管順序、bool 與 1／0 互通）。
 	 * 1.4.8：只有一般寫法的數字（100、-1、0.5）才比數值；開頭有 0 或 +、科學記號的，以及兩邊都是整數的照文字比：
 	 * 電話、郵遞區號、統編、帳號的 0912… 跟 912… 不是同一個值，位數多的也不會因為浮點數誤判成相同。
+	 * 1.5.0：日期時間有沒有寫出 0 秒、中間是 T 還是空白，都是同一個時間（後台存好後會補上秒）。
 	 *
 	 * @param mixed $a 值。
 	 * @param mixed $b 值。
@@ -641,7 +970,45 @@ final class YSCartForm {
 		if ( $is( $na ) && $is( $nb ) ) {
 			return ctype_digit( $na ) && ctype_digit( $nb ) ? $na === $nb : abs( (float) $na - (float) $nb ) < 0.000001;
 		}
-		return str_replace( "\r\n", "\n", $sa ) === str_replace( "\r\n", "\n", $sb );
+		$as = static fn( string $v ): string => (string) preg_replace( '/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::00)?$/D', '$1T$2', str_replace( "\r\n", "\n", $v ) );
+		return $as( $sa ) === $as( $sb );
+	}
+
+	/**
+	 * 1.5.0：欄位現在的值跟另一個值是否相同；每一筆有固定位置的清單（is_list()）連順序一起比，其他照 same_value()。
+	 *
+	 * @param array<string, mixed> $field field() 的結果。
+	 * @param mixed                $value 另一個值。
+	 */
+	public static function same_field( array $field, $value ): bool {
+		return self::is_list( $field ) ? self::same_list( $field['value'], $value ) : self::same_value( $field['value'], $value );
+	}
+
+	/**
+	 * 1.5.0：是不是每一筆有固定位置的清單（好幾個同名的文字欄或下拉；跟別的清單第幾筆配第幾筆，順序不同就是不同的設定）。
+	 * 勾選清單、多選與隱藏欄不算。
+	 *
+	 * @param array<string, mixed> $field field() 的結果。
+	 */
+	public static function is_list( array $field ): bool {
+		return is_array( $field['value'] ) && ! in_array( $field['kind'], [ 'checkbox_group', 'select_multiple', 'hidden' ], true );
+	}
+
+	/**
+	 * 1.5.0：兩份清單每一個位置的值都一樣。
+	 *
+	 * @param mixed $a 清單。
+	 * @param mixed $b 清單。
+	 */
+	public static function same_list( $a, $b ): bool {
+		$a = array_values( (array) $a );
+		$b = array_values( (array) $b );
+		foreach ( count( $a ) === count( $b ) ? $a : [ null ] as $i => $one ) {
+			if ( count( $a ) !== count( $b ) || ! self::same_value( $one, $b[ $i ] ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -765,25 +1132,28 @@ final class YSCartForm {
 		if ( [] !== $boxes && count( $boxes ) !== count( $idx ) ) {
 			$idx = $boxes;
 		}
+		// 1.5.0：勾選清單只要還有一個能勾就能改（排第一個的被鎖住，不代表整份清單不能改），被鎖住的選項在下面個別擋；其他欄位看要改的那一格。
 		$first = $this->controls[ $idx[0] ];
-		if ( $first['disabled'] ) {
+		$list  = in_array( $first['type'], [ 'checkbox', 'radio' ], true );
+		if ( $first['disabled'] && ( ! $list || [] === array_filter( $idx, fn( $i ) => ! $this->controls[ $i ]['disabled'] ) ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_field_disabled', "「{$name}」在後台是不能改的狀態（disabled），YS CART 不會收這個欄位。" );
 		}
 		$type = $first['type'];
 
 		if ( 'select' === $first['tag'] ) {
-			$want  = is_array( $value ) ? array_map( 'strval', $value ) : [ self::scalar( $value ) ];
-			$valid = array_map( static fn( $o ) => $o['value'], $first['options'] );
-			foreach ( $want as $w ) {
-				if ( ! in_array( $w, $valid, true ) ) {
-					return new \WP_Error( 'ys_mcp_yscart_bad_choice', "「{$name}」只能選：" . implode( '、', array_slice( $valid, 0, 30 ) ) . '（收到 ' . $w . '）。' );
+			$want = is_array( $value ) ? array_values( array_map( [ self::class, 'scalar' ], $value ) ) : [ self::scalar( $value ) ];
+			if ( $first['multiple'] || 1 === count( $idx ) ) {
+				return $this->pick( $idx[0], $want );
+			}
+			// 1.5.0：好幾個同名的下拉照順序一個一個選（以前只改到第一個）。
+			if ( count( $want ) !== count( $idx ) ) {
+				return new \WP_Error( 'ys_mcp_yscart_bad_value', "「{$name}」在表單上有 " . count( $idx ) . ' 個，要照順序給 ' . count( $idx ) . ' 個值（陣列），收到 ' . count( $want ) . ' 個。' );
+			}
+			foreach ( $idx as $k => $i ) {
+				$ok = $this->pick( $i, [ $want[ $k ] ] );
+				if ( is_wp_error( $ok ) ) {
+					return $ok;
 				}
-			}
-			if ( ! $first['multiple'] && count( $want ) > 1 ) {
-				return new \WP_Error( 'ys_mcp_yscart_bad_choice', "「{$name}」只能選一個。" );
-			}
-			foreach ( $this->controls[ $idx[0] ]['options'] as $k => $o ) {
-				$this->controls[ $idx[0] ]['options'][ $k ]['selected'] = in_array( $o['value'], $want, true );
 			}
 			return true;
 		}
@@ -799,6 +1169,12 @@ final class YSCartForm {
 				if ( ! in_array( $w, $valid, true ) ) {
 					return new \WP_Error( 'ys_mcp_yscart_bad_choice', "「{$name}」只能勾：" . implode( '、', array_slice( $valid, 0, 50 ) ) . '（收到 ' . $w . '）。' );
 				}
+				foreach ( $idx as $i ) {
+					if ( $this->controls[ $i ]['disabled'] && $this->controls[ $i ]['value'] === $w ) {
+						$row = $this->rows( $name )[ $w ] ?? [];
+						return new \WP_Error( 'ys_mcp_yscart_field_disabled', '「' . ( $this->controls[ $i ]['label'] ?: $w ) . '」現在不能打開' . ( isset( $row['info'] ) ? '：' . $row['info'] : '' ) . '。' );
+					}
+				}
 			}
 			foreach ( $idx as $i ) {
 				$this->controls[ $i ]['checked'] = in_array( $this->controls[ $i ]['value'], $want, true );
@@ -809,6 +1185,12 @@ final class YSCartForm {
 		if ( 'radio' === $type ) {
 			$want  = self::scalar( $value );
 			$found = false;
+			foreach ( $idx as $i ) {
+				if ( $this->controls[ $i ]['value'] === $want && $this->controls[ $i ]['disabled'] ) {
+					$row = $this->rows( $name )[ $want ] ?? [];
+					return new \WP_Error( 'ys_mcp_yscart_field_disabled', '「' . ( $this->controls[ $i ]['label'] ?: $want ) . '」現在不能選' . ( isset( $row['info'] ) ? '：' . $row['info'] : '' ) . '。' );
+				}
+			}
 			foreach ( $idx as $i ) {
 				$hit                             = $this->controls[ $i ]['value'] === $want;
 				$this->controls[ $i ]['checked'] = $hit;
@@ -837,6 +1219,88 @@ final class YSCartForm {
 		}
 		$this->controls[ $idx[0] ]['value'] = self::scalar( $value );
 		return true;
+	}
+
+	/**
+	 * 選一個下拉的選項。
+	 *
+	 * @param int      $i    第幾個欄位。
+	 * @param string[] $want 要選的值。
+	 * @return true|\WP_Error
+	 */
+	private function pick( int $i, array $want ) {
+		$name  = $this->controls[ $i ]['name'];
+		$valid = array_column( $this->controls[ $i ]['options'], 'value' );
+		foreach ( $want as $w ) {
+			if ( ! in_array( $w, $valid, true ) ) {
+				return new \WP_Error( 'ys_mcp_yscart_bad_choice', "「{$name}」只能選：" . implode( '、', array_slice( $valid, 0, 30 ) ) . '（收到 ' . $w . '）。' );
+			}
+		}
+		if ( ! $this->controls[ $i ]['multiple'] && count( $want ) > 1 ) {
+			return new \WP_Error( 'ys_mcp_yscart_bad_choice', "「{$name}」只能選一個。" );
+		}
+		foreach ( $this->controls[ $i ]['options'] as $k => $o ) {
+			$this->controls[ $i ]['options'][ $k ]['selected'] = in_array( $o['value'], $want, true );
+		}
+		return true;
+	}
+
+	/**
+	 * 1.5.0：照樣板加一整列（等於在後台按「新增」）：樣板裡的每個欄位都帶樣板的預設值，之後再用 set() 填。
+	 * 這個欄位已經在表單上、或沒有樣板時不動。
+	 *
+	 * @param string $name 新的一列裡任何一個欄位的名稱（佔位字已經換成新索引）。
+	 */
+	public function add_row( string $name ): void {
+		foreach ( $this->has( $name ) ? [] : $this->row_sets as $set ) {
+			foreach ( $set as $c ) {
+				if ( 1 !== preg_match( self::template_regex( $c['name'] ), $name, $hit ) ) {
+					continue;
+				}
+				preg_match_all( self::PLACEHOLDER, $c['name'], $marks );
+				$index = array_combine( $marks[0], array_slice( $hit, 1 ) );
+				foreach ( $set as $one ) {
+					$one['name'] = strtr( $one['name'], $index );
+					if ( 1 !== preg_match( self::PLACEHOLDER, $one['name'] ) ) {
+						$this->controls[] = $one;
+					}
+				}
+				return;
+			}
+		}
+	}
+
+	/**
+	 * 1.5.0：只有樣板列的表單（欄位名留著佔位字）：看新增一列時有哪些欄位、預設值與限制用，不能送出。
+	 */
+	public function sample(): self {
+		$out           = clone $this;
+		$out->controls = array_merge( [], ...$this->row_sets );
+		return $out;
+	}
+
+	/**
+	 * 1.5.0：同名清單改成 N 筆：多的從最後面拿掉，少的照最後一筆加（等於在後台按「移除」「新增」）；值另外用 set() 填。
+	 * 停用中的那幾格一起打開（購物金階梯最後一列勾「無限制」時，後台會把上限那一格停用；要送新的值就要打開）。
+	 *
+	 * @param string $name  欄位名。
+	 * @param int    $count 幾筆（至少 1）。
+	 */
+	public function resize( string $name, int $count ): void {
+		$idx  = array_keys( array_filter( $this->controls, static fn( array $c ): bool => $c['name'] === $name ) );
+		$have = count( $idx );
+		if ( 0 === $have || $count < 1 ) {
+			return;
+		}
+		foreach ( $idx as $i ) {
+			$this->controls[ $i ]['disabled'] = false;
+		}
+		if ( $have > $count ) {
+			$this->controls = array_values( array_diff_key( $this->controls, array_flip( array_slice( $idx, $count ) ) ) );
+			return;
+		}
+		$last = end( $idx );
+		array_splice( $this->controls, $last + 1, 0, array_fill( 0, $count - $have, $this->controls[ $last ] ) );
 	}
 
 	/**

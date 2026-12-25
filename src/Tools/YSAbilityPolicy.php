@@ -333,6 +333,15 @@ final class YSAbilityPolicy {
 	}
 
 	/**
+	 * 1.5.0：改前的值都寫在核准單上、再改回去就好的工具（改設定）：meta.ys_reversible=true。
+	 *
+	 * @param \WP_Ability $ability ability。
+	 */
+	public static function is_reversible( \WP_Ability $ability ): bool {
+		return true === $ability->get_meta_item( 'ys_reversible', false );
+	}
+
+	/**
 	 * 1.4.7：這個 ability 執行期間的 option 變更，清頁面快取時怎麼算（YSCachePurger::begin() 的參數）：
 	 * - meta.ys_changes_options=true（本外掛的工具包寫 changes_options）：直接改設定，每個 option 都算，清整站。
 	 * - 第三方明講 meta.ys_changes_options=false、本外掛其他的寫入工具：只算每一頁都會用到的設定，別的外掛順帶寫的不算。

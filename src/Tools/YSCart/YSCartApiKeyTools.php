@@ -1,6 +1,6 @@
 <?php
 /**
- * yscart：ERP／POS API 金鑰（YS CART 3.0.2.1）只讀列出中繼資料
+ * yscart：API 金鑰（YS CART 3.0.2.1）只讀列出中繼資料
  *
  * 只有一支工具 api-keys-list：經 YS CART 後台 REST GET /admin/api-keys（YSApiKeyAdminController::list_keys，
  * 權限照 YSAdminRestAuth::permission_admin；資料表還沒就緒回 503、金鑰表讀不到回 503，都照實回報）。
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSCartApiKeyTools {
 
-	/** YS CART 的金鑰管理頁（商店設定 → 整合 → ERP／POS API 金鑰）。 */
+	/** YS CART 的金鑰管理頁（商店設定 → 整合 → API 金鑰）。 */
 	public const PAGE = 'ys-ec-api-keys';
 
 	/** 金鑰列可以回的欄位（其他一律不回）。 */
@@ -46,7 +46,7 @@ final class YSCartApiKeyTools {
 		'last_used_at',
 	];
 
-	/** 這個站的 YS CART 有沒有 ERP／POS API 金鑰（類別在才註冊工具；3.0.2 已內含，資料表就緒前列表回 503）。 */
+	/** 這個站的 YS CART 有沒有 API 金鑰（類別在才註冊工具；3.0.2 已內含，資料表就緒前列表回 503）。 */
 	public static function available(): bool {
 		return class_exists( '\YangSheep\Ecommerce\Security\Api\YSApiKeyService' ) && class_exists( '\YangSheep\Ecommerce\Api\Admin\YSApiKeyAdminController' );
 	}
@@ -59,7 +59,7 @@ final class YSCartApiKeyTools {
 	 */
 	public static function can( $input = null ) {
 		unset( $input );
-		return YSCartEnv::can( self::PAGE, '讀取 ERP／POS API 金鑰清單' );
+		return YSCartEnv::can( self::PAGE, '讀取 API 金鑰清單' );
 	}
 
 	/**
@@ -73,7 +73,7 @@ final class YSCartApiKeyTools {
 		$res   = YSCartRest::call( 'GET', '/admin/api-keys' );
 		if ( ! $res['ok'] ) {
 			if ( 503 === $res['status'] ) {
-				return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 回報 ERP／POS API 的資料表還沒就緒或暫時讀不到（' . ( '' !== $res['message'] ? $res['message'] : $res['code'] ) . '）。這不是 YS MCP 的權限問題；請網站管理員到「商店設定 → 系統 → 升級就緒」或金鑰管理頁查看。' );
+				return new \WP_Error( 'ys_mcp_yscart_not_ready', 'YS CART 回報 API 金鑰的資料表還沒就緒或暫時讀不到（' . ( '' !== $res['message'] ? $res['message'] : $res['code'] ) . '）。這不是 YS MCP 的權限問題；請網站管理員到「商店設定 → 系統 → 升級就緒」或金鑰管理頁查看。' );
 			}
 			return YSCartRest::error( $res, '讀取 API 金鑰清單' );
 		}
@@ -96,7 +96,7 @@ final class YSCartApiKeyTools {
 			'site_lock' => self::pick( (array) ( $data['site_lock'] ?? [] ), [ 'state', 'environment', 'locked_at', 'detected_at' ] ),
 			'master'    => self::pick( (array) ( $data['master'] ?? [] ), [ 'available', 'check', 'private_dir_public' ] ),
 			'scopes'    => self::scope_names( $data['scopes'] ?? [] ),
-			'note'      => '只有中繼資料：secret 只在 YS CART 後台建立或輪替時顯示一次，YS MCP 讀不到也不會產生；來源規則只回筆數。建立、輪替、暫停、恢復、撤銷、改範圍或來源，請網站管理員到「商店設定 → 整合 → ERP／POS API 金鑰」操作。',
+			'note'      => '只有中繼資料：secret 只在 YS CART 後台建立或輪替時顯示一次，YS MCP 讀不到也不會產生；來源規則只回筆數。建立、輪替、暫停、恢復、撤銷、改範圍或來源，請網站管理員到「商店設定 → 整合 → API 金鑰」操作。',
 		];
 	}
 

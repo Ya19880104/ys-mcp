@@ -12,6 +12,7 @@
  *             'summary'  => '一行摘要（列表直接顯示）',
  *             'rows'     => [ [ 'label' => '原價', 'value' => '1,200 → 990', 'tone' => 'normal' ] ],
  *             'warnings' => [ '會寄信給顧客' ],
+ *             'notes'    => [ '選填：表格下面的灰字說明，不算警示（1.5.0）' ],
  *         ];
  *     }, 10, 4 );
  *
@@ -20,7 +21,7 @@
  * 規則：
  * - 預覽只准讀：整段在 YSReadOnlyGuard 底下跑，寫入的 SQL 一律被擋（次數記在預覽裡）。
  * - 失敗（例外、回 WP_Error、格式不對）也照樣開單，預覽裡寫「預覽產生失敗」與原因，核准頁照樣顯示完整參數。
- * - 長度有上限（摘要 200 字、最多 60 列、每列值 4,000 字、最多 20 則警示），超過的截斷並標示。
+ * - 長度有上限（摘要 200 字、最多 60 列、每列值 4,000 字、最多 20 則警示、10 則灰字說明），超過的截斷並標示。
  * - 存成 JSON（approvals.human_preview）；摘要另存 preview_summary，有警示或紅色列時 preview_alert=1（列表醒目標示）。
  *
  * @package YangSheep\MCP\Approvals
@@ -45,6 +46,7 @@ final class YSApprovalPreview {
 	public const MAX_VALUE    = 4000;
 	public const MAX_WARNINGS = 20;
 	public const MAX_WARNING  = 500;
+	public const MAX_NOTES    = 10;
 
 	/** 列的語氣。 */
 	public const TONES = [ 'normal', 'warning', 'danger' ];
@@ -394,6 +396,24 @@ final class YSApprovalPreview {
 		if ( '' === $out['summary'] && [] === $out['rows'] && [] === $out['warnings'] ) {
 			return null;
 		}
+		$out['notes'] = array_slice( array_merge( $out['notes'], self::notes( $raw['notes'] ?? null ) ), 0, self::MAX_NOTES );
+		return $out;
+	}
+
+	/**
+	 * 灰字說明（1.5.0）：每則清成一行文字，空的不要。
+	 *
+	 * @param mixed $raw 工具或存檔給的 notes。
+	 * @return string[]
+	 */
+	private static function notes( $raw ): array {
+		$out = [];
+		foreach ( is_array( $raw ) ? $raw : [] as $note ) {
+			$text = self::cut( self::one_line( self::text( $note ) ), self::MAX_WARNING );
+			if ( '' !== $text ) {
+				$out[] = $text;
+			}
+		}
 		return $out;
 	}
 
@@ -535,14 +555,9 @@ final class YSApprovalPreview {
 			'rows'     => [],
 			'warnings' => [],
 			'error'    => '',
-			'notes'    => [],
+			'notes'    => array_slice( self::notes( $data['notes'] ?? null ), 0, self::MAX_NOTES ),
 		];
 		$clean['error'] = self::cut( self::text( $data['error'] ?? '' ), self::MAX_WARNING );
-		$notes          = [];
-		foreach ( (array) ( $data['notes'] ?? [] ) as $note ) {
-			$notes[] = self::cut( self::text( $note ), self::MAX_WARNING );
-		}
-		$clean['notes'] = array_slice( array_merge( $clean['notes'], $notes ), 0, 10 );
 		return $clean;
 	}
 

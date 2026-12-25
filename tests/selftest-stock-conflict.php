@@ -576,6 +576,11 @@ $sc_call = static function ( string $class, string $method, ...$args ) {
 		return $e;
 	}
 };
+/** 改設定：1.5.0 起要先讀過那個區塊才能改，讀與改各叫一次。 */
+$sc_setting = static function ( array $input ) use ( $sc_call ) {
+	$got = $sc_call( \YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class, 'get', [ 'section' => $input['section'] ] );
+	return is_array( $got ) ? $sc_call( \YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class, 'update', $input ) : $got;
+};
 /** WP_Error → 代碼｜訊息；字串 → 原樣；其他 → 空字串。 */
 $sc_text_of = static fn( $r ): string => $r instanceof \WP_Error ? $r->get_error_message() : ( is_string( $r ) ? $r : '' );
 $sc_is_err  = static fn( $r, string $code ): bool => $r instanceof \WP_Error && $code === $r->get_error_code();
@@ -1158,7 +1163,7 @@ $sc_try( '[E1d] 列表上的動作連結（商品、後台紀錄）：開列表�
 		}
 	}
 	return 1 === substr_count( $sc_src( YSCartAdmin::class, 'submit' ), 'self::access_problem( $res, true )' )
-		&& 1 === substr_count( $sc_src( YSCartAdmin::class, 'load_form' ), 'self::access_problem( $res )' );
+		&& 1 === substr_count( $sc_src( YSCartAdmin::class, 'open' ), 'self::access_problem( $res )' ) && 1 === substr_count( $sc_src( YSCartAdmin::class, 'load_form' ), 'self::open( $session, $path )' );
 } );
 $sc_try( '[E2] YS CART 後台 REST 丟出例外：不回例外原文（表名、SQL），說回應裡沒有處理結果；修改先讀再決定、讀取直接再讀', static function () use ( $sc_e, $sc_errlog, $sc_is_err, $sc_has, $sc_text_of, $sc_say ): bool {
 	$c   = $sc_e['rest_call'];
@@ -1855,9 +1860,7 @@ foreach ( [ 'old', 'v305' ] as $sc_core ) {
 			],
 		]
 	);
-	$sc_f[ 'settings_' . $sc_core ] = $sc_call(
-		\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
-		'update',
+	$sc_f[ 'settings_' . $sc_core ] = $sc_setting(
 		[
 			'section'  => 'credit_settings',
 			'changes'  => [
@@ -2038,9 +2041,7 @@ foreach ( [ 'old', 'v305' ] as $sc_core ) {
 				},
 			]
 		);
-		$sc_land[ 'settings_' . $sc_core . ( $sc_saves ? '' : '_unsaved' ) ] = $sc_call(
-			\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
-			'update',
+		$sc_land[ 'settings_' . $sc_core . ( $sc_saves ? '' : '_unsaved' ) ] = $sc_setting(
 			[
 				'section'  => 'credit_settings',
 				'changes'  => [ 'credit_expire_days' => '365' ],
@@ -2234,9 +2235,7 @@ $sc_land['same_record'] = $sc_call(
 	]
 );
 $sc_same_page( '<html><body><div class="wrap"><form method="post" id="ys-ec-credit-settings-form" action="' . YSCartAdminSession::BASE . 'admin.php?page=ys-ec-credit-settings"><input type="hidden" name="_ys_ec_credit_settings_nonce" value="n-credit"><input type="number" name="credit_expire_days" value="180"><input type="number" name="credit_expiry_reminder_days" value="7"><button type="submit" name="save_credit_settings" value="1">儲存設定</button></form></div></body></html>' );
-$sc_land['same_settings'] = $sc_call(
-	\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
-	'update',
+$sc_land['same_settings'] = $sc_setting(
 	[
 		'section'  => 'credit_settings',
 		'changes'  => [ 'credit_expire_days' => '180' ],
@@ -2255,9 +2254,12 @@ $sc_land['same_birthday'] = $sc_call(
 	]
 );
 $GLOBALS['wpdb']->tables['wp_ys_ec_customers'][3]['birthday'] = null;
-$sc_try( '[H5] 沒有導頁（同一頁重畫）時頁上的錯誤就是這次被拒：後台紀錄修改、設定頁、會員生日就算要的值本來就是現在的值，也照舊回 write_refused', static function () use ( $sc_land, $sc_refused, $sc_dump, $sc_say ): bool {
-	$ok = true;
-	foreach ( [ 'same_record', 'same_settings', 'same_birthday' ] as $k ) {
+$sc_try( '[H5] 沒有導頁（同一頁重畫）時頁上的錯誤就是這次被拒：後台紀錄修改、會員生日就算要的值本來就是現在的值，也照舊回 write_refused；設定頁要的值本來就是現在的值時不送出，說不用改（1.5.0）', static function () use ( $sc_land, $sc_refused, $sc_dump, $sc_say, $sc_is_err, $sc_has ): bool {
+	$ok = $sc_is_err( $sc_land['same_settings'], 'ys_mcp_invalid_input' ) && $sc_has( $sc_land['same_settings'], [ '現在就是這個值，不用改' ] );
+	if ( ! $ok ) {
+		$sc_say( 'same_settings：' . $sc_dump( $sc_land['same_settings'] ) );
+	}
+	foreach ( [ 'same_record', 'same_birthday' ] as $k ) {
 		if ( ! $sc_refused( $sc_land[ $k ], '這次沒有儲存，未儲存任何變更。' ) ) {
 			$ok = false;
 			$sc_say( $k . '：' . $sc_dump( $sc_land[ $k ] ) );
@@ -2365,9 +2367,7 @@ foreach ( [ 'old', 'v305' ] as $sc_core ) {
 			},
 		]
 	);
-	$sc_x[ 'j1_settings_' . $sc_core ] = $sc_call(
-		\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
-		'update',
+	$sc_x[ 'j1_settings_' . $sc_core ] = $sc_setting(
 		[
 			'section'  => 'credit_settings',
 			'changes'  => [
@@ -3535,9 +3535,7 @@ foreach ( [ 'red', 'plain' ] as $sc_page ) {
 			},
 		]
 	);
-	$sc_x[ 'j4_settings_' . $sc_page ] = $sc_call(
-		\YangSheep\MCP\Tools\YSCart\YSCartSettingsTools::class,
-		'update',
+	$sc_x[ 'j4_settings_' . $sc_page ] = $sc_setting(
 		[
 			'section'  => 'credit_settings',
 			'changes'  => [ 'credit_expire_days' => '365' ],

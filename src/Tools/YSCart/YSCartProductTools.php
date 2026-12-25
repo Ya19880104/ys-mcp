@@ -380,6 +380,7 @@ final class YSCartProductTools {
 		$stock               = self::stock_unapplied( $changes, $result['query'], (string) ( $result['html'] ?? '' ), isset( $payload['stock_qty'] ) ? (int) $payload['stock_qty'] : null );
 		$payload['changed']  = null === $stock ? array_keys( $changes ) : array_values( array_diff( array_keys( $changes ), [ 'stock_qty' ] ) );
 		$readback            = YSCartDescriptionReadback::apply( is_array( $result['readback'] ?? null ) ? $result['readback'] : null, $id, $changes ); // 描述看資料庫（表單顯示值不準）。
+		unset( $readback['lists'] ); // 1.5.0：只給設定比對用。
 		$payload['readback'] = null === $stock || ! is_array( $readback ) ? $readback : self::readback_without_stock( $readback );
 		$payload['warnings'] = array_merge( (array) ( $plan['warnings'] ?? [] ), self::redirect_warnings( $result['query'] ) );
 		$payload['media']    = self::media_report( $media );
@@ -1741,6 +1742,16 @@ final class YSCartProductTools {
 			? 'YS CART 回報這次' . $what . '時商品本體（名稱、描述等主欄位）已儲存，但' . ( '' !== $halt['part'] ? $halt['part'] : '後面的部分' ) . '沒有存好，或停在半路沒有寫完'
 			: 'YS CART 回報這次' . $what . '的結果待確認（可能已經寫入，也可能沒有）';
 		return new \WP_Error( 'ys_mcp_yscart_uncertain', $head . '（YS CART：' . mb_substr( $halt['text'], 0, 160 ) . '）。請先用 ' . $reread . ' 重讀核對，不要直接再送一次。' );
+	}
+
+	/**
+	 * 沒有這個商品（1.5.0；YSCartRecordTools::gone() 的商品版，垃圾桶裡的算有，資料庫讀取失敗不算沒有）。
+	 *
+	 * @param int $id 商品 ID；0＝新增表單，不檢查。
+	 */
+	public static function gone( int $id ): ?\WP_Error {
+		global $wpdb;
+		return $id <= 0 || YSProduct::find( $id ) || '' !== (string) $wpdb->last_error ? null : new \WP_Error( 'ys_mcp_yscart_not_found', "找不到商品 #{$id}。" );
 	}
 
 	/**

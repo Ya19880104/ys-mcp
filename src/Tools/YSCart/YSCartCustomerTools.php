@@ -13,6 +13,8 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Database\YSQueryErrors;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSCartCustomerTools {
@@ -91,8 +93,27 @@ final class YSCartCustomerTools {
 		if ( $cid <= 0 || ! class_exists( $h ) || ! method_exists( $h, 'get_transaction_history' ) ) {
 			return new \WP_Error( 'ys_mcp_invalid_input', '要給 customer_id；或這個版本的 YS CART 沒有購物金明細。' );
 		}
-		[ $page, $per ] = YSCartEnv::paging( $input, 100 );
-		$hist   = ( new $h() )->get_transaction_history( $cid, $page, $per );
+		[ $page, $per ]    = YSCartEnv::paging( $input, 100 );
+		[ $read, $broken ] = YSQueryErrors::watch(
+			static function () use ( $cid, $h, $page, $per ): array {
+				if ( class_exists( '\YangSheep\Ecommerce\Models\YSCustomer' ) && ! is_object( \YangSheep\Ecommerce\Models\YSCustomer::find( $cid ) ) ) {
+					return [];
+				}
+				return [
+					'hist'    => ( new $h() )->get_transaction_history( $cid, $page, $per ),
+					'balance' => method_exists( $h, 'get_available_balance_static' ) ? $h::get_available_balance_static( $cid ) : null,
+				];
+			}
+		);
+		// 資料庫讀不到時，YS CART 的明細回空的、餘額回 0：那不是沒有購物金，要說讀不到。
+		if ( $broken ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', '讀這位會員的購物金時資料庫沒有正常回覆，這次沒有讀到（不是沒有購物金）。請再讀一次；一直出現請網站管理員檢查資料庫。' );
+		}
+		if ( [] === $read ) {
+			return new \WP_Error( 'ys_mcp_yscart_not_found', '找不到這個會員。' );
+		}
+		[ 'hist' => $hist, 'balance' => $balance ] = $read;
+
 		$labels = method_exists( $h, 'get_type_labels' ) ? (array) $h::get_type_labels() : [];
 		$items  = [];
 		foreach ( (array) ( $hist['items'] ?? [] ) as $row ) {
@@ -111,7 +132,7 @@ final class YSCartCustomerTools {
 		}
 		return [
 			'customer_id' => $cid,
-			'balance'     => method_exists( $h, 'get_available_balance_static' ) ? YSCartEnv::money( $h::get_available_balance_static( $cid ) ) : null,
+			'balance'     => null === $balance ? null : YSCartEnv::money( $balance ),
 			'items'       => $items,
 			'total'       => (int) ( $hist['total'] ?? 0 ),
 			'pages'       => (int) ( $hist['pages'] ?? 0 ),

@@ -26,6 +26,7 @@
 namespace YangSheep\MCP\Agents;
 
 use YangSheep\MCP\Auth\YSRequestContext;
+use YangSheep\MCP\Import\YSImportLock;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Policy\YSToolScope;
 use YangSheep\MCP\Server\YSOutputGuard;
@@ -52,6 +53,9 @@ final class YSAssistantAccount {
 	/** 迴路工作階段上寫的是哪一個 AI 代理（1.4.9；給 YS Admin Menu 的操作歷史看，純文字，輸出時要跳脫）。 */
 	public const SESSION_AGENT_ID   = 'ys_mcp_agent_id';
 	public const SESSION_AGENT_NAME = 'ys_mcp_agent_name';
+
+	/** 改登入紀錄前最多等別的請求幾秒（別人只會拿著幾毫秒）。 */
+	private const SESSION_WAIT = 5.0;
 
 	/** 被擋下的請求回的錯誤代碼。 */
 	public const SESSION_ERROR = 'ys_mcp_assistant_session';
@@ -225,13 +229,57 @@ final class YSAssistantAccount {
 	 * @param int $expiration 到期時間（Unix 時間）。
 	 */
 	public static function create_loopback_session( int $user_id, int $expiration ): string {
-		self::$loopback_pending = true;
-		try {
-			$token = \WP_Session_Tokens::get_instance( $user_id )->create( $expiration );
-		} finally {
-			self::$loopback_pending = false;
-		}
+		$token = self::change_sessions(
+			$user_id,
+			static function ( $manager ) use ( $expiration ) {
+				self::$loopback_pending = true;
+				try {
+					return $manager->create( $expiration );
+				} finally {
+					self::$loopback_pending = false;
+				}
+			}
+		);
 		return is_string( $token ) ? $token : '';
+	}
+
+	/**
+	 * 銷毀迴路工作階段（1.5.0）。只有 YSCartAdminSession 用。
+	 *
+	 * @param int    $user_id 使用者。
+	 * @param string $token   工作階段權杖。
+	 */
+	public static function destroy_loopback_session( int $user_id, string $token ): void {
+		self::change_sessions(
+			$user_id,
+			static function ( $manager ) use ( $token ) {
+				$manager->destroy( $token );
+				return null;
+			}
+		);
+	}
+
+	/**
+	 * 改一個帳號的登入紀錄（1.5.0）：先排隊，再重讀資料庫，然後才改。
+	 *
+	 * WordPress 把一個帳號的全部登入存成一筆使用者資料，改的時候是整包讀出、改完、整包寫回，沒有鎖，
+	 * 而且讀到的可能是這次請求一開始就放在記憶體裡的舊資料。同一個帳號同時有兩個請求在改，後寫的會把先建的登入蓋掉：
+	 * AI 平行呼叫工具時後台會把前一個轉回登入頁；綁的是一般管理員帳號時，那個人剛登入的也會不見。
+	 * 鎖用匯入的那一種（同一個程序可能正拿著匯入的鎖，舊版資料庫再拿一把會放掉前一把，那邊有處理）；等不到就不排隊，照樣重讀再改。
+	 *
+	 * @param int      $user_id 使用者。
+	 * @param callable $change  function( WP_Session_Tokens $manager ): mixed。
+	 * @return mixed $change 的回傳值。
+	 */
+	private static function change_sessions( int $user_id, callable $change ) {
+		$name = 'sessions_' . $user_id;
+		$lock = YSImportLock::wait( $name, 0, self::SESSION_WAIT );
+		try {
+			wp_cache_delete( $user_id, 'user_meta' );
+			return $change( \WP_Session_Tokens::get_instance( $user_id ) );
+		} finally {
+			YSImportLock::release( $name, $lock );
+		}
 	}
 
 	/**
@@ -443,23 +491,23 @@ final class YSAssistantAccount {
 	 * @param int $user_id 專用帳號。
 	 */
 	private static function logout( int $user_id ): void {
-		$user    = get_userdata( $user_id );
-		$manager = \WP_Session_Tokens::get_instance( $user_id );
-		if ( $user instanceof \WP_User ) {
-			foreach ( self::cookie_tokens( $user ) as $token ) {
-				$manager->destroy( $token );
+		$user   = get_userdata( $user_id );
+		$tokens = $user instanceof \WP_User ? self::cookie_tokens( $user ) : [];
+		self::change_sessions(
+			$user_id,
+			static function ( $manager ) use ( $tokens ) {
+				foreach ( $tokens as $token ) {
+					$manager->destroy( $token );
+				}
+				foreach ( $manager->get_all() as $session ) {
+					if ( is_array( $session ) && ! empty( $session[ self::LOOPBACK_MARK ] ) ) {
+						return null;
+					}
+				}
+				$manager->destroy_all();
+				return null;
 			}
-		}
-		$loopback = false;
-		foreach ( $manager->get_all() as $session ) {
-			if ( is_array( $session ) && ! empty( $session[ self::LOOPBACK_MARK ] ) ) {
-				$loopback = true;
-				break;
-			}
-		}
-		if ( ! $loopback ) {
-			$manager->destroy_all();
-		}
+		);
 		if ( ! headers_sent() ) {
 			wp_clear_auth_cookie();
 		}

@@ -18,7 +18,8 @@
  * - script：照 script() 給的 get、post 回應（列表動作、後台紀錄、設定頁用）。
  * 另有商品模型替身（YSProduct，讀同一份「資料庫」；update() 可以設成丟例外）與系統日誌替身（YSLogger，記下每一筆給測試核對），
  * 以及 YS CART 後台 REST 的替身（rest_do_request 一律丟例外）、YSCatalogMutationUncertain 替身、$wpdb 替身（YSTestWpdb）、
- * 商品頁籤的資料與狀態替身（YSProductTabRepository、YSProductTabState、YSGlobalTabsSettingsPage；沒有全域頁籤，baseline 由測試直接改）。
+ * 商品頁籤的資料與狀態替身（YSProductTabRepository、YSProductTabState、YSGlobalTabsSettingsPage；沒有全域頁籤，baseline 由測試直接改），
+ * 還有 YS MCP 快取表的替身（YSCacheStore，放在記憶體；1.5.0 起設定頁要先讀過、記下來才能改）。
  *
  * @package YangSheep\MCP
  */
@@ -430,6 +431,43 @@ namespace {
 	}
 }
 
+namespace YangSheep\MCP\Database {
+
+	/** 快取表替身：放在記憶體，存進去是 JSON（跟真的一樣）。 */
+	final class YSCacheStore {
+
+		/** @var array<string, string> */
+		private static array $rows = [];
+
+		/**
+		 * @param string $key 鍵。
+		 * @return mixed
+		 */
+		public static function get( string $key ) {
+			return isset( self::$rows[ $key ] ) ? json_decode( self::$rows[ $key ], true ) : null;
+		}
+
+		/**
+		 * @param string $key   鍵。
+		 * @param mixed  $value 值。
+		 * @param int    $ttl   秒數。
+		 */
+		public static function set( string $key, $value, int $ttl = 0 ): bool {
+			unset( $ttl );
+			self::$rows[ $key ] = (string) json_encode( $value, JSON_UNESCAPED_UNICODE );
+			return true;
+		}
+
+		/**
+		 * @param string $key 鍵。
+		 */
+		public static function delete( string $key ): bool {
+			unset( self::$rows[ $key ] );
+			return true;
+		}
+	}
+}
+
 namespace YangSheep\Ecommerce\Services\Projection {
 
 	/** YS CART 寫入商品資料時「提交結果沒有回覆」的例外替身。 */
@@ -763,6 +801,15 @@ namespace YangSheep\MCP\Tools\YSCart {
 		 */
 		public static function is_own_admin_url( string $url ): bool {
 			return 0 === strpos( $url, self::BASE ) && false === strpos( $url, '..' );
+		}
+
+		/**
+		 * 是不是被轉回登入頁（1.5.0 起由工作階段判斷）。
+		 *
+		 * @param array{code:int, location:string} $res 回應。
+		 */
+		public static function to_login( array $res ): bool {
+			return $res['code'] >= 300 && $res['code'] < 400 && false !== strpos( (string) $res['location'], 'wp-login.php' );
 		}
 
 		/**

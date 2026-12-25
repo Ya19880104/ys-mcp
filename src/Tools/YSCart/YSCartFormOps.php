@@ -11,6 +11,8 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Security\YSSecretMasker;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSCartFormOps {
@@ -18,11 +20,14 @@ final class YSCartFormOps {
 	/** 每次頁面重開都會變、不能當內容比對的欄位。 */
 	private const VOLATILE = '/(^_wpnonce$|nonce|^_wp_http_referer$|form_complete|form_end|tabs_baseline|^_ys_ec_redirect$|^ys_ec_brand_save$)/';
 
-	/** 秘密欄位（讀不回值、永遠不能寫）。 */
-	private const SECRET = '/(secret|password|passwd|hash_key|hash_iv|api_?key|sign_key|client_key|check_code|token|credential|private_key)/i';
+	/** 秘密欄位（讀不回值、永遠不能寫）；YSSecretMasker 認得的也算，見 is_secret()。 */
+	private const SECRET = '/(secret|password|passwd|hash_key|hash_iv|api_?key|sign_key|client_key|check_code|token|credential|private_key|api_?code|verify_key|verification_code|access_key|partner_key|(^|_)app_key)/i';
 
-	/** 金流物流憑證、商店代號、清除憑證、銀行帳號（遮蔽、不能寫）。 */
-	private const CREDENTIAL = '/(merchant_id|store_id|(^|_)company|customer_code|uncode|(^|_)idno|client_id|_source$|_clear$|clear_secret|account_no|bank_code|account_name|apple_verify)/i';
+	/** 金流物流憑證、商店代號、清除憑證、銀行帳號（遮蔽、不能寫）。1.5.0 加 LINE Pay、台灣Pay、TapPay、PayNow、速買配、QuickBuy、美安、社群登入的帳號，與要跟密鑰成對更換的 Turnstile site key。 */
+	private const CREDENTIAL = '/(merchant_id|store_id|(^|_)company|customer_code|uncode|(^|_)idno|client_id|_source$|_clear$|clear_secret|account_no|bank_code|account_name|apple_verify|channel_id|platform_id|user_account|(^|_)grvc$|(^|[_\[])ap[ip]_id\]?$|site_key|\[bank_name\]|(^|_)(offer|advertiser)_id$)/i';
+
+	/** 名字像商店代號、其實是一般設定（完全相同才算，1.5.0）：綠界物流用哪一組設定、7-ELEVEN 退貨門市、黑貓叫車的公司名稱。 */
+	private const NOT_CREDENTIAL = [ 'ys_ec_ecpay_logistics_b2c_home_source', 'ys_ec_ecpay_logistics_c2c_source', 'ys_ec_ecpay_ship_unimart_c2c_return_store_id', 'contact_company' ];
 
 	/** 一次最多改幾個欄位。 */
 	public const MAX_CHANGES = 80;
@@ -33,11 +38,20 @@ final class YSCartFormOps {
 	/**
 	 * 是不是秘密欄位。
 	 *
-	 * @param string $name 欄位名。
-	 * @param string $type 類型。
+	 * 每個工具的回傳最後都會經過 YSSecretMasker，它會遮的欄位這裡也算秘密：不然 AI 看到的是遮蔽字樣、卻以為可以改。
+	 *
+	 * @param string $name  欄位名。
+	 * @param string $type  類型。
+	 * @param mixed  $value 現在的值（一看格式就是金鑰的，欄位名看不出來也算）。
 	 */
-	public static function is_secret( string $name, string $type = '' ): bool {
-		return 'password' === $type || 1 === preg_match( self::SECRET, $name );
+	public static function is_secret( string $name, string $type = '', $value = null ): bool {
+		if ( 'password' === $type || ( is_string( $value ) && YSSecretMasker::is_secret_value( $value ) ) ) {
+			return true;
+		}
+		if ( in_array( $name, YSSecretMasker::PLAIN_NAMES, true ) ) {
+			return false;
+		}
+		return 1 === preg_match( self::SECRET, $name ) || ( YSSecretMasker::is_secret_name( $name ) && ! self::is_credential( $name ) );
 	}
 
 	/**
@@ -46,7 +60,7 @@ final class YSCartFormOps {
 	 * @param string $name 欄位名。
 	 */
 	public static function is_credential( string $name ): bool {
-		return 1 === preg_match( self::CREDENTIAL, $name );
+		return 1 === preg_match( self::CREDENTIAL, $name ) && ! in_array( $name, self::NOT_CREDENTIAL, true );
 	}
 
 	/**
@@ -86,7 +100,7 @@ final class YSCartFormOps {
 			if ( null === $f || in_array( $f['type'], [ 'submit', 'button', 'image', 'reset', 'file' ], true ) || 1 === preg_match( self::VOLATILE, $name ) ) {
 				continue;
 			}
-			$secret     = self::is_secret( $name, $f['type'] );
+			$secret     = self::is_secret( $name, $f['type'], $f['value'] );
 			$credential = self::is_credential( $name );
 			$row        = [
 				'name'  => $name,
@@ -161,7 +175,7 @@ final class YSCartFormOps {
 			if ( null === $f && null === $want ) {
 				continue;
 			}
-			if ( null === $f || ! YSCartForm::same_value( $now, $want ) ) {
+			if ( null === $f || ! YSCartForm::same_field( $f, $want ) ) {
 				$diff[] = $name . '：現在是 ' . self::show( $now ) . '（expected ' . self::show( $want ) . '）';
 			}
 		}
@@ -220,7 +234,7 @@ final class YSCartFormOps {
 				'disabled' => false,
 			];
 		}
-		if ( self::is_secret( $name, $f['type'] ) ) {
+		if ( self::is_secret( $name, $f['type'], $f['value'] ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_secret_field', "「{$name}」是秘密欄位（金鑰、密碼、權杖），不能經 MCP 讀取或修改；請網站管理員到後台自己改。" );
 		}
 		if ( self::is_credential( $name ) ) {
@@ -245,7 +259,7 @@ final class YSCartFormOps {
 	 * @param YSCartAdminSession            $session   工作階段。
 	 * @param string                        $path      表單頁。
 	 * @param array<string, mixed>          $match     表單條件。
-	 * @param callable                      $mutate    function( YSCartForm $form ): true|\WP_Error。
+	 * @param callable                      $mutate    function( YSCartForm $form, string $html ): true|\WP_Error。
 	 * @param array{0:string,1:string}|null $submitter 按鈕。
 	 * @return array{code:int, final_url:string, query:array<string,string>, notices:array<int, array{tone:string,text:string}>, before:array<int, array{tone:string,text:string}>, html:string}|\WP_Error
 	 */
@@ -255,7 +269,7 @@ final class YSCartFormOps {
 			return $page;
 		}
 		$before = YSCartAdmin::notices( $page['html'] );
-		$ok     = $mutate( $page['form'] );
+		$ok     = $mutate( $page['form'], $page['html'] );
 		if ( is_wp_error( $ok ) ) {
 			return $ok;
 		}
@@ -329,7 +343,7 @@ final class YSCartFormOps {
 	 * @param string                                     $detail  讀回看到的事實（完整句子，1.4.8）：接在 YS CART 說的話後面。
 	 */
 	public static function failure( array $notices, string $what, string $detail = '' ): ?\WP_Error {
-		$text = YSCartAdmin::first_text( $notices, [ 'danger' ] );
+		$text = YSCartAdmin::red_text( $notices );
 		if ( '' === $text ) {
 			return null;
 		}
@@ -414,9 +428,10 @@ final class YSCartFormOps {
 	 * @param array<string, mixed> $stored   讀回的值。
 	 * @param array<string, mixed> $changes  要改成的值。
 	 * @param array<string, mixed> $expected 原來的值。
+	 * @param string[]             $lists    1.5.0：連順序一起比的欄位（readback() 的 lists）。
 	 * @return array{changed: string[], other: string[], kept: string[], unread: string[]}
 	 */
-	public static function compare( array $stored, array $changes, array $expected ): array {
+	public static function compare( array $stored, array $changes, array $expected, array $lists = [] ): array {
 		$out = [
 			'changed' => [],
 			'other'   => [],
@@ -429,10 +444,11 @@ final class YSCartFormOps {
 				$out['unread'][] = $field;
 				continue;
 			}
-			$hit = YSCartForm::same_value( $stored[ $name ], $want );
+			$same = [ YSCartForm::class, in_array( $field, $lists, true ) ? 'same_list' : 'same_value' ];
+			$hit  = $same( $stored[ $name ], $want );
 			if ( ! array_key_exists( $name, $expected ) ) {
 				$out[ $hit ? 'changed' : 'unread' ][] = $field;
-			} elseif ( ! YSCartForm::same_value( $stored[ $name ], $expected[ $name ] ) ) {
+			} elseif ( ! $same( $stored[ $name ], $expected[ $name ] ) ) {
 				$out['changed'][] = $field;
 				if ( ! $hit ) {
 					$out['other'][] = $field;
@@ -470,7 +486,7 @@ final class YSCartFormOps {
 	 */
 	public static function settled( array $result, array $changes, array $expected, string $what, string $next ) {
 		$notices   = (array) ( $result['notices'] ?? [] );
-		$is        = self::compare( (array) ( $result['readback']['stored'] ?? [] ), $changes, $expected );
+		$is        = self::compare( (array) ( $result['readback']['stored'] ?? [] ), $changes, $expected, (array) ( $result['readback']['lists'] ?? [] ) );
 		$red       = '' !== YSCartAdmin::first_text( $notices, [ 'danger' ] );
 		$moved     = self::redirected( $result );
 		$success   = YSCartAdmin::has_tone( $notices, 'success' );
@@ -509,8 +525,13 @@ final class YSCartFormOps {
 			// 有紅字時多半是不合規則、改存別的值（例：Logo 不是圖片存成 0），不說是整理過。
 			$warnings[] = '這些欄位存的值和送出的不同（' . ( $red ? '' : 'YS CART 可能整理過，' ) . '現在的值看 readback.stored）：' . self::names( $is['other'] ) . '。' . ( [] === $is['kept'] ? self::said( $notices ) : '' );
 		}
-		if ( [] !== $is['unread'] ) {
-			$warnings[] = '這些欄位讀回沒辦法比對（新增的一列存檔後編號會換），請用讀取工具看一次，不要直接再送：' . self::names( $is['unread'] ) . '。' . ( [] === $is['kept'] && [] === $is['other'] ? self::said( $notices ) : '' );
+		$blind = array_values( array_intersect( $is['unread'], (array) ( $result['readback']['blind'] ?? [] ) ) );
+		$other = array_values( array_diff( $is['unread'], $blind ) );
+		if ( [] !== $blind ) {
+			$warnings[] = 'YS CART 存好後不會照樣印出這幾個欄位，沒辦法讀回比對：' . self::names( $blind ) . '。YS CART 回報這次已經存好，不用再送。';
+		}
+		if ( [] !== $other ) {
+			$warnings[] = '這些欄位讀回沒辦法比對（新增的一列存檔後編號會換；也可能是別的設定改了，頁面不再顯示這一格），請用讀取工具看一次，不要直接再送：' . self::names( $other ) . '。' . ( [] === $is['kept'] && [] === $is['other'] ? self::said( $notices ) : '' );
 		}
 		if ( [] === $warnings && $red ) {
 			$warnings[] = self::landed_note( $notices, $moved );
@@ -591,12 +612,13 @@ final class YSCartFormOps {
 	 * 讀回驗證：重開表單，比對每個改過的欄位（YS CART 可能會正規化，例如取整數）。
 	 * 重開表單讀不到時另外帶 read_error（原因）：讀回本身失敗，呼叫端回 ys_mcp_yscart_uncertain，不當成被拒（見 unread_error()）。
 	 * verified 只看比對得到的欄位；重開的表單上沒有的（新增的一列存檔後編號會換）另外列在 unread（1.4.8）。
+	 * lists（1.5.0）：每一筆有固定位置的清單，給 compare() 連順序一起比；回給 AI 之前用 result() 拿掉。
 	 *
 	 * @param YSCartAdminSession   $session 工作階段。
 	 * @param string               $path    表單頁。
 	 * @param array<string, mixed> $match   表單條件。
 	 * @param array<string, mixed> $changes 改了什麼。
-	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[], unread?:string[], read_error?:string}
+	 * @return array{verified:bool, stored:array<string, mixed>, differs:string[], unread?:string[], lists?:string[], read_error?:string}
 	 */
 	public static function readback( YSCartAdminSession $session, string $path, array $match, array $changes ): array {
 		$page = YSCartAdmin::load_form( $session, $path, $match );
@@ -611,6 +633,7 @@ final class YSCartFormOps {
 		$stored  = [];
 		$differs = [];
 		$unread  = [];
+		$lists   = [];
 		foreach ( $changes as $name => $want ) {
 			$f = $page['form']->field( (string) $name );
 			if ( null === $f ) {
@@ -622,8 +645,11 @@ final class YSCartFormOps {
 				continue;
 			}
 			$stored[ $name ] = self::is_secret( (string) $name, $f['type'] ) ? null : $f['value'];
-			if ( ! YSCartForm::same_value( $f['value'], $want ) ) {
+			if ( ! YSCartForm::same_field( $f, $want ) ) {
 				$differs[] = (string) $name;
+			}
+			if ( YSCartForm::is_list( $f ) ) {
+				$lists[] = (string) $name;
 			}
 		}
 		$out = [
@@ -634,7 +660,22 @@ final class YSCartFormOps {
 		if ( [] !== $unread ) {
 			$out['unread'] = $unread;
 		}
+		if ( [] !== $lists ) {
+			$out['lists'] = $lists;
+		}
 		return $out;
+	}
+
+	/**
+	 * 1.5.0：回給 AI 的讀回結果（拿掉只給比對用的 lists，verified 用 settled() 判斷的）。
+	 *
+	 * @param array<string, mixed> $readback readback() 的結果。
+	 * @param bool                 $verified settled() 的 verified。
+	 * @return array<string, mixed>
+	 */
+	public static function result( array $readback, bool $verified ): array {
+		unset( $readback['lists'] );
+		return array_merge( $readback, [ 'verified' => $verified ] );
 	}
 
 	/**

@@ -79,6 +79,10 @@ final class YSModuleOptionPatch {
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
+			$was = $result['row']['before'];
+			if ( is_string( $was ) && ( YSSecretMasker::is_secret_value( $was, self::in_licence( $path ) ) || YSSecretMasker::is_stored_key( end( $path ), $was ) ) ) {
+				return new \WP_Error( 'ys_mcp_patch_bad_path', '第 ' . $index . ' 筆：' . $label . ' 現在的值是金鑰或授權碼，不能用 MCP 修改，請到後台處理。' );
+			}
 			$value  = $result['value'];
 			$rows[] = $result['row'];
 		}
@@ -104,6 +108,15 @@ final class YSModuleOptionPatch {
 	 */
 	public static function label( array $path ): string {
 		return implode( ' › ', array_map( 'strval', $path ) );
+	}
+
+	/**
+	 * 這個路徑是不是在授權資料裡（授權碼要遮，也不能改）。
+	 *
+	 * @param array<int, mixed> $path 路徑。
+	 */
+	public static function in_licence( array $path ): bool {
+		return [] !== array_filter( $path, static fn( $one ): bool => is_string( $one ) && YSSecretMasker::is_licence_name( $one ) );
 	}
 
 	/**

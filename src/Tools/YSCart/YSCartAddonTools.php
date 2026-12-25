@@ -81,8 +81,8 @@ final class YSCartAddonTools {
 	/** 個資欄位（預設遮蔽）。 */
 	private const PII = '/(^|_)(email|phone|mobile|tel|address|address_1|address_2|recipient|real_name|full_name|display_name|first_name|last_name|billing_name|shipping_name|bank_account|account_no|account_name|id_number|national_id)$/i';
 
-	/** 秘密欄位（一律遮蔽、不能寫）。 */
-	private const SECRET = '/(secret|password|passwd|token|api_?key|private_key|hash_key|hash_iv|sign_key|webhook_url)/i';
+	/** 秘密欄位（一律遮蔽、不能寫）；1.5.0 起分潤主的收款帳號（payout_method 與請款單上的 payment_method_snapshot）也算。 */
+	private const SECRET = '/(secret|password|passwd|token|api_?key|private_key|hash_key|hash_iv|sign_key|webhook_url|^payout_method$|^payment_method_snapshot$)/i';
 
 	/** 本文最大長度（JSON 字元）。 */
 	private const MAX_BODY = 20000;
@@ -322,7 +322,7 @@ final class YSCartAddonTools {
 		}
 		$bad = self::secret_key_in( $body );
 		if ( '' !== $bad ) {
-			return new \WP_Error( 'ys_mcp_yscart_secret_field', "body 裡的「{$bad}」是秘密欄位，不能經 MCP 寫入。" );
+			return new \WP_Error( 'ys_mcp_yscart_secret_field', "body 裡的「{$bad}」是金鑰、密碼或收款帳號，不能經 MCP 寫入；請到後台自己填。" );
 		}
 		// 0.3.0-beta.9：add-on 的資料（溫層名稱、分潤規則說明、內容權限訊息…）會輸出到前台：跑不安全 HTML 檢查（一律嚴格）。
 		// 0.3.0-beta.12：body 每個欄位（第 1 層）不管鍵名都看危險網址（url_depth 1）；YSCartFormOps::TEXT_FIELDS 列的名稱、標題、說明不看

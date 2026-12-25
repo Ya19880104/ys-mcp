@@ -11,6 +11,8 @@
  * cookie 帶在 loopback 請求上；用完一定 destroy。不觸發登入 hook、不改密碼、不回傳任何 cookie 或頁面原文給 AI。
  * 工作階段帶迴路標記（attach_session_information），專用帳號的登入防護（YSAssistantAccount）只放過這種 cookie。
  * 表單的 nonce 來自 GET 回來的頁面（同一個工作階段），所以 YS CART 的 nonce 檢查照常生效。
+ * 工作階段中途不見了（別的請求同時在改這個帳號的登入紀錄，見 YSAssistantAccount::change_sessions()）：開頁面被轉回登入頁時
+ * 重建一次再開（1.5.0）；送出表單、按下動作連結不重送。
  *
  * 限制：
  * - 網站要能 loopback 連自己（WordPress 網站健康檢查也要這個）。連不到時寫入工具回清楚的錯誤，不改用其他路徑。
@@ -46,6 +48,9 @@ final class YSCartAdminSession {
 
 	private bool $closed = false;
 
+	/** @var bool 這個物件已經重建過一次工作階段。 */
+	private bool $renewed = false;
+
 	/**
 	 * @param int                   $user_id 使用者。
 	 * @param string                $token   工作階段權杖。
@@ -70,18 +75,58 @@ final class YSCartAdminSession {
 		if ( $user_id <= 0 || ! class_exists( '\WP_Session_Tokens' ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_no_user', '沒有綁定的登入身分，無法操作 YS CART 後台。' );
 		}
+		$login = self::login( $user_id );
+		return is_wp_error( $login ) ? $login : new self( $user_id, $login['token'], $login['cookies'] );
+	}
+
+	/**
+	 * 建工作階段與 cookie。
+	 *
+	 * @param int $user_id 使用者。
+	 * @return array{token:string, cookies:array<string, string>}|\WP_Error
+	 */
+	private static function login( int $user_id ) {
 		$expiration = time() + self::TTL;
 		// 工作階段帶迴路標記（YSAssistantAccount::LOOPBACK_MARK）：綁專用帳號時，只有這種 cookie 能通過登入防護。
 		$token = \YangSheep\MCP\Agents\YSAssistantAccount::create_loopback_session( $user_id, $expiration );
 		if ( ! is_string( $token ) || '' === $token ) {
 			return new \WP_Error( 'ys_mcp_yscart_session_failed', '無法建立 YS CART 後台的工作階段。' );
 		}
-		$secure  = 'https' === wp_parse_url( admin_url(), PHP_URL_SCHEME );
-		$cookies = [
-			( $secure ? SECURE_AUTH_COOKIE : AUTH_COOKIE ) => wp_generate_auth_cookie( $user_id, $expiration, $secure ? 'secure_auth' : 'auth', $token ),
-			LOGGED_IN_COOKIE                                => wp_generate_auth_cookie( $user_id, $expiration, 'logged_in', $token ),
+		$secure = 'https' === wp_parse_url( admin_url(), PHP_URL_SCHEME );
+		return [
+			'token'   => $token,
+			'cookies' => [
+				( $secure ? SECURE_AUTH_COOKIE : AUTH_COOKIE ) => wp_generate_auth_cookie( $user_id, $expiration, $secure ? 'secure_auth' : 'auth', $token ),
+				LOGGED_IN_COOKIE                                => wp_generate_auth_cookie( $user_id, $expiration, 'logged_in', $token ),
+			],
 		];
-		return new self( $user_id, $token, $cookies );
+	}
+
+	/** 工作階段不見了就重建（1.5.0；一個物件最多一次）。回有沒有重建。 */
+	private function renew(): bool {
+		if ( $this->renewed || $this->closed ) {
+			return false;
+		}
+		$this->renewed = true;
+		$login         = self::login( $this->user_id );
+		if ( is_wp_error( $login ) ) {
+			return false;
+		}
+		\YangSheep\MCP\Agents\YSAssistantAccount::destroy_loopback_session( $this->user_id, $this->token );
+		$this->token   = $login['token'];
+		$this->cookies = $login['cookies'];
+		return true;
+	}
+
+	/**
+	 * 這個回應是不是被轉回登入頁（純函式）。
+	 *
+	 * @param array{code:int, location:string} $res 回應。
+	 */
+	public static function to_login( array $res ): bool {
+		$loc = (string) $res['location'];
+		return $res['code'] >= 300 && $res['code'] < 400 && ( false !== strpos( $loc, 'wp-login.php' ) || false !== strpos( $loc, 'reauth=1' )
+			|| ( '' !== $loc && ! self::is_own_admin_url( $loc ) && false !== strpos( $loc, 'redirect_to=' ) ) );
 	}
 
 	/**
@@ -109,7 +154,7 @@ final class YSCartAdminSession {
 		}
 		$this->closed = true;
 		try {
-			\WP_Session_Tokens::get_instance( $this->user_id )->destroy( $this->token );
+			\YangSheep\MCP\Agents\YSAssistantAccount::destroy_loopback_session( $this->user_id, $this->token );
 		} catch ( \Throwable $e ) {
 			unset( $e );
 		}
@@ -167,26 +212,28 @@ final class YSCartAdminSession {
 	}
 
 	/**
-	 * GET 後台頁；遇到轉址時跟一次（同站後台）。
+	 * GET 後台頁；遇到轉址就跟過去（同站後台，最多三次）。被轉回登入頁時重建工作階段再開一次（1.5.0），還是一樣就把那個回應
+	 * 原樣交回去，由 YSCartAdmin::access_problem() 說明。
 	 *
 	 * @param string $url 網址。
 	 * @return array{code:int, body:string, location:string, final_url:string}|\WP_Error
 	 */
 	public function get_follow( string $url ) {
-		$res = $this->get( $url );
-		if ( is_wp_error( $res ) ) {
-			return $res;
-		}
-		$res['final_url'] = $url;
-		for ( $i = 0; $i < 3 && $res['code'] >= 300 && $res['code'] < 400 && '' !== $res['location']; $i++ ) {
-			$next = $res['location'];
-			$res  = $this->get( $next );
+		$next = $url;
+		for ( $i = 0; ; $i++ ) {
+			$res = $this->get( $next );
+			if ( ! is_wp_error( $res ) && self::to_login( $res ) && $this->renew() ) {
+				$res = $this->get( $next );
+			}
 			if ( is_wp_error( $res ) ) {
 				return $res;
 			}
 			$res['final_url'] = $next;
+			if ( $i >= 3 || $res['code'] < 300 || $res['code'] >= 400 || '' === $res['location'] || self::to_login( $res ) ) {
+				return $res;
+			}
+			$next = $res['location'];
 		}
-		return $res;
 	}
 
 	/**

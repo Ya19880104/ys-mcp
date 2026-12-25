@@ -30,6 +30,10 @@ final class YSCartAdmin {
 	/** 一頁最多看幾則：YS CART 3.0.5 起常駐說明也是灰字行，一頁可能有幾十行；扣掉送出前就有的之後才照 MAX_NOTICES 取。 */
 	private const SCAN_NOTICES = 200;
 
+	/** 接在一起的紅字最多幾句、幾個字（red_text()）。 */
+	private const RED_LINES  = 6;
+	private const RED_LENGTH = 800;
+
 	/** 3.0.5 起操作結果的標記（YSAdminNoticePartial::feedback()）；值是語氣。 */
 	private const FEEDBACK = 'data-ysca-operation-feedback';
 
@@ -66,6 +70,9 @@ final class YSCartAdmin {
 	/** 3.0.5 起不帶框的一行（XPath，不含開頭的 //）；庫存衝突那幾行同上。 */
 	private const LINE = 'div[contains(concat(" ", normalize-space(@class), " "), " ysca-notice-line ") and not(@data-ys-ec-stock-conflict)]';
 
+	/** 欄位旁邊的錯誤（1.5.0）：YS CART 3.0.5.1 以前只有這個樣式，沒有 role="alert"。沒有 d-block 的是預先放好、還沒顯示的。 */
+	private const FIELD_ERROR = 'div[contains(concat(" ", normalize-space(@class), " "), " invalid-feedback ") and contains(concat(" ", normalize-space(@class), " "), " d-block ")]';
+
 	/**
 	 * 開後台頁並找表單。
 	 *
@@ -75,29 +82,41 @@ final class YSCartAdmin {
 	 * @return array{form: YSCartForm, html: string, url: string}|\WP_Error
 	 */
 	public static function load_form( YSCartAdminSession $session, string $path, array $match ) {
-		$url = YSCartAdminSession::admin_url( $path );
-		$res = $session->get_follow( $url );
-		if ( is_wp_error( $res ) ) {
-			return $res;
+		$page = self::open( $session, $path );
+		if ( is_wp_error( $page ) ) {
+			return $page;
 		}
-		$bad = self::access_problem( $res );
-		if ( null !== $bad ) {
-			return $bad;
-		}
-		$form = YSCartForm::from_html( $res['body'], $res['final_url'], $match );
+		$form = YSCartForm::from_html( $page['html'], $page['url'], $match );
 		if ( is_wp_error( $form ) ) {
 			return $form; // 頁面讀不到（YSCartForm::UNREADABLE）：不送出。
 		}
-		if ( null === $form ) {
-			$text = self::page_says( $res['body'] );
-			$hint = '' !== $text ? '（頁面提示：' . $text . '）' : '';
-			return new \WP_Error( 'ys_mcp_yscart_form_missing', 'YS CART 後台頁面上找不到要送出的表單' . $hint . '。可能是這筆資料不存在、這個版本的 YS CART 介面不同，或這個功能沒有開。' );
-		}
-		return [
-			'form' => $form,
+		return null === $form ? self::form_missing( $page['html'] ) : [ 'form' => $form ] + $page;
+	}
+
+	/**
+	 * 打開一個後台頁。
+	 *
+	 * @param YSCartAdminSession $session 工作階段。
+	 * @param string             $path    後台路徑（admin.php?page=…）。
+	 * @return array{html: string, url: string}|\WP_Error
+	 */
+	public static function open( YSCartAdminSession $session, string $path ) {
+		$res = $session->get_follow( YSCartAdminSession::admin_url( $path ) );
+		return is_wp_error( $res ) ? $res : ( self::access_problem( $res ) ?? [
 			'html' => $res['body'],
 			'url'  => $res['final_url'],
-		];
+		] );
+	}
+
+	/**
+	 * 頁面上沒有要找的表單。
+	 *
+	 * @param string $html 頁面。
+	 */
+	public static function form_missing( string $html ): \WP_Error {
+		$text = self::page_says( $html );
+		$hint = '' !== $text ? '（頁面提示：' . $text . '）' : '';
+		return new \WP_Error( 'ys_mcp_yscart_form_missing', 'YS CART 後台頁面上找不到要送出的表單' . $hint . '。可能是這筆資料不存在、這個版本的 YS CART 介面不同，或這個功能沒有開。' );
 	}
 
 	/**
@@ -136,15 +155,41 @@ final class YSCartAdmin {
 				// 1.4.8：表單已經處理完、導到別的頁面了，只是那一頁打不開。
 				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 處理了這次送出的內容，但處理完導到的頁面打不開，看不到結果。' . self::SENT_NEXT );
 			}
+			if ( YSCartAdminSession::to_login( $next ) ) {
+				// 1.5.0：送出的那一次登入是有效的（不然上面 access_problem() 就擋下了），只是看結果的那一頁被轉回登入頁。
+				return new \WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 處理了這次送出的內容，但看結果的那一頁被轉回登入頁，看不到結果。' . self::SENT_NEXT );
+			}
 			$html  = $next['body'];
 			$final = $next['final_url'];
 		}
 		return [
 			'code'      => $res['code'],
 			'location'  => $location,
-			'notices'   => self::notices( $html ),
+			'notices'   => self::json_notice( $html ) ?? self::notices( $html ),
 			'final_url' => $final,
 			'html'      => $html,
+		];
+	}
+
+	/**
+	 * 後台 REST 與 admin-ajax 的回應是 JSON（1.5.0；頁面用 JS 送出的表單，例如多溫層的 Webhook、聊天按鈕）：把它的 message 當成提示。不是 JSON 回 null。
+	 *
+	 * @param string $body 回應內容。
+	 * @return array<int, array{tone:string, text:string}>|null
+	 */
+	public static function json_notice( string $body ): ?array {
+		$data = '{' === substr( ltrim( $body ), 0, 1 ) ? json_decode( $body, true ) : null;
+		if ( ! is_array( $data ) ) {
+			return null;
+		}
+		$text = $data['message'] ?? ( is_array( $data['data'] ?? null ) ? ( $data['data']['message'] ?? '' ) : '' ); // wp_send_json_success()、wp_send_json_error() 放在 data 裡。
+		$text = is_scalar( $text ) ? trim( (string) $text ) : '';
+		$done = true === ( $data['ok'] ?? ( $data['success'] ?? null ) );
+		return [
+			[
+				'tone' => $done ? 'success' : 'danger',
+				'text' => '' !== $text ? mb_substr( $text, 0, 300 ) : ( $done ? '已儲存。' : 'YS CART 沒有說原因。' ),
+			],
 		];
 	}
 
@@ -184,9 +229,7 @@ final class YSCartAdmin {
 	 * @param bool                                          $sent 這個回應是不是送出內容之後拿到的。
 	 */
 	public static function access_problem( array $res, bool $sent = false ): ?\WP_Error {
-		$loc = $res['location'];
-		if ( $res['code'] >= 300 && $res['code'] < 400 && ( false !== strpos( $loc, 'wp-login.php' ) || false !== strpos( $loc, 'reauth=1' )
-			|| ( '' !== $loc && ! YSCartAdminSession::is_own_admin_url( $loc ) && false !== strpos( $loc, 'redirect_to=' ) ) ) ) {
+		if ( YSCartAdminSession::to_login( $res ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_admin_login', 'YS CART 後台沒有接受這次的登入身分（被轉回登入頁），沒有執行。可能有安全外掛擋了 loopback 或限制登入。' );
 		}
 		if ( 403 === $res['code'] || 401 === $res['code'] ) {
@@ -264,6 +307,16 @@ final class YSCartAdmin {
 	}
 
 	/**
+	 * 1.5.0：YS CART 的常駐通知（待處理的事），照頁面順序。
+	 *
+	 * @param string $html HTML。
+	 * @return string[]
+	 */
+	public static function standing( string $html ): array {
+		return array_values( array_unique( array_column( array_filter( self::collect( $html ), static fn( $n ) => $n['standing'] ), 'text' ) ) );
+	}
+
+	/**
 	 * 頁面上找不到表單時，YS CART 在這一頁說了什麼（1.4.8）：先看它這一頁印的，沒有再看它的常駐通知（例如資料表要修復）。
 	 * WordPress 與別的外掛的通知不看：有更新可以裝、搜尋引擎設定這類每一頁都有，跟這一頁沒有表單沒有關係。
 	 *
@@ -300,7 +353,7 @@ final class YSCartAdmin {
 	 * @return array<int, array{tone:string, text:string, own:bool, standing:bool, mark:bool}>
 	 */
 	private static function collect( string $html ): array {
-		if ( false === strpos( $html, 'notice' ) && false === strpos( $html, 'settings-error' ) && false === strpos( $html, 'text-danger' ) && false === strpos( $html, self::FEEDBACK ) ) {
+		if ( false === strpos( $html, 'notice' ) && false === strpos( $html, 'settings-error' ) && false === strpos( $html, 'text-danger' ) && false === strpos( $html, 'role="alert"' ) && false === strpos( $html, 'invalid-feedback' ) && false === strpos( $html, self::FEEDBACK ) ) {
 			return [];
 		}
 		$dom = YSCartForm::dom( $html );
@@ -317,6 +370,8 @@ final class YSCartAdmin {
 			. '|//div[contains(concat(" ", normalize-space(@class), " "), " error ")]'
 			. '|//' . self::RED_LINE
 			. '|//' . self::LINE
+			. '|//*[@role="alert" and not(@data-ys-ec-stock-conflict)]'
+			. '|//' . self::FIELD_ERROR
 			. '|//*[@' . self::FEEDBACK . ']';
 		foreach ( $xpath->query( $query ) ?: [] as $node ) {
 			if ( ! $node instanceof \DOMElement ) {
@@ -325,7 +380,10 @@ final class YSCartAdmin {
 			$class    = ' ' . (string) preg_replace( '/\s+/', ' ', (string) $node->getAttribute( 'class' ) ) . ' ';
 			$feedback = $node->hasAttribute( self::FEEDBACK );
 			$plain    = ! $feedback && false !== strpos( $class, ' ysca-notice-line ' );
-			$line     = $plain || ( ! $feedback && 'p' === strtolower( $node->nodeName ) );
+			$red      = ! $feedback && ! $plain && 'p' === strtolower( $node->nodeName ) && 1 === preg_match( '/ text-danger(?:-emphasis)? /', $class );
+			// 附加外掛自己寫的錯誤段落，與欄位旁邊的錯誤（1.5.0；3.0.5.1 以前的欄位錯誤沒有 role）。一般的提示框也常帶 role="alert"，那些照原本的樣子判斷語氣與是誰說的。
+			$alert = ! $feedback && ! $plain && ! $red && ( 'alert' === $node->getAttribute( 'role' ) || false !== strpos( $class, ' invalid-feedback ' ) ) && 1 !== preg_match( '/ (?:ysca-notice|notice|settings-error|updated|error) /', $class );
+			$line  = $plain || $red || $alert;
 			// 巢狀的提示只取最外層一次。
 			$skip = false;
 			foreach ( $seen as $outer ) {
@@ -345,19 +403,23 @@ final class YSCartAdmin {
 				continue;
 			}
 			$seen[] = $node;
+			if ( false !== strpos( $class, ' invalid-feedback ' ) ) {
+				$text = self::field_name( $xpath, $node ) . $text;
+			}
 			if ( $feedback ) {
 				$tone = strtolower( trim( (string) $node->getAttribute( self::FEEDBACK ) ) );
 				$tone = in_array( $tone, [ 'success', 'danger', 'warning' ], true ) ? $tone : 'info';
 			} elseif ( $plain ) {
 				$tone = false !== strpos( $class, ' text-danger ' ) || false !== strpos( $class, ' text-danger-emphasis ' ) ? 'danger' : 'info';
 			} else {
-				$tone = $line ? 'danger' : self::tone( $class );
+				$tone = self::tone( $class );
+				$tone = $line && ( ! $alert || 'info' === $tone ) ? 'danger' : $tone;
 			}
 			$standing = (bool) $xpath->evaluate( 'boolean(ancestor-or-self::*[@' . self::STANDING . '])', $node );
 			$out[]    = [
 				'tone'     => $tone,
 				'text'     => mb_substr( $text, 0, 400 ),
-				'own'      => $feedback || $line || $standing || false !== strpos( $class, ' ysca-notice ' )
+				'own'      => $feedback || $plain || $red || $standing || false !== strpos( $class, ' ysca-notice ' )
 					|| (bool) $xpath->evaluate( 'boolean(ancestor::*[not(self::body or self::html) and (contains(@class, "ysca-") or contains(@class, "ys-ec-"))])', $node ),
 				'standing' => $standing,
 				'mark'     => $feedback,
@@ -367,6 +429,23 @@ final class YSCartAdmin {
 			}
 		}
 		return self::without_repeats( $out );
+	}
+
+	/**
+	 * 欄位旁邊的紅字是哪一個欄位的（1.5.0）：控制項用 aria-describedby 指到這段紅字，名稱從它的 label 來。找不到回空字串。
+	 *
+	 * @param \DOMXPath  $xpath XPath。
+	 * @param \DOMElement $node  紅字。
+	 */
+	private static function field_name( \DOMXPath $xpath, \DOMElement $node ): string {
+		$id = (string) $node->getAttribute( 'id' );
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_\-:.]{1,190}$/', $id ) ) {
+			return '';
+		}
+		$for   = (string) $xpath->evaluate( 'string(//*[contains(concat(" ", normalize-space(@aria-describedby), " "), " ' . $id . ' ")][1]/@id)' );
+		$label = 1 === preg_match( '/^[A-Za-z0-9_\-:.\[\]]{1,190}$/', $for ) ? (string) $xpath->evaluate( 'string(//label[@for="' . $for . '"][1])' ) : '';
+		$label = trim( (string) preg_replace( [ '/\s+/u', '/\s*[*＊]\s*$/u' ], [ ' ', '' ], $label ) );
+		return '' !== $label && mb_strlen( $label ) <= 40 ? "「{$label}」" : '';
 	}
 
 	/**
@@ -587,6 +666,20 @@ final class YSCartAdmin {
 	}
 
 	/**
+	 * 全部紅字接成一段（純函式，1.5.0）：有的設定頁最上面只說「請修正標示的欄位」，真正的原因寫在各個欄位旁邊。
+	 *
+	 * @param array<int, array{tone:string, text:string}> $notices 提示。
+	 */
+	public static function red_text( array $notices ): string {
+		$red = array_unique( array_column( array_filter( $notices, static fn( $n ) => 'danger' === $n['tone'] ), 'text' ) );
+		$out = '';
+		foreach ( array_slice( $red, 0, self::RED_LINES ) as $text ) {
+			$out .= ( '' === $out || 1 === preg_match( '/[。！？.!?）」]$/u', $out ) ? '' : '；' ) . $text;
+		}
+		return mb_strlen( $out ) > self::RED_LENGTH ? mb_substr( $out, 0, self::RED_LENGTH ) . '…' : $out;
+	}
+
+	/**
 	 * 最能說明「為什麼沒有改到」的一則（純函式，1.4.8）：先紅字，再提醒，再說明；「已儲存」那句不是原因，不算，
 	 * 除非它自己也說了哪些沒有存（NOT_SAVED），那就排在說明前面。first_text() 只照頁面順序，前面的說明文字會蓋過後面的提醒。
 	 *
@@ -595,7 +688,7 @@ final class YSCartAdmin {
 	public static function reason( array $notices ): string {
 		$partly = array_values( array_filter( $notices, static fn( $n ) => 'success' === $n['tone'] && 1 === preg_match( self::NOT_SAVED, $n['text'] ) ) );
 		foreach ( [ 'danger', 'warning', 'success', 'info', 'neutral' ] as $tone ) {
-			$text = self::first_text( 'success' === $tone ? $partly : $notices, [ $tone ] );
+			$text = 'danger' === $tone ? self::red_text( $notices ) : self::first_text( 'success' === $tone ? $partly : $notices, [ $tone ] );
 			if ( '' !== $text ) {
 				return $text;
 			}

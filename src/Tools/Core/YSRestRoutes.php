@@ -32,7 +32,7 @@ final class YSRestRoutes {
 		'/jwt-auth'                       => '登入權杖。',
 		'/simple-jwt-login'               => '登入權杖。',
 		'/wp-block-editor/v1/url-details' => '編輯器的網址預覽：會讓伺服器去抓任意網址（等於代抓跳板），連 GET 都不開。',
-		'/ys-ecommerce-headless/v1/admin/api-keys'  => 'YS CART 3.0.2.1 的 ERP／POS API 金鑰管理（建立、輪替會回 secret）：連讀都不經 REST 通道，請用 yscart-api-keys-list（只回中繼資料）。',
+		'/ys-ecommerce-headless/v1/admin/api-keys'  => 'YS CART 3.0.2.1 的 API 金鑰管理（建立、輪替會回 secret）：連讀都不經 REST 通道，請用 yscart-api-keys-list（只回中繼資料）。',
 		'/ys-ecommerce-headless/v1/admin/site-lock' => 'YS CART 3.0.2.1 的站台鎖（重新鎖定、確認複製站）：只能由網站管理員在後台操作。',
 		// 路由名照 YS CART 3.0.2（eff23c61）src/Api/Admin/* 實際註冊的。
 		'/ys-ecommerce-headless/v1/admin/reauth'                   => 'YS CART 後台再驗證身分（送管理員密碼、換 5 分鐘敏感操作窗）：只能由管理員本人在後台操作。',

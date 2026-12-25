@@ -56,6 +56,7 @@ use YangSheep\MCP\Tools\Elementor\YSElementorOfficial;
 use YangSheep\MCP\Tools\Skills\YSSkillHints;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCachePurger;
+use YangSheep\MCP\Tools\YSCart\YSCartMaskedInput;
 use YangSheep\MCP\Tools\YSCart\YSCartPageCache;
 
 defined( 'ABSPATH' ) || exit;
@@ -179,6 +180,12 @@ final class YSToolCaller {
 		$stale = YSElementorOfficial::stale_autosave( $name, $input );
 		if ( true !== $stale ) {
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, (string) $stale->get_error_code(), $stale->get_error_message() );
+		}
+
+		// 1.5.0：遮蔽字樣不是真正的內容，不能寫進 YS CART（其他工具包在自己的驗證裡擋）。
+		$masked = YSCartMaskedInput::check( $name, $input );
+		if ( true !== $masked ) {
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, (string) $masked->get_error_code(), $masked->get_error_message(), 0, $masked );
 		}
 
 		// 核准前驗證：輸入不合規就不開單（核准後重送時一樣會跑到這裡再驗一次）。

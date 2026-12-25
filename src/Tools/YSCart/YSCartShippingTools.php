@@ -14,7 +14,7 @@
  * - 後台列表看不到的列（已知事項：美元商店設過小數運費、切回新台幣後那一列會從後台列表消失）：整份送出會把它刪掉，一律擋下，
  *   請店家照 YS CART 說明處理後再改。
  * - 金額位數照商店幣別（YSCartEnv::money_decimals()）：新台幣整數元、美元到分。
- * - 這裡只改自訂物流；啟用哪些運送方式、內建物流的運費在 settings-update 的 shipping_enabled 區塊（白名單）。
+ * - 這裡只改自訂物流；啟用哪些運送方式、內建物流的運費在 settings-update 的 shipping_enabled 區塊。
  * - 名稱與說明（0.4.0 合併主線 0.3.0-beta.12）：先跑主線 YSHtmlGuard::check_value()（不靠 sanitize_text_field 默默拿掉）：
  *   HTML、事件屬性、逃出引號的寫法拒收（ys_mcp_unsafe_html，錯誤帶 details），現有那一列本來就有的只警告（舊值＝同一個 id 現在的值，新列沒有）。
  *   兩欄是純文字（TEXT_PATHS，不看危險網址），依據見常數。

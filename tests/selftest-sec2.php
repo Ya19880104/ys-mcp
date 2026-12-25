@@ -39,7 +39,8 @@ use YangSheep\MCP\Tools\Modules\YSModuleTableQuery;
 use YangSheep\MCP\Tools\YSCart\YSCartOrderTools;
 use YangSheep\MCP\Tools\YSCart\YSCartPack;
 use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
-use YangSheep\MCP\Tools\YSCart\YSCartSettingsTools;
+use YangSheep\MCP\Tools\YSCart\YSCartFormOps;
+use YangSheep\MCP\Tools\YSCart\YSCartSettingsMap;
 use YangSheep\MCP\Tools\YSComponents\YSComponentRegistry;
 use YangSheep\MCP\Tools\YSPackRegistry;
 use YangSheep\MCP\Security\YSSecretMasker;
@@ -403,9 +404,9 @@ $ys_s2_try( '[6] order-customer-update 有 approval_when、validate、preview；
 		&& false !== strpos( $text, '舊地址一段1號' ) && false !== strpos( $text, '新地址二段2號' );
 } );
 
-// ═══════════════ 7. 金流物流設定白名單 ═══════════════
+// ═══════════════ 7. 金流物流設定（1.5.0 起後台頁上的欄位都能改，金鑰、帳號、一次性的動作除外） ═══════════════
 
-$ys_s2_try( '[7] 白名單內的欄位可寫（啟用付款方式、運費、免運門檻、各家「啟用某付款方式」開關）', static function () use ( $ys_s2_say ): bool {
+$ys_s2_try( '[7] 可以改：啟用付款方式、順序、運費、免運門檻、各家的付款方式開關、測試或正式', static function () use ( $ys_s2_say ): bool {
 	$ok = [
 		[ 'payment_setup', 'gateway_enabled[]' ],
 		[ 'shipping_enabled', 'shipping_enabled[]' ],
@@ -420,9 +421,13 @@ $ys_s2_try( '[7] 白名單內的欄位可寫（啟用付款方式、運費、免
 		[ 'jkopay', 'ys_ec_jkopay_qr_valid_time' ],
 		[ 'shipping_date', 'ys_cart_shipping_date_settings[min_days]' ],
 		[ 'mt_policy', 'policy_enabled' ],
+		[ 'payuni', 'payuni_test_mode' ],
+		[ 'newebpay', 'ys_ec_newebpay_test_mode' ],
+		[ 'payment_setup', 'gateway_order' ],
+		[ 'shipping_enabled', 'shipping_order' ],
 	];
 	foreach ( $ok as [ $sec, $name ] ) {
-		$e = YSCartSettingsTools::field_write_error( $sec, $name );
+		$e = YSCartSettingsMap::write_error( $sec, $name );
 		if ( null !== $e ) {
 			$ys_s2_say( "{$sec} {$name} 被擋：{$e}" );
 			return false;
@@ -430,35 +435,14 @@ $ys_s2_try( '[7] 白名單內的欄位可寫（啟用付款方式、運費、免
 	}
 	return true;
 } );
-$ys_s2_try( '[7] 測試模式、環境、回呼網址、總開關、自動建物流單、沒列在白名單的欄位一律不可寫', static function () use ( $ys_s2_say ): bool {
-	$deny = [
-		[ 'payuni', 'payuni_test_mode' ],
-		[ 'payuni', 'payuni_credit_mode' ],
-		[ 'payuni', 'payuni_notify_url' ],
-		[ 'payuni', 'payuni_something_new' ],
-		[ 'shopline', 'shopline_test_mode' ],
-		[ 'shopline', 'shopline_apple_verify_env' ],
-		[ 'shopline', 'shopline_enabled' ],
-		[ 'ecpay', 'ys_ec_ecpay_enabled' ],
-		[ 'ecpay', 'ys_ec_ecpay_return_store_id' ],
-		[ 'newebpay', 'ys_ec_newebpay_test_mode' ],
-		[ 'jkopay', 'ys_ec_jkopay_payment_type' ],
-		[ 'paynow', 'paynow_credit_enabled' ],
-		[ 'hct', 'shipping_capability' ],
-		[ 'shipping_enabled', 'shipping_auto_create_label' ],
-		[ 'shipping_enabled', 'shipping_webhook_url' ],
-		[ 'shipping_date', 'ys_cart_shipping_date_settings[description_html]' ],
-		[ 'payment_setup', 'gateway_callback_domain' ],
-		[ 'payment_setup', 'gateway_order' ],
-		[ 'shipping_enabled', 'shipping_order' ],
-	];
-	foreach ( $deny as [ $sec, $name ] ) {
-		if ( null === YSCartSettingsTools::field_write_error( $sec, $name ) ) {
-			$ys_s2_say( "沒擋：{$sec} {$name}" );
+$ys_s2_try( '[7] 仍然不能改的由名稱認出來：Apple Pay 驗證、金鑰、商店代號、退貨門市代號', static function () use ( $ys_s2_say ): bool {
+	foreach ( [ 'shopline_apple_verify_env', 'payuni_merchant_id', 'ys_ec_ecpay_return_store_id', 'uncode' ] as $name ) {
+		if ( ! YSCartFormOps::is_credential( $name ) ) {
+			$ys_s2_say( "沒認出來：{$name}" );
 			return false;
 		}
 	}
-	return true;
+	return YSCartFormOps::is_secret( 'payuni_hash_key' ) && YSCartFormOps::is_secret( 'ys_ec_newebpay_hash_iv' );
 } );
 
 // ═══════════════ 8. 高權限能力 ═══════════════

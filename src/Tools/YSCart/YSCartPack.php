@@ -12,11 +12,14 @@
  * 報表、日誌、訂閱（唯讀）。見 admin_tools()。
  *
  * v0.4（跟上 YS CART 3.0.2／3.0.2.1）：全站與單件商品頁籤（global-tabs-get／update、product-tabs-get／update）、
- * 自訂物流（custom-shipping-list／update）、ERP／POS API 金鑰只讀（api-keys-list）；各自在 YS CART 有對應功能時才註冊。
- * 金額位數照商店幣別（新台幣整數元、美元到分）；商店設定各分頁改白名單。
+ * 自訂物流（custom-shipping-list／update）、API 金鑰只讀（api-keys-list）；各自在 YS CART 有對應功能時才註冊。
+ * 金額位數照商店幣別（新台幣整數元、美元到分）。
+ *
+ * 1.5.0：後台每一個設定頁都能讀、能改（settings-sections／get／update，總表在 YSCartSettingsMap）：基本設定、金流設置、
+ * 物流設置、供應商總開關與各家設定、發票、通知信、頁面對應、Webhook、社群登入、附加外掛；模組與待處理事項看 status。
  *
  * 永遠不提供（動錢）：退款、請款、扣款、刷卡、取消付款、購物金與紅利的手動發放扣回調整、分潤佣金與撥款核可、
- * 訂閱扣款相關動作。金流物流的金鑰與憑證不回傳、不能改。
+ * 訂閱扣款相關動作。金流、物流、發票的金鑰與商店代號、匯款帳號不能改：金鑰只看得到填了沒有，其他只看得到後 4 碼。
  *
  * 權限：全部工具要 manage_options（YS CART 後台 REST 的下限）＋對應後台頁面可見（YS CART／YS MENU 的選單權限）
  * ＋逐物件判斷（商品 ys_ec_ai_can_edit_product、訂單 ys_ec_admin_can_edit_order）。
@@ -42,7 +45,7 @@ final class YSCartPack extends YSAbstractPack {
 	}
 
 	public function description(): string {
-		return 'YS CART 3.x：商品（含多規格、庫存、圖片、商品頁籤）、訂單（狀態、備註、追蹤號、物流單、發票）、會員、優惠、分類品牌、設定、自訂物流、add-on、報表。一律走 YS CART 後台自己的流程；重要動作要核准。不退款、不扣款、不發放或扣回購物金、不碰金鑰（ERP／POS API 金鑰只讀中繼資料）。';
+		return 'YS CART 3.x：商品（含多規格、庫存、圖片、商品頁籤）、訂單（狀態、備註、追蹤號、物流單、發票）、會員、優惠、分類品牌、設定、自訂物流、add-on、報表。一律走 YS CART 後台自己的流程；重要動作要核准。不退款、不扣款、不發放或扣回購物金、不碰金鑰（API 金鑰只讀中繼資料）。';
 	}
 
 	public function dependency(): bool {
@@ -68,12 +71,18 @@ final class YSCartPack extends YSAbstractPack {
 		$tools = [
 			'status'                => [
 				'label'        => 'YS CART 狀態',
-				'description'  => '回傳 YS CART 版本、啟用中的 add-on 與本工具包為它們提供的工具、訂單狀態與商品類型對照、哪些寫入工具可用（以及不可用的原因）。開始操作 YS CART 前先呼叫一次。YS CART 不是 WooCommerce。',
+				'description'  => '回傳 YS CART 版本、授權有沒有效、這個網站裝了哪些附加外掛（有沒有啟用、版本、能不能更新、對應哪些設定區塊與工具）、訂單狀態與商品類型對照、哪些寫入工具可用。todos=true 會一併讀後台首頁的待處理事項（要處理的續約單、資料庫要整理…）。開始操作 YS CART 前先呼叫一次。YS CART 不是 WooCommerce。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'manage_options',
 				'input_schema' => [
 					'type'                 => 'object',
-					'properties'           => [],
+					'properties'           => [
+						'todos' => [
+							'type'        => 'boolean',
+							'default'     => false,
+							'description' => 'true＝一併讀後台首頁的待處理事項（多花一兩秒）。',
+						],
+					],
 					'additionalProperties' => false,
 					'default'              => [],
 				],
@@ -612,7 +621,7 @@ final class YSCartPack extends YSAbstractPack {
 		$order_only = $obj( [ 'order_id' => $order_id ], [ 'order_id' ] );
 		$t['order-status-update']   = [
 			'label'           => '修改訂單狀態',
-			'description'     => '用訂單詳情頁的狀態表單改狀態（YS CART 的狀態守門、庫存回補、購物金、優惠券、數位內容、發票、物流與 add-on 動作照常跑）。要帶讀到的 expected_status。預覽列出會寄給顧客的信與會觸發的動作。沒有付款紀錄的訂單改成處理中、待出貨、已出貨、已完成會被當成已付款（觸發購物金回饋、佣金、數位內容、自動開發票、自動建物流單），要先跟使用者確認收到款項並帶 confirm_unpaid: true，否則直接拒絕。不提供「已退款」與退款；已收款的訂單不能直接改成取消、付款失敗、逾時（會直接拒絕，請店家在後台按「取消訂單…」處理款項）。貨到付款、門市自取付款的訂單完成才算收到錢，之前可以直接取消。永遠要管理員核准。',
+			'description'     => '用訂單詳情頁的狀態表單改狀態（YS CART 的狀態守門、庫存回補、購物金、優惠券、數位內容、發票、物流與 add-on 動作照常跑）。要帶讀到的 expected_status。預覽列出會寄給顧客的信與會觸發的動作。沒有付款紀錄的訂單改成處理中、待出貨、已出貨、已完成會被當成已付款（觸發購物金回饋、佣金、數位內容、自動開發票、自動建物流單），要先跟使用者確認收到款項並帶 confirm_unpaid: true，否則直接拒絕。不提供「已退款」與退款；已收款的訂單不能直接改成取消、付款失敗、逾時（會直接拒絕，請店家在後台按「取消訂單…」處理款項）。貨到付款、門市自取付款的訂單完成才算收到錢，之前可以直接取消。有一筆付款還沒有結果、或要店家自己在後台勾選確認的（顧客回報過轉帳、收過錢的「訂單異常」改回待付款…），會直接拒絕並說明去哪裡處理：把原因轉告使用者，不要重試。永遠要管理員核准。',
 			'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
 			'capability'      => 'manage_options',
 			'always_approval' => true,
@@ -674,8 +683,8 @@ final class YSCartPack extends YSAbstractPack {
 		foreach (
 			[
 				'order-shipment-create' => [ '建立物流單', '向物流商建立託運單並取號（YS CART 後台的建立物流單；會產生真實的託運單）。永遠要管理員核准。', 'create_shipment', 'preview_shipment', [] ],
-				'order-trash'           => [ '訂單移到垃圾桶', '把訂單移到垃圾桶。移進去之後不能還原，只能再永久刪除；只是不出貨請改用 yscart-order-status-update 改成已取消。還沒付款的訂單 YS CART 會先取消（補回庫存）再移入；已收款、已完成、訂單異常的不收。永遠要管理員核准。', 'trash', 'preview_trash', [] ],
-				'order-delete'          => [ '永久刪除訂單', '永久刪除垃圾桶裡的訂單（YS CART 只准刪垃圾桶裡的）。不能復原，永遠要管理員核准。', 'delete', 'preview_delete', [] ],
+				'order-trash'           => [ '訂單移到垃圾桶', '把訂單移到垃圾桶。移進去之後不能還原，只能再永久刪除；只是不出貨請改用 yscart-order-status-update 改成已取消。還沒收到錢的訂單 YS CART 會先取消（補回庫存）再移入；錢還沒退的、有款項要店家自己核對的不收。「訂單異常」YS CART 3.0.6 起沒有還沒退的錢就收，更早的版本不收。不收的會說明原因。永遠要管理員核准。', 'trash', 'preview_trash', [] ],
+				'order-delete'          => [ '永久刪除訂單', '永久刪除垃圾桶裡的訂單（YS CART 只准刪垃圾桶裡的）。還有款項要店家確認的、繳費代碼還沒到期的，YS CART 3.0.6 起不能從這裡刪，會說明原因。不能復原，永遠要管理員核准。', 'delete', 'preview_delete', [] ],
 				'order-invoice-issue'   => [ '開立電子發票', '為訂單開立電子發票（YS CART 後台的補開發票；會向發票服務開立真實發票）。作廢不提供。永遠要管理員核准。', 'issue_invoice', 'preview_invoice_issue', [ 'provider_id' => [ 'type' => 'string', 'maxLength' => 50, 'description' => '發票服務代碼（不給＝用預設）。' ] ] ],
 			] as $name => [ $label, $desc, $exec, $prev, $extra ]
 		) {
@@ -823,10 +832,11 @@ final class YSCartPack extends YSAbstractPack {
 
 		/* ── 設定 ── */
 		$section = [ 'type' => 'string', 'maxLength' => 60, 'description' => '區塊代碼（yscart-settings-sections）。' ];
-		$tab     = [ 'type' => 'string', 'maxLength' => 40, 'description' => '分頁（有分頁的區塊才用；settings-get 回傳的 tabs）。' ];
+		$tab     = [ 'type' => 'string', 'maxLength' => 40, 'description' => '分頁（區塊列表標 tabs 的才用；有哪些看 settings-get 回傳的 tabs，不帶就是第一個分頁）。' ];
+		$item    = [ 'type' => 'string', 'maxLength' => 100, 'description' => '哪一筆（區塊列表有 item 的才用，例如哪一封信、哪一個 Webhook）；settings-get 不帶 item 會列出有哪些。' ];
 		$t['settings-sections'] = [
 			'label'        => '列出 YS CART 設定區塊',
-			'description'  => '列出這個網站可讀寫的 YS CART 設定區塊（商店設定各分頁、折扣、購物金、發票、列印、金流物流與 add-on 的設定頁）。金流、物流、發票供應商的區塊帶 available：false＝供應商還沒在 YS CART 後台啟用，YS CART 不會產生它的設定頁，讀不到也改不了（MCP 不代為啟用供應商）。',
+			'description'  => '列出這個網站的 YS CART 設定區塊，每個區塊就是一個後台設定頁：供應商總開關（providers、invoice_providers）、通知信開關、商店設定各分頁、金流設置、物流設置、各家金流、物流、發票的設定、頁面對應、Webhook、社群登入、配色，以及附加外掛的設定。available=false 是供應商總開關還沒打開。不能經 MCP 做的寫在 not_open。',
 			'risk'         => YSAbilityPolicy::RISK_READ,
 			'capability'   => 'manage_options',
 			'input_schema' => $obj( [] ),
@@ -835,20 +845,42 @@ final class YSCartPack extends YSAbstractPack {
 		];
 		$t['settings-get']      = [
 			'label'        => '讀取 YS CART 設定',
-			'description'  => '讀一個設定區塊的全部欄位、現值、可不可以改。秘密欄位（金鑰、密碼、權杖）不回值（標 secret）；金流物流憑證遮蔽到剩後 4 碼（標 masked）；兩者都不能改。供應商沒在 YS CART 後台啟用時回 provider_disabled（不是權限問題）。',
+			'description'  => '讀一個設定區塊：每個欄位的名稱、現值、選項、限制、能不能改，還沒填的欄位（not_filled）、可以新增或刪掉的列（can_add、rows）、要拿去登記的網址（callback_urls）與後台網址（page_url）。金鑰與密碼只回填了沒有（filled），商店代號與帳號遮到剩後 4 碼，都不能改；請把 page_url 給使用者，請他自己填。',
 			'risk'         => YSAbilityPolicy::RISK_READ,
 			'capability'   => 'manage_options',
-			'input_schema' => $obj( [ 'section' => $section, 'tab' => $tab, 'max_choices' => [ 'type' => 'integer', 'minimum' => 5, 'maximum' => 500, 'default' => 60 ] ], [ 'section' ] ),
+			'input_schema' => $obj( [ 'section' => $section, 'tab' => $tab, 'item' => $item, 'max_choices' => [ 'type' => 'integer', 'minimum' => 5, 'maximum' => 500, 'default' => 60, 'description' => '每個欄位最多列幾個選項。' ] ], [ 'section' ] ),
 			'execute'      => [ YSCartSettingsTools::class, 'get' ],
 			'permission'   => [ YSCartSettingsTools::class, 'can' ],
 		];
 		$t['settings-update']   = [
 			'label'           => '修改 YS CART 設定',
-			'description'     => '改一個設定區塊的欄位：changes 只放要改的欄位，expected 放 settings-get 讀到的現值。用 YS CART 後台的設定表單送出（驗證與正規化照常跑），送出後讀回比對。秘密與憑證欄位不能改；金流、物流、電子發票區塊與商店設定各分頁、折扣設定只開放白名單欄位（settings-get 的 writable），測試模式、環境、回呼網址類欄位一律不能改；商店設定的安全、進階、訂閱、多溫層、商品頁籤分頁與不認得的分頁只能讀（商品頁籤用 yscart-global-tabs-update）。銀行轉帳的帳戶資料、ERP／POS API 金鑰不提供修改。永遠要管理員核准，預覽列出前後值。',
+			'description'     => '改一個設定區塊。先用 settings-get 讀（section、tab、item 要一樣），changes 只放要改的欄位，expected 放讀到的現值；用後台自己的設定表單送出，送出後讀回比對。可以新增一列（欄位名照 can_add，編號寫 new1）、刪掉一列（remove_rows）、新增一筆（item=new，區塊列表的 item 有寫才可以）。金鑰、密碼、商店代號、收款帳號不能改。永遠要管理員核准，核准單會寫每一項從什麼改成什麼、顧客會看到什麼不同。',
 			'risk'            => YSAbilityPolicy::RISK_DESTRUCTIVE,
 			'capability'      => 'manage_options',
 			'always_approval' => true,
-			'input_schema'    => $obj( [ 'section' => $section, 'tab' => $tab, 'changes' => $changes, 'expected' => $expected ], [ 'section', 'changes', 'expected' ] ),
+			'reversible'      => true,
+			'input_schema'    => $obj(
+				[
+					'section'     => $section,
+					'tab'         => $tab,
+					'item'        => $item,
+					'changes'     => $changes,
+					'expected'    => [ 'type' => 'object', 'description' => '每個要改的欄位讀到的現值（settings-get 回傳的 value 原樣抄過來）；送出時後台現值不同就不送。新增的列、新增的一筆不用。' ],
+					'remove_rows' => [
+						'type'        => 'array',
+						'maxItems'    => 20,
+						'description' => '要刪掉的列，照 settings-get 回傳的 rows 原樣抄。',
+						'items'       => $obj(
+							[
+								'row'     => [ 'type' => 'string', 'maxLength' => 200 ],
+								'content' => [ 'type' => 'string', 'maxLength' => 1000 ],
+							],
+							[ 'row', 'content' ]
+						),
+					],
+				],
+				[ 'section' ]
+			),
 			'execute'         => [ YSCartSettingsTools::class, 'update' ],
 			'permission'      => [ YSCartSettingsTools::class, 'can' ],
 			'validate'        => [ YSCartSettingsTools::class, 'validate_update' ],
@@ -1114,11 +1146,11 @@ final class YSCartPack extends YSAbstractPack {
 			];
 		}
 
-		/* ── ERP／POS API 金鑰（YS CART 3.0.2.1；只讀中繼資料） ── */
+		/* ── API 金鑰（YS CART 3.0.2.1；只讀中繼資料） ── */
 		if ( YSCartApiKeyTools::available() ) {
 			$t['api-keys-list'] = [
-				'label'        => '列出 ERP／POS API 金鑰',
-				'description'  => '只讀：列出 YS CART 的 ERP／POS API 金鑰中繼資料（金鑰代號、名稱、權限範圍、狀態、到期與最後使用時間、來源規則筆數）與站台鎖狀態。不回 secret、雜湊、來源 IP。建立、輪替、暫停、恢復、撤銷與站台鎖操作都不提供，請網站管理員到 YS CART 後台「ERP／POS API 金鑰」頁操作。',
+				'label'        => '列出 API 金鑰',
+				'description'  => '只讀：列出 YS CART 的 API 金鑰中繼資料（金鑰代號、名稱、權限範圍、狀態、到期與最後使用時間、來源規則筆數）與站台鎖狀態。不回 secret、雜湊、來源 IP。建立、輪替、暫停、恢復、撤銷與站台鎖操作都不提供，請網站管理員到 YS CART 後台「API 金鑰」頁操作。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'manage_options',
 				'input_schema' => $obj( [ 'status' => [ 'type' => 'string', 'maxLength' => 30, 'description' => '只列某個實際狀態：active、suspended、revoked、expired、grace（輪替後的寬限期）、grace_ended。' ] ] ),

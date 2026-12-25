@@ -12,6 +12,8 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSCartRecordTools {
@@ -122,6 +124,16 @@ final class YSCartRecordTools {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 唯讀
 		$row = $wpdb->get_row( $wpdb->prepare( "SELECT {$def['cols']} FROM {$table} WHERE id = %d", $id ), ARRAY_A );
 		return is_array( $row ) ? $row : null;
+	}
+
+	/**
+	 * 沒有這一筆（1.5.0）：後台給不存在的 ID 也照樣畫一張空白表單，看表單分不出來。有這一筆、或資料庫讀不到時回 null。
+	 *
+	 * @param string $kind 種類。
+	 * @param int    $id   ID；0＝新增表單，不檢查。
+	 */
+	public static function gone( string $kind, int $id ): ?\WP_Error {
+		return $id <= 0 || null !== self::row( $kind, $id ) || self::read_failed() ? null : new \WP_Error( 'ys_mcp_yscart_not_found', '找不到' . self::KINDS[ $kind ]['label'] . " #{$id}。" );
 	}
 
 	/** 剛才那次 row() 是不是讀取失敗（不是沒有這一筆，1.4.8）。 */
@@ -269,13 +281,14 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
-		$diff = YSCartFormOps::diff_rows( $plan['changes'], $plan['expected'] );
-		$head = self::KINDS[ $plan['kind'] ]['label'] . ' #' . $plan['id'] . '「' . (string) ( $plan['row'][ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) . '」';
+		$diff  = YSCartFormOps::diff_rows( $plan['changes'], $plan['expected'] );
+		$head  = self::KINDS[ $plan['kind'] ]['label'] . ' #' . $plan['id'] . '「' . (string) ( $plan['row'][ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) . '」';
+		$marks = YSCartRowMarks::wanted( $plan );
 		return [
 			'summary'  => $head . '：改 ' . ( [] !== $diff['parts'] ? implode( '、', $diff['parts'] ) : '（值都和現在一樣）' ),
 			'rows'     => array_merge( [ [ 'label' => '對象', 'value' => $head . '（' . ( ! empty( $plan['row']['is_active'] ) ? '啟用中' : '停用中' ) . '）' ] ], $diff['rows'] ),
 			'warnings' => ! empty( $plan['row']['is_active'] ) && ! empty( self::KINDS[ $plan['kind'] ]['promotion'] ) ? [ '這筆目前是啟用中，改完立刻影響顧客結帳金額。' ] : [],
-		];
+		] + ( [] !== $marks ? [ YSApprovalPreview::STATE_KEY => [ 'rows' => $marks ] ] : [] );
 	}
 
 	/**
@@ -290,6 +303,7 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
+		$plan  += [ 'marks' => YSCartRowMarks::approved( $plan ) ];
 		$kind   = $plan['kind'];
 		$def    = self::KINDS[ $kind ];
 		$path   = self::form_path( $kind, $plan['id'], $input );
@@ -300,7 +314,11 @@ final class YSCartRecordTools {
 					$path,
 					[ 'id' => $def['form'] ],
 					static function ( YSCartForm $form ) use ( $plan ) {
-						$ok = YSCartFormOps::check_expected( $form, $plan['expected'], array_keys( array_filter( $plan['changes'], static fn( $k ) => null !== $form->template_for( (string) $k ) && null === $form->field( (string) $k ), ARRAY_FILTER_USE_KEY ) ) );
+						// 1.5.0：樣板裡有、表單上沒有的欄位，expected 有值就不是新增一列，是那一列已經不見了。
+						$ok = YSCartFormOps::check_expected( $form, $plan['expected'], array_keys( array_filter( $plan['changes'], static fn( $k ) => null !== $form->template_for( (string) $k ) && null === $form->field( (string) $k ) && self::blank( $plan['expected'][ $k ] ?? null ), ARRAY_FILTER_USE_KEY ) ) );
+						if ( ! is_wp_error( $ok ) ) {
+							$ok = YSCartRowMarks::error( $form, $plan['section'], $plan, [ 'meta' => array_fill_keys( $form->names(), true ), 'rows' => [] ] ); // 1.5.0：每一列的值都一樣時，只比要改的那一格看不出來換了一列。
+						}
 						return is_wp_error( $ok ) ? $ok : YSCartFormOps::apply( $form, self::with_schedule_mode( $form, $plan['changes'] ), null, self::HIDDEN_OK );
 					},
 					null
@@ -311,6 +329,7 @@ final class YSCartRecordTools {
 				return $res;
 			}
 		);
+		YSCartFormMemo::forget_rows( $plan['section'] );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -331,7 +350,7 @@ final class YSCartRecordTools {
 			'kind'     => $kind,
 			'id'       => $plan['id'],
 			'updated'  => true,
-			'readback' => array_merge( $result['readback'], [ 'verified' => $done['verified'] ] ),
+			'readback' => YSCartFormOps::result( $result['readback'], $done['verified'] ),
 			'record'   => self::row( $kind, $plan['id'] ),
 			'notices'  => $result['notices'],
 		];
@@ -1015,12 +1034,53 @@ final class YSCartRecordTools {
 				return new \WP_Error( 'ys_mcp_yscart_secret_field', "「{$name}」是秘密或憑證欄位，不能經 MCP 修改。" );
 			}
 		}
+		$sec   = self::section( $kind, $id );
+		$marks = YSCartFormMemo::rows( $sec );
+		$names = array_map( 'strval', array_keys( $changes ) );
+		if ( null === $marks && [] !== preg_grep( YSCartRowMarks::ROW, $names ) ) {
+			return new \WP_Error( 'ys_mcp_yscart_read_first', "要改的欄位用第幾列當編號，前面刪掉一列號碼就會變，要先讀過才能改（每改過一次也要重讀）：先用 yscart-admin-form-get（kind={$kind}，id={$id}）讀一次，再送同樣的內容。" );
+		}
+		foreach ( $names as $name ) {
+			if ( 1 === preg_match( YSCartRowMarks::ROW, $name, $hit ) && ! isset( $marks[ $hit[1] ] ) && ! self::blank( $expected[ $name ] ?? null ) ) {
+				return new \WP_Error( 'ys_mcp_yscart_content_changed', "上次讀到的沒有「{$hit[1]}」這一列。要改原有的列，請用 yscart-admin-form-get 重讀，照讀到的號碼給；要新增一列，編號用 new1，不用給 expected。" );
+			}
+		}
 		return [
 			'kind'     => $kind,
 			'id'       => $id,
 			'row'      => $row,
 			'changes'  => $changes,
 			'expected' => $expected,
+			'section'  => $sec,
+			'remove'   => [],
+			'memo'     => [
+				'marks'  => (array) $marks,
+				'fields' => array_fill_keys( $names, true ),
+			],
+		];
+	}
+
+	/**
+	 * 沒有值（null 或空字串）：新增一列時 expected 沒有東西可以抄。
+	 *
+	 * @param mixed $value 值。
+	 */
+	private static function blank( $value ): bool {
+		return null === $value || '' === $value;
+	}
+
+	/**
+	 * 這一筆的編輯表單在 YSCartFormMemo、YSCartRowMarks 裡怎麼稱呼（跟設定的區塊同一種寫法）。
+	 *
+	 * @param string $kind 種類。
+	 * @param int    $id   ID。
+	 * @return array{key: string, tab: string, item: string}
+	 */
+	public static function section( string $kind, int $id ): array {
+		return [
+			'key'  => 'record_' . $kind,
+			'tab'  => '',
+			'item' => (string) $id,
 		];
 	}
 

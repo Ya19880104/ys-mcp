@@ -12,6 +12,8 @@
  * 1.4.9：貨到付款與門市自取付款的訂單，YS CART 在成立時就寫付款時間、進「處理中」，錢要到訂單完成才算收到——
  * 有沒有收款一律用 money_collected()（YS CART 自己的收款判斷），預覽不把這種訂單寫成已付款。
  *
+ * 1.5.0：要店家自己在後台勾選確認的、付款還沒有結果的，開核准單之前就說明（YSCartOrderGuard）。
+ *
  * @package YangSheep\MCP\Tools\YSCart
  */
 
@@ -39,10 +41,14 @@ final class YSCartOrderTools {
 	/** 訂單結束（沒有成交）的狀態：已收款的訂單不能直接改成這些。 */
 	public const CLOSING = [ 'cancelled', 'timeout', 'failed' ];
 
+	/** 移到垃圾桶、永久刪除這兩個動作的叫法（核准單與錯誤訊息一樣）。 */
+	private const TRASH = '把訂單移到垃圾桶';
+	private const PURGE = '永久刪除訂單';
+
 	/** 改成結束狀態時會補回庫存的狀態（出貨前）。只在 YS CART 沒有自己的判斷時用（stock_effect()）。 */
 	private const RESTOCK_FROM = [ 'pending', 'offline_payment', 'remit_reported', 'processing', 'awaiting_ship' ];
 
-	/** 狀態 → 會寄的信（YS CART 信件範本 key）。貨到付款、門市自取付款另外換（emails_for()）。 */
+	/** 狀態 → 會寄的信（YS CART 信件範本 key）。貨到付款、門市自取付款另外換，3.0.6 起給店家的那封一張訂單只寄一次（emails_for()）。 */
 	private const EMAILS = [
 		'pending'         => [ 'order_pending' => '顧客：訂單成立（待付款）', 'admin_new_order' => '管理員：新訂單通知' ],
 		'offline_payment' => [ 'order_offline_payment' => '顧客：等待線下付款' ],
@@ -136,17 +142,30 @@ final class YSCartOrderTools {
 			];
 		}
 		$send = array_filter( $emails, static fn( $e ) => $e['enabled'] );
-		if ( 'cancelled' === $to && self::is_live_code( $o ) ) {
-			$rows[] = [
-				'label' => '取消方式',
-				'value' => '等候付款的 PayUni ATM／超商代碼單：用 YS CART 的「取消訂單（先向 PayUni 查詢）」。查到已付款就不取消。原本的繳費代碼仍可能有效；取消後若顧客付款，訂單不會自動恢復、也不會自動退款，要店家核對後退款。核准即代表確認這一點。',
-				'tone'  => 'warning',
-			];
+		if ( 'cancelled' === $to ) {
+			$live = self::is_live_code( $o );
+			$rows = array_merge( $rows, $live ? [ self::live_code_row() ] : [], YSCartOrderGuard::cancel_rows( $o, $live ) );
 		}
 		return [
 			'summary'  => ( null !== $unpaid ? '【沒有付款紀錄】' : '' ) . '訂單 ' . (string) ( $o->order_number ?? '' ) . '：' . $move . ( [] !== $send ? '（會寄 ' . count( $send ) . ' 封信）' : '' ),
 			'rows'     => $rows,
 			'warnings' => [ '信件與 add-on 動作在狀態改變後由 YS CART 自動執行，改了就收不回。' ],
+		];
+	}
+
+	/**
+	 * 取消等候付款的 PayUni 代碼單，核准單上那一列。取消後顧客又繳了款：YS CART 3.0.5 起會恢復訂單，更早的版本不會（1.5.0 起照版本寫）。
+	 *
+	 * @param string $version YS CART 版本（空字串＝這個網站的）。
+	 * @return array{label: string, value: string, tone: string}
+	 */
+	public static function live_code_row( string $version = '' ): array {
+		$version = '' !== $version ? $version : ( defined( 'YS_ECOMMERCE_VERSION' ) ? (string) YS_ECOMMERCE_VERSION : '' );
+		$after   = version_compare( $version, '3.0.5', '>=' ) ? '訂單會自動恢復並照常處理，不會自動退款' : '訂單不會自動恢復、也不會自動退款，要店家核對後退款';
+		return [
+			'label' => '取消方式',
+			'value' => '等候付款的 PayUni ATM／超商代碼單：先向 PayUni 查詢，查到已付款、或查不到結果，都不會取消。原本的繳費代碼可能還能繳；取消後顧客如果繳了款，' . $after . '。核准即代表確認這一點。',
+			'tone'  => 'warning',
 		];
 	}
 
@@ -272,7 +291,8 @@ final class YSCartOrderTools {
 		if ( $now !== $to ) {
 			$detail = '訂單現在是「' . YSCartEnv::order_status_label( $after ) . '」。';
 			if ( $now === (string) $plan['order']->status || ! YSCartAdmin::has_tone( $res['notices'], 'success' ) ) {
-				return YSCartFormOps::refused( $res['notices'], '改訂單狀態', '訂單沒有變成「' . YSCartEnv::order_status_label( $after, $to ) . '」。', $detail );
+				$no = YSCartFormOps::refused( $res['notices'], '改訂單狀態', '訂單沒有變成「' . YSCartEnv::order_status_label( $after, $to ) . '」。', $detail );
+				return YSCartOrderGuard::page_asks( (string) ( $res['html'] ?? '' ), $after ) ?? $no;
 			}
 			// 1.4.8：YS CART 說改好了，但接著又變成別的狀態（例：開了「純數位訂單付款後自動完成」）：不是被拒，照現在的狀態回。
 			$warnings[] = 'YS CART 回報狀態已更新成「' . YSCartEnv::order_status_label( $after, $to ) . '」，讀回時' . $detail . '可能是 YS CART 接著自動改的，或有人同時改了。';
@@ -297,8 +317,8 @@ final class YSCartOrderTools {
 	}
 
 	/**
-	 * 等候付款的 PayUni ATM／超商代碼單：YS CART 後台不准用狀態表單取消，要按「取消訂單（先向 PayUni 查詢）」。
-	 * 判斷用 YS CART 自己決定要不要顯示那個按鈕的條件（只讀）。
+	 * 等候付款的 PayUni ATM／超商代碼單：取消前先向 PayUni 查詢（3.0.5 以前的後台不准用狀態表單取消這種單；3.0.6 起准，但不會先查，
+	 * 所以照舊走這條）。判斷用 YS CART 自己的條件（只讀）。
 	 *
 	 * @param object $o 訂單。
 	 */
@@ -318,7 +338,7 @@ final class YSCartOrderTools {
 	}
 
 	/**
-	 * 代碼單取消：跟後台按鈕同一組 REST（先 cancel-unpaid-check 向 PayUni 查詢、拿到查詢憑證，再 cancel-unpaid 確認）。
+	 * 代碼單取消：YS CART 後台 REST 的兩步（先 cancel-unpaid-check 向 PayUni 查詢、拿到查詢憑證，再 cancel-unpaid 確認）。
 	 * 查到已付款或查不到，YS CART 自己拒絕，訂單不動。不向金流撤銷交易、不退款；核准單預覽已列出「原代碼仍可能有效」的提醒，核准即確認。
 	 *
 	 * @param object $o 訂單。
@@ -358,7 +378,7 @@ final class YSCartOrderTools {
 			'from'         => (string) $o->status,
 			'status'       => 'cancelled',
 			'status_label' => YSCartEnv::status_label( 'cancelled' ),
-			'via'          => 'YS CART「取消訂單（先向 PayUni 查詢）」',
+			'via'          => '先向 PayUni 查詢，再取消',
 			'payuni_check' => (string) ( $data['kind'] ?? '' ),
 			'notes'        => $lines,
 		];
@@ -565,14 +585,15 @@ final class YSCartOrderTools {
 		}
 		$o        = self::fresh( (int) $input['order_id'] );
 		$currency = trim( (string) ( $o->currency ?? '' ) );
+		$rows     = [
+			[ 'label' => '訂單', 'value' => (string) ( $o->order_number ?? '' ) . '（#' . (int) $o->id . '，' . YSCartEnv::order_status_label( $o ) . '，總額 ' . ( '' !== $currency ? $currency . ' ' : '' ) . YSCartEnv::money( $o->total ?? 0 ) . '）' ],
+			[ 'label' => '付款方式', 'value' => YSCartEnv::payment_name( (string) ( $o->payment_method ?? '' ) ) ],
+			[ 'label' => '運送方式', 'value' => YSCartEnv::shipping_name( (string) ( $o->shipping_method_id ?? '' ) ) ],
+			[ 'label' => '動作', 'value' => $what, 'tone' => 'warning' ],
+		];
 		return [
 			'summary'  => $what . '：訂單 ' . (string) ( $o->order_number ?? '' ),
-			'rows'     => [
-				[ 'label' => '訂單', 'value' => (string) ( $o->order_number ?? '' ) . '（#' . (int) $o->id . '，' . YSCartEnv::order_status_label( $o ) . '，總額 ' . ( '' !== $currency ? $currency . ' ' : '' ) . YSCartEnv::money( $o->total ?? 0 ) . '）' ],
-				[ 'label' => '付款方式', 'value' => YSCartEnv::payment_name( (string) ( $o->payment_method ?? '' ) ) ],
-				[ 'label' => '運送方式', 'value' => YSCartEnv::shipping_name( (string) ( $o->shipping_method_id ?? '' ) ) ],
-				[ 'label' => '動作', 'value' => $what, 'tone' => 'warning' ],
-			],
+			'rows'     => array_values( array_filter( $rows, static fn( array $r ): bool => '' !== $r['value'] ) ), // 不用運送的訂單沒有運送方式。
 			'warnings' => array_merge( '' !== $currency_check ? self::currency_warnings( $o, $currency_check ) : [], [ $warn ] ),
 		];
 	}
@@ -654,7 +675,7 @@ final class YSCartOrderTools {
 
 	/** @param mixed $input 輸入。 */
 	public static function preview_trash( $input = null ) {
-		$card = self::simple_preview( $input, '把訂單移到垃圾桶', '移到垃圾桶之後不能還原（YS CART 沒有還原），只能再永久刪除；訂單也不會出現在列表與報表。只是不想出貨的話，改成「已取消」就好。' );
+		$card = self::simple_preview( $input, self::TRASH, '移到垃圾桶之後不能還原（YS CART 沒有還原），只能再永久刪除；訂單也不會出現在列表與報表。只是不想出貨的話，改成「已取消」就好。' );
 		if ( is_wp_error( $card ) ) {
 			return $card;
 		}
@@ -694,12 +715,15 @@ final class YSCartOrderTools {
 			return $ok;
 		}
 		$o = self::fresh( (int) $input['order_id'] );
-		return 'trash' === (string) ( $o->status ?? '' ) ? true : new \WP_Error( 'ys_mcp_yscart_not_in_trash', '只能永久刪除垃圾桶裡的訂單；這張訂單現在是「' . YSCartEnv::order_status_label( $o ) . '」，沒有動。先用 yscart-order-trash 移到垃圾桶。' );
+		if ( 'trash' === (string) ( $o->status ?? '' ) ) {
+			return YSCartOrderGuard::purge_refusal( $o ) ?? true;
+		}
+		return new \WP_Error( 'ys_mcp_yscart_not_in_trash', '只能永久刪除垃圾桶裡的訂單；這張訂單現在是「' . YSCartEnv::order_status_label( $o ) . '」，沒有動。先用 yscart-order-trash 移到垃圾桶。' );
 	}
 
 	/** @param mixed $input 輸入。 */
 	public static function preview_delete( $input = null ) {
-		return self::simple_preview( $input, '永久刪除訂單', '永久刪除不能復原；YS CART 只准刪垃圾桶裡的訂單。' );
+		return self::simple_preview( $input, self::PURGE, '永久刪除不能復原；YS CART 只准刪垃圾桶裡的訂單。' );
 	}
 
 	/** @param mixed $input 輸入。 */
@@ -725,7 +749,7 @@ final class YSCartOrderTools {
 	 */
 	public static function trash( $input = null ) {
 		// 沒付款的訂單丟垃圾桶，YS CART 會先取消、補回庫存。
-		$res = YSCartPageCache::with_order_stock( (int) ( ( is_array( $input ) ? $input : [] )['order_id'] ?? 0 ), static fn() => self::rest_action( $input, 'POST', '/admin/orders/%d/trash', [], '把訂單移到垃圾桶' ) );
+		$res = YSCartPageCache::with_order_stock( (int) ( ( is_array( $input ) ? $input : [] )['order_id'] ?? 0 ), static fn() => self::rest_action( $input, 'POST', '/admin/orders/%d/trash', [], self::TRASH ) );
 		if ( ! is_wp_error( $res ) ) {
 			$res['status'] = (string) ( self::fresh( (int) $input['order_id'] )->status ?? '' );
 		}
@@ -739,7 +763,7 @@ final class YSCartOrderTools {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function delete( $input = null ) {
-		$res = self::rest_action( $input, 'DELETE', '/admin/orders/%d', [], '永久刪除訂單' );
+		$res = self::rest_action( $input, 'DELETE', '/admin/orders/%d', [], self::PURGE );
 		if ( ! is_wp_error( $res ) ) {
 			YSOrder::forget( (int) $input['order_id'] );
 			$res['deleted'] = null === YSOrder::find( (int) $input['order_id'] );
@@ -813,6 +837,10 @@ final class YSCartOrderTools {
 		// 1.4.9：已收款的訂單不能直接取消，YS CART 3.0.2 起會擋；開核准單前就說，不讓人核准一張一定會失敗（或沒退款就取消）的單。
 		if ( in_array( $to, self::CLOSING, true ) && self::money_collected( $o ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_paid_order', self::paid_cancel_warning() );
+		}
+		$no = YSCartOrderGuard::status_refusal( $o, $to );
+		if ( null !== $no ) {
+			return $no;
 		}
 		$back = self::revival_check( $o, $to );
 		if ( $back['blocked'] ) {
@@ -1093,6 +1121,10 @@ final class YSCartOrderTools {
 		try {
 			if ( null === $restock && class_exists( $class ) && is_callable( [ $class, 'restores_on_status_transition' ] ) ) {
 				$back = (bool) $class::restores_on_status_transition( $from, $to );
+				// 這幾種狀態看不出出貨了沒有，YS CART 另外看物流進度：出貨過的不補（1.5.0）。
+				if ( $back && in_array( $from, [ 'paid', 'shipping', 'abnormal' ], true ) && is_callable( [ $class, 'order_has_shipped' ] ) && true === $class::order_has_shipped( $o ) ) {
+					return '庫存不會自動補回（這張訂單已經出貨過）；貨退回來請自己調整庫存';
+				}
 			}
 			if ( class_exists( $class ) && is_callable( [ $class, 'returned_restore_note' ] ) ) {
 				$note = trim( wp_strip_all_tags( (string) $class::returned_restore_note( $o, $to ) ) ); // 3.0.6：包裹退回來了沒有。
@@ -1401,6 +1433,9 @@ final class YSCartOrderTools {
 				$list = [ 'order_cod_placed' => '顧客：貨到付款訂單成立' ] + $list;
 			}
 		}
+		if ( isset( $list['admin_new_order'] ) && self::skips_admin_mail( $to, $o ) ) {
+			unset( $list['admin_new_order'] );
+		}
 		foreach ( $list as $key => $label ) {
 			$enabled = true;
 			if ( class_exists( $mgr ) && method_exists( $mgr, 'is_template_enabled' ) ) {
@@ -1417,6 +1452,28 @@ final class YSCartOrderTools {
 			];
 		}
 		return $out;
+	}
+
+	/**
+	 * YS CART 3.0.6 起，給店家的「新訂單」信一張訂單只寄一次，改回「待付款」也不寄（1.5.0）。寄過沒有看它的寄信紀錄。
+	 *
+	 * @param string      $to 目標狀態。
+	 * @param object|null $o  訂單。
+	 */
+	private static function skips_admin_mail( string $to, ?object $o ): bool {
+		$mgr = '\YangSheep\Ecommerce\Email\YSEmailManager';
+		$log = '\YangSheep\Ecommerce\Email\YSEmailLog';
+		if ( null === $o || ! class_exists( $mgr ) || ! method_exists( $mgr, 'is_return_to_pending' ) ) {
+			return false;
+		}
+		if ( 'pending' === $to ) {
+			return true;
+		}
+		try {
+			return is_callable( [ $log, 'get_list' ] ) && (int) ( $log::get_list( [ 'email_key' => 'admin_new_order', 'order_id' => (int) ( $o->id ?? 0 ), 'status' => 'sent', 'per_page' => 1 ] )['total'] ?? 0 ) > 0;
+		} catch ( \Throwable $e ) {
+			return false;
+		}
 	}
 
 	/**
@@ -1484,9 +1541,11 @@ final class YSCartOrderTools {
 			return $ok;
 		}
 		$id  = (int) $input['order_id'];
+		$was = (string) ( self::fresh( $id )->status ?? '' );
 		$res = YSCartRest::call( $method, sprintf( $route, $id ), $params );
 		if ( ! $res['ok'] ) {
-			return YSCartRest::error( $res, $what );
+			$now = self::fresh( $id );
+			return YSCartOrderGuard::rest_asks( $res, $what, $now ) ?? ( in_array( $what, [ self::TRASH, self::PURGE ], true ) ? YSCartOrderGuard::rest_refused( $res, $what, $was, $now ) : null ) ?? YSCartRest::error( $res, $what );
 		}
 		YSCartFormOps::log( "YS MCP {$what}：訂單 #{$id}", [ 'order_id' => $id ] );
 		return [

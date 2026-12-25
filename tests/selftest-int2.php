@@ -32,6 +32,7 @@ use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCart\YSCartEnv;
 use YangSheep\MCP\Tools\YSCart\YSCartMedia;
 use YangSheep\MCP\Tools\YSCart\YSCartPack;
+use YangSheep\MCP\Tools\YSCart\YSCartSettingsMap;
 use YangSheep\MCP\Tools\YSCart\YSCartSettingsTools;
 
 $ys_i2_fail  = 0;
@@ -281,18 +282,17 @@ if ( class_exists( $ys_i2_lifecycle ) ) {
 		static function () use ( $ys_i2_rows ): bool {
 			$seen = 0;
 			foreach ( $ys_i2_rows as $row ) {
-				if ( ! isset( $row['provider'] ) ) {
+				$state = YSCartEnv::provider_for_page( (string) ( ( (array) YSCartSettingsMap::rule( (string) $row['section'] ) )['page'] ?? '' ) );
+				if ( null === $state ) {
 					continue;
 				}
 				++$seen;
-				$state = YSCartEnv::provider_for_page( (string) $row['page'] );
-				if ( null === $state || ! array_key_exists( 'available', $row ) || $row['available'] !== $state['enabled'] ) {
+				if ( ! array_key_exists( 'available', $row ) || $row['available'] !== $state['enabled'] ) {
 					echo '      不一致：' . wp_json_encode( $row ) . "\n";
 					return false;
 				}
-				// 金物流供應商在「金物流管理 → 供應商管理」啟用；電子發票供應商在「電子發票 → 發票供應商」。
-				$note = (string) ( $row['note'] ?? '' );
-				if ( false === $row['available'] && false === strpos( $note, '供應商管理' ) && false === strpos( $note, '發票供應商' ) ) {
+				// 1.5.0 起供應商總開關可以直接改：金物流在 section=providers，電子發票在 section=invoice_providers。
+				if ( false === $row['available'] && false === strpos( (string) ( $row['note'] ?? '' ), 'invoice' === $row['group'] ? 'section=invoice_providers' : 'section=providers' ) ) {
 					echo '      說明沒指到啟用位置：' . wp_json_encode( $row ) . "\n";
 					return false;
 				}
@@ -302,14 +302,14 @@ if ( class_exists( $ys_i2_lifecycle ) ) {
 	);
 	$ys_i2_disabled = '';
 	foreach ( $ys_i2_rows as $ys_i2_row ) {
-		if ( isset( $ys_i2_row['provider'] ) && false === ( $ys_i2_row['available'] ?? null ) ) {
+		if ( false === ( $ys_i2_row['available'] ?? null ) ) {
 			$ys_i2_disabled = (string) $ys_i2_row['section'];
 			break;
 		}
 	}
 	if ( '' !== $ys_i2_disabled ) {
 		$ys_i2_try(
-			"[2] 未啟用的供應商（{$ys_i2_disabled}）：settings-get 直接說明要先到供應商管理啟用，不開後台頁、不回 403",
+			"[2] 未啟用的供應商（{$ys_i2_disabled}）：settings-get 直接說明要先打開哪一個供應商開關，不開後台頁、不回 403",
 			static function () use ( $ys_i2_disabled, $ys_i2_code ): bool {
 				$sent = 0;
 				$cnt  = static function ( $pre ) use ( &$sent ) {
@@ -319,7 +319,7 @@ if ( class_exists( $ys_i2_lifecycle ) ) {
 				add_filter( 'pre_http_request', $cnt, 1 );
 				$r = YSCartSettingsTools::get( [ 'section' => $ys_i2_disabled ] );
 				remove_filter( 'pre_http_request', $cnt, 1 );
-				return 'ys_mcp_yscart_provider_disabled' === $ys_i2_code( $r ) && false !== strpos( $r->get_error_message(), '供應商管理' ) && 0 === $sent;
+				return 'ys_mcp_yscart_provider_disabled' === $ys_i2_code( $r ) && 1 === preg_match( '/section=(invoice_)?providers/', $r->get_error_message() ) && 0 === $sent;
 			}
 		);
 		$ys_i2_try( "[2] 未啟用的供應商（{$ys_i2_disabled}）：settings-update 驗證也擋", static fn() => 'ys_mcp_yscart_provider_disabled' === $ys_i2_code( YSCartSettingsTools::validate_update( [ 'section' => $ys_i2_disabled, 'changes' => [ 'x' => '1' ], 'expected' => [ 'x' => '0' ] ] ) ) );

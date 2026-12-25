@@ -77,7 +77,7 @@ final class YSOptionTools {
 			'exists'      => true,
 			'value'       => $masked,
 			'masked'      => YSSecretMasker::holds_mask( $masked ),
-			'writable'    => ! YSOptionGuard::is_write_blocked( $name ) && ! self::is_secret_option_name( $name ),
+			'writable'    => ! YSOptionGuard::is_write_blocked( $name ) && ! self::is_secret_option_name( $name ) && ! ( is_string( $masked ) && 0 === strpos( $masked, YSSecretMasker::MARK ) ),
 			'has_objects' => self::has_objects( $value ),
 		];
 	}
@@ -152,8 +152,9 @@ final class YSOptionTools {
 		if ( $exists && self::has_objects( $old ) ) {
 			return new \WP_Error( 'ys_mcp_option_has_objects', '「' . $name . '」存的是 PHP 物件，整份換掉會弄壞外掛，不能用 MCP 修改。' );
 		}
-		$old_secrets = $exists ? self::secret_paths( $old ) : [];
-		$new_secrets = self::secret_paths( $value );
+		$licence     = YSSecretMasker::is_licence_name( $name );
+		$old_secrets = $exists ? self::secret_paths( $old, '', 0, $licence ) : [];
+		$new_secrets = self::secret_paths( $value, '', 0, $licence );
 		if ( $old_secrets != $new_secrets ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- 陣列比對鍵值（順序不同不算改）
 			return new \WP_Error( 'ys_mcp_option_secret_fields', '這次修改會新增、改動或刪掉「' . $name . '」裡的密碼／金鑰類欄位（' . implode( '、', array_slice( array_unique( array_merge( array_keys( $old_secrets ), array_keys( $new_secrets ) ) ), 0, 5 ) ) . '），不能用 MCP 修改，請到後台處理。' );
 		}
@@ -267,23 +268,27 @@ final class YSOptionTools {
 	}
 
 	/**
-	 * 值裡秘密名稱欄位的路徑 => 值的雜湊。
+	 * 值裡秘密欄位的路徑 => 值的雜湊。哪些算秘密跟讀取時的遮蔽一致：名稱、一看格式就是金鑰的值、授權資料裡的授權碼。
 	 * 字串裡的 JSON／序列化值先解開再找（路徑標上 [json]／[serialized]），跳脫寫法（例如鍵名用 u005f 跳脫序列）改不掉。
 	 * 太深或序列化字串解不開時放一個無法對上的值（fail closed）。
 	 *
-	 * @param mixed  $value  值。
-	 * @param string $path   目前路徑。
-	 * @param int    $depth  深度。
+	 * @param mixed  $value   值。
+	 * @param string $path    目前路徑。
+	 * @param int    $depth   深度。
+	 * @param bool   $licence 在授權資料裡。
 	 * @return array<string, string>
 	 */
-	private static function secret_paths( $value, string $path = '', int $depth = 0 ): array {
+	private static function secret_paths( $value, string $path = '', int $depth = 0, bool $licence = false ): array {
 		if ( $depth > 64 ) {
 			return [ $path . '#too-deep' => bin2hex( random_bytes( 8 ) ) ]; // 每次都不同：前後一定對不上，拒絕寫入。
 		}
 		if ( is_string( $value ) ) {
+			if ( YSSecretMasker::is_secret_value( $value, $licence ) ) {
+				return [ '' === $path ? '整個值' : $path => hash( 'sha256', $value ) ];
+			}
 			[ $kind, $decoded ] = YSSecretMasker::decode_embedded( $value );
 			if ( 'json' === $kind || 'serialized' === $kind ) {
-				return self::secret_paths( $decoded, $path . '[' . $kind . ']', $depth + 1 );
+				return self::secret_paths( $decoded, $path . '[' . $kind . ']', $depth + 1, $licence );
 			}
 			if ( 'broken' === $kind ) {
 				return [ $path . '[broken]' => hash( 'sha256', $value ) ]; // 解不開就整串比對：沒改可以，改了就拒絕。
@@ -298,12 +303,13 @@ final class YSOptionTools {
 		}
 		$out = [];
 		foreach ( $value as $key => $item ) {
-			$here = '' === $path ? (string) $key : $path . '.' . $key;
-			if ( is_string( $key ) && YSSecretMasker::is_secret_name( $key ) ) {
+			$code = is_string( $key ) && YSSecretMasker::is_secret_value( $key, $licence ); // 金鑰、授權碼自己就是鍵：訊息裡不能印出來。
+			$here = ( '' === $path ? '' : $path . '.' ) . ( $code ? YSSecretMasker::mask_string( $key ) . ' ' . substr( hash( 'sha256', $key ), 0, 8 ) : $key );
+			if ( $code || ( is_string( $key ) && YSSecretMasker::is_secret_name( $key ) ) || YSSecretMasker::is_stored_key( $key, $item ) ) {
 				$out[ $here ] = hash( 'sha256', (string) maybe_serialize( $item ) );
 				continue;
 			}
-			$out += self::secret_paths( $item, $here, $depth + 1 );
+			$out += self::secret_paths( $item, $here, $depth + 1, $licence || ( is_string( $key ) && YSSecretMasker::is_licence_name( $key ) ) );
 		}
 		ksort( $out );
 		return $out;

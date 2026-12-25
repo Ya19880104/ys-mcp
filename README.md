@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.4.9（變更見 `CHANGELOG.md`）
+- 版本：1.5.0（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -124,7 +124,7 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 
 「OAuth 與進階設定」的「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開（UpdraftPlus 啟用時預設打開；設定存在 `ys_mcp_settings`）時，要核准的破壞性工具（含永遠要核准的工具）：
 
-- 建單時核准單預覽第一列寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」。沒有 UpdraftPlus 時破壞性工具的核准單改寫「這是破壞性操作，建議先備份資料庫。」，設定頁顯示「未安裝」並說明可以安裝。
+- 建單時核准單預覽第一列寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」。沒有 UpdraftPlus 時破壞性工具的核准單改寫「這是破壞性操作，建議先備份資料庫。」（改設定的工具不寫，1.5.0：核准單上有原來的值，再改回去就好），設定頁顯示「未安裝」並說明可以安裝。
 - 人按核准時（MCP 主控台、我的核准單、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；UpdraftPlus 自己有含資料庫的備份正在跑（排程或別人按的）就追蹤那一個、不再疊一個；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。同一時間只有一個請求能決定派工（資料庫鎖），拿不到鎖的不派工，下次重送再開始。
 - 備份在 WP-Cron 的行程裡跑，不佔請求：UpdraftPlus 的備份在呼叫它的行程裡跑完、中途不能中止、出錯時會結束行程，大的資料庫要好幾分鐘，放在 MCP 請求裡會讓 AI 客戶端逾時。排隊等網站排程開始最多等「備份逾時」的時間（至少 5 分鐘）；網站關掉 WP-Cron 時，設定卡提醒主機系統排程的間隔要短於這個時間。
 - AI 帶核准單號重送時，消耗核准單之前先看備份（讀寫分離時讀主庫）：好了就執行，稽核紀錄寫備份的工作 ID；還在跑就在請求裡最多等 20 秒（filter `ys_mcp_pre_backup_wait_seconds`，0～25），還沒好回 `approval_backup_running`、核准單不消耗；失敗或逾時（預設 30 分鐘，5～240）回 `approval_backup_failed`、不執行，核准單列表標「備份失敗」寫原因，按「重試備份」（或 `wp ys-mcp approval retry-backup <id>`）重新開始。消耗核准單的條件本身也包含備份狀態：先讀到「待核准」、讀完人才按核准的重送一樣回 `approval_backup_running`，不會沒備份就執行。
@@ -233,7 +233,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | core | 無（永遠註冊） | 100 | 網站概況、指引、站方說明（SKILLS）；自訂欄位（`fields-schema`／`-get`／`-update`：已註冊 meta、ACF、JetEngine meta box、模組宣告的欄位，1.4.0）；文章批次匯入（`posts-import-preview`、`posts-import`：分類、主圖與內文圖片下載、Rank Math、自訂欄位，1.4.0）；文章與頁面（含自訂類型、複製、排程、垃圾桶、永久刪除、精選圖片、meta、修訂版本、預覽連結）；區塊逐塊編輯（樂觀鎖）；媒體上傳（base64、公開網址）與管理；分類標籤；傳統選單與 Navigation；小工具（`widgets-list`、`widgets-changeset-draft`：只建自訂器草稿，區塊內容跑完整的區塊檢查；授權分組「改全站外觀」）；留言；使用者（建立與改角色永遠要核准、防提權）；網站設定；外掛與主題（啟用、停用、更新永遠要核准，不能安裝）；維護（物件快取、頁面快取單頁或整站清除、transient、排程、除錯記錄）；受控 REST 通道 |
 | module | 無（永遠註冊） | 9 | 自建模組自動學習：偵測、側寫、區塊真實範例、文件（唯讀）；模組設定的讀取與葉節點修改（永遠要核准）；模組資料表的結構與唯讀查詢（個資預設遮蔽）。沒有資料表寫入工具 |
 | ys-components | 無（永遠註冊，全部唯讀） | 8 | （舊版，已由 module 取代，保留給 0.1 的授權相容）站上 ys-* 外掛的區塊、短代碼、文章類型、樣板與檔案 |
-| yscart | YS CART 3.0 以上 | 最多 65 | 後台能做的都能做、動錢的不做：商品（含多規格、批次上架 `yscart-products-import`（每列可帶頁籤，1.4.0）、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；商店與金流物流設定（秘密與憑證不能寫，商店設定與折扣設定走白名單）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；ERP／POS API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
+| yscart | YS CART 3.0 以上 | 最多 65 | 後台能做的都能做、動錢的不做：商品（含多規格、批次上架 `yscart-products-import`（每列可帶頁籤，1.4.0）、庫存原子加減、上下架、複製、垃圾桶、永久刪除；金額位數照商店幣別）、分類、品牌；訂單狀態、備註、追蹤號、帳單收件資料、建物流單、補開發票；會員生日與等級；優惠券、折扣、加價購、購物金活動與規則、會員等級；後台每一個設定頁（1.5.0：供應商總開關、金流與物流設置、各家設定、發票、通知信、頁面對應、限制規則、Webhook、社群登入、附加外掛…；金鑰、密碼只看得到填了沒有，商店代號、匯款帳號只看得到後 4 碼，都不能改）；商品頁籤（全站與單一商品，YS CART 3.0.2 起）；自訂物流；API 金鑰中繼資料（唯讀，不能建立、輪替、看 secret；YS CART 有這個功能時）；add-on 白名單動作；報表、日誌、寄信紀錄、訂閱（唯讀）。YS CART 版本沒有對應功能、或內容權限、智慧搜尋 add-on 不在時少對應工具 |
 | ysmenu | YS MENU（API v1） | 3 | 狀態、設定、權限檢查（全部唯讀） |
 | woocommerce | WooCommerce | 22 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准；批次上架與匯入（1.4.0）：`woocommerce-products-import-preview`／`-import`（列資料，最多 50 列）、`-import-file`（CSV，背景分段）、`import-job-get`／`-cancel`、`products-bulk-status`；上架或改已上架商品只限網站管理員核准 |
 | elementor | Elementor | 13 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。動態標籤（`dynamic` 參數與 `elementor-dynamic-tags-list`：文章欄位、ACF、JetEngine；會執行程式或讀網址參數、使用者資料的標籤與資料來源不開放，1.4.0）；JetEngine listing 範本可編。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
@@ -353,7 +353,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 ### 給工具作者：驗證與預覽
 
 - ability 的 meta 可宣告 `ys_validate`（callable，參數是輸入，回 true 或 WP_Error）：開核准單前呼叫，不合法就不開單。執行時請自己再檢查一次。
-- filter `ys_mcp_approval_preview`（`$preview, $ability_name, $input, $ability`）回 `['summary' => '…', 'rows' => [['label' => '…', 'value' => '…', 'tone' => 'normal|warning|danger']], 'warnings' => ['…']]`，顯示在核准頁；自家工具用 meta `ys_preview`。
+- filter `ys_mcp_approval_preview`（`$preview, $ability_name, $input, $ability`）回 `['summary' => '…', 'rows' => [['label' => '…', 'value' => '…', 'tone' => 'normal|warning|danger']], 'warnings' => ['…'], 'notes' => ['…']]`，顯示在核准頁（warnings 是要先看的後果，notes 是灰字說明）；自家工具用 meta `ys_preview`。
 - ability 的 meta 可宣告 `ys_risk_when`（1.2.0）：依輸入升級風險，見上面「依輸入升級風險」。
 - 驗證與預覽都在唯讀守門裡執行：經過 `$wpdb` 的寫入查詢會被擋下並註記；失敗或丟例外不影響開單。
 
@@ -371,7 +371,7 @@ AI 連線時就看得到整站通用的說明清單，需要時用 `skill-get` �
 - 資料庫 `GET_LOCK`（結構化內容寫入鎖、AI 翻譯鎖）要在主庫上拿：裝了 HyperDB／LudicrousDB 這類讀寫分離的 drop-in 時，拿鎖與放鎖前呼叫 `send_reads_to_primaries()`（新版 LudicrousDB）或 `send_reads_to_masters()`（HyperDB、舊版 LudicrousDB），那個請求之後的讀取也都走主庫。兩個方法都沒有的讀寫分離 drop-in 不支援（鎖可能拿在讀庫上、擋不住同時寫入）。
 - `media-upload` 收 base64，受 MCP 請求大小限制（約 1 MB），大檔請用 `media-sideload`（公開網址）。
 - `media-sideload` 與 yscart 的圖片網址要 WordPress 用 cURL 傳輸、而且沒設 HTTP 代理（要鎖定與核對實際連線的 IP 防 DNS rebinding）；不符合時一律拒收，請改用 base64 或媒體庫 ID。
-- YS CART add-on 供應商（例如街口、PayNow、Giveme）沒在 YS CART 啟用時，YS CART 不產生它的設定頁，`yscart-settings-get` 會說明要先到「金物流管理 → 供應商管理」（電子發票是「電子發票 → 發票供應商」）啟用；MCP 不代為啟用。
+- YS CART 的供應商總開關關著時，YS CART 不產生它的設定頁，`yscart-settings-get` 回 `ys_mcp_yscart_provider_disabled`；先用 `providers`（電子發票是 `invoice_providers`）打開，1.5.0 起可以經 MCP 做。
 - YS CART 3.0.1～3.0.3 的後台訂單備註沒存進資料庫；`yscart-order-note-add` 讀回失敗時照實回報，要等 YS CART 修正。
 - Elementor 官方能力（1.2.0）：`elementor/publish-document` 發布的是綁定帳號自己的自動儲存（Elementor 的做法，不看時間新舊；比正式版舊的 YS MCP 拒發，`elementor_stale_autosave`），別人留下的待發布內容要那個人自己發布或捨棄；Elementor 的 MCP 沒有捨棄待發布內容的工具，要請使用者在編輯器處理。單一入口模式打開後，`request-media-upload` 給的上傳網址不能用。
 - 其他 MCP 端點的封鎖（受控 REST 通道的「路徑段 `mcp`／`mcp-` 開頭」、單一入口模式）是看路徑的盡力判斷：路徑有 `mcp` 段的一般路由也會被擋（例代稱剛好是 `mcp` 或 `mcp-` 開頭的範本），路徑裡沒有這種段的 MCP 伺服器擋不到（例 `/ai/v1/streamable-mcp`、`/acme/v1/agent`）。要完全只經 YS MCP，請停用或關掉其他 MCP 外掛的端點。
@@ -504,6 +504,10 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 - **公開網址下載**（`Core/YSMediaUploader`，core 與 yscart 共用）：網址只收 http／https、80／443 埠；主機解析後每個位址都要是公開位址；每一跳用 `http_api_curl` 把主機釘在檢查過的 IP（`CURLOPT_RESOLVE`，IPv4 優先），`requests-curl.after_request` 取 cURL 的 `primary_ip` 再核對；轉址自己跟（最多 3 跳）、每跳重驗；代理或非 cURL 傳輸一律拒收。下載後依內容判斷類型、拒程式與網頁檔，SVG 先淨化。
 - **區塊編輯**（`Core/YSBlockTools`）：讀樹時給每個區塊路徑與 `expected_hash`，寫入前比對、屬性依區塊 schema 驗證，存檔後讀回比對；重新序列化時空物件 `{}` 保持物件。
 - **YS CART 寫入**（`YSCart/`）：YS CART 後台的寫入多在後台頁私有 handler 裡，MCP 不重寫守門，改成「像店家在瀏覽器裡按儲存」：替綁定帳號建 300 秒的登入工作階段 → loopback 開後台頁 → 照瀏覽器規則解析表單（`YSCartForm`）→ 只改指定欄位、其他照頁面現值送回 → 跟轉址讀提示 → 銷毀工作階段（`YSCartAdminSession`、`YSCartAdmin`）。YS CART 3.0.5 起的操作結果是藏起來的 `data-ysca-operation-feedback` 標記，頁面上另印不帶框的一行（`ysca-notice-line`：紅字是錯誤，提醒與說明是同一種灰字，看不出差別），所以有沒有改到一律以讀回為準，YS CART 說的話只當原因附上（`YSCartFormOps::refused()`、`settled()`，1.4.8）：設定頁會只擋下其中一欄、其他照存，紅字與「設定已儲存」同時出現，這時回成功、沒改到的欄位寫在 `warnings`。頁面有 YS CART 的外框（`#ysca-admin`）時只收外框裡面的提示，WordPress 與別的外掛印在外面的不算。送出後逾時、斷線、伺服器回 5xx，或導到的頁面連不上、又沒辦法讀回確認，都回 `ys_mcp_yscart_uncertain`（YS CART 用 `wp_die()` 停下來、寫明沒有儲存的照它的話回 `ys_mcp_yscart_admin_die`）；`YSCartAdminSession::never_sent()` 確定沒有送出去的才回 `ys_mcp_yscart_loopback_failed`。有後台 REST 的功能走站內 `rest_do_request`（`YSCartRest`）。核准前的驗證與預覽不能開工作階段，只用站內讀取與 AI 帶來的 `expected` 值；執行時用表單現值再比對一次，不符就拒絕。訂單有沒有收到錢用 YS CART 自己的判斷（`YSOrderRefundEligibility::money_held()`、`YSDeferredCollection`；貨到付款與門市自取付款完成才算收到），已收款的不能直接取消、能不能移到垃圾桶（`YSOrderTrashService::admin_trash_plan()`）都在開核准單之前檢查（1.4.9）。工作階段帶 `ys_mcp_loopback` 標記，1.4.9 起另外帶 `ys_mcp_agent_id`、`ys_mcp_agent_name`（純文字，輸出時要跳脫），其他外掛的操作紀錄可以用它辨認是哪一個 AI 代理。庫存用 YS CART 與結帳同一組原子 SQL 加減。網站要能 loopback 連自己。
+- **YS CART 設定**（`YSCart/YSCartSettings*`，1.5.0）：
+  - `YSCartSettingsMap` 是區塊總表：在哪一頁、哪一張表單、哪些欄位不開放與原因；欄位本身不列名，以後台印出來的表單為準。`YSCartSettingsLocator` 找頁面與一頁裡有哪幾筆，`YSCartSettingsFields` 整理欄位的名稱、限制與選項，`YSCartFieldLimits` 做送出前的檢查，`YSCartSettingsForm` 送出與讀回比對，`YSCartSettingsCard` 與 `YSCartSettingsImpact` 組核准單。
+  - 按「儲存」時不是送出表單、由網頁程式呼叫 API 的頁（分潤、進階搜尋、限制規則、AI 設置、聊天按鈕），在 `YSCartAppForms` 各有一個類別把資料整理成同樣的欄位。一家一個開關的供應商與通知信在 `YSCartProviderTools`、`YSCartEmailTools`，按開關的規則共用 `YSCartToggles`。
+  - 核准前的驗證與預覽不能開後台工作階段，看不到表單，所以 `settings-get` 會把欄位的名稱與限制記在 `ys_mcp_cache` 表（`YSCartFormMemo`；金鑰與帳號不記），`settings-update` 照它檢查；沒有讀過就先要求讀一次。
 - **自建模組**（`Modules/`）：`YSModuleRegistrations` 收 `ys_mcp_register` 的註冊並逐項核對歸屬（`YSModuleRegistrar` 是交給模組的物件、`YSModuleOwnership` 由檔案位置判斷歸屬並記下文章類型是誰註冊的）；`YSModuleDetector` 判斷哪些是模組（有註冊的直接採用）；`YSModuleSource` 掃原始碼取識別字、前綴與檔案；`YSModuleRegistry` 組側寫（靜態部分快取 12 小時，簽章含版本、主檔修改時間、偵測結果與設定）；`YSModuleOptionGuard` 決定模組設定能不能改；`YSModuleOptionPatch` 做葉節點修改與 HMAC 雜湊；`YSModuleTableQuery` 組 prepare 過的唯讀查詢。
 - **核准與預覽**：破壞性或永遠要核准的工具都有 `ys_validate` 與 `ys_preview`，在唯讀守門（`YSReadOnlyGuard`）裡執行；核准單存完整輸入的雜湊，AI 用同一組參數加 `_ys_approval_id` 重送才執行。
 - **頁面快取**（`YSCachePurger`，1.1.0 起單頁或整站）：工具執行期間記下改到的文章與全站性變更（option、選單、分類、主題、小工具），結束時清。
@@ -532,6 +536,6 @@ GPL-2.0-or-later，全文見 `LICENSE`。Copyright (C) 2026 YANGSHEEP DESIGN。
 
 ## 測試（開發用，不在打包裡）
 
-- `tests/selftest*.php`：在 WordPress 裡跑（`wp eval-file`），純邏輯加自建自清的資料庫測項。`selftest-p3b` 要 WooCommerce 與 Elementor；`selftest-int2` 的模組設定實測要站上有含 `ys_` 陣列設定的自建模組；`selftest-content` 第 10 段要裝 ys-product-builder 1.32.0；`selftest-register` 在 `wp-content/plugins/` 建兩個暫時的測試外掛資料夾（`ysmcp03-regfx-*`），跑完刪掉；`selftest-store` 測資料存放（快取表、版本列、升級刪舊 wp_options 列、AI 翻譯鎖、解除安裝的表清單），會暫時拿掉設定表的版本列再跑升級；`selftest-console` 測 MCP 主控台（存取等級、設定儲存、管理動作規則、稽核、畫面與 CSV 不洩漏金鑰與參數），建 `ysmcp03-con-` 開頭的帳號與代理，結束時刪掉並還原設定。`selftest-110b` 測 UpdraftPlus 整合（沒裝 UpdraftPlus 時跳過實際備份的測項）；`selftest-110c` 測頁面快取的單頁與整站清除和 `cache-purge`，站上有 YS CACHE（有 `purgePage()` 的版本）時多跑第 7 段，用 YS CACHE 的全站與單頁世代值判斷清了哪些頁。
+- `tests/selftest*.php`：在 WordPress 裡跑（`wp eval-file`），純邏輯加自建自清的資料庫測項。`selftest-p3b` 要 WooCommerce 與 Elementor；`selftest-int2` 的模組設定實測要站上有含 `ys_` 陣列設定的自建模組；`selftest-content` 第 10 段要裝 ys-product-builder 1.32.0；`selftest-register` 在 `wp-content/plugins/` 建兩個暫時的測試外掛資料夾（`ysmcp03-regfx-*`），跑完刪掉；`selftest-store` 測資料存放（快取表、版本列、升級刪舊 wp_options 列、AI 翻譯鎖、解除安裝的表清單），會暫時拿掉設定表的版本列再跑升級；`selftest-console` 測 MCP 主控台（存取等級、設定儲存、管理動作規則、稽核、畫面與 CSV 不洩漏金鑰與參數），建 `ysmcp03-con-` 開頭的帳號與代理，結束時刪掉並還原設定。`selftest-110b` 測 UpdraftPlus 整合（沒裝 UpdraftPlus 時跳過實際備份的測項）；`selftest-110c` 測頁面快取的單頁與整站清除和 `cache-purge`，站上有 YS CACHE（有 `purgePage()` 的版本）時多跑第 7 段，用 YS CACHE 的全站與單頁世代值判斷清了哪些頁。`selftest-150` 測 YS CART 的設定工具（欄位、範圍、核准單、送出與讀回）；網站上有 YS CART 時多跑三段：把每一個設定頁讀一遍，確認回傳裡沒有存著的金鑰；改一個設定並改回來；建三條停用的限制規則（`ysmcp03`），照核准的流程改與刪，再刪掉。`selftest-150-orders` 測 YS CART 訂單改狀態、移到垃圾桶、永久刪除會被擋的情況，照網站上的 YS CART 版本判斷，自建的訂單（`YSMCP03150…`）做完刪掉。
 - `tests/w2-fixture.php`：yscart 實測的測試資料建立（setup、buyer）、前後快照（snapshot）、照標記清理（teardown）。
 - `tests/dev-smoke*.sh`：對測試站的端到端實測（curl＋ssh wp-cli），自建自清。站台網址、SSH 主機、管理員 ID 等用環境變數給（沒給就印出說明後結束，見各腳本開頭）。

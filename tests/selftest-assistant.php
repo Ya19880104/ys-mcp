@@ -180,6 +180,12 @@ try {
 	$ys_mcp_bot_user = $ys_mcp_back;
 	wp_set_current_user( 0 );
 
+	// ── 1b. 社群登入走 authenticate（第一個參數是帳號物件、密碼是空字串） ─────────
+	$ys_mcp_r = apply_filters( 'authenticate', $ys_mcp_bot_user, $ys_mcp_bot_user->user_login, '' );
+	$ys_mcp_check( '社群登入（沒有密碼）：專用帳號一樣擋', is_wp_error( $ys_mcp_r ) && 'ys_mcp_assistant_login' === $ys_mcp_r->get_error_code(), is_wp_error( $ys_mcp_r ) ? $ys_mcp_r->get_error_code() : '沒有擋' );
+	$ys_mcp_r = YSAssistantAccount::block_login( $ys_mcp_ed_user, $ys_mcp_ed_user->user_login, '' );
+	$ys_mcp_check( '社群登入（沒有密碼）：一般帳號原樣放行', $ys_mcp_r === $ys_mcp_ed_user );
+
 	// ── 2. determine_current_user：專用帳號身分不成立 ─────────
 	// 直接呼叫本外掛的濾鏡（最後順位）：前面核心的 cookie 驗證器在沒有 cookie 時會把傳入的 ID 換成 false，
 	// 整條濾鏡鏈的情況由 2b 帶 cookie 的測試涵蓋。

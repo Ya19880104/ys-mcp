@@ -681,7 +681,7 @@ try {
 			}
 		);
 		$t_try(
-			'[5] 會做的事照訂單從哪裡來：已出貨改取消不補庫存；待出貨改取消補庫存；異常改取消不補庫存、其他照退；推薦獎勵只有取消才收回；待付款改處理中才有付款完成那一套；已出貨沒有新竹物流那一句；付款失敗改取消只收回獎勵',
+			'[5] 會做的事照訂單從哪裡來：已出貨改取消不補庫存；待出貨改取消補庫存；異常改取消照 YS CART 版本（3.0.6 起補庫存）、其他照退；推薦獎勵只有取消才收回；待付款改處理中才有付款完成那一套；已出貨沒有新竹物流那一句；付款失敗改取消只收回獎勵',
 			static function () use ( $t_o, $t_cod, $t_json, $t_has ) {
 				$act = static fn( string $to, object $o ): string => implode( '｜', YSCartOrderTools::actions_for( $to, $o ) );
 				$a   = $act( 'cancelled', $t_cod( [ 'status' => 'shipped' ] ) );
@@ -693,8 +693,9 @@ try {
 				$g   = $act( 'shipped', $t_o() );
 				$h   = $act( 'completed', $t_cod( [ 'status' => 'shipped' ] ) );
 				$i   = $act( 'cancelled', $t_o( [ 'status' => 'failed', 'paid_at' => null ] ) );
+				$odd = is_callable( [ '\YangSheep\Ecommerce\Services\Order\YSOrderCancelService', 'view' ] ) ? [ '補回這張訂單扣掉的庫存' ] : [ '庫存不會補回', '待付款' ];
 				$ok  = $t_has( $a, [ '庫存不會自動補回', '推薦獎勵' ] ) && $t_has( $b, [ '補回這張訂單扣掉的庫存' ] ) && false === mb_strpos( $b, '不會自動補回' )
-					&& $t_has( $c, [ '庫存不會補回', '待付款', '退回這張訂單折抵的購物金', '推薦獎勵' ] ) && $t_has( $d, [ '補回這張訂單扣掉的庫存', '優惠券' ] ) && false === mb_strpos( $d, '推薦獎勵' )
+					&& $t_has( $c, array_merge( $odd, [ '退回這張訂單折抵的購物金', '推薦獎勵' ] ) ) && $t_has( $d, [ '補回這張訂單扣掉的庫存', '優惠券' ] ) && false === mb_strpos( $d, '推薦獎勵' )
 					&& $t_has( $e, [ '寫入付款時間', '購物金回饋', '會員等級' ] ) && false === mb_strpos( $f, '購物金回饋' ) && false === mb_strpos( $g, '新竹' ) && $t_has( $h, [ '數位內容權限' ] )
 					&& $t_has( $i, [ '推薦獎勵' ] ) && false === mb_strpos( $i, '購物金' ) && false === mb_strpos( $i, '庫存' );
 				return $ok ? true : $t_json( [ $a, $b, $c, $d, $e, $f, $g, $h, $i ] );
@@ -816,7 +817,7 @@ try {
 				$in   = [ 'order_id' => $id, 'status' => 'cancelled', 'expected_status' => 'abnormal' ];
 				$ok   = YSCartOrderTools::validate_status( $in );
 				$text = $t_text( YSCartOrderTools::preview_status( $in ) );
-				return true === $ok ? ( $t_has( $text, [ '付款：這張訂單有付款紀錄', '核對是不是收過錢', '庫存不會補回' ] ) ? true : $text ) : ( is_wp_error( $ok ) && 'ys_mcp_yscart_paid_order' === $ok->get_error_code() ? true : $t_dump( $ok ) );
+				return true === $ok ? ( $t_has( $text, [ '付款：這張訂單有付款紀錄', '核對是不是收過錢', is_callable( [ '\YangSheep\Ecommerce\Services\Order\YSOrderCancelService', 'view' ] ) ? '補回這張訂單扣掉的庫存' : '庫存不會補回' ] ) ? true : $text ) : ( is_wp_error( $ok ) && 'ys_mcp_yscart_paid_order' === $ok->get_error_code() ? true : $t_dump( $ok ) );
 			}
 		);
 		$t_try(

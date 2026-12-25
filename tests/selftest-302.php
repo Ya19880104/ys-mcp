@@ -34,6 +34,8 @@ use YangSheep\MCP\Tools\YSCart\YSCartOrderTools;
 use YangSheep\MCP\Tools\YSCart\YSCartPack;
 use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
 use YangSheep\MCP\Tools\YSCart\YSCartReadTools;
+use YangSheep\MCP\Tools\YSCart\YSCartSettingsGuard;
+use YangSheep\MCP\Tools\YSCart\YSCartSettingsMap;
 use YangSheep\MCP\Tools\YSCart\YSCartSettingsTools;
 use YangSheep\MCP\Tools\YSCart\YSCartShippingTools;
 use YangSheep\MCP\Tools\YSCart\YSCartTabTools;
@@ -62,76 +64,11 @@ $ys_302_say  = static function ( string $text ): void {
 	echo '      ' . $text . "\n";
 };
 
-// ═══════════════ A. 設定白名單 ═══════════════
+// ═══════════════ A. 設定（1.5.0 起後台頁上的欄位都能改，只擋列名的；規則本身在 selftest-150） ═══════════════
 
-$ys_302_try( '[A1] 結帳設定：訪客免 Email、轉帳等待天數、運送國家、購物車天數可以改', static function () use ( $ys_302_say ): bool {
-	foreach ( [ 'ys_ec_guest_email_optional', 'ys_ec_guest_checkout_enabled', 'bank_transfer_wait_days', 'ys_ec_shipping_countries[]', 'ys_ec_cart_guest_expiry_days', 'checkout_order_note', 'ys_ec_auto_complete_digital_orders' ] as $name ) {
-		$why = YSCartSettingsTools::field_write_error( 'store_checkout', $name );
-		if ( null !== $why ) {
-			$ys_302_say( "不該擋：{$name}（{$why}）" );
-			return false;
-		}
-	}
-	return true;
-} );
-$ys_302_try( '[A2] 結帳設定：付款對帳、AFTEE 強制台灣、不認得的欄位不能改', static function (): bool {
-	return null !== YSCartSettingsTools::field_write_error( 'store_checkout', 'payment_reconcile_before_timeout' )
-		&& null !== YSCartSettingsTools::field_write_error( 'store_checkout', 'payment_reconcile_max_holds' )
-		&& null !== YSCartSettingsTools::field_write_error( 'store_checkout', 'ys_ec_aftee_force_tw' )
-		&& null !== YSCartSettingsTools::field_write_error( 'store_checkout', 'ysmcp302_unknown' );
-} );
-$ys_302_try( '[A3] 基本設定：管理員信箱不能改、商店名稱可以改', static function (): bool {
-	return null !== YSCartSettingsTools::field_write_error( 'store_general', 'admin_email' )
-		&& null === YSCartSettingsTools::field_write_error( 'store_general', 'shop_name' );
-} );
-$ys_302_try( '[A4] 安全／進階／訂閱／多溫層分頁整頁只能讀（信任代理、速率限制、Turnstile、日誌、續扣）', static function () use ( $ys_302_say ): bool {
-	$cases = [
-		'store_security'     => [ 'ys_ec_trusted_proxies_admin', 'ys_ec_rate_limit_enabled', 'ys_ec_rl_max' ],
-		'store_advanced'     => [ 'turnstile_checkout_enabled', 'turnstile_order_lookup_enabled', 'log_level' ],
-		'store_subscription' => [ 'renewal_lead_days' ],
-		'store_temperature'  => [ 'ys_ec_cart_partition_capability' ],
-	];
-	foreach ( $cases as $key => $names ) {
-		foreach ( $names as $name ) {
-			if ( null === YSCartSettingsTools::field_write_error( $key, $name ) ) {
-				$ys_302_say( "沒擋：{$key} {$name}" );
-				return false;
-			}
-		}
-	}
-	return true;
-} );
-$ys_302_try( '[A5] 商品頁籤分頁不能用一般設定工具改，訊息指向專用工具', static function (): bool {
-	$why = (string) YSCartSettingsTools::field_write_error( 'store_product_tabs', 'ys_ec_global_tabs[d][active]' );
-	return '' !== $why && false !== strpos( $why, 'yscart-global-tabs-update' );
-} );
-$ys_302_try( '[A6] add-on 或新版加的不認得分頁預設只能讀', static function (): bool {
-	return null !== YSCartSettingsTools::field_write_error( 'store_ysmcp302addon', 'anything' );
-} );
-$ys_302_try( '[A7] 商店頁：篩選安全開關不能改、欄數可以改；生日：立即發放不能改、開關可以改', static function (): bool {
-	return null !== YSCartSettingsTools::field_write_error( 'store_shop', 'ys_ec_feature_filter_security' )
-		&& null === YSCartSettingsTools::field_write_error( 'store_shop', 'ys_ec_shop_columns' )
-		&& null !== YSCartSettingsTools::field_write_error( 'store_birthday', 'ys_ec_birthday_run_now' )
-		&& null === YSCartSettingsTools::field_write_error( 'store_birthday', 'birthday_enabled' );
-} );
-$ys_302_try( '[A8] 隱私與條款：會員刪除處置不能改、連結可以改；樣式色票可以改', static function (): bool {
-	return null !== YSCartSettingsTools::field_write_error( 'store_legal', 'ys_ec_account_deletion_mode' )
-		&& null === YSCartSettingsTools::field_write_error( 'store_legal', 'privacy_policy_url' )
-		&& null === YSCartSettingsTools::field_write_error( 'store_style', 'fe_primary_color' );
-} );
-$ys_302_try( '[A9] 折扣設定改白名單：取整、套用模式、門檻基準、贈品顯示可以改，其他不行', static function (): bool {
-	foreach ( [ 'price_rounding', 'discount_apply_mode', 'ys_discount_tier_badge_mode', 'discount_threshold_gift_all', 'discount_threshold_shipping_product', 'ys_ec_gift_checkout_card_title', 'ys_ec_gift_checkout_reminder' ] as $name ) {
-		if ( null !== YSCartSettingsTools::field_write_error( 'discount_settings', $name ) ) {
-			return false;
-		}
-	}
-	return null !== YSCartSettingsTools::field_write_error( 'discount_settings', 'ysmcp302_other' );
-} );
-
-// A10～A18：剩下六個設定區與樣式、搜尋分頁改成逐欄列名的白名單（欄位照 YS CART 3.0.2 eff23c61 的後台頁）。
 $ys_302_allow = static function ( string $key, array $names ) use ( $ys_302_say ): bool {
 	foreach ( $names as $name ) {
-		$why = YSCartSettingsTools::field_write_error( $key, $name );
+		$why = YSCartSettingsMap::write_error( $key, $name );
 		if ( null !== $why ) {
 			$ys_302_say( "不該擋：{$key} {$name}（{$why}）" );
 			return false;
@@ -141,78 +78,95 @@ $ys_302_allow = static function ( string $key, array $names ) use ( $ys_302_say 
 };
 $ys_302_deny = static function ( string $key, array $names ) use ( $ys_302_say ): bool {
 	foreach ( $names as $name ) {
-		if ( null === YSCartSettingsTools::field_write_error( $key, $name ) ) {
+		if ( null === YSCartSettingsMap::write_error( $key, $name ) ) {
 			$ys_302_say( "沒擋：{$key} {$name}" );
 			return false;
 		}
 	}
 	return true;
 };
-$ys_302_val = static fn( string $key, string $name, $value, int $decimals = 0 ) => YSCartSettingsTools::value_error( $key, $name, $value, [ 'decimals' => $decimals, 'hosts' => [ 'shop.example.test' ] ] );
+/** 值本身能不能收（圖片、白牌的 Logo 與頁尾）；可以回 null。 */
+$ys_302_val = static fn( string $key, string $name, $value ): ?string => YSCartSettingsGuard::error( $key, $name, $value, [ 'shop.example.test' ] );
+/**
+ * 真的後台頁上的限制：讀那一區，再問每個值收不收（只檢查，不送出）。每筆 [ 欄位, 值, 收不收 ]；這個版本的頁面沒有的欄位跳過。
+ */
+$ys_302_limits = static function ( string $section, array $cases ) use ( $ys_302_say, $ys_302_code ): bool {
+	$got = YSCartSettingsTools::get( [ 'section' => $section ] );
+	if ( is_wp_error( $got ) ) {
+		$ys_302_say( $section . ' 讀不到：' . $got->get_error_message() );
+		return false;
+	}
+	$now  = array_column( $got['fields'], 'value', 'name' );
+	$seen = 0;
+	foreach ( $cases as [ $name, $value, $want ] ) {
+		if ( ! array_key_exists( $name, $now ) ) {
+			continue;
+		}
+		++$seen;
+		$r  = YSCartSettingsTools::validate_update(
+			[
+				'section'  => $section,
+				'changes'  => [ $name => $value ],
+				'expected' => [ $name => $now[ $name ] ],
+			]
+		);
+		$ok = true === $r || ( is_wp_error( $r ) && false !== mb_strpos( $r->get_error_message(), '現在就是這個值' ) );
+		if ( $ok !== $want ) {
+			$ys_302_say( ( $want ? '不該擋：' : '沒擋：' ) . "{$section} {$name} " . wp_json_encode( $value ) . ( is_wp_error( $r ) ? '（' . $r->get_error_message() . '）' : '' ) );
+			return false;
+		}
+	}
+	$ys_302_say( "{$section}：核對 {$seen}／" . count( $cases ) . ' 個值' );
+	return $seen > 0;
+};
 
-$ys_302_try( '[A10] 購物金設定：折抵條件、上限、階梯、有效天數、到期提醒、推薦獎勵可以改；nonce 與不認得的欄位不行', static function () use ( $ys_302_allow, $ys_302_deny ): bool {
-	return $ys_302_allow( 'credit_settings', [ 'credit_enabled', 'credit_redeem_condition', 'credit_simple_cap', 'credit_simple_cap_type', 'credit_tiers_threshold[]', 'credit_tiers_cap[]', 'credit_tiers_cap_type[]', 'credit_tier_unlimited', 'credit_allow_custom_amount', 'credit_expire_days', 'credit_expiry_reminder_enabled', 'credit_expiry_reminder_days', 'referral_enabled', 'referral_referrer_reward', 'referral_referee_reward' ] )
-		&& $ys_302_deny( 'credit_settings', [ '_ys_ec_credit_settings_nonce', '_wp_http_referer', 'credit_redeem_tiers', 'credit_max_use_percent', 'ysmcp302_other' ] );
+$ys_302_try( '[A1] 結帳設定：訪客免 Email、轉帳等待天數、運送國家、購物車天數可以改', static fn(): bool => $ys_302_allow( 'store_checkout', [ 'ys_ec_guest_email_optional', 'ys_ec_guest_checkout_enabled', 'bank_transfer_wait_days', 'ys_ec_shipping_countries[]', 'ys_ec_cart_guest_expiry_days', 'checkout_order_note', 'ys_ec_auto_complete_digital_orders' ] ) );
+$ys_302_try( '[A2] 1.5.0 起也可以改：付款對帳、AFTEE 強制台灣、管理員信箱、安全、日誌、訂閱續扣、會員刪除處置、篩選安全開關', static function () use ( $ys_302_allow ): bool {
+	return $ys_302_allow( 'store_checkout', [ 'payment_reconcile_before_timeout', 'payment_reconcile_max_holds', 'ys_ec_aftee_force_tw' ] )
+		&& $ys_302_allow( 'store_general', [ 'admin_email', 'shop_name' ] )
+		&& $ys_302_allow( 'store_security', [ 'ys_ec_trusted_proxies_admin', 'ys_ec_rate_limit_enabled' ] )
+		&& $ys_302_allow( 'store_advanced', [ 'turnstile_checkout_enabled', 'log_level' ] )
+		&& $ys_302_allow( 'store_subscription', [ 'renewal_lead_days' ] )
+		&& $ys_302_allow( 'store_legal', [ 'ys_ec_account_deletion_mode', 'privacy_policy_url' ] )
+		&& $ys_302_allow( 'store_shop', [ 'ys_ec_feature_filter_security', 'ys_ec_shop_columns' ] );
 } );
-$ys_302_try( '[A11] 購物金金額照幣別位數、獎勵與天數要整數（不四捨五入）', static function () use ( $ys_302_val, $ys_302_say ): bool {
-	$bad  = [
-		[ 'credit_simple_cap', '10.5', 0 ],
-		[ 'credit_simple_cap', '10.555', 2 ],
-		[ 'credit_tiers_threshold[]', [ '100', '200.5' ], 0 ],
-		[ 'credit_tiers_cap[]', [ '1e1', '-5' ], 0 ],
-		[ 'referral_referrer_reward', '10.5', 2 ],
-		[ 'referral_referee_reward', 'abc', 0 ],
-		[ 'credit_expiry_reminder_days', '31', 0 ],
-		[ 'credit_expiry_reminder_days', '0', 0 ],
-		[ 'credit_expire_days', '1.5', 0 ],
-	];
-	$good = [
-		[ 'credit_simple_cap', '10', 0 ],
-		[ 'credit_simple_cap', '10.5', 2 ],
-		[ 'credit_simple_cap', '', 0 ],
-		[ 'credit_tiers_threshold[]', [ '0', '1000' ], 0 ],
-		[ 'credit_tiers_cap[]', [ '50', '' ], 0 ],
-		[ 'referral_referrer_reward', '100', 0 ],
-		[ 'credit_expiry_reminder_days', '30', 0 ],
-		[ 'credit_expire_days', '0', 0 ],
-		[ 'credit_enabled', true, 0 ],
-	];
-	foreach ( $bad as [ $name, $value, $dec ] ) {
-		if ( null === $ys_302_val( 'credit_settings', $name, $value, $dec ) ) {
-			$ys_302_say( "沒擋：{$name} " . wp_json_encode( $value ) . "（{$dec} 位）" );
-			return false;
-		}
-	}
-	foreach ( $good as [ $name, $value, $dec ] ) {
-		$err = $ys_302_val( 'credit_settings', $name, $value, $dec );
-		if ( null !== $err ) {
-			$ys_302_say( "不該擋：{$name} " . wp_json_encode( $value ) . '（' . $err->get_error_message() . '）' );
-			return false;
-		}
-	}
-	return true;
+$ys_302_try( '[A5] 商品頁籤分頁不能用一般設定工具改，訊息指向專用工具', static function (): bool {
+	return false !== strpos( (string) YSCartSettingsMap::write_error( 'store_product_tabs', 'ys_ec_global_tabs[d][active]' ), 'yscart-global-tabs-update' );
 } );
-$ys_302_try( '[A12] 列印設定：七個欄位可以改、轉址與 nonce 不行；暫存天數 1～90', static function () use ( $ys_302_allow, $ys_302_deny, $ys_302_val ): bool {
+$ys_302_try( '[A7] 生日：立即發放是一次性的動作，不能改；開關可以改', static fn(): bool => $ys_302_deny( 'store_birthday', [ 'ys_ec_birthday_run_now' ] ) && $ys_302_allow( 'store_birthday', [ 'birthday_enabled' ] ) );
+$ys_302_try( '[A9] 折扣設定：取整、套用模式、門檻基準、贈品顯示可以改', static fn(): bool => $ys_302_allow( 'discount_settings', [ 'price_rounding', 'discount_apply_mode', 'ys_discount_tier_badge_mode', 'discount_threshold_gift_all', 'discount_threshold_shipping_product', 'ys_ec_gift_checkout_card_title', 'ys_ec_gift_checkout_reminder' ] ) );
+$ys_302_try( '[A10] 購物金設定：折抵條件、上限、階梯、有效天數、到期提醒、推薦獎勵可以改', static fn(): bool => $ys_302_allow( 'credit_settings', [ 'credit_enabled', 'credit_redeem_condition', 'credit_simple_cap', 'credit_simple_cap_type', 'credit_tiers_threshold[]', 'credit_tiers_cap[]', 'credit_tiers_cap_type[]', 'credit_tier_unlimited', 'credit_allow_custom_amount', 'credit_expire_days', 'credit_expiry_reminder_enabled', 'credit_expiry_reminder_days', 'referral_enabled', 'referral_referrer_reward', 'referral_referee_reward' ] ) );
+$ys_302_try( '[A11] 購物金：看不懂的數字、超過後台範圍的天數不收；範圍內的收（照這個網站的後台頁）', static function () use ( $ys_302_limits ): bool {
+	return $ys_302_limits(
+		'credit_settings',
+		[
+			[ 'credit_simple_cap', '1e1', false ],
+			[ 'credit_simple_cap', '10', true ],
+			[ 'referral_referee_reward', 'abc', false ],
+			[ 'referral_referrer_reward', '100', true ],
+			[ 'credit_expiry_reminder_days', '31', false ],
+			[ 'credit_expiry_reminder_days', '0', false ],
+			[ 'credit_expiry_reminder_days', '30', true ],
+			[ 'credit_expire_days', '1.5', false ],
+			[ 'credit_expire_days', '365', true ],
+			[ 'credit_enabled', '好', false ],
+		]
+	);
+} );
+$ys_302_try( '[A12] 列印設定：七個欄位可以改；暫存天數 1～90（照這個網站的後台頁）', static function () use ( $ys_302_allow, $ys_302_limits ): bool {
 	return $ys_302_allow( 'print_settings', [ 'invoice_enabled', 'shipping_enabled', 'mark_status_on_print', 'print_mark_status', 'send_email_on_print', 'send_email_status', 'temp_retention_days' ] )
-		&& $ys_302_deny( 'print_settings', [ '_ys_ec_redirect', '_wpnonce', 'ysmcp302_other' ] )
-		&& null !== $ys_302_val( 'print_settings', 'temp_retention_days', '91' )
-		&& null !== $ys_302_val( 'print_settings', 'temp_retention_days', '0' )
-		&& null === $ys_302_val( 'print_settings', 'temp_retention_days', '7' );
+		&& $ys_302_limits( 'print_settings', [ [ 'temp_retention_days', '91', false ], [ 'temp_retention_days', '0', false ], [ 'temp_retention_days', '7', true ], [ 'print_mark_status', 'ysmcp302', false ] ] );
 } );
-$ys_302_try( '[A13] 進階介面：選單模式、儀表板導向、小工具顯示可以改；誰能切換原生介面、誰看得到小工具（權限類）不行；scope=self 時整頁不能經 MCP 存', static function () use ( $ys_302_allow, $ys_302_deny, $ys_302_val ): bool {
-	$why = (string) YSCartSettingsTools::field_write_error( 'advanced_ui', 'dashboard_widget_roles' );
+$ys_302_try( '[A13] 進階介面：選單模式、儀表板導向、小工具顯示可以改；誰能切換原生介面、誰看得到小工具（權限類）不行；scope=self 時整頁不能經 MCP 存', static function () use ( $ys_302_allow, $ys_302_deny ): bool {
 	return $ys_302_allow( 'advanced_ui', [ 'ys_ec_admin_menu_mode', 'admin_shell_redirect_dashboard', 'admin_shell_content_bridge_enabled', 'dashboard_widget_enabled', 'dashboard_widget_show_orders', 'dashboard_widget_show_sparkline', 'dashboard_widget_cache_ttl' ] )
-		&& $ys_302_deny( 'advanced_ui', [ 'admin_shell_wp_chrome_toggle_scope', 'admin_shell_wp_chrome_toggle_roles', 'admin_shell_wp_chrome_toggle_user_ids', 'dashboard_widget_roles', 'ys_ec_advanced_ui_nonce', 'ysmcp302_other' ] )
-		&& false !== strpos( $why, '權限' )
-		&& null !== $ys_302_val( 'advanced_ui', 'dashboard_widget_cache_ttl', '30' )
-		&& null === $ys_302_val( 'advanced_ui', 'dashboard_widget_cache_ttl', '300' )
-		&& null !== YSCartSettingsTools::advanced_ui_scope_error( 'self' )
-		&& null === YSCartSettingsTools::advanced_ui_scope_error( 'admins' )
-		&& null === YSCartSettingsTools::advanced_ui_scope_error( 'roles' );
+		&& $ys_302_deny( 'advanced_ui', [ 'admin_shell_wp_chrome_toggle_scope', 'admin_shell_wp_chrome_toggle_roles', 'admin_shell_wp_chrome_toggle_user_ids', 'dashboard_widget_roles' ] )
+		&& false !== strpos( (string) YSCartSettingsMap::write_error( 'advanced_ui', 'dashboard_widget_roles' ), '權限' )
+		&& null !== YSCartSettingsGuard::toggle_scope_error( 'self' )
+		&& null === YSCartSettingsGuard::toggle_scope_error( 'admins' )
+		&& null === YSCartSettingsGuard::toggle_scope_error( 'roles' );
 } );
-$ys_302_try( '[A14] 白牌：Logo 只收本站網址、頁尾文字不收會自動載入外部資源的標籤、頭像開關可以改；轉址與標記欄不行', static function () use ( $ys_302_allow, $ys_302_deny, $ys_302_val ): bool {
-	return $ys_302_allow( 'whitelabel', [ 'logo_url', 'footer_text', 'show_avatar' ] )
-		&& $ys_302_deny( 'whitelabel', [ '_ys_ec_redirect', 'show_avatar_present', '_wpnonce', 'ysmcp302_other' ] )
+$ys_302_try( '[A14] 白牌：Logo 只收本站網址、頁尾文字不收會自動載入外部資源的標籤', static function () use ( $ys_302_allow, $ys_302_val ): bool {
+	return $ys_302_allow( 'whitelabel', [ 'logo_url', 'footer_text' ] )
 		&& null === $ys_302_val( 'whitelabel', 'logo_url', '' )
 		&& null === $ys_302_val( 'whitelabel', 'logo_url', 'https://shop.example.test/wp-content/uploads/logo.png' )
 		&& null !== $ys_302_val( 'whitelabel', 'logo_url', 'https://tracker.example.net/pixel.png' )
@@ -223,33 +177,20 @@ $ys_302_try( '[A14] 白牌：Logo 只收本站網址、頁尾文字不收會自�
 		&& null !== $ys_302_val( 'whitelabel', 'footer_text', '<span style="background:url(https://tracker.example.net/p.gif)">x</span>' )
 		&& null !== $ys_302_val( 'whitelabel', 'footer_text', '<iframe src="https://x.example.net"></iframe>' );
 } );
-$ys_302_try( '[A15] 內容權限只開放閱讀追蹤；多溫層卡片標籤只開放 card_tags；options.php 與 REST 表單的系統欄不行', static function () use ( $ys_302_allow, $ys_302_deny ): bool {
-	return $ys_302_allow( 'content_access', [ 'ys_ca_read_tracking_enabled' ] )
-		&& $ys_302_deny( 'content_access', [ 'option_page', 'action', '_wpnonce', '_wp_http_referer', 'ys_ca_ysmcp302' ] )
-		&& $ys_302_allow( 'mt_display', [ 'card_tags' ] )
-		&& $ys_302_deny( 'mt_display', [ '_wpnonce', 'policy_enabled', 'ysmcp302_other' ] );
-} );
-$ys_302_try( '[A16] 樣式分頁逐欄列名：17 個色票與登入頁外觀可以改；_hex 文字欄與新的 fe_ 欄位不行', static function () use ( $ys_302_allow, $ys_302_deny ): bool {
+$ys_302_try( '[A15] 內容權限的閱讀追蹤、多溫層的卡片標籤可以改', static fn(): bool => $ys_302_allow( 'content_access', [ 'ys_ca_read_tracking_enabled' ] ) && $ys_302_allow( 'mt_display', [ 'card_tags' ] ) );
+$ys_302_try( '[A16] 樣式分頁：17 個色票與登入頁外觀可以改；色票旁邊的 _hex 文字欄不行，說明要改哪一個', static function () use ( $ys_302_allow, $ys_302_deny ): bool {
 	$colors = [ 'fe_primary_color', 'fe_primary_dark', 'fe_primary_light', 'fe_primary_bg', 'fe_btn_color', 'fe_btn_hover', 'fe_card_bg', 'fe_text_color', 'fe_text_muted', 'fe_border_color', 'fe_link_color', 'fe_success_color', 'fe_warning_color', 'fe_danger_color', 'fe_heading_color', 'fe_price_color', 'fe_sale_badge_color' ];
 	return $ys_302_allow( 'store_style', array_merge( $colors, [ 'ys_ec_login_appearance' ] ) )
-		&& $ys_302_deny( 'store_style', [ 'fe_primary_color_hex', 'fe_sale_badge_color_hex', 'fe_ysmcp302_new', 'fe_' ] )
-		&& false !== strpos( (string) YSCartSettingsTools::field_write_error( 'store_style', 'fe_primary_color_hex' ), 'fe_primary_color' );
+		&& $ys_302_deny( 'store_style', [ 'fe_primary_color_hex', 'fe_sale_badge_color_hex' ] )
+		&& false !== strpos( (string) YSCartSettingsMap::write_error( 'store_style', 'fe_primary_color_hex' ), 'fe_primary_color' );
 } );
-$ys_302_try( '[A17] 搜尋分頁逐欄列名：15 個欄位可以改、新的 ys_ec_search_ 欄位不行；快取秒數 0 或 30～3600', static function () use ( $ys_302_allow, $ys_302_deny, $ys_302_val ): bool {
+$ys_302_try( '[A17] 搜尋分頁：15 個欄位可以改；快取秒數照後台頁的範圍', static function () use ( $ys_302_allow, $ys_302_limits ): bool {
 	return $ys_302_allow( 'store_search', [ 'ys_ec_search_scopes[]', 'ys_ec_search_custom_post_types[]', 'ys_ec_search_excluded_ids', 'ys_ec_search_excluded_slugs', 'ys_ec_search_cache_ttl', 'ys_ec_search_fuzzy_enabled', 'ys_ec_search_placeholder', 'ys_ec_search_keywords', 'ys_ec_search_keyword_mode', 'ys_ec_search_mega_enabled', 'ys_ec_sidebar_show_counts', 'ys_ec_search_button_bg', 'ys_ec_search_button_text', 'ys_ec_search_border_color', 'ys_ec_search_accent_color' ] )
-		&& $ys_302_deny( 'store_search', [ 'ys_ec_search_ysmcp302_new', 'ys_ec_search_rate_limit', 'ys_ec_search_scopes' ] )
-		&& null !== $ys_302_val( 'store_search', 'ys_ec_search_cache_ttl', '10' )
-		&& null !== $ys_302_val( 'store_search', 'ys_ec_search_cache_ttl', '3601' )
-		&& null === $ys_302_val( 'store_search', 'ys_ec_search_cache_ttl', '0' )
-		&& null === $ys_302_val( 'store_search', 'ys_ec_search_cache_ttl', '300' );
+		&& $ys_302_limits( 'store_search', [ [ 'ys_ec_search_cache_ttl', '3601', false ], [ 'ys_ec_search_cache_ttl', '300', true ], [ 'ys_ec_search_button_bg', 'red', false ], [ 'ys_ec_search_button_bg', '#123456', true ] ] );
 } );
-$ys_302_try( '[A18] 每個設定區塊都是白名單：不認得的欄位一律擋（沒有列欄位的區塊整個只能讀）', static function () use ( $ys_302_deny ): bool {
-	foreach ( [ 'discount_settings', 'credit_settings', 'invoice_settings', 'print_settings', 'advanced_ui', 'whitelabel', 'payment_setup', 'shipping_enabled', 'shipping_cod', 'payuni', 'shopline', 'ecpay', 'newebpay', 'jkopay', 'paynow', 'hct', 'giveme', 'shipping_date', 'content_access', 'mt_policy', 'mt_display' ] as $key ) {
-		if ( ! $ys_302_deny( $key, [ 'ysmcp302_unknown_field' ] ) ) {
-			return false;
-		}
-	}
-	return true;
+$ys_302_try( '[A18] 頁面上沒有的欄位一律不收，說得出是哪一個', static function () use ( $ys_302_code ): bool {
+	$r = YSCartSettingsTools::validate_update( [ 'section' => 'print_settings', 'changes' => [ 'ysmcp302_unknown' => '1' ], 'expected' => [ 'ysmcp302_unknown' => '0' ] ] );
+	return 'ys_mcp_yscart_field_missing' === $ys_302_code( $r ) && false !== strpos( $r->get_error_message(), 'ysmcp302_unknown' );
 } );
 
 // ═══════════════ B. 全站商品頁籤 ═══════════════
@@ -649,14 +590,16 @@ $ys_302_try( '[H6] status 回商店幣別、金額位數與 3.0.2 功能', stati
 	$s = YSCartReadTools::status();
 	return isset( $s['currency'], $s['money_decimals'], $s['features'] ) && is_array( $s['features'] ) && array_key_exists( 'product_tabs', $s['features'] ) && array_key_exists( 'api_keys', $s['features'] );
 } );
-$ys_302_try( '[H7] 設定區塊列表：商店設定分頁帶可改欄位說明，唯讀分頁標明', static function (): bool {
-	$rows = YSCartSettingsTools::sections()['sections'] ?? [];
-	foreach ( $rows as $row ) {
-		if ( 0 === strpos( (string) $row['section'], 'store_' ) && '' === (string) ( $row['note'] ?? '' ) ) {
+$ys_302_try( '[H7] 設定區塊列表：每個商店設定分頁都有名稱與類別；整頁不能改的寫出原因；另外有不開放的清單', static function (): bool {
+	$all  = YSCartSettingsTools::sections();
+	$rows = array_column( $all['sections'] ?? [], null, 'section' );
+	foreach ( $rows as $key => $row ) {
+		if ( '' === (string) ( $row['label'] ?? '' ) || '' === (string) ( $row['group'] ?? '' ) ) {
 			return false;
 		}
 	}
-	return [] !== $rows;
+	return isset( $rows['store_general'], $rows['store_checkout'] ) && ( ! isset( $rows['store_product_tabs'] ) || false !== strpos( (string) $rows['store_product_tabs']['note'], 'yscart-global-tabs-update' ) )
+		&& '' !== (string) ( $all['rules'] ?? '' ) && [] !== (array) ( $all['not_open'] ?? [] );
 } );
 
 // ═══════════════ I. 安全補強 ═══════════════
@@ -769,26 +712,17 @@ $ys_302_try( '[I8] 整個外掛 src：出現 getMessage() 的每一行都是寫 
 	}
 	return $seen > 5;
 } );
-$ys_302_try( '[I9] 物流設置的鍵：固定的逐鍵列名（PayUni 宅配加價三個子鍵）、物流方式鍵照 YS CART 的 ID 規則嚴格比對，有站上清單時還要是這個站的物流方式', static function () use ( $ys_302_say ): bool {
-	$sec = 'shipping_enabled';
-	foreach ( [ 'shipping_enabled[]', 'shipping_base_fee[ys_ec_payuni_ship_home]', 'shipping_free_threshold[custom_%e5%ae%85%e9%85%8d]', 'shipping_description[ys.ec:cvs-711]', 'shipping_description_hidden[x]', 'shipping_payuni_home_surcharges[island_surcharge]', 'shipping_payuni_home_surcharges[weight_surcharge_threshold]', 'shipping_payuni_home_surcharges[weight_surcharge_per_kg]' ] as $name ) {
-		if ( null !== YSCartSettingsTools::field_write_error( $sec, $name ) ) {
-			$ys_302_say( "不該擋：{$name}" );
-			return false;
-		}
+$ys_302_try( '[I9] 物流設置：這個網站沒有的物流方式，運費欄位與啟用清單都不收', static function () use ( $ys_302_code, $ys_302_say ): bool {
+	$got = YSCartSettingsTools::get( [ 'section' => 'shipping_enabled' ] );
+	$now = is_array( $got ) ? array_column( $got['fields'], 'value', 'name' ) : [];
+	if ( ! isset( $now['shipping_enabled[]'] ) ) {
+		$ys_302_say( '物流設置讀不到：' . ( is_wp_error( $got ) ? $got->get_error_message() : '沒有啟用清單' ) );
+		return false;
 	}
-	foreach ( [ 'shipping_payuni_home_surcharges', 'shipping_payuni_home_surcharges[other]', 'shipping_payuni_home_surcharges[island_surcharge][x]', 'shipping_base_fee[]', 'shipping_base_fee[a b]', 'shipping_base_fee[%zz]', 'shipping_base_fee[' . str_repeat( 'a', 51 ) . ']', 'shipping_base_fee[x][y]', 'shipping_auto_create_label', 'shipping_base_fee_x[x]', 'shipping_description_fields', 'shipping_free_threshold[x' ] as $name ) {
-		if ( null === YSCartSettingsTools::field_write_error( $sec, $name ) ) {
-			$ys_302_say( "沒擋：{$name}" );
-			return false;
-		}
-	}
-	$ctx = [ 'shipping_ids' => [ 'ys_ec_payuni_ship_home', 'custom_a' ] ];
-	$err = static fn( string $name, $value, array $c ): bool => null !== YSCartSettingsTools::value_error( $sec, $name, $value, $c );
-	return $err( 'shipping_base_fee[custom_b]', '10', $ctx ) && ! $err( 'shipping_base_fee[custom_a]', '10', $ctx )
-		&& $err( 'shipping_enabled[]', [ 'custom_a', 'zzz' ], $ctx ) && ! $err( 'shipping_enabled[]', [ 'custom_a' ], $ctx )
-		&& ! $err( 'shipping_payuni_home_surcharges[island_surcharge]', '30', $ctx )
-		&& $err( 'shipping_enabled[]', [ 'a b' ], [] ) && ! $err( 'shipping_enabled[]', [ 'custom_b' ], [] ) && ! $err( 'shipping_base_fee[custom_b]', '10', [] );
+	$try = static fn( string $name, $value, $old ): string => $ys_302_code( YSCartSettingsTools::validate_update( [ 'section' => 'shipping_enabled', 'changes' => [ $name => $value ], 'expected' => [ $name => $old ] ] ) );
+	return 'ys_mcp_yscart_field_missing' === $try( 'shipping_base_fee[ysmcp302_none]', '10', '0' )
+		&& 'ys_mcp_yscart_field_missing' === $try( 'shipping_base_fee[a b]', '10', '0' )
+		&& 'ys_mcp_yscart_bad_value' === $try( 'shipping_enabled[]', array_merge( (array) $now['shipping_enabled[]'], [ 'ysmcp302_none' ] ), $now['shipping_enabled[]'] );
 } );
 
 // ═══════════════ I 續. 白牌照 YS CART 存的值檢查；連結去向照瀏覽器的解析 ═══════════════
@@ -796,8 +730,8 @@ $ys_302_try( '[I9] 物流設置的鍵：固定的逐鍵列名（PayUni 宅配加
 $ys_302_try( '[I10] 白牌 Logo、頁尾文字不是字串（陣列、null、數字）一律拒絕，單元素陣列也不行', static function () use ( $ys_302_val, $ys_302_say ): bool {
 	foreach ( [ [ 'logo_url', [ '//evil.example.net/p.gif' ] ], [ 'logo_url', [ 'https://shop.example.test/wp-content/uploads/logo.png' ] ], [ 'logo_url', null ], [ 'logo_url', 12 ], [ 'footer_text', [ '<img src=x>' ] ], [ 'footer_text', [ '本店' ] ], [ 'footer_text', null ] ] as [ $name, $value ] ) {
 		$e = $ys_302_val( 'whitelabel', $name, $value );
-		if ( null === $e || 'ys_mcp_invalid_input' !== $e->get_error_code() ) {
-			$ys_302_say( "沒擋或代碼不對：{$name} " . wp_json_encode( $value ) );
+		if ( null === $e ) {
+			$ys_302_say( "沒擋：{$name} " . wp_json_encode( $value ) );
 			return false;
 		}
 	}
@@ -814,7 +748,7 @@ $ys_302_try( '[I11] Logo：空白、控制字元、引號、反斜線、角括�
 	foreach ( [ '', '/wp-content/uploads/logo.png', 'https://shop.example.test/wp-content/uploads/2026/11/logo.png?ver=2' ] as $url ) {
 		$e = $ys_302_val( 'whitelabel', 'logo_url', $url );
 		if ( null !== $e ) {
-			$ys_302_say( '不該擋：' . wp_json_encode( $url ) . '：' . $e->get_error_message() );
+			$ys_302_say( '不該擋：' . wp_json_encode( $url ) . '：' . $e );
 			return false;
 		}
 	}
@@ -829,7 +763,7 @@ $ys_302_try( '[I12] 頁尾文字：控制字元一律拒絕（<i\x01mg、u\x01rl
 	}
 	$e = $ys_302_val( 'whitelabel', 'footer_text', "第一行\n第二行\t<a href=\"https://shop.example.test/\">本店</a>\r\n" );
 	if ( null !== $e ) {
-		$ys_302_say( '不該擋：' . $e->get_error_message() );
+		$ys_302_say( '不該擋：' . $e );
 		return false;
 	}
 	return true;

@@ -350,7 +350,7 @@ final class YSModuleOptionTools {
 				return YSSecretMasker::mask_string( is_scalar( $value ) ? (string) $value : '' );
 			}
 		}
-		return YSSecretMasker::mask_value( $value );
+		return YSSecretMasker::is_stored_key( end( $path ), $value ) ? YSSecretMasker::mask_string( (string) $value ) : YSSecretMasker::mask( YSModuleOptionPatch::in_licence( $path ) ? 'license' : 'option', $value );
 	}
 
 	/**

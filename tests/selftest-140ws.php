@@ -423,6 +423,8 @@ try {
 	$t_ok( '[W2] README 寫明 MySQL 5.7.5／MariaDB 10.0.2 以上', false !== strpos( $readme, 'MySQL 5.7.5' ) && false !== strpos( $readme, 'MariaDB 10.0.2' ) );
 
 	/* ───── W4 背景工作中斷那一列的訊息 ───── */
+	// 不排進背景：別的程序（Action Scheduler 的非同步執行）會搶在下面擺好中斷的樣子之前把工作跑完。
+	$t_add( 'pre_as_enqueue_async_action', static fn( $pre, $hook ) => YSImportJobs::HOOK_RUN === $hook ? 0 : $pre, 10, 2 );
 	$map  = [
 		'sku'   => 'sku',
 		'name'  => 'name',

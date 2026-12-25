@@ -26,29 +26,6 @@ final class YSCartEnv {
 	public const PAGE_MEMBERS  = 'ys-ec-members';
 	public const PAGE_INVOICES = 'ys-ec-invoices';
 
-	/**
-	 * 已知的 add-on：版本常數 => [ 名稱, 本包為它提供的工具, 沒有工具的原因 ]。
-	 */
-	private const ADDONS = [
-		'YS_CA_VERSION'                 => [ 'ys-cart-content-access', [ 'content-access-packages-list', 'addon-read', 'addon-write', 'settings-get' ], '' ],
-		'YS_SMART_SEARCH_VERSION'       => [ 'ys-cart-smart-search', [ 'smart-search-stats', 'addon-read', 'addon-write' ], '清除搜尋紀錄不提供' ],
-		'YS_AFF_VERSION'                => [ 'ys-cart-affiliate', [ 'addon-read', 'addon-write' ], '佣金核可駁回、撥款核可已付駁回不提供（動錢）' ],
-		'YS_AB_VERSION'                 => [ 'ys-cart-audiobooks', [], '這一版未提供' ],
-		'YS_QUICKBUY_VERSION'           => [ 'ys-cart-quickbuy', [], '這一版未提供' ],
-		'YS_CART_HCT_VERSION'           => [ 'ys-cart-hct', [ 'settings-get' ], '出貨頁的取號叫車不提供（會建真實託運單）；憑證不回傳不能改' ],
-		'YS_MT_VERSION'                 => [ 'ys-cart-multi-temperature', [ 'addon-read', 'addon-write', 'settings-get' ], 'Webhook 設定與測試不提供（含秘密、打外部網址）' ],
-		'YS_CART_SHIPPING_DATE_VERSION' => [ 'ys-cart-shipping-date', [ 'settings-get' ], '' ],
-		'YS_CART_ECPAY_VERSION'         => [ 'ys-cart-ecpay', [ 'settings-get' ], '只開放非憑證設定；不動錢、不建物流單' ],
-		'YS_CART_NEWEBPAY_VERSION'      => [ 'ys-cart-newebpay', [ 'settings-get' ], '只開放非憑證設定；不動錢' ],
-		'YS_CART_JKOPAY_VERSION'        => [ 'ys-cart-jkopay', [ 'settings-get' ], '只開放非憑證設定；不動錢' ],
-		'YS_CART_PAYNOW_VERSION'        => [ 'ys-cart-paynow', [ 'settings-get' ], '只開放非憑證設定；不動錢、不建物流單' ],
-		'YS_GIVEME_EINVOICE_VERSION'    => [ 'ys-cart-giveme-einvoice', [ 'settings-get' ], '只開放非憑證設定；發票開立走 yscart-order-invoice-issue' ],
-		'YS_SMILEPAY_VERSION'           => [ 'ys-cart-smilepay-einvoice', [], '這一版未提供設定工具；發票由 invoices-list 讀取' ],
-		'YS_CART_BLOCKSY_VERSION'       => [ 'ys-cart-blocksy', [], '主題整合，設定在外觀自訂器' ],
-		'YS_CW_VERSION'                 => [ 'ys-cart-watermark', [], '浮水印欄位不開放（product-update 的 fields 只收白名單，拿不準的一律不開放）；請到商品編輯頁設定' ],
-		'YS_CWCI_VERSION'               => [ 'ys-cart-woocommerce-import', [], '匯入是一次性維運動作，不給 AI' ],
-	];
-
 	/* ───────────── 依賴 ───────────── */
 
 	/** YS CART 3.x 是否在。 */
@@ -78,65 +55,6 @@ final class YSCartEnv {
 		return method_exists( '\YangSheep\Ecommerce\Models\YSProduct', 'update' )
 			&& method_exists( '\YangSheep\Ecommerce\Models\YSProduct', 'take_catalog_failure' )
 			&& class_exists( '\YangSheep\Ecommerce\Services\Projection\YSCatalogMutationUncertain' );
-	}
-
-	/**
-	 * 啟用中的 add-on。
-	 *
-	 * @return array<int, array<string, mixed>>
-	 */
-	public static function active_addons(): array {
-		$out = [];
-		foreach ( self::ADDONS as $constant => [ $name, $tools, $reason ] ) {
-			if ( ! defined( $constant ) ) {
-				continue;
-			}
-			$available = [];
-			foreach ( $tools as $action ) {
-				if ( 'content-access-packages-list' === $action && self::content_access_available() ) {
-					$available[] = 'ys-mcp/yscart-' . $action;
-				}
-				if ( 'smart-search-stats' === $action && self::smart_search_available() ) {
-					$available[] = 'ys-mcp/yscart-' . $action;
-				}
-				if ( ! in_array( $action, [ 'content-access-packages-list', 'smart-search-stats' ], true ) ) {
-					$available[] = 'ys-mcp/yscart-' . $action;
-				}
-			}
-			$row = [
-				'name'      => $name,
-				'version'   => (string) constant( $constant ),
-				'mcp_tools' => $available,
-			];
-			if ( '' !== $reason ) {
-				$row['note'] = $reason;
-			}
-			if ( 'YS_CART_HCT_VERSION' === $constant ) {
-				$row['status'] = self::hct_status();
-			}
-			$out[] = $row;
-		}
-		return $out;
-	}
-
-	/**
-	 * 新竹物流 add-on 的可用狀態（只讀它公開的判斷）。
-	 *
-	 * @return array<string, bool>|null
-	 */
-	private static function hct_status(): ?array {
-		$class = '\YangSheep\YSCartHct\Support\Operability';
-		if ( ! class_exists( $class ) ) {
-			return null;
-		}
-		try {
-			return [
-				'provider_enabled'   => method_exists( $class, 'is_provider_enabled' ) ? (bool) $class::is_provider_enabled() : false,
-				'capability_enabled' => method_exists( $class, 'is_capability_enabled' ) ? (bool) $class::is_capability_enabled() : false,
-			];
-		} catch ( \Throwable $e ) {
-			return null;
-		}
 	}
 
 	/* ───────────── 權限 ───────────── */

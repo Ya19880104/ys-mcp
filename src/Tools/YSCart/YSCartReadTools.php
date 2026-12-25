@@ -18,6 +18,7 @@ use YangSheep\Ecommerce\Models\YSCustomer;
 use YangSheep\Ecommerce\Models\YSInvoice;
 use YangSheep\Ecommerce\Models\YSOrder;
 use YangSheep\Ecommerce\Models\YSProduct;
+use YangSheep\MCP\Database\YSQueryErrors;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -129,7 +130,7 @@ final class YSCartReadTools {
 	 * @return array<string, mixed>
 	 */
 	public static function status( $input = null ): array {
-		unset( $input );
+		$todos  = is_array( $input ) && ! empty( $input['todos'] ) ? YSCartModules::todos() : null;
 		$writes = [
 			'product-content-update' => YSCartEnv::product_writes_available(),
 			'product-price-update'   => YSCartEnv::product_writes_available(),
@@ -145,14 +146,15 @@ final class YSCartReadTools {
 				'custom_shipping' => YSCartShippingTools::available(),
 				'api_keys'        => YSCartApiKeyTools::available(),
 			],
-			'addons'                => YSCartEnv::active_addons(),
+			'license'               => YSCartModules::license(),
+			'addons'                => YSCartModules::all(),
 			'order_statuses'        => YSOrder::get_all_statuses(),
 			'product_types'         => YSProduct::get_type_labels(),
 			'product_statuses'      => YSProduct::get_status_labels(),
 			'write_tools_available' => $writes,
 			'write_path'            => '商品、訂單、會員、優惠、設定、add-on 的寫入一律走 YS CART 後台自己的表單或後台 REST（以綁定帳號身分），YS CART 的驗證、鎖、hook 照常生效；詳見 guides/yscart。',
-			'never_provided'        => '退款、請款、扣款、刷卡、取消付款；已付款訂單的「取消訂單…」（退款並取消、只取消不退款）；購物金與紅利的手動發放、扣回、調整；分潤佣金與撥款的核可；訂閱的取消、跳過、改排程、換卡、手動續扣：MCP 一律不做，請使用者到 YS CART 後台操作。金流物流的金鑰與憑證、銀行轉帳的帳戶資料不回傳、不能改。ERP／POS API 金鑰只讀中繼資料，不建立、不輪替、不暫停或撤銷，也不回 secret。',
-		];
+			'never_provided'        => '退款、請款、扣款、刷卡、取消付款；已付款訂單的「取消訂單…」（退款並取消、只取消不退款）；購物金與紅利的手動發放、扣回、調整；分潤佣金與撥款的核可；訂閱的取消、跳過、改排程、換卡、手動續扣：MCP 一律不做，請使用者到 YS CART 後台操作。金流、物流、發票的金鑰與商店代號、銀行轉帳的帳戶不能改（金鑰只看得到填了沒有，其他只看得到後 4 碼）。API 金鑰只讀中繼資料，不建立、不輪替、不暫停或撤銷，也不回 secret。',
+		] + ( null === $todos ? [] : [ 'todos' => is_wp_error( $todos ) ? '讀不到待處理事項：' . $todos->get_error_message() : $todos ] );
 	}
 
 	/* ───────────── 2. products-list ───────────── */
@@ -670,30 +672,39 @@ final class YSCartReadTools {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function get_customer( $input = null ) {
-		$input    = is_array( $input ) ? $input : [];
-		$customer = null;
-		if ( isset( $input['customer_id'] ) && (int) $input['customer_id'] > 0 ) {
-			$customer = YSCustomer::find( (int) $input['customer_id'] );
-		} elseif ( isset( $input['email'] ) && is_email( (string) $input['email'] ) ) {
-			$customer = YSCustomer::find_by_email( (string) $input['email'] );
-		} else {
+		$input = is_array( $input ) ? $input : [];
+		$cid   = (int) ( $input['customer_id'] ?? 0 );
+		$email = (string) ( $input['email'] ?? '' );
+		if ( $cid <= 0 && ! is_email( $email ) ) {
 			return new \WP_Error( 'ys_mcp_yscart_bad_input', '請給 customer_id 或有效的 email。' );
 		}
-		if ( ! $customer ) {
+		[ $read, $broken ] = YSQueryErrors::watch(
+			static function () use ( $cid, $email ): array {
+				$customer = $cid > 0 ? YSCustomer::find( $cid ) : YSCustomer::find_by_email( $email );
+				if ( ! $customer ) {
+					return [];
+				}
+				$credit  = '\YangSheep\Ecommerce\Handlers\YSCreditHandler';
+				$balance = null;
+				try {
+					$balance = class_exists( $credit ) && method_exists( $credit, 'get_available_balance_static' ) ? YSCartEnv::money( $credit::get_available_balance_static( (int) $customer->id ) ) : null;
+				} catch ( \Throwable $e ) {
+					$balance = null;
+				}
+				return [ $customer, YSCustomer::get_order_stats( (int) $customer->id ), $balance ];
+			}
+		);
+		// 資料庫讀不到時，YS CART 當作沒有這位會員、消費與購物金是 0：要說讀不到。
+		if ( $broken ) {
+			return new \WP_Error( 'ys_mcp_yscart_uncertain', '讀這位會員的資料時資料庫沒有正常回覆，這次沒有讀到（不是沒有這位會員，也不是沒有購物金）。請再讀一次；一直出現請網站管理員檢查資料庫。' );
+		}
+		if ( [] === $read ) {
 			return new \WP_Error( 'ys_mcp_yscart_not_found', '找不到這個會員。' );
 		}
-		$pii   = true === ( $input['include_pii'] ?? false );
-		$id    = (int) $customer->id;
-		$stats = YSCustomer::get_order_stats( $id );
+		[ $customer, $stats, $balance ] = $read;
 
-		$balance = null;
-		if ( class_exists( '\YangSheep\Ecommerce\Handlers\YSCreditHandler' ) && method_exists( '\YangSheep\Ecommerce\Handlers\YSCreditHandler', 'get_available_balance_static' ) ) {
-			try {
-				$balance = YSCartEnv::money( \YangSheep\Ecommerce\Handlers\YSCreditHandler::get_available_balance_static( $id ) );
-			} catch ( \Throwable $e ) {
-				$balance = null;
-			}
-		}
+		$pii = true === ( $input['include_pii'] ?? false );
+		$id  = (int) $customer->id;
 
 		$out = [
 			'id'              => $id,

@@ -346,7 +346,7 @@ final class YSWooImportFields {
 			if ( 'row' === $rule || 'computed' === $rule ) {
 				$plan['notes'][] = $text . ( 'row' === $rule ? '照這一列寫。' : '用算出的寫。' );
 			} else {
-				$errors[] = $text . '要照這一列給的請加 on_price_conflict: "row"，要用算出的請加 on_price_conflict: "computed"（不確定就先問使用者要照哪邊）。';
+				$errors[] = $text . '要照這一列給的請加 on_price_conflict: "row"，要用算出的請加 on_price_conflict: "computed"（看不出來就先問使用者要照哪邊）。';
 			}
 		}
 		return $props;
