@@ -3,7 +3,7 @@
  * selftest-160-cards.php 用的表單：六種優惠的後台編輯頁，只留測試要用的欄位（欄位名、標題、選項的寫法跟 YS CART 一樣）
  *
  * 用法：$html = ( require 'promotion-forms.php' )( 種類, [ 欄位名 => 現值 ], 是不是新增頁 )。
- * 底線開頭的是另外的安排：_rules、_items 每一列的值，_types 多幾種折扣類型，_more 多幾個商品，_cats 多幾個分類。
+ * 底線開頭的是另外的安排：_rules、_items 每一列的值，_types 多幾種折扣類型，_more 多幾個商品，_cats 多幾個分類，_scopes 多品牌、混合兩種適用範圍與指定規格。
  *
  * @package YangSheep\MCP
  */
@@ -49,9 +49,9 @@ return static function ( string $kind, array $set = [], bool $new = false ): str
 			. $box( '折扣類型', $pick( 'discount_type', [ 'fixed' => '固定金額', 'percent' => '百分比', 'free_shipping' => '免運' ], 'fixed' ) )
 			. $field( 'number', 'discount_value', '折扣值*', '0', '折 100% 等於免費。' ) . $field( 'number', 'min_amount', '最低消費金額', '0' ) . $field( 'number', 'max_discount', '折扣上限' )
 			. $many( 'product_ids[]', '指定商品', $products, '不勾選 = 適用所有商品' ) . $many( 'tier_ids[]', '限定會員等級', $tiers ) . $on( 'is_active', '啟用優惠券', true )
-			. $period( 'valid_from', 'valid_to' ) . $on( 'show_in_center', '在領券中心公開顯示' )
+			. $period( 'valid_from', 'valid_to', [ 'relative_days' => '領取後 N 天 <small>每位顧客各自計算</small>' ] ) . $field( 'number', 'valid_days', '領取後可用天數' ) . $field( 'datetime-local', 'valid_until', '最晚到期' ) . $on( 'show_in_center', '在領券中心公開顯示' )
 			. $box( '領取方式', $pick( 'claim_method', [ 'direct' => '直接領取', 'code' => '輸碼領取', 'link' => '連結領取' ], 'direct' ) )
-			. $field( 'text', 'claim_code', '領取碼' ) . $field( 'number', 'max_claims', '最大領取數' ) . $field( 'datetime-local', 'claim_start', '領取開始' ),
+			. $field( 'text', 'claim_code', '領取碼' ) . $field( 'number', 'max_claims', '最大領取數' ) . $field( 'datetime-local', 'claim_start', '領取開始' ) . $field( 'datetime-local', 'claim_end', '領取結束' ),
 		'discount'       => static function () use ( $field, $input, $box, $pick, $radio, $many, $on, $cell, $period, $products, $cats, $tiers, $value ): string {
 			$rule = static fn( string $i, array $v ): string => $cell( 'number', "rules[{$i}][threshold_amount]", '門檻金額', $v[0] ?? '' ) . $cell( 'number', "rules[{$i}][threshold_qty]", '門檻數量', $v[1] ?? '' )
 				. $pick( "rules[{$i}][discount_method]", [ 'fixed' => '固定金額', 'percent' => '百分比' ], $v[2] ?? 'fixed', ' aria-label="折扣方式"' ) . $cell( 'number', "rules[{$i}][discount_value]", '折扣值', $v[3] ?? '' )
@@ -74,9 +74,9 @@ return static function ( string $kind, array $set = [], bool $new = false ): str
 				. $radio( 'gift_mode', '贈送方式', [ 'cheapest' => '最低價免費', 'pick_one' => '自選贈品', 'tiered' => '階梯贈品' ], 'cheapest' ) . $field( 'number', 'free_qty', '免費件數', '1' )
 				. $nth( '0', [ '1', 'none', '0' ] ) . $nth( '1', [ '2', 'percent', '15' ] )
 				. $group( 0, '2', '2' ) . $group( 1, '1', '1' )
-				. $rows . $box( '適用範圍', $pick( 'apply_scope', [ 'all' => '全部商品', 'products' => '指定商品', 'categories' => '指定分類' ], 'all' ) ) . $field( 'number', 'priority', '優先順序', '10', '越小越優先' )
+				. $rows . $box( '適用範圍', $pick( 'apply_scope', [ 'all' => '全部商品', 'products' => '指定商品', 'categories' => '指定分類' ] + ( $value( '_scopes' ) ? [ 'brands' => '指定品牌', 'mixed' => '指定商品與分類' ] : [] ), 'all' ) ) . $field( 'number', 'priority', '優先順序', '10', '越小越優先' )
 				. $field( 'number', 'max_uses_per_customer', '每位顧客累計可享用次數', '0', '付款前即預留。', ' disabled' )
-				. $many( 'apply_product_ids[]', '指定商品', $products ) . $many( 'apply_category_ids[]', '指定分類', $cats ) . $many( 'tier_ids[]', '限定會員等級', $tiers )
+				. ( $value( '_scopes' ) ? $many( 'apply_brand_ids[]', '指定品牌', [ 5 => '好茶' ] ) . $many( 'apply_variant_ids[]', '指定規格', [ 12 => '白色' ] ) : '' ) . $many( 'apply_product_ids[]', '指定商品', $products ) . $many( 'apply_category_ids[]', '指定分類', $cats ) . $many( 'tier_ids[]', '限定會員等級', $tiers )
 				. $period( 'start_at', 'end_at', [ 'recurring' => '每月循環 <small>每月特定日期區間生效</small>' ] ) . $input( 'hidden', 'schedule_mode', 'once' )
 				. $field( 'number', 'schedule_day_from', '每月起始日', '1' ) . $field( 'number', 'schedule_day_to', '每月結束日', '5' )
 				. '<template>' . $rule( '__i__', [] ) . '</template><template>' . $bxgy( '__i__' ) . '</template><template>' . $nth( '__i__', [ '__n__', 'percent', '0' ] ) . '</template>';
@@ -102,7 +102,7 @@ return static function ( string $kind, array $set = [], bool $new = false ): str
 			. $field( 'number', 'expire_days', '入帳後有效天數', '90', '0＝依全域購物金有效天數；全域也為 0 才永久。' ) . $field( 'number', 'priority', '優先順序', '0' ) . $many( 'member_tier_ids[]', '限定會員等級', $tiers ) . $period( 'start_at', 'end_at' ),
 		'member_tier'    => static fn(): string => $input( 'hidden', 'sort_order', '1' ) . $field( 'text', 'name', '等級名稱*', '金卡' ) . $input( 'hidden', 'icon_url' ) . $on( 'is_active', '啟用', true )
 			. $box( '升級計算方式', $pick( 'upgrade_type', [ 'period_total' => '期間累計消費', 'all_time' => '歷史累計消費' ], 'all_time' ) ) . $field( 'number', 'upgrade_amount', '升級門檻金額 *', '5000' )
-			. $box( '計算方式', $pick( 'upgrade_period_type', [ 'months' => '回溯月數', 'fixed_dates' => '指定起迄日期' ], 'months' ) ) . $field( 'number', 'upgrade_period_months', '回溯期間', '12' ) . $field( 'date', 'upgrade_period_start', '起始日期' )
+			. $box( '計算方式', $pick( 'upgrade_period_type', [ 'months' => '回溯月數', 'fixed_dates' => '指定起迄日期' ], 'months' ) ) . $field( 'number', 'upgrade_period_months', '回溯期間', '12' ) . $field( 'date', 'upgrade_period_start', '起始日期' ) . $field( 'date', 'upgrade_period_end', '結束日期' )
 			. $box( '有效期類型', $pick( 'duration_type', [ 'permanent' => '永久', 'period' => '指定時長', 'fixed_date' => '指定到期日' ], 'permanent' ) ) . $field( 'number', 'duration_months', '有效時間', '12' )
 			. '<label for="unit">有效時間</label>' . $pick( 'duration_unit', [ 'days' => '天', 'months' => '月', 'years' => '年' ], 'months', ' id="unit"' ) . $field( 'date', 'duration_fixed_date', '到期日' )
 			. $on( 'renew_enabled', '啟用自動續約', true ) . $box( '續約方式', $pick( 'renew_type', [ 'amount' => '消費金額達標', 'orders' => '訂單數量達標' ], 'amount' ) ) . $field( 'number', 'renew_amount', '續約消費門檻' ) . $field( 'number', 'renew_order_count', '續約訂單數量' )

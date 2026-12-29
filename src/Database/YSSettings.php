@@ -40,12 +40,15 @@ final class YSSettings {
 		'console_access'       => \YangSheep\MCP\Policy\YSConsoleAccess::DEFAULT_CONFIG,
 		// 1.1.0：破壞性操作核准後、執行前先用 UpdraftPlus 備份資料庫（YSPreBackup）；UpdraftPlus 沒啟用時不作用。
 		'updraft_pre_backup'             => 1,
+		'updraft_pre_backup_always'      => 1, // 1.7.0：「永遠要核准、但不是破壞性」的操作也先備份；關掉就只備份破壞性的
 		'updraft_reuse_minutes'          => 10, // 這麼多分鐘內完成過資料庫備份就引用那一次（0～1440；0＝每次都重新備份）
 		'updraft_backup_timeout_minutes' => 30, // 備份超過這麼多分鐘還沒完成就算失敗、不執行（5～240）
 		// 1.2.0：單一入口模式（YSSingleEntry）：擋掉其他 MCP 端點、MCP 代理與 Abilities API 的執行端點，AI 只能經 YS MCP。預設關。
 		'single_entry'                   => 0,
 		// 1.6.0：管理員開放給 AI 的自訂欄位（YSOpenFieldList；MCP 系統設定 → 自訂欄位）。
 		'open_fields'                    => [],
+		// 1.7.0：成功註冊過的自建模組（前綴、永不開放的表、工具的核准等級、AI 連線有沒有收到；YSModuleMemory 自己維護，不是給人填的）。
+		'module_memory'                  => [],
 	];
 
 	/**
@@ -161,6 +164,8 @@ final class YSSettings {
 				return self::sanitize_origins( is_string( $value ) ? $value : '' );
 			case 'oauth_redirect_hosts':
 				return implode( "\n", \YangSheep\MCP\OAuth\YSRedirectUriPolicy::parse_host_list( is_string( $value ) ? $value : '' ) );
+			case 'module_memory':
+				return \YangSheep\MCP\Tools\Modules\YSModuleMemory::normalize( $value );
 			case 'module_allowlist':
 			case 'module_blocklist':
 				return self::sanitize_lines( is_string( $value ) ? $value : '', '/^[a-z0-9][a-z0-9_.\-]{0,119}$/', true );
@@ -181,6 +186,7 @@ final class YSSettings {
 			case 'open_fields':
 				return \YangSheep\MCP\Fields\YSOpenFieldList::normalize( $value );
 			case 'updraft_pre_backup':
+			case 'updraft_pre_backup_always':
 			case 'single_entry':
 				return absint( $value ) ? 1 : 0;
 			case 'updraft_reuse_minutes':

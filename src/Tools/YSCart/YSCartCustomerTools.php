@@ -243,6 +243,11 @@ final class YSCartCustomerTools {
 		$cid      = (int) ( $input['customer_id'] ?? 0 );
 		$birthday = (string) ( $input['birthday'] ?? '' );
 		$reason   = trim( (string) ( $input['reason'] ?? '' ) );
+		foreach ( [ 'birthday', 'expected_birthday' ] as $name ) {
+			if ( YSCartMaskedInput::is_customer_mask( $input[ $name ] ?? '' ) ) {
+				return YSCartMaskedInput::customer_error( $name, 'kind=member、id=' . $cid ); // 1.7.0
+			}
+		}
 		if ( $cid <= 0 || ( '' !== $birthday && ! YSCartEnv::valid_date( $birthday ) ) ) {
 			return new \WP_Error( 'ys_mcp_invalid_input', '要給 customer_id 與 birthday（YYYY-MM-DD；空字串＝清除）。' );
 		}

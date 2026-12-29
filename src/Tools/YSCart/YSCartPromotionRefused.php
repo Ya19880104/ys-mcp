@@ -5,9 +5,10 @@
  * - 優惠券折固定金額、這個網站的幣別不收小數（3.0.6 起：小數位數多於 YSPriceHelper::input_decimals() 就拒絕；3.0.5.1 照收，不擋）。
  * - 基本折扣選「每件折」，折扣上限又跟折扣值一樣（YSDiscountAdminPolicy::apply_simple_fixed_scope()）。
  * - 紅配綠有選分類或商品的少於兩組（YSDiscountAdminPolicy::normalize()）。
+ * - 折扣的適用範圍選了指定的，卻一個都沒選（YSDiscountAdmin::handle_save()；品牌在 YSDiscountAdminPolicy::normalize()）：原本就這樣、這次只改別的也存不進去。
  * - 購物金事件規則的有效天數空白或超過 365000（YSCreditRuleFields::prepare()）。
  * - 購物金活動換了類型，沒有一起給新類型的那一格：後台原本鎖著、不會送出（YSCreditCampaignFields::prepare()）；倍率空白或 0。
- * 後四種 3.0.5.1、3.0.6 一樣。tests/selftest-160-cards.php 的 G6、G7 拿網站上那一版核對；看不出來的（那個版本沒有那一欄、問不到幣別）不擋。
+ * 後五種 3.0.5.1、3.0.6 一樣（指定規格 3.0.6 才有）。tests/selftest-160-cards.php 的 G6、G7、M18 拿網站上那一版核對；看不出來的（那個版本沒有那一欄、問不到幣別）不擋。
  *
  * @package YangSheep\MCP\Tools\YSCart
  */
@@ -23,6 +24,17 @@ final class YSCartPromotionRefused {
 
 	/** 紅配綠一組裡的條件：分類、商品，選其中一種就算一組。 */
 	private const GROUP = '/^cross_groups\[([^\[\]]+)\]\[(?:category_ids|product_ids)\]\[\]$/D';
+
+	/** 適用範圍 => 至少要有一格選了東西。 */
+	private const SCOPES = [
+		'products'   => [ 'apply_product_ids[]' ],
+		'categories' => [ 'apply_category_ids[]' ],
+		'brands'     => [ 'apply_brand_ids[]' ],
+		'mixed'      => [ 'apply_product_ids[]', 'apply_category_ids[]', 'apply_brand_ids[]' ],
+	];
+
+	/** 只選指定規格算不算有選（3.0.6 起的免運活動）。 */
+	private const VARIANTS = [ '\YangSheep\Ecommerce\Services\Discount\YSDiscountAdminPolicy', 'variant_scope_in_use' ];
 
 	/** YS CART 購物金活動每種類型用哪一格、事件規則有哪幾種。 */
 	private const CREDIT_TYPES  = '\YangSheep\Ecommerce\Services\Credit\YSCreditCampaignFields::BY_TYPE';
@@ -48,7 +60,7 @@ final class YSCartPromotionRefused {
 		if ( in_array( $kind, [ 'credit_campaign', 'credit_rule' ], true ) ) {
 			return self::expiry( $kind, $changes, $now, $fields ) ?? self::amount( $changes, $old, $now, $fields, $create );
 		}
-		return 'discount' === $kind ? ( self::cap( $now, $fields ) ?? self::groups( $changes, $now, $fields ) ) : null;
+		return 'discount' === $kind ? ( self::cap( $now, $fields ) ?? self::groups( $changes, $now, $fields ) ?? self::scope( $changes, $now, $fields ) ) : null;
 	}
 
 	/**
@@ -133,6 +145,32 @@ final class YSCartPromotionRefused {
 			$need[] = implode( '或', array_map( static fn( $name ): string => '「' . self::label( $fields, (string) $name, '分類或商品' ) . "」（{$name}）", array_keys( $cells ) ) );
 		}
 		return new \WP_Error( 'ys_mcp_yscart_missing_value', '紅配綠至少要兩組，每一組都要選分類或商品；現在' . ( $have > 0 ? "只有 {$have} 組有選" : '每一組都還沒選' ) . '。' . ( [] === $need ? '' : '請給' . implode( '，還有', $need ) . '。' ) . '這次沒有送出。' );
+	}
+
+	/**
+	 * 適用範圍選了指定的，卻一個都沒選（只改別的欄位也一樣）；表單上看不到那幾格的不擋。
+	 *
+	 * @param array<string, mixed>                $changes 要送出的欄位；給 null 的算清空。
+	 * @param callable                            $now     改完的值。
+	 * @param array<string, array<string, mixed>> $fields  欄位說明。
+	 */
+	private static function scope( array $changes, callable $now, array $fields ): ?\WP_Error {
+		$scope = YSCartForm::scalar( $now( 'apply_scope' ) ?? '' );
+		$need  = self::SCOPES[ $scope ] ?? [];
+		if ( is_callable( self::VARIANTS ) && ( self::VARIANTS )( YSCartForm::scalar( $now( 'type' ) ?? '' ), $scope ) ) {
+			$need[] = 'apply_variant_ids[]';
+		}
+		$need   = array_values( array_filter( $need, static fn( string $name ): bool => isset( $fields[ $name ] ) ) );
+		$chosen = array_filter( $need, static fn( string $name ): bool => [] !== (array) ( array_key_exists( $name, $changes ) ? $changes[ $name ] : $now( $name ) ) );
+		if ( [] === $need || [] !== $chosen ) {
+			return null;
+		}
+		$ask  = array_map( static fn( string $name ): string => '「' . self::label( $fields, $name, '商品、分類或品牌' ) . "」（{$name}）", $need );
+		$last = array_pop( $ask );
+		$ask  = ( [] === $ask ? '' : implode( '、', $ask ) . '或' ) . $last;
+		$name = '「' . self::label( $fields, 'apply_scope', '適用範圍' ) . '」';
+		$is   = $fields['apply_scope']['names'] ?? [];
+		return new \WP_Error( 'ys_mcp_yscart_missing_value', "{$name}是「" . ( $is[ $scope ] ?? $scope ) . "」時，一定要選{$ask}，現在都沒有選，YS CART 不會存。請先問使用者要選哪些，同一次一起給（剛在後台選好的，先用 yscart-admin-form-get 重讀一次再送）；要全部商品都適用，就把{$name}（apply_scope）一起改成「" . ( $is['all'] ?? '全部商品' ) . '」（all）。這次沒有送出。' );
 	}
 
 	/**

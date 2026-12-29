@@ -29,6 +29,8 @@ use YangSheep\MCP\OAuth\YSClientRepository;
 use YangSheep\MCP\OAuth\YSOAuthAudit;
 use YangSheep\MCP\OAuth\YSTokenRepository;
 use YangSheep\MCP\Tools\Core\YSRestRoutes;
+use YangSheep\MCP\Tools\Modules\YSModuleMemory;
+use YangSheep\MCP\Tools\Modules\YSModuleRegistry;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 
 defined( 'ABSPATH' ) || exit;
@@ -62,6 +64,8 @@ final class YSAdminAjax {
 		'ys_mcp_assistant_delete'    => 'assistant_delete',
 		// 1.6.0：開放給 AI 的自訂欄位。
 		'ys_mcp_fields_save'         => 'fields_save',
+		// 1.7.0：註冊沒有生效的模組，改回自動偵測。
+		'ys_mcp_module_release'      => 'module_release',
 	];
 
 	/** nonce＋能力。 */
@@ -654,6 +658,11 @@ final class YSAdminAjax {
 			YSSettings::set( 'updraft_reuse_minutes', self::post_int( 'updraft_reuse_minutes' ) );
 			YSSettings::set( 'updraft_backup_timeout_minutes', self::post_int( 'updraft_backup_timeout_minutes' ) );
 		}
+		// 1.7.0：「永遠要核准、但不是破壞性」的要不要也先備份。表單沒有這個欄位時不動原值。
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() 已驗
+		if ( isset( $_POST['updraft_pre_backup_always'] ) ) {
+			YSSettings::set( 'updraft_pre_backup_always', self::post_int( 'updraft_pre_backup_always' ) );
+		}
 		// 1.2.0：單一入口模式。表單沒有這個欄位時不動原值。
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() 已驗
 		if ( isset( $_POST['single_entry'] ) ) {
@@ -806,6 +815,18 @@ final class YSAdminAjax {
 			self::fail( $saved );
 		}
 		wp_send_json_success( [ 'message' => $saved ] );
+	}
+
+	/** 註冊沒有生效的模組（1.7.0）：step=detect 改回自動偵測、step=clear 清掉留著的限制（YSModuleMemory）。 */
+	public static function module_release(): void {
+		self::guard();
+		$step = 'clear' === self::post_text( 'step' ) ? 'clear' : 'detect';
+		$done = YSModuleMemory::release( self::post_text( 'module' ), $step );
+		if ( is_wp_error( $done ) ) {
+			self::fail( $done );
+		}
+		YSModuleRegistry::reset();
+		wp_send_json_success( [ 'message' => 'clear' === $step ? '已清掉保留的限制。' : '已改回自動偵測。' ] );
 	}
 
 	/** 快速建立：最高權限 MCP（要勾警告確認）。 */

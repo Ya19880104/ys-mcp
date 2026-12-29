@@ -427,7 +427,7 @@ final class YSCartPack extends YSAbstractPack {
 		/* ── 通用表單讀取 ── */
 		$t['admin-form-get'] = [
 			'label'        => '讀取 YS CART 後台表單',
-			'description'  => '讀一張 YS CART 後台表單的全部欄位與現值：商品（product）、訂單詳情的各張表單（order＋section）、會員（member），以及優惠券、折扣、加價購、購物金活動與規則、會員等級、分類、品牌。秘密欄位不回值、憑證遮蔽。要改某筆資料前先用它看欄位名與現值，把現值放進寫入工具的 expected。id 給 0＝新增表單（看新增時有哪些欄位）。',
+			'description'  => '讀一張 YS CART 後台表單的全部欄位與現值：商品（product）、訂單詳情的各張表單（order＋section）、會員（member），以及優惠券、折扣、加價購、購物金活動與規則、會員等級、分類、品牌。秘密欄位不回值、憑證遮蔽；訂單（section=address、customer_info）與會員的顧客個資預設遮蔽，要看才帶 include_pii=true。要改某筆資料前先用它看欄位名與現值，把現值放進寫入工具的 expected（遮過的不能放，也不能寫回）。id 給 0＝新增表單（看新增時有哪些欄位）。',
 			'risk'         => YSAbilityPolicy::RISK_READ,
 			'capability'   => 'manage_options',
 			'input_schema' => $obj(
@@ -436,6 +436,7 @@ final class YSCartPack extends YSAbstractPack {
 					'id'          => [ 'type' => 'integer', 'minimum' => 0, 'default' => 0 ],
 					'section'     => [ 'type' => 'string', 'enum' => [ 'status', 'note', 'shipping', 'address', 'customer_info' ], 'description' => 'kind=order 時：哪一張表單。' ],
 					'max_choices' => [ 'type' => 'integer', 'minimum' => 5, 'maximum' => 500, 'default' => 60, 'description' => '每個下拉選單最多列幾個選項。' ],
+					'include_pii' => $pii, // 1.7.0
 				],
 				[ 'kind' ]
 			),
@@ -674,7 +675,7 @@ final class YSCartPack extends YSAbstractPack {
 		];
 		$t['order-customer-update'] = [
 			'label'           => '修改訂單帳單或收件資料',
-			'description'     => '修改訂單的帳單與收件欄位（billing_*、shipping_*；後台詳情頁的地址表單）。欄位名用 yscart-admin-form-get kind=order section=address 查。已付款或已出貨的訂單，或改收件人、姓名、email、電話（未付款也一樣），一律要管理員核准（預覽列出每個欄位改前改後）。',
+			'description'     => '修改訂單的帳單與收件欄位（billing_*、shipping_*；後台詳情頁的地址表單）。欄位名用 yscart-admin-form-get kind=order section=address 查；那裡的內容預設遮蔽，遮過的字（王＊＊）不能寫回，要照現在的內容改時先帶 include_pii=true 重讀。已付款或已出貨的訂單，或改收件人、姓名、email、電話（未付款也一樣），一律要管理員核准（預覽列出每個欄位改前改後）。',
 			'risk'            => YSAbilityPolicy::RISK_WRITE,
 			'capability'      => 'manage_options',
 			'input_schema'    => $obj( [ 'order_id' => $order_id, 'fields' => $fields ], [ 'order_id', 'fields' ] ),
@@ -738,7 +739,7 @@ final class YSCartPack extends YSAbstractPack {
 					'customer_id'       => $cid,
 					'birthday'          => [ 'type' => 'string', 'maxLength' => 10, 'description' => 'YYYY-MM-DD；空字串＝清除。' ],
 					'reason'            => [ 'type' => 'string', 'minLength' => 1, 'maxLength' => 500 ],
-					'expected_birthday' => [ 'type' => [ 'string', 'null' ], 'description' => '（選填）讀到的現值；不同就拒絕。' ],
+					'expected_birthday' => [ 'type' => [ 'string', 'null' ], 'description' => '（選填）讀到的現值；不同就拒絕。讀取時生日預設遮蔽，要帶 include_pii=true 才有。' ],
 				],
 				[ 'customer_id', 'birthday', 'reason' ]
 			),

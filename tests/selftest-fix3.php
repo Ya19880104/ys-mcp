@@ -39,6 +39,7 @@ use YangSheep\MCP\Tools\Modules\YSModuleTableTools;
 use YangSheep\MCP\Tools\YSCart\YSCartOrderTools;
 use YangSheep\MCP\Tools\YSCart\YSCartPack;
 use YangSheep\MCP\Tools\YSCart\YSCartProductTools;
+use YangSheep\MCP\Tools\YSCart\YSCartPromotionRow;
 use YangSheep\MCP\Tools\YSCart\YSCartRecordTools;
 use YangSheep\MCP\Database\YSTableMaker;
 
@@ -599,6 +600,14 @@ $ys_f3_try( '[4] danger：100% 折扣、固定金額大於等於門檻或 1,000 
 	foreach ( $cases as [ $kind, $row ] ) {
 		$p = YSCartRecordTools::promotion_preview( $kind, $row, true );
 		$has_tone = [] !== array_filter( $p['rows'], static fn( $r ) => 'danger' === ( $r['tone'] ?? '' ) );
+		if ( 'member_tier' === $kind && YSCartPromotionRow::credit_off() ) {
+			// 1.7.0：商店沒有開購物金時，會員等級一啟用 YS CART 就清掉生日購物金，不會發放，改說會清掉。
+			if ( [] !== $p['danger'] || $has_tone || false === strpos( $ys_f3_text( $p['rows'] ), '生日購物金的金額 $200 → 沒有' ) ) {
+				$ys_f3_say( '購物金沒有開，應該說會清掉：' . $ys_f3_text( $p['rows'] ) );
+				return false;
+			}
+			continue;
+		}
 		if ( [] === $p['danger'] || ! $has_tone ) {
 			$ys_f3_say( "沒有 danger：{$kind} " . $ys_f3_text( $p['rows'] ) );
 			return false;

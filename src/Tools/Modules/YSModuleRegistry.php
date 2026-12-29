@@ -74,6 +74,9 @@ final class YSModuleRegistry {
 	/** @var array<string, array<string, array<string, mixed>>>|null slug => option 名 => 資訊。 */
 	private static ?array $options = null;
 
+	/** @var array<string, array<string, string>> slug => 照前綴是它的、但先不開放的 option 名 => 是哪個註冊沒有生效的模組的（1.7.0；跟 $options 一起算）。 */
+	private static array $held_options = [];
+
 	/** @var array<string, string[]>|null slug => 資料表全名。 */
 	private static ?array $tables = null;
 
@@ -487,6 +490,10 @@ final class YSModuleRegistry {
 		if ( YSModuleRegistrations::is_active( $slug ) ) {
 			return YSModuleRegistrations::options_of( $slug );
 		}
+		// 1.7.0：註冊沒有生效的模組不退回自動偵測：沒宣告過的、宣告唯讀的分不出來（跟 tables_of() 一樣）。
+		if ( '' !== YSModuleMemory::lost( $slug ) ) {
+			return [];
+		}
 		if ( null === self::$options ) {
 			self::$options = self::scan_options();
 		}
@@ -494,7 +501,31 @@ final class YSModuleRegistry {
 	}
 
 	/**
-	 * 模組擁有的資料表（全名，含 $wpdb->prefix；即時查）。
+	 * 照前綴算到這個模組、但屬於註冊沒有生效的別的模組，所以沒有列在 options_of() 裡的 option（1.7.0）。
+	 *
+	 * @param string $slug 代稱。
+	 * @return array<string, string> 名稱 => 是哪個模組的（顯示名稱）。
+	 */
+	public static function held_options_of( string $slug ): array {
+		if ( YSModuleRegistrations::is_active( $slug ) ) {
+			return [];
+		}
+		self::options_of( $slug ); // 掃過才知道。
+		return self::$held_options[ strtolower( $slug ) ] ?? [];
+	}
+
+	/**
+	 * 名稱符合這個模組的識別字多長（0＝不符合；1.7.0）。
+	 *
+	 * @param string $slug 代稱。
+	 * @param string $name 資料表名（不含 $wpdb->prefix）。
+	 */
+	public static function owns_length( string $slug, string $name ): int {
+		return YSModuleSource::owns_name( $name, (array) ( self::static_scan()[ strtolower( $slug ) ]['tokens'] ?? [] ) );
+	}
+
+	/**
+	 * 模組擁有的資料表（全名，含 $wpdb->prefix；即時查）。永不開放的表、註冊沒有生效的模組的表都不在裡面（1.7.0）。
 	 *
 	 * @param string $slug 代稱。
 	 * @return string[]
@@ -502,12 +533,16 @@ final class YSModuleRegistry {
 	public static function tables_of( string $slug ): array {
 		// 註冊點（0.3.0-beta.1）：有註冊的模組只看宣告的資料表。
 		if ( YSModuleRegistrations::is_active( $slug ) ) {
-			return YSModuleRegistrations::tables_of( $slug );
+			return YSModuleMemory::without_closed( YSModuleRegistrations::tables_of( $slug ) );
+		}
+		// 1.7.0：註冊沒有生效的模組不退回自動偵測（YSModuleMemory）。
+		if ( '' !== YSModuleMemory::lost( $slug ) ) {
+			return [];
 		}
 		if ( null === self::$tables ) {
 			self::$tables = self::scan_tables();
 		}
-		return self::$tables[ strtolower( $slug ) ] ?? [];
+		return YSModuleMemory::without_closed( self::$tables[ strtolower( $slug ) ] ?? [] );
 	}
 
 	/**
@@ -1364,7 +1399,8 @@ final class YSModuleRegistry {
 				$tokens[ (string) $token ] = true;
 			}
 		}
-		$out = array_fill_keys( array_keys( self::modules() ), [] );
+		$out                = array_fill_keys( array_keys( self::modules() ), [] );
+		self::$held_options = [];
 		if ( [] === $out ) {
 			return [];
 		}
@@ -1387,6 +1423,11 @@ final class YSModuleRegistry {
 			if ( '' === $owner || 0 === strpos( $name, 'ys_mcp_' ) || count( $out[ $owner ] ) >= self::MAX_OPTIONS ) {
 				continue;
 			}
+			$held = self::held_by_other( $owner, $name );
+			if ( '' !== $held ) {
+				self::$held_options[ $owner ][ $name ] = $held;
+				continue;
+			}
 			$out[ $owner ][ $name ] = self::option_row( $name, (int) $row['bytes'], (string) $row['autoload'], $registered[ $name ] ?? null, $owner );
 		}
 		// register_setting 註冊、名稱出現在模組原始碼 register_setting 裡的，也算（不管前綴）。
@@ -1396,7 +1437,13 @@ final class YSModuleRegistry {
 					continue;
 				}
 				$row = $wpdb->get_row( $wpdb->prepare( "SELECT LENGTH(option_value) AS bytes, autoload FROM {$wpdb->options} WHERE option_name = %s", $name ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				if ( is_array( $row ) ) {
+				if ( ! is_array( $row ) ) {
+					continue;
+				}
+				$held = self::held_by_other( (string) $slug, (string) $name );
+				if ( '' !== $held ) {
+					self::$held_options[ $slug ][ (string) $name ] = $held;
+				} else {
 					$out[ $slug ][ (string) $name ] = self::option_row( (string) $name, (int) $row['bytes'], (string) $row['autoload'], $registered[ $name ], (string) $slug );
 				}
 			}
@@ -1465,7 +1512,7 @@ final class YSModuleRegistry {
 				continue;
 			}
 			$owner = self::best_owner( $rest, $static );
-			if ( '' !== $owner ) {
+			if ( '' !== $owner && '' === self::held_by_other( $owner, $rest ) ) {
 				$out[ $owner ][] = $full;
 			}
 		}
@@ -1474,6 +1521,17 @@ final class YSModuleRegistry {
 			$out[ $slug ] = $list;
 		}
 		return $out;
+	}
+
+	/**
+	 * 這個名稱是不是註冊沒有生效的模組的（1.7.0）：它的設定與資料表不改算到前綴比較短的別的模組。
+	 *
+	 * @param string $owner 照前綴算到的模組。
+	 * @param string $name  設定名，或不含資料表前綴的表名。
+	 * @return string 那個模組的顯示名稱；空字串＝不是。
+	 */
+	private static function held_by_other( string $owner, string $name ): string {
+		return YSModuleMemory::held_by( strtolower( $name ), self::owns_length( $owner, $name ) );
 	}
 
 	/**
@@ -1595,7 +1653,7 @@ final class YSModuleRegistry {
 	 * 整理 filter 給的補充（註冊點的說明類也用這個清理，0.3.0-beta.1 起公開）。
 	 *
 	 * 文字不拿掉角括號（說明裡的 <slug> 這類預留位置原樣保留；輸出時各自跳脫）。
-	 * $cut 收到被截斷的地方（0.3.0-beta.2，註冊點拿來在「收件錯誤」記提醒）：
+	 * $cut 收到被截斷的地方（0.3.0-beta.2，註冊點拿來在「註冊問題」記提醒）：
 	 * 每列 { field, length, max, items }，items=true 是個數超過上限、多的沒收。
 	 *
 	 * @param array<string, mixed>                   $raw 原始。

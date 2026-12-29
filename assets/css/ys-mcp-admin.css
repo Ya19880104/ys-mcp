@@ -70,6 +70,43 @@
 	}
 }
 
+/* 手機：四個步驟名稱擠在一列會變成一行一個字，只留數字和目前這一步的名稱（其餘名稱報讀軟體仍讀得到） */
+@media (max-width: 690px) {
+	.ys-mcp-modal .ysca-wizard__steps {
+		display: flex;
+		align-items: center;
+	}
+
+	.ys-mcp-modal .ysca-wizard__step {
+		position: relative;
+		padding: var(--ysca-space-2, 8px);
+	}
+
+	.ys-mcp-modal .ysca-wizard__step.is-active {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	.ys-mcp-modal .ysca-wizard__step:not(.is-active) .ysca-wizard__step-label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+}
+
+/* 說明文字較長時，選項的圓點不要被壓扁 */
+.ys-mcp-modal .ys-admin-choice input[type="radio"] {
+	flex-shrink: 0;
+}
+
+/* 卡片裡的表單：內容太寬時在自己的區塊裡捲動，不要把整頁撐寬 */
+.ys-mcp-page .ysca-card__body > form {
+	min-width: 0;
+}
+
 .ys-mcp-conninfo > * + * {
 	margin-top: var(--ysca-space-3, 12px);
 }
@@ -318,6 +355,17 @@ code.ys-mcp-nowrap {
 /* 「模組註冊」明細的項目欄（0.3.0-beta.5）：表格窄時標籤不在字中間折行（「樣式類／別」）。 */
 .ys-mcp-reg-table td:first-child {
 	white-space: nowrap;
+}
+
+/* 同上，名稱欄（1.7.0）：不壓到一行兩三個字；手機放不下就會改成一列一塊（.ys-mcp-stack）。 */
+.ys-mcp-reg-table td:nth-child(2) {
+	min-width: 150px;
+}
+
+/* 「模組註冊」的鍵說明表（1.7.0）：鍵名只在頓號後面折行，不在字中間斷（WordPress 在 782px 以下讓 code 可以任意斷）。 */
+.ys-mcp-key-table .ys-mcp-code-wrap {
+	overflow-wrap: break-word;
+	word-break: normal;
 }
 
 /* 授權表 */
@@ -634,6 +682,29 @@ code.ys-mcp-nowrap {
 	}
 }
 
+/*
+ * 手機：表格「剛好塞得下」時欄位會被壓成一行一個字，量不到超出，就不會改成一列一塊（1.7.0）。
+ * 給每一格最小寬度，放不下就會超出外框，由 ys-mcp-admin.js 改成一列一塊。
+ */
+@media (max-width: 782px) {
+	.ys-mcp-page .ys-admin-table-frame > table:not(.ys-mcp-stack, .ys-mcp-approvals, .ys-mcp-fields__table) > :is(thead, tbody) > tr > :is(th, td) {
+		min-width: 64px;
+	}
+
+	.ys-mcp-page .ys-admin-table-frame > .ys-mcp-grants:not(.ys-mcp-stack) > tbody > tr > td:nth-child(2) {
+		min-width: 150px;
+	}
+
+	table:not(.ys-mcp-stack) select[data-ys-mcp-rule-select] {
+		min-width: 170px;
+	}
+
+	/* 精靈的內容跟著視窗縮，裡面的表格才量得到放不下 */
+	.ys-mcp-modal .ysca-wizard__panel {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
 /* 手機上放不下的表格（ys-mcp-admin.js 量過才加 .ys-mcp-stack）：一列一塊，第一欄當標題，其餘每一格前面寫欄名（1.6.0） */
 .ys-mcp-stack,
 .ys-mcp-stack > tbody {
@@ -678,6 +749,27 @@ code.ys-mcp-nowrap {
 	color: var(--ysca-muted);
 	font-size: 13px;
 	font-weight: 400;
+}
+/* 最窄的手機（320）：下拉選單跟著格子縮，不要被切掉 */
+.ys-mcp-stack .ys-mcp-grants__mode .ysca-select {
+	min-width: 0;
+	max-width: 100%;
+}
+/* 標籤和「看完整說明」放不下就折行，不要讓表格框左右捲 */
+.ys-mcp-stack.ysca-table .ysca-badge,
+.ys-mcp-stack.ysca-table .ys-mcp-code-path,
+.ys-mcp-stack.ysca-table .ys-mcp-preview summary {
+	box-sizing: border-box;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+/* 按鈕列（1.7.0）：不留上面的空白，欄名對齊按鈕的字 */
+.ys-mcp-stack > tbody > tr > [data-label] > .ys-admin-actions {
+	margin-top: 0;
+}
+.ys-mcp-stack > tbody > tr > [data-label]:has(> .ys-admin-actions)::before {
+	top: 7px;
 }
 /* 小字自己一行就好，前面的 <br> 不再多空一行；標籤放不下可以折行 */
 .ys-mcp-stack small {

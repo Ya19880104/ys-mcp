@@ -70,7 +70,7 @@
 | `json` | 照 `schema`（例 ACF 的連結 `{ url, title?, target? }`、地圖 `{ lat, lng, address?, zoom? }`） | 還不支援寫入的類型也標 `json`、`writable: false`，看 `readonly_reason`。 |
 
 - `null`＝清空（刪掉這個欄位的值）；必填欄位（`required: true`）不能清空。
-- **秘密欄位一律遮蔽**（例 ACF 密碼欄位、名稱像金鑰或 token 的），值是 `[ys-mcp-masked: N chars]`。**個資欄位**（電話、地址、Email…，`pii: true`）沒有 `include_pii` 時也遮蔽；`include_pii` 要 manage_options。遮蔽字串不能寫回（`ys_mcp_masked_value`），要改就給真正的新值，不改就不要送。
+- **秘密欄位一律遮蔽**（例 ACF 密碼欄位、名稱像金鑰或 token 的），值是 `[ys-mcp-masked: N chars]`。**個資欄位**（電話、地址、Email、病史、飲食禁忌、用藥狀況…，`pii: true`；商品的過敏原標示、飲食建議、用藥提醒不算）沒有 `include_pii` 時也遮蔽；`include_pii` 要 manage_options。遮蔽字串不能寫回（`ys_mcp_masked_value`），要改就給真正的新值，不改就不要送。
 - 使用者的模組欄位（例會員等級）要綁定帳號能編輯其他使用者（`edit_users`）才能改；本人改自己的只限模組開放的欄位，其他的 `writable: false`，看 `readonly_reason`。
 - **ACF 雙向關聯**（描述寫「ACF 雙向關聯」的文章、分類、使用者欄位）：寫入時 ACF 也會改對方物件的反向欄位，所以**這次加入和移除的每個對方，你都要能編輯**（文章要能編輯那篇、使用者要能編輯那個人、分類項目要能指派也能編輯），不然回 `ys_mcp_fields_invalid`。對方的反向欄位跟著一起還原。group、repeater、flexible 裡面有雙向關聯的，整個欄位只能讀（請在後台編輯）。
 - ACF 的 clone、icon picker、message 這類欄位只能讀或不列。WordPress、WooCommerce、Rank Math、Elementor、YS MCP 自己的內部 meta（`_wp_*`、`_price`、`_sku`、`rank_math_*`、`_elementor_*`…）不能用欄位工具改：價格用 woocommerce 工具，SEO 用 rankmath 工具。

@@ -71,6 +71,7 @@ final class YSMcpModule {
 						'description' => '每天的時段與名額',
 					],
 				],
+				'closed_tables'  => [ 'ys_bk_health_notes' ], // 1.7.0，選填：任何情況都不給 AI 查的表
 				'abilities'      => [
 					'ys-booking/slot-list'   => [],
 					'ys-booking/slot-update' => [ 'approval' => 'approval' ],
@@ -105,7 +106,7 @@ final class YSMcpModule {
 ```
 
 `$registrar->module()` 回 `true`＝收下（收下不代表每一項都採用，被拒收的項目與原因在後台「MCP 系統設定 → 模組註冊」）；
-`false`＝整筆不收（原因在同一頁的「收件錯誤」）。`$registrar->contract()` 回 YS MCP 支援的契約版本。
+`false`＝整筆不收（原因在同一頁的「註冊問題」）。`$registrar->contract()` 回 YS MCP 支援的契約版本。
 
 ### 0.2 鍵
 
@@ -118,6 +119,7 @@ final class YSMcpModule {
 | `content_models` | 模型代稱 => 宣告 | 結構化內容模型，宣告格式同 `ys_mcp_content_models`（見 `docs/content-model.md`）；最多 20 個。 |
 | `options` | option 名稱 => `{ writable, schema, description }` | `module-options-get` 只列這裡宣告而且存在的設定；可改的才給 `module-option-patch` 改（最多 100 個）。 |
 | `tables` | 資料表名（不含資料表前綴）=> `{ columns, pii, description }` | `module-table-describe`／`module-table-query` 只查這裡宣告的表；`columns` 是欄位白名單（不寫＝全部）、`pii` 是要當個資遮蔽的欄位（最多 30 張）。 |
+| `closed_tables` | 資料表名的字串陣列（不含資料表前綴） | 1.7.0。永不開放的表：任何情況都不給 AI 查，模組停用、移除、註冊出錯之後也一樣，別的模組也查不到（最多 100 張，見 0.3「註冊沒有生效」）。要用自己的前綴開頭；表還沒建立也收。同一張也寫在 `tables` 時以不開放為準，記在「被拒收的項目」。 |
 | `abilities` | ability 名稱 => `{ approval }` | 認領自己用 `wp_register_ability` 註冊的工具（最多 100 個）；`approval`：`always`、`approval`、`auto`。 |
 | `style_classes` | 類別名 => `{ description, group, parent, modifiers, example }` | 0.3.0-beta.4。模組前台 CSS 裡的設計類別（最多 300 個），GreenShift 工具當成可用類別：`classes-list` 列成 `source: module`（唯讀、不附 CSS 值）、`markup-validate` 與寫入工具不報 `unknown_class`、`class-upsert` 不准建同名的全域類別。類別名格式 `^[a-z][a-z0-9_-]{0,80}$`（BEM 的 `--`、`__` 可以用）。`description` 必填（純文字 500 字）；`group` 選填（純文字分組名，例 `card`、`title`、`卡片`，40 字）；`parent` 選填（要搭配的外層類別名）；`modifiers` 選填（修飾類別名的陣列，每個類別最多 20 個）；`example` 選填（一段區塊標記範例，2000 字）。其他欄位不收（樣式寫在模組自己的 CSS）。類別名、`parent`、`modifiers` 可以用自己的樣式前綴或通過核對的 `class_prefixes` 開頭（0.3.0-beta.5）。宣告了（非空陣列）就保留自己的前綴（0.3.0-beta.6，見 0.3「保留前綴」）。 |
 | `class_prefixes` | 字串陣列 | 0.3.0-beta.5。前台類別不是身分前綴開頭的模組（例 `acme-hero`、`bk-badge`）宣告自己的類別前綴，最多 5 個，格式 `^[a-z][a-z0-9]{1,30}-$`（小寫英數、字母開頭、2～31 字，最後接一個連字號，中間不能再有連字號；例 `acme-`）。要過 0.3「類別前綴」的四項核對才採用；採用後 `style_classes` 的類別名與 `modifiers` 可以用這個開頭。宣告了（非空陣列）就保留自己的前綴，不帶 `style_classes` 也一樣（0.3.0-beta.6，見 0.3「保留前綴」）。 |
@@ -125,9 +127,9 @@ final class YSMcpModule {
 | `summary`、`docs`、`option_docs`、`table_docs` | 字串 | 給 AI 的說明，同 `ys_mcp_module_profile`（上限 2000、20000、4000、4000 字）。 |
 | `block_docs`、`examples`、`operations` | 陣列 | 同 `ys_mcp_module_profile` 的格式（`block_docs` 最多 100 個、每個 8000 字；`examples` 最多 20 個，`title` 200、`description` 1000、`markup` 20000 字；`operations` 最多 40 個，`ability`／`route` 191、`description` 2000 字）。 |
 
-不認得的鍵不採用，記在「收件錯誤」（`unknown_key`），其他鍵照收。外掛或主題根目錄的 `ys-mcp-skills/` 照樣自動讀（第 8 節）。
+不認得的鍵不採用，記在「註冊問題」（`unknown_key`），其他鍵照收。外掛或主題根目錄的 `ys-mcp-skills/` 照樣自動讀（第 8 節）。
 
-**文字上限**（0.3.0-beta.2）：字串超過上限照樣只收前段、陣列超過個數只收前面幾個，另外在後台「收件錯誤」表記一筆提醒 `truncated`
+**文字上限**（0.3.0-beta.2）：字串超過上限照樣只收前段、陣列超過個數只收前面幾個，另外在後台「註冊問題」表記一筆提醒 `truncated`
 （寫出是哪個欄位、原本多長、上限多少；不算錯誤、註冊照收、同一請求不重複記）。會記的欄位：`name`（100）、`description`（500）、
 `options.<名稱>.description`、`tables.<表名>.description`（各 500）、內容模型的 `label`（80）、`description`（1000）、`labels.<類型>`（1000）、
 陣列 schema 每個類型的 `label`（80）與 `description`（500）、`style_classes.<類別名>.description`（500）、`.group`（40）、`.example`（2000），
@@ -175,14 +177,14 @@ mu-plugin 或佈景（不管有沒有外掛標頭）時分不清是誰，整筆�
 
 | 項目 | 條件 |
 |---|---|
-| 前綴 | 代稱與 Text Domain 以外的前綴，要是這個模組自己原始碼（YS MCP 靜態掃描讀的檔案）定義的識別字開頭 1～4 段、4 字以上：`define()` 的常數名、`class`／`interface`／`trait`／`enum` 名稱（另把駝峰拆成底線）、行首的 `function` 名稱；讀別人的 option 字串、類別方法名不算。另外不能太廣（`ys`、`wp`、`woocommerce`、`ys_mcp`、`ys_cart`… 等通用字）、不能落在 YS MCP 的 option 保護清單裡、不能等於或蓋到 WordPress 核心 option（例 `nav_menu` 會蓋到 `nav_menu_options`、`sticky` 會蓋到 `sticky_posts`）、不能落在核心 option 家族（`widget_`、`theme_mods_`、`recovery_`、`permalink_`…，`YSModuleCoreNames`）、不能等於或落在別人的識別字底下（產品型外掛的識別字、已安裝外掛的代稱與 Text Domain、已安裝外掛與 mu-plugin 主檔定義的常數前綴與類別名第一段、常見第三方前綴（`wpseo`、`wpforms`、`gf`、`actionscheduler`、`wc`…）、目前佈景、其他偵測到的模組、其他註冊的代稱與宣告的前綴）。兩個模組宣告同一個前綴，兩邊都拒收。同一外掛的停用副本（停用中、主檔定義的常數與類別前綴跟自己完全相同、Text Domain 相同，例 `ys-product-builder-old` 放著舊版）的主檔識別字與 Text Domain 不算別人的（資料夾代稱照算），後台「收件錯誤」表記一筆提醒 `inactive_copy`（不算錯誤、註冊照收；用不到請刪掉副本，啟用副本前先停用其中一個）。 |
+| 前綴 | 代稱與 Text Domain 以外的前綴，要是這個模組自己原始碼（YS MCP 靜態掃描讀的檔案）定義的識別字開頭 1～4 段、4 字以上：`define()` 的常數名、`class`／`interface`／`trait`／`enum` 名稱（另把駝峰拆成底線）、行首的 `function` 名稱；讀別人的 option 字串、類別方法名不算。另外不能太廣（`ys`、`wp`、`woocommerce`、`ys_mcp`、`ys_cart`… 等通用字）、不能落在 YS MCP 的 option 保護清單裡、不能等於或蓋到 WordPress 核心 option（例 `nav_menu` 會蓋到 `nav_menu_options`、`sticky` 會蓋到 `sticky_posts`）、不能落在核心 option 家族（`widget_`、`theme_mods_`、`recovery_`、`permalink_`…，`YSModuleCoreNames`）、不能等於或落在別人的識別字底下（產品型外掛的識別字、已安裝外掛的代稱與 Text Domain、已安裝外掛與 mu-plugin 主檔定義的常數前綴與類別名第一段、常見第三方前綴（`wpseo`、`wpforms`、`gf`、`actionscheduler`、`wc`…）、目前佈景、其他偵測到的模組、其他註冊的代稱與宣告的前綴）。兩個模組宣告同一個前綴，兩邊都拒收。同一外掛的停用副本（停用中、主檔定義的常數與類別前綴跟自己完全相同、Text Domain 相同，例 `ys-product-builder-old` 放著舊版）的主檔識別字與 Text Domain 不算別人的（資料夾代稱照算），後台「註冊問題」表記一筆提醒 `inactive_copy`（不算錯誤、註冊照收；用不到請刪掉副本，啟用副本前先停用其中一個）。 |
 | 名稱歸屬 | option、資料表、meta（去掉開頭底線）、ability 命名空間要用自己的前綴開頭，而且別人的識別字沒有更長（更具體）的符合。 |
 | `post_types` | 要是這個模組自己用 `register_post_type` 註冊的（YS MCP 在 `registered_post_type` 時記下呼叫的檔案）、`public` 與 `publicly_queryable` 都是 false、不是交易類型。公開的類型本來就開放，宣告會被拒收。 |
 | `content_models` | meta_key 要是自己的前綴；`post_types` 只能是自己註冊的類型或 `post`、`page`（別人的逐一拒收，一個都不剩就整個模型拒收）；模型代稱已經由先註冊的模組用掉就拒收。格式照 `YSContentModels::normalize()` 清理。 |
 | `options` | 名稱格式、自己的前綴、不是 WordPress 核心 option（完整名稱或核心家族底下）、不在 YS MCP 保護清單（整個拒收，連讀都不行）。`writable: true` 要附 `type: object`、有 `properties` 的 schema；沒附、名稱像金鑰／密碼／token、或模組是產品型外掛時，降為唯讀並記原因。 |
 | `tables` | 自己的前綴、資料表存在、不是 WordPress 核心表、不是 `ys_mcp_` 開頭；`columns`、`pii` 只收真的欄位；產品型外掛的表不收。 |
 | `abilities` | 名稱格式 `命名空間/名稱`、不是 `ys-mcp/`、命名空間是自己的前綴、已經註冊、`execute_callback` 定義在自己的資料夾裡。 |
-| `style_classes` | 類別名、`modifiers`、`parent` 都要用自己的前綴開頭：身分前綴與宣告的前綴，底線換成連字號、後面接 `-`（例 `ys_bk` → `ys-bk-`、`acme` → `acme-`），而且別人的識別字沒有更長的符合；或用通過核對的 `class_prefixes` 開頭（0.3.0-beta.5；這種名稱不再比識別字，類別前綴核對時已經看過站上別的外掛與佈景的 `.css`）；不能用保留開頭 `gs-`、`gs_`、`gspb`、`gsbp-`（GreenShift）、`wp-`、`has-`、`is-`、`align`（WordPress）、`ct-`（Blocksy）；不能是先註冊的模組宣告過的類別或修飾類別（先註冊的優先）。不通過的類別整個拒收；`group`、`parent`、`modifiers` 裡錯的、`example` 型別錯的只拒收那一欄或那一個。另外看模組資料夾裡的 `.css` 檔（略過 `vendor`、`node_modules`、`tests`、隱藏資料夾與符號連結；最多 200 檔、6 層、單檔 2 MB、合計 8 MB）有沒有出現 `.類別名`：找不到的在「收件錯誤」記一筆提醒 `css_missing`（不算錯誤、照收；樣式寫在 PHP 輸出或主題裡可以不管）。檢查結果存在快取表 12 小時，模組版本、主檔修改時間或宣告的類別變了就重看，不是每個請求都掃。 |
+| `style_classes` | 類別名、`modifiers`、`parent` 都要用自己的前綴開頭：身分前綴與宣告的前綴，底線換成連字號、後面接 `-`（例 `ys_bk` → `ys-bk-`、`acme` → `acme-`），而且別人的識別字沒有更長的符合；或用通過核對的 `class_prefixes` 開頭（0.3.0-beta.5；這種名稱不再比識別字，類別前綴核對時已經看過站上別的外掛與佈景的 `.css`）；不能用保留開頭 `gs-`、`gs_`、`gspb`、`gsbp-`（GreenShift）、`wp-`、`has-`、`is-`、`align`（WordPress）、`ct-`（Blocksy）；不能是先註冊的模組宣告過的類別或修飾類別（先註冊的優先）。不通過的類別整個拒收；`group`、`parent`、`modifiers` 裡錯的、`example` 型別錯的只拒收那一欄或那一個。另外看模組資料夾裡的 `.css` 檔（略過 `vendor`、`node_modules`、`tests`、隱藏資料夾與符號連結；最多 200 檔、6 層、單檔 2 MB、合計 8 MB）有沒有出現 `.類別名`：找不到的在「註冊問題」記一筆提醒 `css_missing`（不算錯誤、照收；樣式寫在 PHP 輸出或主題裡可以不管）。檢查結果存在快取表 12 小時，模組版本、主檔修改時間或宣告的類別變了就重看，不是每個請求都掃。 |
 | `class_prefixes` | 0.3.0-beta.5。每個前綴依序核對，有一項不過就拒收那一個（原因寫在後台「模組註冊」明細），其他照收：<br>1 **本身**：格式（見 0.2）；不能用保留開頭（同 `style_classes`：`gs-`、`gs_`、`gspb`、`gsbp-`、`wp-`、`has-`、`is-`、`align`、`ct-`）；不能是工具類或框架前綴（下面「工具類前綴排除清單」）；跟自己的樣式前綴相同（例 `ys-bk-`）不用宣告、拒收。<br>2 **別的模組沒用**：先註冊的模組已經採用的類別前綴（先註冊的優先；只算通過核對的）、其他註冊的樣式前綴（代稱與 Text Domain 推出來的，例 `ys-booking-`；0.3.0-beta.6 起也算它宣告的 `prefixes` 推出來的，例宣告 `acme` → `acme-`），兩邊互為開頭就算重疊（例 `ys-` 是 `ys-booking-` 的開頭）。<br>3 **自己的 `.css` 有**：模組資料夾的 `.css` 檔至少有一個 `.前綴xxx` 類別選擇器（前綴後面至少一個名稱字元）。註解、字串、`url(…)` 與屬性值（`{…}` 裡的宣告）不算；略過 `vendor`、`node_modules`、`tests`、`test`、`languages`、`dist-tests`、隱藏資料夾與符號連結；最多 200 檔、6 層、單檔 2 MB、合計 8 MB。單檔模組沒有自己的資料夾，不收。<br>4 **站上別人的 `.css` 沒有**：其他啟用中的資料夾型外掛（含網路啟用；單檔外掛沒有資料夾，不看）、mu-plugins 根目錄（只看那一層）與每個子資料夾、目前佈景與父佈景的 `.css`，有用到 `.前綴xxx` 就拒收，原因寫明是誰、哪個檔、哪個類別（例「外掛 foo（assets/app.css 的 .acme-hero）」，最多列 3 個，多的補總數）。略過的資料夾同 3；別人合計最多 1500 檔、32 MB，單檔 2 MB、6 層；每個外掛或佈景最多走 3000 個檔。沒看完（超過上限）時照收，後台明細註明「有些檔案太多或太大，沒有全部看完」。<br>**快取**：3、4 的掃描結果存在快取表 `ys_mcp_cache` 的 `module_class_prefix:<代稱>:<雜湊>` 12 小時（`YSCacheStore`，不新增 `wp_options` 列），同一請求內另外記在記憶體。鍵（簽章）含模組身分、資料夾、版本、主檔修改時間、要掃的前綴，以及每個掃描根的戳記（啟用中外掛的 basename、版本、主檔修改時間；mu-plugins 與子資料夾的修改時間；佈景 `style.css` 的修改時間）：一般請求只比這些（stat 幾十個檔，不走資料夾），外掛啟用、停用、更新或佈景換了就重掃。值另外存檔案指紋（每個 `.css` 的相對路徑、修改時間、大小）：後台「模組註冊」分頁載入時重算指紋（只 stat、不讀內容），不一樣就重掃——只改了 `.css`、版本沒變時，打開這一頁就會更新。 |
 | 說明類 | 型別要對（字串或陣列），再照 `ys_mcp_module_profile` 的規則截長度（超過記提醒 `truncated`，見 0.2「文字上限」）、去私用區字元。 |
 | `fields` | 1.4.0。`compute` 回呼要定義在這個模組自己的資料夾裡（跟 `abilities` 的 `execute_callback` 同一套身分核對），不是的整組拒收；meta 鍵不能是受保護的鍵、不能像秘密；兩個模組宣告同一個鍵兩邊都拒收。完整規則見 0.6。 |
@@ -249,6 +251,9 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
   這兩個宣告只看收下的註冊、不看模組清單：模組被黑名單或 `ys_mcp_modules` 排除時照樣有效；認領核對沒過（例：宣告了別人的工具）
   但宣告是 `always` 或 `approval` 的也照樣採用（只會更嚴；`auto` 要核對通過才算）。多個註冊講到同一個工具時取最嚴的。
 - 宣告的個資欄位跟自動判斷的一起遮蔽，只加不減；白名單外的個資欄位一樣讓整張表算個資表。
+- 自動判斷只看欄名與欄位註解，存顧客資料的欄位請自己列在 `pii`：「過敏原標示」「飲食說明」「用藥提醒」「素食」「葷素」這類名稱常是商品欄位，
+  不會自動當成個資；「過敏史」「飲食禁忌」「用藥狀況」「健康狀況」「是否懷孕」「旅客葷素」會。
+  商品常用的那幾個字前面寫了是誰的（「同行者過敏原」「病患用藥說明」`patient_medication_plan`）、或是在問的（「有無過敏原」「特殊飲食說明」）也會。
 - 個資表、鍵值表（有鍵類欄位與值類欄位）的判斷看整張表，不看白名單：白名單把鍵欄位藏起來時，值欄位照樣只能用 `is_null`、`not_null` 篩選、不能排序。
 - 秘密遮蔽看整列：鍵值表的鍵欄位看欄名與表結構決定（欄名是 `…key`、`…name`、`option`、`setting`、`field`、`param`、`k`，不是 `api_key`
   這類秘密欄位，型別是文字、enum 或 set），不看格子內容。鍵欄位的值像秘密名稱（例 `setting_key` 是 `api_key`）時，同列的值類欄位
@@ -256,7 +261,33 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
   （查詢另外抓前 65 字，輸出前拿掉）；只抓到前 65 字、開頭有空白、到結尾都是識別字形狀的鍵（名稱尾段可能被截掉）保守當成秘密名稱。
 - 可改的設定只能改 schema `properties` 列出的鍵（陣列要有 `items`），其他路徑一律拒絕（`ys_mcp_module_option_schema_path`）。
 
-**宣告錯誤不壞**：型別不對、不是自己的、重複、超過上限，只拒收那一項；整筆註冊的問題記在「收件錯誤」。YS MCP 和其他模組照常運作。
+**註冊沒有生效時，模組的設定工具與資料表不開放**（1.7.0）：回呼拋出例外、這次沒有掛上、代稱寫錯、撞名、契約版本不支援、太晚才註冊時，這個請求就當它沒註冊。
+以前會退回自動偵測：前綴相同的設定與表全部可以查，宣告的個資欄位不遮、唯讀的設定可以改、工具的核准等級不套用。現在成功註冊過的模組遇到這些情況，
+`module-options-get`、`module-option-patch`、`module-table-describe`、`module-table-query` 都不開放它的內容：
+
+- 成功註冊時，YS MCP 把模組的前綴、`closed_tables` 與工具的核准等級記在自己的設定表（內容變了才寫；1.7.0 裝好之後，第一次 AI 連線就會記）；之後註冊沒有生效，就照這份紀錄擋。
+  從來沒有成功過、但這次看得出它要註冊只是出錯的，也一樣不開放。從來沒有用過註冊點的模組照舊自動偵測。
+- 它前綴的設定與表也不會改算到前綴比較短的別的模組（清單的 `note` 會寫有幾個、是哪個模組的）。前綴一樣長時看那是誰的本名（代稱，也就是資料夾名）：
+  註冊沒有生效的模組代稱就是那個前綴的，照樣擋——同一外掛的另一份（換了資料夾名、舊版）、Text Domain 寫它的附加外掛，都不會接手它的設定與表；
+  只是 Text Domain 或 `prefixes` 寫到的不擋：附加外掛停用，母外掛自己的設定與表照樣查得到。
+  資料夾名跟設定、資料表的前綴不同的外掛（前綴只寫在 Text Domain 或 `prefixes`）沒有這層保護：改用沒有註冊的另一份時擋不住，資料夾名請跟前綴一致。
+- 擋的是模組專用的工具。通用的 `option-get` 是另外授權的工具，只要知道設定名稱就讀得到任何設定，註冊正常或沒有生效都一樣（密碼、金鑰照樣遮）；
+  不想讓 AI 看到的內容不要放在設定裡，或不要授權 `option-get`。
+- **工具的核准等級照上一次成功的宣告**：`always` 的照樣永遠要核准（限網站管理員，授權存「自動」也一樣），`approval` 的照樣預設要核准，沒宣告的照風險。
+  不知道宣告了什麼時（從來沒有成功過、只看得出它要註冊），它自己的非唯讀工具一律永遠要核准：執行回呼在它的檔案裡，或命名空間等於它的代稱，
+  就算它自己的；`readonly` 的工具不變。
+- 註冊修好就自動恢復。確定以後都不註冊了，網站管理員在「MCP 系統設定 → 模組註冊」按「改回自動偵測」：設定與資料表照名稱
+  自動歸給模組，宣告過的唯讀與個資欄位不再套用；`closed_tables` 的表仍然不開放，宣告過 `always` 的工具也仍然永遠要核准，要再按一次「清掉保留的限制」才解除。
+  之後 AI 連線又收到它的註冊，就恢復照註冊的宣告。
+- `closed_tables` 與工具的核准等級以最近一次成功的宣告為準：從宣告裡拿掉某張表或某個工具，下一次成功註冊後就不再保留。
+- **每個請求都要掛 `ys_mcp_register`，而且宣告的內容要一致**：不要包在 `is_admin()`、某個頁面或某個使用者的條件裡。AI 連線時不是後台頁面，
+  沒掛上就等於沒註冊，模組的設定工具與資料表會不開放。這時後台那一頁有掛上、AI 連線沒有：YS MCP 會在 AI 連線時記下來，後台「模組註冊」列出
+  「AI 連線時沒有註冊到」與最近一次的時間（也可以在那裡改回自動偵測）；改好之後，下一次 AI 連線收到註冊就自動消失。AI 那邊看到的原因在錯誤訊息與
+  `module-profile` 的 `registration_lost`。
+- 契約版本沒有動（還是 `1`）：沒有 `closed_tables` 的註冊照常採用；1.7.0 以前的 YS MCP 看到這個鍵只記一筆 `unknown_key`，其他宣告照收。
+- 註冊沒有生效時，宣告的文章類型、內容模型、欄位、樣式類別一樣不採用。
+
+**宣告錯誤不壞**：型別不對、不是自己的、重複、超過上限，只拒收那一項；整筆註冊的問題記在「註冊問題」。YS MCP 和其他模組照常運作。
 
 ### 0.4 註冊後各工具怎麼用
 
@@ -264,8 +295,8 @@ AI 不能在 GreenShift 內容裡建 `acme-hero` 這種本頁 local 類別或全
 |---|---|
 | 模組清單（`module-list`、`site-modules`） | 直接採用，原因「模組自己用 ys_mcp_register 註冊」，標 `registered: true`；在模組黑名單或被 `ys_mcp_modules` 排除時不採用（後台標「沒在模組清單」）。 |
 | `module-profile` | 附 `registration`：契約、來源（相對路徑）、前綴、文章類型、內容模型、認領的工具；管理員另外看得到 option、資料表與被拒收的項目。 |
-| `module-options-get`／`module-option-patch` | 只列宣告而且存在的 option（附 `description`、`declared: true`）；`writable: false` 的改不了（`ys_mcp_module_option_readonly`）。 |
-| `module-table-describe`／`module-table-query` | 只查宣告的表；白名單外的欄位看不到、不能篩選排序，白名單外欄位的索引不列。 |
+| `module-options-get`／`module-option-patch` | 只列宣告而且存在的 option（附 `description`、`declared: true`）；`writable: false` 的改不了（`ys_mcp_module_option_readonly`）。1.7.0 起註冊沒有生效時讀寫都不開放（`ys_mcp_module_registration_lost`）；名稱屬於另一個註冊沒有生效的模組時回 `ys_mcp_module_option_held`。 |
+| `module-table-describe`／`module-table-query` | 只查宣告的表；白名單外的欄位看不到、不能篩選排序，白名單外欄位的索引不列。1.7.0 起不開放時說清楚原因：`ys_mcp_module_registration_lost`（這個模組的註冊沒有生效）、`ys_mcp_table_closed`（宣告永不開放的表）、`ys_mcp_table_held`（名稱屬於另一個註冊沒有生效的模組）。 |
 | 文章工具、REST 通道 | 宣告的 `post_types` 開放；`ys_mcp_module_profile` 的 `open_post_types` 對這個模組不再採用。 |
 | 內容模型 | 註冊的模型排在 `ys_mcp_content_models` 前面：同代稱以註冊為準（filter 的不收）、同類型＋meta 由註冊先占；模型帶 `module`。 |
 | 授權頁、`module-profile` 的 abilities | 只列認領而且通過核對的工具，歸在「自建模組：模組名稱（代稱）」；預設模式照 `approval` 宣告。 |

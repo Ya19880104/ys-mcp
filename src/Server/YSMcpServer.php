@@ -12,6 +12,7 @@ namespace YangSheep\MCP\Server;
 
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Guides\YSGuideRepository;
+use YangSheep\MCP\Tools\Modules\YSModuleMemory;
 use YangSheep\MCP\Tools\Modules\YSModuleRegistry;
 use YangSheep\MCP\Tools\Skills\YSSkillRepository;
 
@@ -54,6 +55,13 @@ final class YSMcpServer {
 
 		$method = $message['method'];
 		$params = isset( $message['params'] ) && is_array( $message['params'] ) ? $message['params'] : [];
+
+		// 1.7.0：記下哪些模組在 AI 連線時沒有收到註冊，後台「模組註冊」才看得到。記不成不影響這次的回應。
+		try {
+			YSModuleMemory::note_connection();
+		} catch ( \Throwable $e ) {
+			error_log( '[YS MCP] 模組註冊的連線狀態沒有記下來：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		}
 
 		try {
 			switch ( $method ) {

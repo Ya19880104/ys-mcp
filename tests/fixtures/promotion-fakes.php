@@ -187,6 +187,21 @@ namespace YangSheep\MCP\Database {
 	}
 }
 
+namespace YangSheep\Ecommerce {
+	if ( ! class_exists( YSEcommerce::class ) ) {
+		final class YSEcommerce { // phpcs:ignore
+			/** @var array<string, array<string, mixed>> 真的也是這個名字，測試直接換掉它。 */
+			private static array $settings_cache = [];
+			public static function get_instance(): self {
+				return new self();
+			}
+			public function get_setting( string $key, $default = null ) {
+				return self::$settings_cache[ ( $GLOBALS['wpdb']->prefix ?? 'wp_' ) . 'ys_ec_settings' ][ $key ] ?? $default;
+			}
+		}
+	}
+}
+
 namespace YangSheep\Ecommerce\Services\Cart {
 	if ( ! class_exists( YSConfiguredPartitionCatalog::class ) ) {
 		final class YSConfiguredPartitionCatalog { // phpcs:ignore
@@ -242,6 +257,9 @@ namespace YangSheep\Ecommerce\Services\Discount {
 				}
 				$use['exclusive'] = ! ( 'gift' === $type && 'cheapest' !== $gift_mode );
 				return $use;
+			}
+			public static function variant_scope_in_use( string $type, string $scope ): bool {
+				return 'free_shipping' === $type && in_array( $scope, [ 'products', 'mixed' ], true );
 			}
 		}
 	}

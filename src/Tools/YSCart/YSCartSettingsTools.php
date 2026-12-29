@@ -415,6 +415,7 @@ final class YSCartSettingsTools {
 
 	/**
 	 * 讀一張 YS CART 後台表單的全部欄位（給 AI 看有哪些欄位可改；秘密與憑證遮蔽）。
+	 * 1.7.0：訂單與會員表單的顧客個資預設遮蔽，include_pii=true 才回（跟 yscart-order-get 同一套，YSCartFormPii）。
 	 *
 	 * @param mixed $input 輸入。
 	 * @return array<string, mixed>|\WP_Error
@@ -472,13 +473,21 @@ final class YSCartSettingsTools {
 		foreach ( $form->row_templates as $proto ) {
 			$templates[] = $proto['name'];
 		}
+		$fields = YSCartFormOps::fields( $form, null, (int) ( $input['max_choices'] ?? 60 ) );
+		$shown  = true === ( $input['include_pii'] ?? false ) ? $fields : YSCartFormPii::mask( $kind, $section ?? '', $fields );
+		$hash   = [ 'hash' => YSCartFormOps::hash( $form ) ];
+		$note   = '這是 YS CART 後台表單的現況（checkbox 是 true／false，name[] 與多選是陣列）。要改用 ' . $use . '，並把這裡的 value 原樣放進 expected。';
+		if ( $shown !== $fields ) {
+			$hash = []; // 生日、電話這種短的內容可以從雜湊一個一個試出來。
+			$note = '這是 YS CART 後台表單的現況。顧客資料已遮蔽（有 masked 的欄位），遮過的字不是真正的內容，不能寫回去，也不能放進 expected。使用者需要看或要比對現值時，再帶 include_pii=true 重讀（會把個資送給 AI 服務）。要改用 ' . $use . '，不改的欄位不用帶。';
+		}
 		return [
 			'kind'          => $kind,
 			'id'            => $id,
-			'fields'        => YSCartFormOps::fields( $form, null, (int) ( $input['max_choices'] ?? 60 ) ),
-			'hash'          => YSCartFormOps::hash( $form ),
+			'fields'        => $shown,
+		] + $hash + [
 			'row_templates' => array_slice( $templates, 0, 80 ),
-			'note'          => '這是 YS CART 後台表單的現況（checkbox 是 true／false，name[] 與多選是陣列）。要改用 ' . $use . '，並把這裡的 value 原樣放進 expected。row_templates 是可以新增的列（__i__ 等佔位字換成新索引，例如 new1）。' . ( $kept ? '' : '這次讀到的沒有記下來（資料庫沒有寫進去），' . ( $promo ? '送核准之前要再讀一次。' : '用第幾列當編號的欄位（例如 rules[0] 開頭的）要再讀一次才能改。' ) ),
+			'note'          => $note . 'row_templates 是可以新增的列（__i__ 等佔位字換成新索引，例如 new1）。' . ( $kept ? '' : '這次讀到的沒有記下來（資料庫沒有寫進去），' . ( $promo ? '送核准之前要再讀一次。' : '用第幾列當編號的欄位（例如 rules[0] 開頭的）要再讀一次才能改。' ) ),
 		];
 	}
 }

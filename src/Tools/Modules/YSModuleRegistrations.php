@@ -30,7 +30,12 @@
  *   （採用的類別前綴、身分前綴與 prefixes 推出來的樣式前綴）都保留給模組：GreenShift 的本頁 local 類別與全域類別不准用這些開頭，
  *   markup-validate 對沒宣告的這種類別提醒「由模組自己輸出，不要手寫」。
  *
+ * - 永不開放的表（1.7.0，closed_tables）：任何情況都查不到，註冊失效、模組停用或移除之後也一樣；同時列在 tables 的以不開放為準。
+ *   契約版本沒有動：舊的註冊沒有這個鍵照常採用，舊版 YS MCP 看到只當成不認得的鍵。
+ *
  * 結果只放在請求記憶體，不寫資料庫（樣式類別的 .css 檢查、類別前綴的 .css 掃描結果另外快取在 YSCacheStore）。
+ * 例外（1.7.0）：核對過的前綴、永不開放的表與工具的核准等級記在 YSModuleMemory，內容變了才寫；註冊失效時靠它不開放資料表與設定、
+ * 讓「永遠要核准」的工具照樣永遠要核准。
  *
  * @package YangSheep\MCP\Tools\Modules
  */
@@ -88,6 +93,7 @@ final class YSModuleRegistrations {
 		'style_classes',
 		'class_prefixes',
 		'fields', // 1.4.0：欄位層（YangSheep\MCP\Fields\YSModuleFieldDecl）。
+		'closed_tables', // 1.7.0：永不開放的表。
 	];
 
 	/** 說明類的鍵（跟 ys_mcp_module_profile 同格式）。 */
@@ -103,6 +109,7 @@ final class YSModuleRegistrations {
 		'content_models'  => 20,
 		'options'         => 100,
 		'tables'          => 30,
+		'closed_tables'   => 100,
 		'abilities'       => 100,
 		'style_classes'   => 300,
 		'style_modifiers' => 20,
@@ -187,7 +194,7 @@ final class YSModuleRegistrations {
 		'contract_missing'     => '沒寫契約版本',
 		'contract_unsupported' => '契約版本不支援',
 		'unknown_key'          => '不認得的鍵',
-		'exception'            => '註冊回呼拋出例外',
+		'exception'            => '模組的註冊程式執行時出錯',
 		'late'                 => '收集結束後才註冊',
 		'slug_collision'       => '代稱跟站上別的外掛、mu-plugin 或佈景撞名',
 		'inactive_copy'        => '提醒：站上有同一外掛的停用副本（註冊照收）',
@@ -195,7 +202,7 @@ final class YSModuleRegistrations {
 		'css_missing'          => '提醒：宣告的樣式類別在模組的 .css 檔裡找不到（註冊照收）',
 	];
 
-	/** 只是提醒、不算收件錯誤的代碼（後台「收件錯誤」的數字不算它們；last030 停用副本、0.3.0-beta.2 文字截斷、0.3.0-beta.4 樣式類別找不到 CSS）。 */
+	/** 只是提醒、不算註冊問題的代碼（後台「註冊問題」的數字不算它們；last030 停用副本、0.3.0-beta.2 文字截斷、0.3.0-beta.4 樣式類別找不到 CSS）。 */
 	public const NOTICE_CODES = [ 'inactive_copy', 'truncated', 'css_missing' ];
 
 	/** @var bool 這個請求收集過了。 */
@@ -328,6 +335,7 @@ final class YSModuleRegistrations {
 		self::$class_prefix_walk = [];
 		self::$front_css_classes = null;
 		YSModuleOwnership::reset(); // mu-plugins、佈景的符號連結對應（last030）重新看。
+		YSModuleMemory::reset();
 		if ( $all ) {
 			self::$calls     = [];
 			self::$errors    = [];
@@ -453,8 +461,30 @@ final class YSModuleRegistrations {
 		// 註冊收集中（sec030）：後面的模組還沒註冊，前綴衝突與模組清單都不完整，也不快取。
 		if ( ! self::abilities_initializing() && ! self::$collecting ) {
 			self::$validated[ $slug ] = $result;
+			if ( 'error' !== $result['status'] ) {
+				// 1.7.0：記下來，之後註冊失效時還知道哪些表是它的、哪些永不開放、哪些工具永遠要核准。
+				YSModuleMemory::remember( (string) self::$calls[ $slug ]['id'], $slug, $result['name'], self::own_prefixes( self::$calls[ $slug ] ), $result['closed_tables'], self::strict_claims( self::$calls[ $slug ] ) );
+			}
 		}
 		return $result;
+	}
+
+	/**
+	 * 原始宣告裡核准等級是 always 或 approval 的工具（1.7.0；YSModuleMemory 記的）。
+	 * 跟 ability_approval() 一樣不看認領有沒有通過核對：這兩個等級只會更嚴。
+	 *
+	 * @param array<string, mixed> $call 收件紀錄。
+	 * @return array<string, string> 工具 => 等級。
+	 */
+	private static function strict_claims( array $call ): array {
+		$out = [];
+		foreach ( is_array( $call['args']['abilities'] ?? null ) ? $call['args']['abilities'] : [] as $name => $claim ) {
+			$level = is_array( $claim ) ? ( $claim['approval'] ?? '' ) : '';
+			if ( in_array( $level, [ 'always', 'approval' ], true ) && ! YSAbilityPolicy::is_own( (string) $name ) ) {
+				$out[ (string) $name ] = $level;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -739,6 +769,7 @@ final class YSModuleRegistrations {
 	 * sec030：只看「收下的註冊」，不看模組清單（黑名單排除、ys_mcp_modules 拿掉的模組，宣告的 always 照樣有效）。
 	 * 認領核對通過的照宣告；核對沒過、但原始宣告是 always 或 approval 的照樣採用（只會更嚴；auto 要核對通過才算）。
 	 * 多個註冊都講到同一個 ability 時取最嚴的。YS MCP 自己的工具不看註冊。
+	 * 1.7.0：註冊沒有生效的模組照上一次成功的宣告；不知道宣告了什麼的，它自己的非唯讀工具當成 always（YSModuleMemory::tool_approval()）。
 	 *
 	 * @param string $name ability 名稱。
 	 */
@@ -770,7 +801,8 @@ final class YSModuleRegistrations {
 				$best = $found;
 			}
 		}
-		return $best;
+		$kept = 'always' === $best ? '' : YSModuleMemory::tool_approval( $name );
+		return ( $rank[ $kept ] ?? 0 ) > ( $rank[ $best ] ?? 0 ) ? $kept : $best;
 	}
 
 	/**
@@ -889,6 +921,7 @@ final class YSModuleRegistrations {
 				'content_models' => $models,
 				'options'        => $options,
 				'tables'         => (array) $mod['tables'],
+				'closed_tables'  => (array) $mod['closed_tables'],
 				'abilities'      => (array) $mod['abilities'],
 				'style_classes'  => $styles,
 				'style_css'      => (array) $mod['style_css'],
@@ -903,6 +936,7 @@ final class YSModuleRegistrations {
 			'contract'  => self::CONTRACT,
 			'collected' => self::$collected,
 			'modules'   => $modules,
+			'lost'      => YSModuleMemory::admin_rows(), // 1.7.0：註冊沒有生效的模組。
 			'errors'    => self::$errors,
 		];
 	}
@@ -1048,7 +1082,7 @@ final class YSModuleRegistrations {
 		$foreign = self::foreign_tokens( $call );
 		$prefix  = self::prefixes( $call, $foreign, $reject );
 		$own     = static fn( string $name ): string => self::ownership( $name, $prefix, $foreign );
-		// 文字超過上限：照樣截斷，另外在「收件錯誤」記一筆提醒（0.3.0-beta.2，不算錯誤）。
+		// 文字超過上限：照樣截斷，另外在「註冊問題」記一筆提醒（0.3.0-beta.2，不算錯誤）。
 		$source = (string) $call['source'];
 		$cut    = static function ( string $field, $value, int $max ) use ( $slug, $source ): void {
 			self::note_cut( $slug, $source, $field, $value, $max );
@@ -1063,7 +1097,16 @@ final class YSModuleRegistrations {
 		$result['post_types']     = self::check_post_types( $id, $args['post_types'] ?? [], $reject );
 		$result['content_models'] = self::check_models( $slug, $id, (string) $call['name'], $args['content_models'] ?? [], $own, $reject, $cut );
 		$result['options']        = self::check_options( $args['options'] ?? [], $product, $own, $reject, $cut );
-		$result['tables']         = self::check_tables( $args['tables'] ?? [], $product, $own, $reject, $cut );
+		$result['closed_tables']  = self::check_closed_tables( $args['closed_tables'] ?? [], self::own_prefixes( $call ), $reject );
+		$tables                   = $args['tables'] ?? [];
+		foreach ( is_array( $tables ) ? array_keys( $tables ) : [] as $name ) {
+			$hit = array_intersect( self::table_names( (string) $name ), $result['closed_tables'] );
+			if ( [] !== $hit ) {
+				unset( $tables[ $name ] );
+				$reject( 'tables', (string) reset( $hit ), '也列在 closed_tables（永不開放的表），以不開放為準' );
+			}
+		}
+		$result['tables']         = self::check_tables( $tables, $product, $own, $reject, $cut );
 		$result['abilities']      = self::check_abilities( $id, $args['abilities'] ?? [], $own, $reject );
 		if ( array_key_exists( 'class_prefixes', $args ) ) {
 			$result['class_prefixes'] = self::check_class_prefixes( $call, self::style_prefixes( $prefix ), $args['class_prefixes'], $reject );
@@ -1117,6 +1160,7 @@ final class YSModuleRegistrations {
 			'content_models' => [],
 			'options'        => [],
 			'tables'         => [],
+			'closed_tables'  => self::raw_closed_tables( $call['args']['closed_tables'] ?? [] ), // 1.7.0：核對不了也先當成不開放。
 			'abilities'      => [],
 			'class_prefixes' => [],
 			'style_classes'  => [],
@@ -1739,6 +1783,86 @@ final class YSModuleRegistrations {
 	}
 
 	/**
+	 * 自己的前綴，不看別人有沒有撞（1.7.0；永不開放的表與 YSModuleMemory 用）。別的外掛裝了又移除時不會變；只用來擋，不用來開放。
+	 *
+	 * @param array<string, mixed> $call 收下的註冊。
+	 * @return string[]
+	 */
+	private static function own_prefixes( array $call ): array {
+		return self::prefixes( $call, [], static function (): void {} );
+	}
+
+	/**
+	 * 一個宣告的表名可能是哪一張（小寫）：照寫的，或去掉資料表前綴的。兩種都看：網站的資料表前綴剛好跟模組前綴開頭一樣時
+	 * （例：前綴 ys_、表名 ys_bk_slots），直接去掉會變成別張表。
+	 *
+	 * @param string $name 宣告的名稱。
+	 * @return string[]
+	 */
+	private static function table_names( string $name ): array {
+		$name = strtolower( trim( $name ) );
+		return array_values( array_unique( array_filter( [ $name, YSModuleMemory::bare( $name ) ], static fn( string $one ): bool => 1 === preg_match( '/^[a-z0-9_]{1,64}$/', $one ) ) ) );
+	}
+
+	/**
+	 * 永不開放的表的宣告拆成名稱（1.7.0）：字串陣列，也收「名稱 => 說明」。
+	 *
+	 * @param mixed $raw 宣告。
+	 * @return array<int, mixed>
+	 */
+	private static function closed_table_items( $raw ): array {
+		$out = [];
+		foreach ( is_array( $raw ) ? $raw : [] as $key => $value ) {
+			$out[] = is_string( $key ) ? $key : $value;
+		}
+		return $out;
+	}
+
+	/**
+	 * 還沒核對（或核對失敗）時的永不開放清單：格式對的全部算（只會更嚴，1.7.0）。
+	 *
+	 * @param mixed $raw 宣告。
+	 * @return string[]
+	 */
+	private static function raw_closed_tables( $raw ): array {
+		$out = [];
+		foreach ( array_slice( self::closed_table_items( $raw ), 0, self::LIMITS['closed_tables'] ) as $name ) {
+			$out = array_merge( $out, is_string( $name ) ? self::table_names( $name ) : [] );
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * 永不開放的表（1.7.0）：要是自己的前綴。表還不存在、產品型模組、前綴跟別人撞到的都收：只會更嚴。
+	 *
+	 * @param mixed    $raw      宣告。
+	 * @param string[] $prefixes own_prefixes() 的結果。
+	 * @param callable $reject   記拒收。
+	 * @return string[] 表名（小寫、不含資料表前綴）。
+	 */
+	private static function check_closed_tables( $raw, array $prefixes, callable $reject ): array {
+		if ( ! is_array( $raw ) ) {
+			$reject( 'closed_tables', '*', '要是資料表名的陣列，沒有採用' );
+			return [];
+		}
+		$out = [];
+		foreach ( self::closed_table_items( $raw ) as $name ) {
+			$names = is_string( $name ) ? self::table_names( $name ) : [];
+			$mine  = array_filter( $names, static fn( string $one ): bool => YSModuleSource::owns_name( $one, $prefixes ) > 0 );
+			if ( [] === $names ) {
+				$reject( 'closed_tables', is_string( $name ) ? $name : gettype( $name ), '資料表名只收英數與底線' );
+			} elseif ( [] === $mine ) {
+				$reject( 'closed_tables', $name, [] === $prefixes ? '這個模組沒有可用的前綴' : '不是這個模組的前綴（' . implode( '、', array_map( static fn( string $p ): string => $p . '_', $prefixes ) ) . '）開頭；只能宣告自己的表' );
+			} elseif ( count( $out ) >= self::LIMITS['closed_tables'] ) {
+				$reject( 'closed_tables', $name, '超過 ' . self::LIMITS['closed_tables'] . ' 個，沒有採用' );
+			} else {
+				$out[] = (string) reset( $mine );
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
 	 * ability：自己的命名空間、已註冊、執行回呼在自己的資料夾（比完整身分，sec030）；核准只能加嚴（破壞性的不能宣告 auto）。
 	 *
 	 * @param string   $id     自己的完整身分。
@@ -2018,7 +2142,7 @@ final class YSModuleRegistrations {
 
 	/**
 	 * 樣式類別的 .css 檢查（0.3.0-beta.4）：宣告的類別名與修飾類別名有沒有出現在模組資料夾裡任一個 .css 檔（.名稱 後面不接名稱字元）。
-	 * 找不到的在「收件錯誤」記一筆提醒 css_missing（不算錯誤、不拒收）。結果快取在 YSCacheStore 12 小時（鍵含模組身分、版本、
+	 * 找不到的在「註冊問題」記一筆提醒 css_missing（不算錯誤、不拒收）。結果快取在 YSCacheStore 12 小時（鍵含模組身分、版本、
 	 * 主檔修改時間與宣告的名稱），同一請求內也記住；不是每個請求都掃。單檔模組（沒有資料夾）不檢查。
 	 *
 	 * @param array<string, mixed>                $call    收下的註冊。
@@ -2771,7 +2895,7 @@ final class YSModuleRegistrations {
 	/**
 	 * 說明類（summary、docs、block_docs、examples、operations、option_docs、table_docs）：型別核對後交給 YSModuleRegistry::clean_extra()。
 	 *
-	 * 超過上限被截斷的文字、超過個數被略過的項目，在「收件錯誤」記提醒（0.3.0-beta.2）。
+	 * 超過上限被截斷的文字、超過個數被略過的項目，在「註冊問題」記提醒（0.3.0-beta.2）。
 	 *
 	 * @param array<string, mixed> $args   宣告。
 	 * @param callable             $reject 記拒收。
@@ -2866,7 +2990,7 @@ final class YSModuleRegistrations {
 	}
 
 	/**
-	 * 字串超過上限時在「收件錯誤」記一筆提醒 truncated（不算錯誤；同樣的提醒同一請求只記一次）。長度照 text() 算（去頭尾空白後）。
+	 * 字串超過上限時在「註冊問題」記一筆提醒 truncated（不算錯誤；同樣的提醒同一請求只記一次）。長度照 text() 算（去頭尾空白後）。
 	 *
 	 * @param string $slug   代稱。
 	 * @param string $source 註冊位置（相對路徑）。
@@ -2905,7 +3029,7 @@ final class YSModuleRegistrations {
 	 * @param \WP_Ability $ability ability。
 	 * @return mixed
 	 */
-	private static function execute_callback( \WP_Ability $ability ) {
+	public static function execute_callback( \WP_Ability $ability ) {
 		try {
 			$prop = new \ReflectionProperty( \WP_Ability::class, 'execute_callback' );
 			if ( PHP_VERSION_ID < 80100 ) {

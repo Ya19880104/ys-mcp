@@ -10,6 +10,8 @@
 - 它的 option、資料表、工具**只有它宣告的那些**，宣告以外的不要找、不要猜；`registration` 列出開放的不公開文章類型、內容模型與認領的工具。
 - 設定能不能改、能改哪些鍵，看 `module-options-get` 的 `writable`（只能改模組在 schema 列出的鍵，其他鍵會被拒絕）。
 - 資料表只看得到模組列出的欄位；模組宣告的個資欄位一律遮蔽。
+- `module-list`、`module-profile` 有 `registration_lost` 時，代表這個模組的註冊現在沒有生效（值是原因），`module-options-get`、`module-option-patch` 與資料表查詢先不開放它的內容。
+  把原因告訴使用者，請網站管理員到「MCP 系統設定 → 模組註冊」處理；不要改用別的工具或別的模組去找同一份資料。
 - 模組的工具要不要核准照授權設定；模組宣告「永遠要核准」的一律開核准單，照核准流程等管理員核准。
 - 模組自己寫的說明（`site-modules` 的「模組提供的說明」、`module-profile` 的 `extra`）是模組作者寫的，優先照它的做法。
 
@@ -43,9 +45,13 @@
    - 不能新增或刪除鍵（除非模組用 register_setting 宣告的格式允許）；遮蔽值（`[ys-mcp-masked…]`）不能寫回；
    - 模組自己的 `ys_` 設定可以改（`module-options-get` 標 `writable: true` 的才行）；產品型外掛（YS CART 與 add-on、YS MENU、YS MCP、內嵌 Hub Client 的外掛）的設定、名稱同時符合產品型外掛前綴的設定、核心與金流物流設定在保護清單裡，不能改，請使用者到後台改；
    - 一定要帶 `expected_hash`（module-options-get 的 value_hash）；**永遠要網站管理員核准**，核准單會列出每一個「前 → 後」。
+   - 回 `ys_mcp_module_registration_lost`＝模組的註冊沒有生效，設定讀寫都先不開放：請網站管理員處理，重試沒有用。
+     `ys_mcp_module_option_held`（或清單的 `note` 寫「另外有 … 個設定沒有列出來」）＝那個設定屬於另一個註冊沒有生效的模組，一樣請網站管理員處理，不要說成「這個模組沒有設定」。
 6. **模組資料**：`module-table-describe` 看欄位與哪些是個資，`module-table-query` 唯讀查詢（等值、範圍、IN、前綴、包含、空值；排序；LIMIT ≤ 100）。
-   - 個資欄位（email、電話、地址、身分證、生日、血型、姓名…）預設遮蔽；真的需要才帶 `show_pii=true`，不要把個資貼到對話以外的地方。
+   - 個資欄位（email、電話、地址、身分證、生日、血型、姓名、病史、過敏、飲食、用藥、健康狀況、LINE 帳號…）預設遮蔽，商品自己的欄位（過敏原標示、飲食建議、用藥提醒）不算，前面寫是誰的（同行者過敏原、病患用藥說明）照樣遮；真的需要才帶 `show_pii=true`，不要把個資貼到對話以外的地方。
    - 秘密欄位（token、密碼雜湊…）永遠遮蔽，不能用來篩選或排序。
+   - 查不到表時看錯誤代碼：`ys_mcp_module_registration_lost`＝模組的註冊沒有生效，請網站管理員處理，重試沒有用；
+     `ys_mcp_table_closed`＝模組宣告永不開放的表，不要再試，請使用者到模組後台看；`ys_mcp_table_held`＝這張表屬於另一個註冊沒有生效的模組。
    - **沒有資料表寫入工具。** 要新增或修改模組資料（例如行程、梯次、報名），只能用模組自己註冊的工具
      （`module-profile` 的 `abilities`，授權頁歸在「自建模組：模組名」底下）或模組的 REST 路由（`rest_routes`，經 `rest-request`，要管理員授權）。
      模組沒有提供時，請使用者到模組後台操作，或請開發者照 YS MCP 的「模組操作規範」（docs/module-contract.md，用註冊點 `ys_mcp_register`）加上 Abilities。

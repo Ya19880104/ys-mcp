@@ -21,6 +21,7 @@
 - 運送：`weight`、`dimensions { length, width, height }`、`shipping_class`（代稱或名稱，不會自動新增）、`virtual`、`downloadable`。
 - 分類：`categories`、`tags`、`brands`：term id 或名稱，分類可以寫路徑 `"服飾 > 上衣"`。找不到預設是錯誤（會列出名稱相近的）；`create_missing_terms: true` 才自動新增（路徑缺的層一起建）。整份取代。
 - 屬性：`attributes: [ { name, options, visible, variation, global } ]`。全域屬性用 `pa_` 開頭的代稱（例 `pa_color`）或給 `global: true`；全域屬性本身不會自動建立（請先在後台 商品 → 屬性 新增），選項可以用 `create_missing_terms` 新增。
+- 網站有用「好用版擴充（WooMP）」，而且打開「可變商品規格預設為標籤式」時，匯入會把用在變體的屬性一起設成標籤式；店家在後台選過樣式的不動。以前匯入、前台還是下拉選單的商品，帶著原本的 `attributes` 再匯入一次就會補上。
 - 變體（可變商品）：`variations: [ { attributes: { 顏色: "紅" }, sku, regular_price, stock_quantity, image, enabled, fields… } ]`。既有變體依 id → sku → 屬性組合對應；對不到的新增；**沒列到的既有變體不動**（不會刪）。`default_attributes` 設預設選項。
 - 關聯：`upsell_skus`、`cross_sell_skus`、`grouped_skus`（組合商品的子商品）：SKU 或 `id:商品ID`；可以指到同一批後面才建的 SKU。
 - 外部商品：`external_url`、`button_text`。

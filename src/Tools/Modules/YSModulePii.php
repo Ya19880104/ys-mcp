@@ -10,6 +10,10 @@
  * - 不是個資表的 JSON／序列化格子：逐鍵走，鍵名是個資或秘密的值遮蔽，其他照原樣。
  * - 鍵值表：鍵欄位由欄名與表結構決定（kv_key_columns），鍵是秘密名稱的那一列，值欄位與其他文字欄位遮蔽（不看值長得像不像名稱）。
  *   鍵欄位只抓了前 65 字（查詢沒選它）而且開頭有空白時，名稱結尾可能被截掉，保守當成秘密名稱（last030）。
+ * - LINE（1.7.0）：「LINE」「LINE ID」「LINE 帳號」、line_id、line_user_id 是個資；online、deadline、pipeline、line_height、line_total、
+ *   訂單明細的 order_line_id、LINE Pay、LINE 官方帳號、「用 LINE 通知」不是（LINE_NAMES、LINE_TEXT）。
+ * - 健康類（1.7.0）：問顧客的（過敏史、飲食禁忌、用藥狀況、是否懷孕）是個資；商品自己的（過敏原標示、飲食建議、用藥提醒、適合懷孕婦女、
+ *   素食）不是（GOODS_ZH、GOODS_EN、HEALTH_FORM）。ACF、JetEngine、商品 Excel 的欄位都看這一份。
  *
  * 欄名判斷擋不到取名很怪的個資；設計稿 §8 已註明。
  *
@@ -30,7 +34,8 @@ final class YSModulePii {
 		'address', 'addr', 'street', 'zipcode', 'postcode', 'postal',
 		'birthday', 'birthdate', 'dob', 'birth',
 		'blood', 'passport', 'ssn', 'nric', 'idno', 'idcard',
-		'recipient', 'emergency', 'guardian', 'line_id', 'lineid',
+		'recipient', 'emergency', 'guardian',
+		'allergy', 'allergies', 'medication', 'medications', 'diet', // 1.7.0：健康類（allergen 是商品標示，不算）。
 		'ip', 'ipaddr',
 	];
 
@@ -49,7 +54,7 @@ final class YSModulePii {
 	];
 
 	/** 中文欄名片段（欄位註解也用這份）。 */
-	private const PII_ZH = [ '身分證', '身份證', '證號', '護照', '生日', '出生', '血型', '電話', '手機', '地址', '住址', '信箱', '郵件', '緊急聯絡', '姓名', '聯絡人', '統一編號', '統編', '載具', '卡號' ];
+	private const PII_ZH = [ '身分證', '身份證', '證號', '護照', '生日', '出生', '血型', '電話', '手機', '地址', '住址', '信箱', '郵件', '緊急聯絡', '姓名', '聯絡人', '統一編號', '統編', '載具', '卡號', '病史', '過敏', '飲食', '用藥' ];
 
 	/**
 	 * 一律是個資的名稱樣式（fix3；以 _ 分段比對，不吃 tax_ids、company_id 這類一般欄位）：
@@ -63,6 +68,71 @@ final class YSModulePii {
 		'/(^|_)carrier_?(id|no|num|number)($|_)/',
 		'/(^|_)(business|uniform)_?(no|num|number)($|_)/',
 		'/(^|_)card_?(no|num|number)($|_)/',
+		'/(^|_)(medical|health)_?(history|histories|records?|conditions?|notes?)($|_)/', // 1.7.0
+		'/(^|_)dietary($|_?(restrictions?|requirements?|needs?|preferences?|notes?)($|_))/', // dietary_fiber、dietary_supplement 是商品的。
+	];
+
+	/** 問卷、報名表會寫的「誰的」。 */
+	private const WHO = '您的?|你的?|本人|個人|旅客|會員|客戶|客人|顧客|貴賓|賓客|來賓|學員|學生|團員|隊員|員工|乘客|住客|房客|入住者|(?<!原)住民'
+		. '|病患|病人|患者|個案|受試者|家人|同行[者人]|訂購人|收件人|參加者|參與者|報名者|報名人';
+
+	/** 同上，英文欄名。 */
+	private const WHO_EN = 'patient|customer|client|member|user|guest|visitor|student|buyer|payer|recipient|contact|attendee|applicant|participant|passenger|travell?er|companion|resident|employee|parent|guardian';
+
+	/**
+	 * 過敏、飲食、用藥前面寫是誰的，或是在問的（1.7.0）：就算後面接「說明」「標示」也是顧客自己的，不是商品的。
+	 * 「有無、特殊、其他」只有接過敏原、說明、注意、類型才算在問，孩子、長輩這些商品也常寫（幼兒飲食建議）的只有接過敏原才算；
+	 * 後面是店家在講的（其他過敏原標示、寶寶過敏原成分、其他飲食建議）還是商品的。
+	 * 最後一行有字數上限：名稱可能是顧客自己填的，很長的字串不能讓比對變慢。
+	 */
+	private const ASKED_ZH = '(?:' . self::WHO . ')的?[\s\d：:_\-]*(?:目前|現在|近期|特殊|其他|是否有|有無|適合|適用|建議|抗|防|低)*(?:過敏|飲食|用藥)'
+		. '|(?:請(?:填寫?|告知|說明|註明|提供|列出)|已知)\s*(?:過敏|飲食|用藥)'
+		. '|(?:是否有|有無|有沒有|如有|若有|目前|現在|近期|特殊|其他)\s*(?:過敏|飲食|用藥)\s*(?:說明|注意|類型)'
+		. '|(?:是否有|有無|有沒有|如有|若有|目前|現在|近期|特殊|其他|(?:幼兒|兒童|孩子|小孩|寶寶|長輩|使用者|新郎|新娘)的?)\s*過敏原(?!\s*(?:標示|成分|警語|警示|警告|提示|提醒))'
+		. '|過敏原(?:\s*(?:檢測|檢驗|檢查|測試|報告|結果)|[\s\p{P}]{1,5}[^）)]{0,40}?(?:請(?:填|寫|列|告知|說明|註明|提供)|[如若]有(?!疑|不適)|您|你))';
+
+	/**
+	 * 商品自己的欄位（1.7.0）：過敏原標示、過敏警語、飲食建議、用藥提醒、適合飲食、低過敏配方、飲食區。講的是東西，判斷個資前先拿掉這幾個字，
+	 * 剩下的照看（「過敏原（您對什麼過敏）」「過敏原諮詢電話」還是個資）。先看是不是在問顧客（ASKED_ZH），是的話不拿。
+	 */
+	private const GOODS_ZH = '/(?:' . self::ASKED_ZH . ')(*SKIP)(*FAIL)'
+		. '|過敏原'
+		. '|(?:過敏|飲食|用藥)\s*(?:建議|說明|提醒|提示|警語|警示|警告|注意|須知|指南|指引|原則|安全|標示|文化|文章|知識|常識|教學|類型)'
+		. '|飲食(?:區|店|街|館|業|專欄|新聞|推薦|攻略)|(?:適合|適用|建議)(?:飲食|用藥)|(?:抗|防|低)過敏(?!藥)/u';
+
+	/** 同上，英文欄名：allergy_warning、diet_plan_price、medication_reminder；前面寫是誰的（patient_medication_plan）不拿。 */
+	private const GOODS_EN = '/(?:^|_)(?:' . self::WHO_EN . ')(?:\'|’)?_?s?_(?:(?:\d+|current|special|food|drug|known)_)?(?:allergy|allergies|diet|medications?)(*SKIP)(*FAIL)'
+		. '|(^|_)(?:allergy|allergies|diet|medications?)_(?:advice|advisory|warnings?|statement|notice|disclaimer|tips?|guides?|guidelines?|reminders?|suggestions?|plans?)(?=_|$)/';
+
+	/**
+	 * 只有整個標籤就是在問顧客時才算（1.7.0）：健康狀況、是否懷孕、特殊疾病、旅客葷素、素食需求。
+	 * 「素食」「葷素」單獨出現常是商品的分類與屬性，「適合懷孕婦女」「電池健康狀況」講的是東西，都不算。
+	 */
+	private const HEALTH_FORM = '/^(?:(?:' . self::WHO . ')的?)?(?:請問|請填寫?|請說明)?(?:目前|現在|近期|最近)?的?(?:是否|有無|有沒有|如有|若有)?(?:目前|現在|正在|已經?|有)?(?:'
+		. '(?:特殊疾病|健康狀況|身體狀況)(?:[或及與和](?:特殊疾病|健康狀況|身體狀況))*(?:說明|描述|備註|聲明|調查|告知|紀錄|記錄|問卷|請(?:說明|註明|填寫|告知))?'
+		. '|懷孕(?:中|[週周月]數|狀況|狀態|情形|與否|嗎)?(?:[或及與和]哺乳中?)?'
+		. '|吃素|茹素|(?:葷素|素食)(?:需求|習慣|偏好))$/u';
+
+	/** 同上，前面一定要寫是誰的才算：旅客葷素、學員素食。 */
+	private const HEALTH_WHO = '/^(?:' . self::WHO . ')的?(?:是否)?(?:葷素|素食)$/u';
+
+	/**
+	 * LINE 帳號的欄名（1.7.0；以 _ 分段比對）：line_user_id、line_uid、line_account…；line_id 前面是訂單、發票、商品這類字的是明細編號，不算；
+	 * customer_line、contact_line 這種「誰的 LINE」。單獨一個 line（小寫）常是行號，不算。
+	 */
+	private const LINE_NAMES = [
+		'/(^|_)line_?(u_?id|user|user_?id|user_?name|account|nick_?name|display_?name)($|_)/',
+		'/(?:^_*|(?:^|_)(?!(?:orders?|products?|production|invoice|receipt|items?|shipping|cart|tax|fee|coupon|refund|bill|price|stock|purchase|po|sales?|quote|entry|journal|assembly|address|route|bus|transit)_)[a-z0-9]+_)line_?id($|_)/',
+		'/(^|_)(user|customer|client|member|buyer|payer|contact|guest|attendee|applicant|participant|passenger|travell?er|parent|guardian|student|patient)_line$/',
+	];
+
+	/**
+	 * 文字裡寫的 LINE（1.7.0；欄位標籤與註解）：「LINE ID」「Line 帳號」；或寫到 LINE 就結束：「LINE」「您的 LINE」「LINE（選填）」「LINE／電話」。
+	 * 前後接英文的不算（online、LINE HEIGHT、PRODUCT LINE、LINE Pay）。
+	 */
+	private const LINE_TEXT = [
+		'/(?<![A-Za-z0-9_\-])(?:(?<![A-Z] )LINE|(?<![A-Za-z] )[Ll]ine)\s*(?:(?:U?ID|U?id|Id)(?![A-Za-z])|帳號|帳戶|暱稱|名稱|名字|代號|號碼|使用者|用戶)/u',
+		'/(?<![A-Za-z0-9_\-])(?:(?<![A-Z] )LINE\s*(?:$|[（(【\[「\/／、，,;；：:])|(?<![A-Za-z] )Line\s*$)/u',
 	];
 
 	/** 欄位註解寫這些就是秘密欄位（中文）。 */
@@ -110,11 +180,16 @@ final class YSModulePii {
 		if ( '' === $name || in_array( $name, self::NOT_PII, true ) ) {
 			return false;
 		}
+		$left = preg_replace( self::GOODS_ZH, '', $raw ) ?? $raw; // 名稱有壞掉的字元時拿不掉，照原樣看。
 		foreach ( self::PII_ZH as $zh ) {
-			if ( false !== mb_strpos( $raw, $zh ) ) {
+			if ( false !== mb_strpos( $left, $zh ) ) {
 				return true;
 			}
 		}
+		if ( self::asks_health( $raw ) ) {
+			return true;
+		}
+		$name     = (string) preg_replace( self::GOODS_EN, '$1', $name );
 		$segments = array_values( array_filter( explode( '_', $name ), 'strlen' ) );
 		if ( preg_match( '/(^|_)(count|counts|sent|at|verified|status|enabled|flag|template|subject)$/', $name ) ) {
 			// emailed_at、email_verified、phone_status 這類是「關於」個資的狀態，不是個資本身。
@@ -124,6 +199,9 @@ final class YSModulePii {
 			if ( in_array( $segment, self::PII_SEGMENTS, true ) ) {
 				return true;
 			}
+		}
+		if ( self::is_line_account( $raw ) || 1 === preg_match( self::LINE_TEXT[1], $raw ) ) {
+			return true;
 		}
 		foreach ( self::PII_PATTERNS as $pattern ) {
 			if ( 1 === preg_match( $pattern, $name ) ) {
@@ -140,6 +218,33 @@ final class YSModulePii {
 			return true;
 		}
 		return in_array( $name, [ 'firstname', 'lastname', 'fullname', 'realname', 'nickname', 'surname' ], true );
+	}
+
+	/**
+	 * 標籤就是在問顧客的健康、懷孕、葷素（1.7.0）：「是否懷孕」「1. 健康狀況（自填）」「旅客葷素」。前面的編號、括號與後面的說明不看。
+	 *
+	 * @param string $label 欄名或標籤。
+	 */
+	private static function asks_health( string $label ): bool {
+		$label = (string) preg_replace( '/^(?:【[^】]*】|（[^）]*）|\([^)]*\)|\[[^\]]*\]|[\s\d\p{P}\p{S}])+/u', '', $label );
+		$label = (string) preg_replace( '/[\s\p{P}\p{S}].*$/us', '', $label );
+		return '' !== $label && ( 1 === preg_match( self::HEALTH_FORM, $label ) || 1 === preg_match( self::HEALTH_WHO, $label ) );
+	}
+
+	/**
+	 * 名稱明講是 LINE 的帳號（1.7.0）：line_id、「LINE ID」「LINE 帳號」。只寫「LINE」的不算（那是 is_pii_name() 看的）。
+	 *
+	 * @param string $text 欄名或標籤。
+	 */
+	public static function is_line_account( string $text ): bool {
+		$text = trim( $text );
+		$name = strtolower( str_replace( [ '-', ' ' ], '_', $text ) );
+		foreach ( self::LINE_NAMES as $pattern ) {
+			if ( 1 === preg_match( $pattern, $name ) ) {
+				return true;
+			}
+		}
+		return 1 === preg_match( self::LINE_TEXT[0], $text );
 	}
 
 	/**
@@ -461,12 +566,14 @@ final class YSModulePii {
 		}
 		$changed = false;
 		$label   = '';
+		$one_pii = false; // 1.7.0：每個標籤也單獨看（「LINE」接在別的字後面時，合起來看不出來）。
 		foreach ( [ 'key', 'name', 'id', 'label', 'field' ] as $label_key ) {
 			if ( isset( $value[ $label_key ] ) && is_string( $value[ $label_key ] ) ) {
-				$label .= ' ' . $value[ $label_key ];
+				$label  .= ' ' . $value[ $label_key ];
+				$one_pii = $one_pii || self::is_pii_name( $value[ $label_key ] );
 			}
 		}
-		$pair_pii    = ! $secrets_only && '' !== $label && ( self::is_pii_name( trim( $label ) ) || self::label_has_pii( $label ) );
+		$pair_pii    = ! $secrets_only && '' !== $label && ( $one_pii || self::is_pii_name( trim( $label ) ) || self::label_has_pii( $label ) );
 		$pair_secret = '' !== $label && self::label_has_secret( $label );
 		foreach ( $value as $key => $item ) {
 			$is_key_pii = is_string( $key ) && ( YSSecretMasker::is_secret_name( $key ) || ( ! $secrets_only && self::is_pii_name( $key ) ) );
@@ -490,13 +597,14 @@ final class YSModulePii {
 	}
 
 	/**
-	 * 配對的標籤（可能是「手機 phone」之類組合）裡任何一個字是個資。
+	 * 配對的標籤（可能是「手機 phone」之類組合）裡任何一個字是個資。拆出來單獨一個 LINE 不算（LINE Pay、Line height；整句由 is_pii_name() 看，1.7.0）。
 	 *
 	 * @param string $label 標籤。
 	 */
 	private static function label_has_pii( string $label ): bool {
-		foreach ( preg_split( '/\s+/u', trim( $label ) ) ?: [] as $word ) {
-			if ( '' !== $word && self::is_pii_name( $word ) ) {
+		$label = trim( preg_replace( self::GOODS_ZH, '', $label ) ?? $label ); // 「過敏 警語」拆開也不能變成「過敏」；有壞掉的字元時照原樣看。
+		foreach ( preg_split( '/\s+/u', $label ) ?: (array) preg_split( '/\s+/', $label ) as $word ) {
+			if ( '' !== $word && 'line' !== strtolower( $word ) && self::is_pii_name( $word ) ) {
 				return true;
 			}
 		}
@@ -509,7 +617,7 @@ final class YSModulePii {
 	 * @param string $label 標籤。
 	 */
 	private static function label_has_secret( string $label ): bool {
-		foreach ( preg_split( '/\s+/u', trim( $label ) ) ?: [] as $word ) {
+		foreach ( preg_split( '/\s+/u', trim( $label ) ) ?: (array) preg_split( '/\s+/', trim( $label ) ) as $word ) {
 			if ( '' !== $word && ( YSSecretMasker::is_secret_name( $word ) || self::looks_like_secret_name( $word ) ) ) {
 				return true;
 			}

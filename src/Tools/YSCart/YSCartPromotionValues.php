@@ -60,8 +60,9 @@ final class YSCartPromotionValues {
 				return self::bad_number( $name, $m['label'], $what . self::WANT[ $type ], $text );
 			}
 		}
-		return YSCartPromotionDates::error( $changes, $now, $fields ) ?? YSCartPromotionSchedule::undated( $changes, $now, $fields ) ?? self::days( $kind, $changes, $now, $fields ) ?? self::required( $kind, $changes, $now, $fields )
-			?? YSCartPromotionRefused::error( $kind, $changes, YSCartPromotionUse::reader( [], $was, $fields, $new ), $now, $fields, [] === $was );
+		$old = YSCartPromotionUse::reader( [], $was, $fields, $new );
+		return YSCartPromotionDates::error( $changes, $now, $old, $fields ) ?? YSCartPromotionSchedule::undated( $changes, $now, $fields ) ?? self::days( $kind, $changes, $now, $fields ) ?? self::required( $kind, $changes, $now, $fields )
+			?? YSCartPromotionRefused::error( $kind, $changes, $old, $now, $fields, [] === $was );
 	}
 
 	/**

@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.6.0（變更見 `CHANGELOG.md`）
+- 版本：1.7.0（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -126,6 +126,7 @@ ability 的 meta 帶 `ys_always_approval: true` 也算。
 「OAuth 與進階設定」的「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開（UpdraftPlus 啟用時預設打開；設定存在 `ys_mcp_settings`）時，要核准的破壞性工具（含永遠要核准的工具）：
 
 - 建單時核准單預覽第一列寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」。沒有 UpdraftPlus 時破壞性工具的核准單改寫「這是破壞性操作，建議先備份資料庫。」（改設定的工具不寫，1.5.0：核准單上有原來的值，再改回去就好），設定頁顯示「未安裝」並說明可以安裝。
+- 「永遠要核准、但不是破壞性的操作，也先備份」（1.7.0，設定鍵 `updraft_pre_backup_always`，預設打開）關掉後，「永遠要核准」但不是破壞性的操作核准了就執行，已經開好、還沒執行的單也一樣；破壞性的規則不變。
 - 人按核准時（MCP 主控台、我的核准單、WP-CLI 都一樣）就開始：設定的分鐘數內（預設 10，0～1440，0＝每次都備份）已經有成功的資料庫備份就引用那一次（核准單寫明引用哪一次）；有本外掛派的備份正在跑就等它；UpdraftPlus 自己有含資料庫的備份正在跑（排程或別人按的）就追蹤那一個、不再疊一個；都沒有才派一次只備份資料庫的工作（遠端上傳照 UpdraftPlus 設定）。同一時間只有一個請求能決定派工（資料庫鎖），拿不到鎖的不派工，下次重送再開始。
 - 備份在 WP-Cron 的行程裡跑，不佔請求：UpdraftPlus 的備份在呼叫它的行程裡跑完、中途不能中止、出錯時會結束行程，大的資料庫要好幾分鐘，放在 MCP 請求裡會讓 AI 客戶端逾時。排隊等網站排程開始最多等「備份逾時」的時間（至少 5 分鐘）；網站關掉 WP-Cron 時，設定卡提醒主機系統排程的間隔要短於這個時間。
 - AI 帶核准單號重送時，消耗核准單之前先看備份（讀寫分離時讀主庫）：好了就執行，稽核紀錄寫備份的工作 ID；還在跑就在請求裡最多等 20 秒（filter `ys_mcp_pre_backup_wait_seconds`，0～25），還沒好回 `approval_backup_running`、核准單不消耗；失敗或逾時（預設 30 分鐘，5～240）回 `approval_backup_failed`、不執行，核准單列表標「備份失敗」寫原因，按「重試備份」（或 `wp ys-mcp approval retry-backup <id>`）重新開始。消耗核准單的條件本身也包含備份狀態：先讀到「待核准」、讀完人才按核准的重送一樣回 `approval_backup_running`，不會沒備份就執行。
@@ -302,11 +303,13 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
 
 ### 自建模組
 
-- **註冊點 `ys_mcp_register`（自建模組請用這個）**：外掛、mu-plugin 或子主題在 action `ys_mcp_register` 裡呼叫 `$registrar->module( '<自己的代稱>', [ 'contract' => 1, ... ] )`，自己宣告 `name`、`description`、`prefixes`、`post_types`（開放自己的不公開類型）、`content_models`（同 `ys_mcp_content_models` 的格式）、`options`（可讀的設定與可改的鍵 schema）、`tables`（可讀的表、欄位白名單、個資欄位）、`abilities`（認領自己的工具，可宣告預設要核准或永遠要核准）、`style_classes`（自己前台 CSS 裡的設計類別，GreenShift 工具列成可用類別、驗證時不報 `unknown_class`、全域類別不准同名）、`class_prefixes`（前台類別不是身分前綴開頭時宣告自己的類別前綴，例 `acme-`，最多 5 個；不能是保留開頭或 Bootstrap、Tailwind、Font Awesome 這類工具類前綴，別的模組沒用、自己的 `.css` 有、站上其他啟用中的外掛與佈景的 `.css` 沒有才採用，之後 `style_classes` 可以用這個開頭；掃描結果存快取表）與說明（`summary`、`docs`、`block_docs`、`examples`…）。宣告了 `class_prefixes` 或 `style_classes` 的模組，它可以用的類別開頭（採用的類別前綴，與身分前綴、宣告的前綴換成連字號，例 `acme-`、`ys-acme-`）就是保留前綴：GreenShift 的本頁 local 類別與 `class-upsert` 拒收這些開頭，`markup-validate` 對沒宣告的這種類別提醒由模組自己輸出、不要手寫，`site-info`、`classes-list` 列 `reserved_prefixes`；被排除的模組照樣保留。
+- **註冊點 `ys_mcp_register`（自建模組請用這個）**：外掛、mu-plugin 或子主題在 action `ys_mcp_register` 裡呼叫 `$registrar->module( '<自己的代稱>', [ 'contract' => 1, ... ] )`，自己宣告 `name`、`description`、`prefixes`、`post_types`（開放自己的不公開類型）、`content_models`（同 `ys_mcp_content_models` 的格式）、`options`（可讀的設定與可改的鍵 schema）、`tables`（可讀的表、欄位白名單、個資欄位）、`closed_tables`（1.7.0，永不開放的表，任何情況都查不到）、`abilities`（認領自己的工具，可宣告預設要核准或永遠要核准）、`style_classes`（自己前台 CSS 裡的設計類別，GreenShift 工具列成可用類別、驗證時不報 `unknown_class`、全域類別不准同名）、`class_prefixes`（前台類別不是身分前綴開頭時宣告自己的類別前綴，例 `acme-`，最多 5 個；不能是保留開頭或 Bootstrap、Tailwind、Font Awesome 這類工具類前綴，別的模組沒用、自己的 `.css` 有、站上其他啟用中的外掛與佈景的 `.css` 沒有才採用，之後 `style_classes` 可以用這個開頭；掃描結果存快取表）與說明（`summary`、`docs`、`block_docs`、`examples`…）。宣告了 `class_prefixes` 或 `style_classes` 的模組，它可以用的類別開頭（採用的類別前綴，與身分前綴、宣告的前綴換成連字號，例 `acme-`、`ys-acme-`）就是保留前綴：GreenShift 的本頁 local 類別與 `class-upsert` 拒收這些開頭，`markup-validate` 對沒宣告的這種類別提醒由模組自己輸出、不要手寫，`site-info`、`classes-list` 列 `reserved_prefixes`；被排除的模組照樣保留。
   - 身分看呼叫的檔案、不信自報；每一項都核對是不是自己的（前綴、自己註冊的類型、自己資料夾裡的 callback），不通過只拒收那一項、記原因。宣告不等於授權，代理照樣要逐項授權；宣告只會讓規則更嚴。YS CART、YS MENU、YS CACHE、YS MCP、Hub 是內建產品不收；封鎖清單（核心與金流設定、交易類型、YS MCP 自己的設定與表）解不開。
   - 身分比完整 id（外掛資料夾、單檔外掛、mu-plugin、佈景）：站上有同代稱的別的外掛、mu-plugin 或佈景時整筆不收（`slug_collision`；只差大小寫的資料夾也算）；符號連結裝的外掛用核心的 `$wp_plugin_paths` 對回外掛資料夾，mu-plugin 與佈景的符號連結也對得回。同一外掛的停用副本（主檔識別字與 Text Domain 完全相同）不算別人的，後台記一筆提醒 `inactive_copy`。補的前綴要是模組自己原始碼定義的常數、類別、函式名稱開頭，不能蓋到 WordPress 核心 option 或落在別的外掛（含已安裝外掛主檔定義的常數與類別前綴、常見第三方前綴）底下；宣告的 option 不能是核心 option。`approval: always`／`approval` 只看收下的註冊，模組被排除在模組清單外、或認領核對沒過時照樣有效（只會更嚴）。
   - 有註冊的模組不再靠偵測猜（不會因為是產品清單或內嵌 Hub Client 被排除，但產品型外掛的設定照樣唯讀、表不開放）；option、資料表、工具只看宣告；跟舊 filter 同鍵時以註冊為準。沒註冊的模組照下面的偵測規則。
-  - 後台「MCP 系統設定 → 模組註冊」列出已註冊的模組、每一項採用或拒收的原因、收件錯誤，以及操作說明（範例程式、鍵、安全規則）。完整規格：`docs/module-contract.md` 第 0 節。
+  - 1.7.0 起，成功註冊過的模組之後註冊沒有生效（回呼拋出例外、沒有掛上、代稱寫錯、撞名、契約版本不支援）時，模組專用的設定工具（`module-options-get`、`module-option-patch`）與資料表查詢不開放它的內容，不會退回自動偵測；它前綴的設定與表也不會算到前綴比較短的別的模組。通用的 `option-get` 另外授權，不受影響（密碼、金鑰照樣遮）。宣告過永遠要核准的工具照樣永遠要核准；不知道宣告了什麼的，它自己的非唯讀工具一律永遠要核准。修好就恢復；確定不再註冊時，網站管理員在「模組註冊」按「改回自動偵測」（永不開放的表、永遠要核准的工具還留著，要另外清）。前綴、永不開放的表與工具的核准等級記在設定表 `module_memory`，內容變了才寫。
+  - 1.7.0 起，只在後台頁面掛註冊的模組，後台收得到、AI 連線收不到：AI 連線時會記下來，「模組註冊」列出「AI 連線時沒有註冊到」與處理方法；AI 連線收到之後自動消失。
+  - 後台「MCP 系統設定 → 模組註冊」列出已註冊的模組、每一項採用或拒收的原因、註冊問題，以及操作說明（範例程式、鍵、安全規則）。完整規格：`docs/module-contract.md` 第 0 節。
 - **偵測**：啟用中的外掛、mu-plugins、目前的佈景符合任一條就算模組：代稱是 `ys-` 開頭、作者是 YANGSHEEP（或設定頁的「作者名」）、不是 WordPress.org 外掛而且外掛／作者／更新網址的主機是本站或自家網域（yangsheep.com.tw、yangsheep.art，可在設定加）、目前佈景是子佈景、設定頁「一定要算」。排除：YS MCP 自己（一定要算也不行）、設定頁「一定不算」、YS 產品型外掛（YS CART 系列、YS MENU、金流物流與翻譯外掛等內建清單，以及內嵌 YS Plugin Hub Client 的外掛；「一定要算」可以蓋過）。filter `ys_mcp_modules` 可再調。
 - **側寫**：區塊（block.json、站上用了幾次、放在哪個父區塊）、pattern、短代碼、文章類型與 meta、分類、REST 路由、Abilities、option（名稱前綴與 register_setting；名稱寫成常數 `self::OPTION`、`Foo::OPTION` 時從模組原始碼的 `const OPTION = '…'` 換成字串）、資料表（名稱前綴）、後台頁（管理員進過一次後台後用快照，否則掃原始碼）。靜態部分快取 12 小時（快取表 `ys_mcp_cache`），外掛版本或啟用清單改變就失效；`module-*` 工具呼叫時另外比對模組資料夾的檔案指紋（PHP 與 block.json 的路徑、修改時間、大小；略過 vendor、node_modules，最多 2000 檔、6 層），同版本改了檔案也會重掃。option 與資料表每次即時查。
 - **給 AI 的指引**：`modules`（教學順序）與 `site-modules`（這個站的模組手冊，即時產生；option、資料表、後台頁只給有 manage_options 的帳號看）。
@@ -317,7 +320,7 @@ YS MCP 不內建官方的 MCP Adapter 伺服器、不開第二個 MCP 端點；W
   - 模組自己的 `ys_` 開頭設定（例如模組 ys-acme 的 `ys_acme_company`）可以改：名稱要對得到這個模組的識別字，而且不會被已安裝的產品型外掛（YS CART 與 add-on、YS MENU、YS MCP、內嵌 Hub Client 的外掛等，含停用中的）認走；兩邊都對得到時當產品設定拒收。
   - 產品型外掛的設定一律不能改；`ys_mcp_`、`ys_hub_`、`ys_ec_`、`ys_cart_`、`ys_admin_menu_`、`ys_provider_`、`ys_capability_`、`ys_methods_` 與核心、金流、暫存類照 option 封鎖清單擋。
   - core 的 `option-update` 照舊不能改任何 `ys_*`。
-- **資料**：`module-table-describe`、`module-table-query` 只讀、欄位白名單、全程 prepare、LIMIT 上限 100；欄名像個資的（姓名、email、電話、地址、身分證…）預設遮蔽，`show_pii=true` 要 manage_options；秘密欄位永遠遮蔽、不能當條件。個資表、鍵值表與秘密遮蔽的判斷看整張表、整列（白名單外或沒選的文字欄位也拿來判斷，不輸出）；鍵值表的鍵欄位由欄名與表結構決定（`setting_key`、`option_name`…），鍵是秘密名稱的那一列值欄位一律遮蔽，不看值長得像什麼。**改資料要靠模組自己提供的 Abilities 或 REST**，規範與完整範例見 `docs/module-contract.md`；模組的 ability 在代理頁歸在「自建模組：模組名稱（代稱）」群組下。
+- **資料**：`module-table-describe`、`module-table-query` 只讀、欄位白名單、全程 prepare、LIMIT 上限 100；欄名或註解像個資的（姓名、email、電話、地址、身分證、病史、過敏、飲食、用藥、健康狀況、LINE 帳號…；商品自己的過敏原標示、飲食建議、用藥提醒不算）預設遮蔽，`show_pii=true` 要 manage_options；秘密欄位永遠遮蔽、不能當條件。個資表、鍵值表與秘密遮蔽的判斷看整張表、整列（白名單外或沒選的文字欄位也拿來判斷，不輸出）；鍵值表的鍵欄位由欄名與表結構決定（`setting_key`、`option_name`…），鍵是秘密名稱的那一列值欄位一律遮蔽，不看值長得像什麼。**改資料要靠模組自己提供的 Abilities 或 REST**，規範與完整範例見 `docs/module-contract.md`；模組的 ability 在代理頁歸在「自建模組：模組名稱（代稱）」群組下。
 - filter `ys_mcp_module_profile`（相容做法）：模組補說明、範例、操作清單、`readonly_options`（只能更嚴）、`open_post_types`（開放模組自己的不公開類型給文章工具）。有註冊的模組：說明同鍵以註冊為準，`open_post_types` 改看註冊的 `post_types`。
 
 ### SKILLS：用檔案寫給 AI 的說明

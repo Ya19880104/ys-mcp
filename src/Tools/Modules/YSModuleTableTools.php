@@ -8,6 +8,7 @@
  * - 沒有任何寫入：資料改動只走模組自己註冊的 Abilities 或 REST 路由。
  * - 用 ys_mcp_register 註冊的模組（0.3.0-beta.1）：只准查宣告的表；宣告了 columns 就只看得到、只能篩選排序那些欄位；
  *   宣告的 pii 欄位跟自動判斷的個資一起遮蔽（只加不減）。
+ * - 註冊沒有生效的模組資料表不開放、宣告永不開放的表任何模組都查不到（1.7.0，YSModuleMemory）；錯誤訊息寫原因與去哪裡處理。
  *
  * @package YangSheep\MCP\Tools\Modules
  */
@@ -228,6 +229,21 @@ final class YSModuleTableTools {
 				'pii'         => is_array( $decl['pii'] ?? null ) ? $decl['pii'] : [],
 				'description' => (string) ( $decl['description'] ?? '' ),
 			];
+		}
+		// 1.7.0：不開放的原因說清楚，不要讓人以為沒有這張表。
+		$lost = YSModuleMemory::lost_error( $slug );
+		if ( null !== $lost ) {
+			return $lost;
+		}
+		$bare  = YSModuleMemory::bare( $table );
+		$names = array_unique( [ strtolower( $table ), $bare ] );
+		$who   = array_values( array_intersect_key( YSModuleMemory::closed(), array_fill_keys( $names, 1 ) ) );
+		if ( [] !== $who ) {
+			return new \WP_Error( 'ys_mcp_table_closed', '「' . mb_substr( $table, 0, 80 ) . '」是「' . $who[0] . '」宣告永不開放的表，不能查。需要裡面的資料時，請使用者到那個模組的後台看。' );
+		}
+		$held = YSModuleRegistrations::is_active( $slug ) ? '' : YSModuleMemory::held_by( $bare, YSModuleRegistry::owns_length( $slug, $bare ) );
+		if ( '' !== $held ) {
+			return new \WP_Error( 'ys_mcp_table_held', '「' . mb_substr( $table, 0, 80 ) . '」看名稱是模組「' . $held . '」的表，那個模組的註冊現在沒有生效，所以不開放，也不會算到別的模組。請網站管理員到「MCP 系統設定 → 模組註冊」處理。' );
 		}
 		return new \WP_Error( 'ys_mcp_table_not_owned', '「' . mb_substr( $table, 0, 80 ) . '」不是模組 ' . $slug . ' 的資料表（' . ( [] === $owned ? '這個模組沒有自有資料表' : '可查：' . implode( '、', array_slice( $owned, 0, 20 ) ) ) . '）。' );
 	}

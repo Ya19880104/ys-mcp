@@ -88,6 +88,21 @@ final class YSCartPromotionSchedule {
 	}
 
 	/**
+	 * YS CART 存檔後的起訖（純函式）：永久有效的清空；優惠券「領取後 N 天」沒有開始，結束看最晚到期；其他照表單上的。
+	 * 後台表單上的時間中間是 T、有秒，換成跟資料庫同一種寫法（跟 YSAdminApp::parse_schedule_input() 一樣），才能跟現在比先後。
+	 *
+	 * @param callable $now 改完的值。
+	 * @return array{0: string, 1: string} [ 開始, 結束 ]；沒有設是空字串。
+	 */
+	public static function saved( callable $now ): array {
+		$get  = static fn( string ...$names ): string => (string) current( array_filter( array_map( static fn( string $name ): string => trim( YSCartForm::scalar( $now( $name ) ?? '' ) ), $names ) ) );
+		$mode = $get( self::MODE );
+		$both = 'always' === $mode ? [ '', '' ] : ( 'relative_days' === $mode ? [ '', $get( 'valid_until' ) ] : [ $get( 'start_at', 'valid_from' ), $get( 'end_at', 'valid_to' ) ] );
+		$both = str_replace( 'T', ' ', $both );
+		return array_map( static fn( string $time ): string => 1 === substr_count( $time, ':' ) ? "{$time}:00" : $time, $both );
+	}
+
+	/**
 	 * 選了限定期間，開始與結束時間卻都空白：YS CART 只存日期，會變成一直有效；有一個就回 null。
 	 * 沒有給模式、只把日期清掉的不擋，核准單會寫「限定期間 → 永久有效」（emptied()）。
 	 *

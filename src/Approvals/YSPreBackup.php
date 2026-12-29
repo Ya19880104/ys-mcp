@@ -3,7 +3,8 @@
  * 破壞性操作的執行前備份（1.1.0）：核准後、真正執行前，先用 UpdraftPlus 備份資料庫，完成了才執行
  *
  * 哪些單要備份（needs()）：MCP 系統設定「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」打開、UpdraftPlus 啟用，
- * 而且工具這一次是破壞性（destructive）或在「永遠要核准」清單裡。建單時 backup_state 記 required，核准單預覽加一列
+ * 而且工具這一次是破壞性（destructive）或在「永遠要核准」清單裡。「永遠要核准」但不是破壞性的，1.7.0 起可以另外關掉
+ * （設定「永遠要核准、但不是破壞性的操作，也先備份」，預設打開）；破壞性的不看這個設定。建單時 backup_state 記 required，核准單預覽加一列
  * 「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」；沒有 UpdraftPlus 的破壞性操作改寫「建議核准前先備份資料庫。」，
  * 改設定這種寫得出原來的值、改得回去的（工具定義的 reversible）不寫（1.5.0）。
  *
@@ -77,6 +78,11 @@ final class YSPreBackup {
 		return 1 === (int) YSSettings::get( 'updraft_pre_backup' );
 	}
 
+	/** 「永遠要核准」但不是破壞性的操作，也要先備份（1.7.0；預設要）。 */
+	public static function always_enabled(): bool {
+		return 1 === (int) YSSettings::get( 'updraft_pre_backup_always' );
+	}
+
 	/** AI 重送時，備份還在跑最多等幾秒（filter ys_mcp_pre_backup_wait_seconds，限 0～MAX_WAIT）。 */
 	public static function wait_seconds(): int {
 		/**
@@ -94,9 +100,10 @@ final class YSPreBackup {
 	 * @param bool   $always  工具在「永遠要核准」清單裡。
 	 * @param bool   $enabled 設定打開。
 	 * @param bool   $active  UpdraftPlus 啟用。
+	 * @param bool   $also    不是破壞性、只是「永遠要核准」的也要備份（1.7.0；always_enabled()）。
 	 */
-	public static function needs( string $risk, bool $always, bool $enabled, bool $active ): bool {
-		return $enabled && $active && ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk || $always );
+	public static function needs( string $risk, bool $always, bool $enabled, bool $active, bool $also = true ): bool {
+		return $enabled && $active && ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk || ( $always && $also ) );
 	}
 
 	/**
@@ -106,9 +113,10 @@ final class YSPreBackup {
 	 * @param bool   $always  工具在「永遠要核准」清單裡。
 	 * @param bool   $enabled 設定打開。
 	 * @param bool   $active  UpdraftPlus 啟用。
+	 * @param bool   $also    見 needs()。
 	 */
-	public static function preview_note( string $risk, bool $always, bool $enabled, bool $active ): string {
-		if ( self::needs( $risk, $always, $enabled, $active ) ) {
+	public static function preview_note( string $risk, bool $always, bool $enabled, bool $active, bool $also = true ): string {
+		if ( self::needs( $risk, $always, $enabled, $active, $also ) ) {
 			return self::NOTE_WILL_BACKUP;
 		}
 		return YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ? self::NOTE_SUGGEST : '';
@@ -125,9 +133,10 @@ final class YSPreBackup {
 		$always  = YSAbilityPolicy::is_always_approval( $ability );
 		$enabled = self::enabled();
 		$active  = YSUpdraftEnv::active();
-		$note    = self::preview_note( $risk, $always, $enabled, $active );
+		$also    = self::always_enabled();
+		$note    = self::preview_note( $risk, $always, $enabled, $active, $also );
 		return [
-			'required' => self::needs( $risk, $always, $enabled, $active ),
+			'required' => self::needs( $risk, $always, $enabled, $active, $also ),
 			'note'     => self::NOTE_SUGGEST === $note && YSAbilityPolicy::is_reversible( $ability ) ? '' : $note, // 1.5.0：改設定的核准單寫得出原來的值，不用叫人先備份。
 		];
 	}
@@ -171,7 +180,7 @@ final class YSPreBackup {
 				// 別的請求已經開始了：照它的結果。
 				return self::state_of( null !== $fresh ? $fresh : $row );
 			}
-			if ( ! self::enabled() ) {
+			if ( ! self::still_wanted( $fresh ) ) {
 				return self::write( $id, YSApprovalRepository::BACKUP_SKIPPED, '', '執行前備份的設定已關閉，沒有備份。', $only_from );
 			}
 			if ( ! YSUpdraftEnv::active() ) {
@@ -237,11 +246,12 @@ final class YSPreBackup {
 		if ( YSApprovalRepository::BACKUP_SKIPPED === $state ) {
 			return (string) $row['backup_note'];
 		}
-		if ( ! self::enabled() && YSApprovalRepository::BACKUP_FAILED !== $state ) {
+		$wanted = self::still_wanted( $row );
+		if ( ! $wanted && YSApprovalRepository::BACKUP_FAILED !== $state ) {
 			$done = self::write( $approval_id, YSApprovalRepository::BACKUP_SKIPPED, (string) $row['backup_job'], '執行前備份的設定已關閉，沒有等備份。', [] );
 			return $done['note'];
 		}
-		if ( ! self::enabled() ) {
+		if ( ! $wanted ) {
 			// 失敗後管理員把設定關掉：照設定，不備份直接執行。
 			$done = self::write( $approval_id, YSApprovalRepository::BACKUP_SKIPPED, '', '執行前備份失敗後，管理員關掉了設定，沒有備份。', [] );
 			return $done['note'];
@@ -452,6 +462,17 @@ final class YSPreBackup {
 	}
 
 	/* ───────────── 內部 ───────────── */
+
+	/**
+	 * 開單時要備份的這張單，照現在的設定還要不要（1.7.0）：總開關關掉就不要；不是破壞性的（只因為「永遠要核准」才備份）再看另一個設定。
+	 * 核准單上看不出風險時當成破壞性。
+	 *
+	 * @param array<string, mixed> $row 核准單。
+	 */
+	private static function still_wanted( array $row ): bool {
+		$risk = (string) ( $row['risk'] ?? '' );
+		return self::enabled() && ( '' === $risk || YSAbilityPolicy::RISK_DESTRUCTIVE === $risk || self::always_enabled() );
+	}
 
 	/**
 	 * 已經好的備份在執行當下還算不算數（工作紀錄或備份紀錄裡的完成時間，從現在往回算）：

@@ -11,6 +11,7 @@
  *   永遠要核准；預覽列每一個「路徑：前 → 後」；執行時全部重驗、update_option、讀回比對。
  * - 用 ys_mcp_register 註冊的模組（0.3.0-beta.1）：只列宣告的 option（附說明）；writable=false 的不能改；
  *   可改的每一筆路徑都要在註冊的 schema properties 裡（YSModuleRegistrations::path_allowed）。
+ *   註冊沒有生效時分不出哪些沒宣告、哪些唯讀，讀寫都先不開放（1.7.0，YSModuleMemory）。
  *
  * @package YangSheep\MCP\Tools\Modules
  */
@@ -45,12 +46,16 @@ final class YSModuleOptionTools {
 		if ( null === YSModuleRegistry::info( $slug ) ) {
 			return YSModuleTools::not_found( $slug );
 		}
+		$lost = YSModuleMemory::lost_error( $slug ); // 1.7.0
+		if ( null !== $lost ) {
+			return $lost;
+		}
 		$owned    = YSModuleRegistry::options_of( $slug );
 		$readonly = (array) ( YSModuleRegistry::extra( $slug )['readonly_options'] ?? [] );
 		$single   = (string) ( $input['option'] ?? '' );
 		if ( '' !== $single ) {
 			if ( ! isset( $owned[ $single ] ) ) {
-				return new \WP_Error( 'ys_mcp_module_option_not_owned', '「' . mb_substr( $single, 0, 191 ) . '」不是模組 ' . $slug . ' 的設定（用 module-options-get 不帶 option 看清單）。' );
+				return YSModuleMemory::held_option_error( $slug, $single ) ?? new \WP_Error( 'ys_mcp_module_option_not_owned', '「' . mb_substr( $single, 0, 191 ) . '」不是模組 ' . $slug . ' 的設定（用 module-options-get 不帶 option 看清單）。' );
 			}
 			$value = get_option( $single );
 			$row   = self::describe( $single, $owned[ $single ], $value, $readonly );
@@ -82,7 +87,7 @@ final class YSModuleOptionTools {
 				'module'      => $slug,
 				'options'     => (object) $rows,
 				'option_docs' => $extra['option_docs'] ?? null,
-				'note'        => self::note( $slug ),
+				'note'        => self::held_note( $slug ) . self::note( $slug ),
 			],
 			static fn( $v ) => null !== $v
 		);
@@ -190,9 +195,13 @@ final class YSModuleOptionTools {
 		if ( null === YSModuleRegistry::info( $slug ) ) {
 			return YSModuleTools::not_found( $slug );
 		}
+		$lost = YSModuleMemory::lost_error( $slug ); // 1.7.0
+		if ( null !== $lost ) {
+			return $lost;
+		}
 		$owned = YSModuleRegistry::options_of( $slug );
 		if ( ! isset( $owned[ $name ] ) ) {
-			return new \WP_Error( 'ys_mcp_module_option_not_owned', '「' . mb_substr( $name, 0, 191 ) . '」不是模組 ' . $slug . ' 的設定，或還不存在（不新增 option）。' );
+			return YSModuleMemory::held_option_error( $slug, $name ) ?? new \WP_Error( 'ys_mcp_module_option_not_owned', '「' . mb_substr( $name, 0, 191 ) . '」不是模組 ' . $slug . ' 的設定，或還不存在（不新增 option）。' );
 		}
 		if ( in_array( $name, (array) ( YSModuleRegistry::extra( $slug )['readonly_options'] ?? [] ), true ) ) {
 			return new \WP_Error( 'ys_mcp_module_option_readonly', '模組 ' . $slug . ' 把「' . $name . '」列為唯讀，請到模組的後台頁修改。' );
@@ -312,6 +321,16 @@ final class YSModuleOptionTools {
 	private static function note( string $slug ): string {
 		return '要改：module-option-patch（module=' . $slug . '、option、expected_hash=value_hash、changes=[{path:[…], value}]）。只改既有的葉節點、型別不能變、遮蔽值不能寫回；永遠要網站管理員核准。模組自己的 ys_ 設定可以改；產品型外掛（YS CART 與 add-on、YS MENU、YS MCP、Hub Client）的設定與核心、金流物流設定在保護清單裡，只能到後台改。'
 			. ( YSModuleRegistrations::is_active( $slug ) ? '這個模組用 ys_mcp_register 註冊：只列它宣告的設定，writable=false 的不能改，可改的只能改 schema 的 properties 列出的鍵。' : '' );
+	}
+
+	/**
+	 * 有設定因為別的模組的註冊沒有生效而沒有列出來時的說明（1.7.0）：不說的話，看起來像這個模組沒有設定。名稱不列（可能是沒宣告過的）。
+	 *
+	 * @param string $slug 代稱。
+	 */
+	private static function held_note( string $slug ): string {
+		$held = YSModuleRegistry::held_options_of( $slug );
+		return [] === $held ? '' : '另外有 ' . count( $held ) . ' 個設定沒有列出來：看名稱是模組「' . implode( '」「', array_unique( $held ) ) . '」的，那個模組的註冊現在沒有生效，所以不開放。請網站管理員到「MCP 系統設定 → 模組註冊」處理。';
 	}
 
 	/**

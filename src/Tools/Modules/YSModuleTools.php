@@ -97,6 +97,8 @@ final class YSModuleTools {
 					'summary'    => $extra['summary'] ?? null,
 					// 0.3.0-beta.1：用 ys_mcp_register 註冊的模組（option、資料表、ability 只看宣告）。
 					'registered' => YSModuleRegistrations::is_active( (string) $slug ) ? true : null,
+					// 1.7.0：註冊沒有生效的原因（資料表不開放）。
+					'registration_lost' => $manage ? ( YSModuleMemory::lost( (string) $slug ) ?: null ) : null,
 				],
 				static fn( $v ) => null !== $v
 			);
@@ -188,6 +190,11 @@ final class YSModuleTools {
 				static fn( $v ) => null !== $v
 			);
 			$notes[] = '這個模組用 ys_mcp_register 註冊：option、資料表、ability 只看它宣告而且通過核對的；宣告不等於授權，代理一樣要逐項授權。';
+		}
+		$lost = $manage ? YSModuleMemory::lost( $slug ) : '';
+		if ( '' !== $lost ) { // 1.7.0
+			$out['registration_lost'] = $lost;
+			$notes[]                  = '這個模組的註冊沒有生效（' . $lost . '）：模組工具先不能讀寫它的設定、查它的資料表，請網站管理員到「MCP 系統設定 → 模組註冊」處理。';
 		}
 		foreach ( $sections as $section ) {
 			switch ( $section ) {

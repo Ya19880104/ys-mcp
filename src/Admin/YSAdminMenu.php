@@ -1171,6 +1171,7 @@ final class YSAdminMenu {
 			'connections_url'  => YSConnectPage::url( 'connections' ),
 			'approvals_url'    => YSApprovalRoute::uses_console( get_current_user_id() ) ? YSConsolePage::url( 'approvals' ) : YSConnectPage::url( 'approvals' ),
 			'approvals_label'  => YSApprovalRoute::uses_console( get_current_user_id() ) ? 'MCP 主控台 → 核准單' : '我的核准單',
+			'approvals_own'    => YSApprovalRoute::decides_own( get_current_user_id() ),
 		];
 	}
 

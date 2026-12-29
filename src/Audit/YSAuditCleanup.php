@@ -3,6 +3,7 @@
  * 每日清理：刪掉超過保留天數的稽核紀錄與已結束的核准單，把過期的核准單標成 expired；
  * 也清 OAuth 的過期授權碼、權杖與沒在用的客戶端（YSOAuthCleanup），以及快取表裡過期的列（YSCacheStore，0.3.0-beta.1）；
  * 1.1.0 起也丟棄放超過 7 天的 YS MCP 外觀草稿（YSChangesetStore::purge_expired）。
+ * 1.7.0 起順便核對一次有註冊的自建模組，讓 YSModuleMemory 記到最近的宣告（平常是 AI 連線時才核對）。
  *
  * 一次最多刪 5000 筆、最多跑 20 輪，避免大表一次鎖太久；沒刪完的明天繼續。
  *
@@ -13,6 +14,7 @@ namespace YangSheep\MCP\Audit;
 
 use YangSheep\MCP\Approvals\YSApprovalRepository;
 use YangSheep\MCP\Database\YSSettings;
+use YangSheep\MCP\Tools\Modules\YSModuleRegistrations;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -60,6 +62,10 @@ final class YSAuditCleanup {
 			if ( $n < 5000 ) {
 				break;
 			}
+		}
+
+		foreach ( array_keys( YSModuleRegistrations::registered() ) as $slug ) {
+			YSModuleRegistrations::module( (string) $slug );
 		}
 
 		return [

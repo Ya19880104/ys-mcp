@@ -5,13 +5,14 @@
  * - MCP 系統設定不再有「核准佇列」分頁；舊網址（?page=ys-mcp&tab=approvals）轉到主控台的核准單分頁。
  * - 連線 AI 助理的「我的核准單」只給開不了主控台核准的人（YSConsoleAccess::can_manage 不成立）：
  *   網站管理員與主控台「管理」級的人沒有這個分頁，舊網址轉到主控台。
- * - place()：AI 回的訊息、頁面說明寫「去哪裡核准」用同一個判斷。
+ * - place()：AI 回的訊息、頁面說明寫「去哪裡核准」用同一個判斷。lead()（1.7.0）：依核准規則不能自己核准的人，頁面說明寫由網站管理員核准。
  *
  * @package YangSheep\MCP\Admin
  */
 
 namespace YangSheep\MCP\Admin;
 
+use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Policy\YSConsoleAccess;
 
 defined( 'ABSPATH' ) || exit;
@@ -40,6 +41,25 @@ final class YSApprovalRoute {
 	 */
 	public static function place( int $user_id ): string {
 		return self::uses_console( $user_id ) ? self::CONSOLE_PLACE : self::MINE_PLACE;
+	}
+
+	/**
+	 * 這個人的 AI 送來的單，他自己能不能核准（1.7.0）：網站管理員什麼單都能；其他人照核准規則。
+	 * 「永遠要核准」的工具與依輸入算破壞性的呼叫不看這個，一律由網站管理員核准（YSApprovalRules::admin_only_why()）。
+	 *
+	 * @param int $user_id 使用者 ID。
+	 */
+	public static function decides_own( int $user_id ): bool {
+		return YSConsoleAccess::is_site_admin( $user_id ) || YSApprovalRules::can_self_approve( $user_id );
+	}
+
+	/**
+	 * 頁面說明接在「先送核准單，」後面的字（1.7.0）：能自己核准的寫去哪裡，不能的寫列在哪裡、由誰核准。後面接「核准後…」「看內容再決定」。
+	 *
+	 * @param int $user_id 使用者 ID。
+	 */
+	public static function lead( int $user_id ): string {
+		return self::decides_own( $user_id ) ? '到' . self::place( $user_id ) : '列在' . self::place( $user_id ) . '，由網站管理員';
 	}
 
 	/**

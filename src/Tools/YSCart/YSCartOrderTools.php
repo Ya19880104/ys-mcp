@@ -1329,6 +1329,9 @@ final class YSCartOrderTools {
 			if ( property_exists( $o, (string) $name ) ) {
 				$old[ $name ] = $o->{$name};
 			}
+			if ( YSCartMaskedInput::is_customer_mask( $changes[ $name ], $old[ $name ] ?? '' ) ) {
+				return YSCartMaskedInput::customer_error( (string) $name, 'kind=order、section=address、id=' . (int) $o->id );
+			}
 		}
 		// 0.3.0-beta.10：帳單收件資料顧客看得到（訂單頁、信件）：不安全的 HTML 拒收，跟訂單原本的值比（原本就有的只警告）。
 		// 0.3.0-beta.12：每個欄位（第 1 層）不管鍵名都看危險網址（billing_name、shipping_name 以前因鍵名不看）；沒有純文字欄位：

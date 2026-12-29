@@ -30,11 +30,12 @@ final class YSCartPromotionCard {
 	/**
 	 * 修改的核准單。
 	 *
-	 * @param array<string, mixed> $plan YSCartRecordTools::plan_update() 的結果。
-	 * @param string               $head 這一筆叫什麼（折扣活動 #3「…」）。
+	 * @param array<string, mixed>                $plan   YSCartRecordTools::plan_update() 的結果。
+	 * @param string                              $head   這一筆叫什麼（折扣活動 #3「…」）。
+	 * @param array<string, array<string, mixed>> $stored 資料表現在存的（YSCartPromotionRow::fields()）：表單上看不出手動套用與 0000-00-00。
 	 * @return array{summary: string, rows: array<int, array<string, string>>, warnings: string[], notes: string[]}
 	 */
-	public static function update( array $plan, string $head ): array {
+	public static function update( array $plan, string $head, array $stored ): array {
 		$kind = $plan['kind'];
 		$memo = $plan['memo'];
 
@@ -46,6 +47,8 @@ final class YSCartPromotionCard {
 		$rows = [];
 		$hint = [];
 		$same = [];
+		$turn = YSCartPromotionRow::turns( $kind, $stored );
+		$wake = array_diff_key( $turn, array_flip( YSCartPromotionRow::TIER_CREDIT ) ); // 存檔後可能開始生效的；會員等級的購物金設定是被清掉，跟生不生效沒有關係。
 		$also = self::follows( $kind, $plan['changes'], $old, $now, $memo['fields'] );
 		$none = YSCartPromotionSchedule::emptied( $plan['changes'], $old, $now, $memo['fields'] );
 		if ( [] !== $none ) {
@@ -68,6 +71,9 @@ final class YSCartPromotionCard {
 				$same[ $name ] = true;
 				continue;
 			}
+			if ( isset( $turn[ $name ] ) ) {
+				$text = YSCartPromotionActive::say( $kind, $name, $turn[ $name ], $old ) . ' → ' . YSCartPromotionText::value( $kind, $name, $m, $value, $now ); // 表單上是空白，資料表是 0000-00-00。
+			}
 			$out[] = self::line( YSCartPromotionMap::rank( $kind, $name ), $m['label'], $text );
 			if ( isset( $m['hint'] ) ) {
 				$hint[] = $m['label'] . '：' . $m['hint'];
@@ -84,8 +90,17 @@ final class YSCartPromotionCard {
 				$out[] = self::line( 5, $title, implode( "\n", $all ), true );
 			}
 		}
+		$rest = array_diff_key( $turn, array_diff_key( $plan['changes'], $same ) ); // 這次給了結束時間的，上面照給的寫過了。
+		if ( [] !== $rest ) {
+			$out[] = self::line( 5, YSCartPromotionWhen::ALSO, YSCartPromotionWhen::turned( $kind, $rest, YSCartPromotionSchedule::saved( $now )[1] ), true );
+		}
 		$note = YSCartPromotionSchedule::notes( $kind, array_diff_key( $plan['changes'], $same ), $old, $now, $memo['fields'] );
 		$on   = ! empty( $plan['row']['is_active'] );
+		$then = [] === $wake ? [] : [ YSCartPromotionWhen::saved( $wake, $memo['fields'], $now, $on, (string) current_time( 'mysql' ) ) ];
+		$seen = self::seen( $kind, $plan['changes'], $plan['expected'], $memo['fields'], array_merge( array_keys( $also ), $none, array_keys( $begun ), [] === $wake ? [] : YSCartPromotionWhen::USES, ...array_values( $note ) ) );
+		if ( [] !== $turn ) {
+			$seen[ YSApprovalPreview::STATE_KEY ]['turns'] = YSCartPromotionSeen::kept( $turn, $on ); // 執行前重讀資料表比（YSCartPromotionSeen::turned()）。
+		}
 		return [
 			'summary'  => self::summary( $head, $out, '（值都和現在一樣）' ),
 			'rows'     => array_merge(
@@ -97,9 +112,9 @@ final class YSCartPromotionCard {
 				],
 				self::sorted( $out )
 			),
-			'warnings' => $on ? [ '這筆目前是啟用中，改完立刻影響顧客結帳金額。' ] : [],
+			'warnings' => array_merge( $then, $on ? [ '這筆目前是啟用中，改完立刻影響顧客結帳金額。' ] : [] ),
 			'notes'    => array_merge( array_keys( $note ), count( $out ) <= self::MAX_HINTS ? $hint : [] ),
-		] + self::seen( $kind, $plan['changes'], $plan['expected'], $memo['fields'], array_merge( array_keys( $also ), $none, array_keys( $begun ), ...array_values( $note ) ) );
+		] + $seen;
 	}
 
 	/**

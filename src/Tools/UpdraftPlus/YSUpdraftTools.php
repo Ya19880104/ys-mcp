@@ -95,6 +95,7 @@ final class YSUpdraftTools {
 			'recent'                => $recent,
 			'pre_destructive_backup' => [
 				'enabled'         => 1 === (int) YSSettings::get( 'updraft_pre_backup' ),
+				'always_approval' => 1 === (int) YSSettings::get( 'updraft_pre_backup_always' ), // 1.7.0：永遠要核准、但不是破壞性的也先備份。
 				'reuse_minutes'   => (int) YSSettings::get( 'updraft_reuse_minutes' ),
 				'timeout_minutes' => (int) YSSettings::get( 'updraft_backup_timeout_minutes' ),
 			],

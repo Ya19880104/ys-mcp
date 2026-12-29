@@ -338,7 +338,8 @@ final class YSCartRecordTools {
 		$marks = YSCartRowMarks::wanted( $plan );
 		$state = [] !== $marks ? [ YSApprovalPreview::STATE_KEY => [ 'rows' => $marks ] ] : [];
 		if ( YSCartPromotionMap::has( $plan['kind'] ) ) {
-			return array_merge_recursive( YSCartPromotionCard::update( $plan, $head ), $state );
+			$full = self::full( $plan['kind'], $plan['id'] );
+			return is_wp_error( $full ) ? $full : array_merge_recursive( YSCartPromotionCard::update( $plan, $head, YSCartPromotionRow::fields( $plan['kind'], ...$full ) ), $state );
 		}
 		$diff = YSCartFormOps::diff_rows( $plan['changes'], $plan['expected'] );
 		return [
@@ -377,6 +378,7 @@ final class YSCartRecordTools {
 						if ( ! is_wp_error( $ok ) ) {
 							$ok = YSCartRowMarks::error( $form, $plan['section'], $plan, [ 'meta' => array_fill_keys( $form->names(), true ), 'rows' => [] ] ); // 1.5.0：每一列的值都一樣時，只比要改的那一格看不出來換了一列。
 						}
+						$ok = is_wp_error( $ok ) ? $ok : ( YSCartPromotionSeen::turned( $kind, $plan['id'], YSCartRowMarks::state() ) ?? $ok ); // 存檔時會跟著變的，表單上看不出來。
 						return is_wp_error( $ok ) ? $ok : self::fill( $form, $kind, $plan['changes'], $plan['expected'], YSCartPromotionSeen::approved() );
 					},
 					null
@@ -449,14 +451,16 @@ final class YSCartRecordTools {
 		$danger = [];
 		$starts = [];
 		$seen   = [];
+		$turns  = [];
 		foreach ( $plan['rows'] as $id => $row ) {
-			$full = YSCartPromotionRow::load( $kind, $def['table'], $id );
-			if ( null === $full ) {
-				return new \WP_Error( 'ys_mcp_yscart_uncertain', "讀{$def['label']} #{$id} 的內容時資料庫沒有正常回覆，寫不出核准單。這次沒有送出，請再試一次。", [ YSApprovalPreview::NO_TICKET => true ] );
+			$full = self::full( $kind, $id );
+			if ( is_wp_error( $full ) ) {
+				return $full;
 			}
 			$detail        = self::promotion_preview( $kind, $full[0], $to, $full[1] );
 			$starts[ $id ] = $detail['starts'];
 			$seen[ $id ]   = $detail['seen'];
+			$turns[ $id ]  = $detail['turns'];
 			$cards[ $id ]  = [
 				[
 					'label' => $def['label'] . ' #' . $id,
@@ -471,11 +475,24 @@ final class YSCartRecordTools {
 				$danger[] = '#' . $id . '：' . $text;
 			}
 		}
+		$state = array_filter( [ 'active' => $to ? $seen : [], 'turns' => array_filter( $turns ) ] ); // 送出前要再比一次：啟用的比內容（YSCartPromotionSame），存檔會跟著變的都比（YSCartPromotionSeen::turned()）。
 		return [
 			'summary'  => ( $to ? '啟用 ' : '停用 ' ) . count( $plan['rows'] ) . ' 筆' . $def['label'] . ( [] !== $danger ? '（有 ' . count( $danger ) . ' 項高風險，請逐條確認）' : '' ),
 			'rows'     => YSCartPromotionActive::pack( $cards ),
 			'warnings' => $to ? array_merge( $danger, YSCartPromotionActive::notes( $starts ) ) : [],
-		] + ( $to ? [ YSApprovalPreview::STATE_KEY => [ 'active' => $seen ] ] : [] ); // 啟用前要再比一次（YSCartPromotionSame）。
+		] + ( [] === $state ? [] : [ YSApprovalPreview::STATE_KEY => $state ] );
+	}
+
+	/**
+	 * 寫優惠的核准單要看的整列（YSCartPromotionRow::load()）；讀不到就不開單。
+	 *
+	 * @param string $kind 種類。
+	 * @param int    $id   ID。
+	 * @return array{0: array<string, mixed>, 1: array<int, array<string, mixed>>}|\WP_Error
+	 */
+	private static function full( string $kind, int $id ) {
+		$def = self::KINDS[ $kind ];
+		return YSCartPromotionRow::load( $kind, $def['table'], $id ) ?? new \WP_Error( 'ys_mcp_yscart_uncertain', "讀{$def['label']} #{$id} 的內容時資料庫沒有正常回覆，寫不出核准單。這次沒有送出，請再試一次。", [ YSApprovalPreview::NO_TICKET => true ] );
 	}
 
 	/**
@@ -486,7 +503,7 @@ final class YSCartRecordTools {
 	 * @param bool                             $to   要啟用（true）或停用。
 	 * @param array<int, array<string, mixed>> $rows 它的規則或加價購商品。
 	 * @param string                           $now  現在的站台時間；空字串＝當下。
-	 * @return array{rows: array<int, array{label: string, value: string, tone?: string}>, danger: string[], starts: string, seen: array<string, mixed>}
+	 * @return array{rows: array<int, array{label: string, value: string, tone?: string}>, danger: string[], starts: string, seen: array<string, mixed>, turns: array<string, mixed>}
 	 */
 	public static function promotion_preview( string $kind, array $row, bool $to, array $rows = [], string $now = '' ): array {
 		return YSCartPromotionActive::lines( $kind, $row, $to, $rows, '' !== $now ? $now : (string) current_time( 'mysql' ) );
@@ -507,9 +524,17 @@ final class YSCartRecordTools {
 		$kind = $plan['kind'];
 		$def  = self::KINDS[ $kind ];
 		$to   = ! empty( $input['active'] );
-		$same = $to ? YSCartPromotionSame::error( $kind, array_keys( $plan['rows'] ), YSCartRowMarks::state() ) : null;
+		$held = YSCartRowMarks::state();
+		$same = $to ? YSCartPromotionSame::error( $kind, array_keys( $plan['rows'] ), $held ) : null;
 		if ( null !== $same ) {
 			return $same; // 有一筆被改過，整批都不啟用。
+		}
+		foreach ( isset( $def['bulk'] ) ? [] : array_keys( $plan['rows'] ) as $id ) {
+			// 沒有批次啟用的是打開編輯頁存一次：會跟著變的，要跟核准單上寫的一樣。
+			$turned = YSCartPromotionSeen::turned( $kind, $id, null === $held ? null : [ 'turns' => $held['turns'][ $id ] ?? [] ] );
+			if ( null !== $turned ) {
+				return new \WP_Error( $turned->get_error_code(), "{$def['label']} #{$id}：" . $turned->get_error_message() );
+			}
 		}
 		if ( isset( $def['bulk'] ) ) {
 			$res = self::bulk_submit( $kind, array_keys( $plan['rows'] ), $to ? 'activate' : 'deactivate' );

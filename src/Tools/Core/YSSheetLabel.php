@@ -2,9 +2,10 @@
 /**
  * 看試算表：一格的字是不是密碼、金鑰、個資的「名稱」（純函式）。
  *
- * - 當欄名的那一列：字裡有「電話」「密碼」就算（YSModulePii，跟其他工具同一套）；「手機型號」「適用手機」講的是東西，不算。
+ * - 當欄名的那一列：字裡有「電話」「密碼」就算（YSModulePii，跟其他工具同一套；商品的「過敏原標示」「飲食建議」在那裡就不算）；「手機型號」「適用手機」講的是東西，不算。
  * - 其他列：整格就是一個名稱才算。資料列裡會有「密碼鎖行李箱」「手機殼」這種商品，不能看到字就整欄遮掉；
  *   「收件人電話（必填）」「登入密碼：」「密碼 Password」「billing_phone」才是名稱。
+ *   「過敏」「飲食」「用藥」「LINE」單獨出現常是商品的分類、標籤、品牌，資料列不算（1.7.0）；「過敏史」「飲食禁忌」「LINE ID」才算。
  *
  * @package YangSheep\MCP\Tools\Core
  */
@@ -23,7 +24,8 @@ final class YSSheetLabel {
 
 	/** 名稱的主要部分。 */
 	private const SECRET = '密碼|金鑰|密鑰|私鑰|權杖|通行碼';
-	private const PII    = '身[分份]證|證號|護照|生日|出生|血型|電話|市話|手機|地址|住址|信箱|郵件|緊急聯絡|姓名|聯絡人|聯繫人|連絡人|收件人|收貨人|取件人|取貨人|訂購人|訂貨人|購買人|寄件人|付款人|持卡人|統一編號|統編|載具|卡號';
+	private const PII    = '身[分份]證|證號|護照|生日|出生|血型|電話|市話|手機|地址|住址|信箱|郵件|緊急聯絡|姓名|聯絡人|聯繫人|連絡人|收件人|收貨人|取件人|取貨人|訂購人|訂貨人|購買人|寄件人|付款人|持卡人|統一編號|統編|載具|卡號'
+		. '|病史|過敏史|(?:食物|藥物)過敏|飲食(?:禁忌|限制|需求|習慣)|用藥(?:狀況|情形|紀錄|史|禁忌)|特殊疾病|健康狀況|身體狀況'; // 1.7.0
 
 	/** 有「手機」「信箱」這些字，但講的是東西：手機型號、適用手機、信箱尺寸。一整格就這一個名稱才算。 */
 	private const THING = '/^(?:適用[^\s\p{P}\p{S}]*|[^\s\p{P}\p{S}]+(?:型號|機型|機種|尺寸|規格|款式|類型|種類|分類|品牌|系列|顏色|材質))$/u';
@@ -35,7 +37,8 @@ final class YSSheetLabel {
 	private const AFTER = '號碼|字號|號|日期|年月日|日|編號|條碼|帳號|代碼|名稱|資料|資訊|內容|明文|提示|確認|欄位?|值|[一二三甲乙]';
 
 	/** 英文名稱會用到的字：每一個字都在這裡面才算（Phone case、Secret garden 不算）。 */
-	private const WORDS = 'e|mail|email|phone|mobile|tel|telephone|cell|cellphone|fax|address|addr|street|zip|zipcode|postcode|postal|code|birthday|birthdate|birth|date|of|dob|blood|type|passport|ssn|id|card|line|name|firstname|lastname|fullname|realname|nickname|surname|first|last|full|real|legal|given|family|middle|nick|payer|buyer|customer|client|attendee|member|guest|contact|recipient|receiver|billing|shipping|delivery|sender|emergency|guardian|parent|student|patient|applicant|user|username|company|business|home|work|office|personal|primary|secondary|number|no|num|identity|national|tax|vat|carrier|ip|api|app|access|auth|authentication|authorization|private|public|shared|secret|key|token|password|passwd|passphrase|passcode|pass|pwd|hash|iv|salt|account|login|admin|my|your|the|new|old|current|merchant|partner|consumer|sign|signing|signature|webhook|license|activation|refresh|bearer|encryption|db|database|ftp|sftp|ssh|smtp|wifi|wp|wordpress|master|root|hint|and|or';
+	private const WORDS = 'e|mail|email|phone|mobile|tel|telephone|cell|cellphone|fax|address|addr|street|zip|zipcode|postcode|postal|code|birthday|birthdate|birth|date|of|dob|blood|type|passport|ssn|id|card|line|name|firstname|lastname|fullname|realname|nickname|surname|first|last|full|real|legal|given|family|middle|nick|payer|buyer|customer|client|attendee|member|guest|contact|recipient|receiver|billing|shipping|delivery|sender|emergency|guardian|parent|student|patient|applicant|user|username|company|business|home|work|office|personal|primary|secondary|number|no|num|identity|national|tax|vat|carrier|ip|api|app|access|auth|authentication|authorization|private|public|shared|secret|key|token|password|passwd|passphrase|passcode|pass|pwd|hash|iv|salt|account|login|admin|my|your|the|new|old|current|merchant|partner|consumer|sign|signing|signature|webhook|license|activation|refresh|bearer|encryption|db|database|ftp|sftp|ssh|smtp|wifi|wp|wordpress|master|root|hint|and|or'
+		. '|allergy|allergies|medical|history|condition|conditions|medication|medications|dietary|restriction|restrictions|requirement|requirements'; // 1.7.0
 
 	/**
 	 * 是哪一種名稱。
@@ -102,6 +105,9 @@ final class YSSheetLabel {
 		}
 		if ( ! $plain ) {
 			return '';
+		}
+		if ( 1 === preg_match( '/^(?:' . self::BEFORE . ')*(?:暱稱|名字|代號|使用者|用戶)?(?:' . self::AFTER . ')?$/u', $han ) && YSModulePii::is_line_account( $part ) ) {
+			return 'pii'; // 1.7.0：「LINE 帳號」「家長 LINE 暱稱」。
 		}
 		return 1 === preg_match( '/^(?:' . self::BEFORE . ')*(?:' . self::PII . ')(?:' . self::AFTER . ')?$/u', $han ) || ( $extra && '' !== $snake && YSModulePii::is_pii_name( $snake ) ) ? 'pii' : '';
 	}

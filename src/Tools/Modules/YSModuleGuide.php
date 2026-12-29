@@ -110,8 +110,10 @@ final class YSModuleGuide {
 				$lines[] = '';
 				$lines[] = '### 設定、資料表、後台頁（管理員）';
 				$lines[] = '';
-				$lines[] = '- option（' . count( $options ) . '）：' . ( [] !== $options ? '`' . implode( '`、`', array_slice( array_keys( $options ), 0, 30 ) ) . '`' : '（無）' );
-				$lines[] = '- 資料表（' . count( $tables ) . '）：' . ( [] !== $tables ? '`' . implode( '`、`', $tables ) . '`' : '（無）' );
+				$lost    = YSModuleMemory::lost( (string) $slug ); // 1.7.0
+				$none    = '' !== $lost ? '（不開放：這個模組的註冊沒有生效，' . $lost . '）' : '（無）';
+				$lines[] = '- option（' . count( $options ) . '）：' . ( [] !== $options ? '`' . implode( '`、`', array_slice( array_keys( $options ), 0, 30 ) ) . '`' : $none );
+				$lines[] = '- 資料表（' . count( $tables ) . '）：' . ( [] !== $tables ? '`' . implode( '`、`', $tables ) . '`' : $none );
 				$lines[] = '- 後台頁（' . ( 'snapshot' === $pages['source'] ? '後台快照' : '原始碼掃描' ) . '）：' . ( [] !== $pages['pages'] ? implode( '、', array_map( static fn( $p ) => (string) ( $p['title'] ?? $p['slug'] ?? '' ), array_slice( $pages['pages'], 0, 20 ) ) ) : '（無）' );
 			}
 			if ( '' !== (string) ( $extra['docs'] ?? '' ) ) {

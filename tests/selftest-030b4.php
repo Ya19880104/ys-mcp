@@ -427,7 +427,7 @@ try {
 
 	// ═══════════════ 2. .css 檢查 ═══════════════
 	$b4_missing = $b4_errors_of( $b4_a_slug, 'css_missing' );
-	$b4_check( '[2] css_missing 列在 NOTICE_CODES（後台「收件錯誤」數字不算）、有說明文字', in_array( 'css_missing', YSModuleRegistrations::NOTICE_CODES, true ) && '' !== (string) ( YSModuleRegistrations::ERROR_LABELS['css_missing'] ?? '' ) );
+	$b4_check( '[2] css_missing 列在 NOTICE_CODES（後台「註冊問題」數字不算）、有說明文字', in_array( 'css_missing', YSModuleRegistrations::NOTICE_CODES, true ) && '' !== (string) ( YSModuleRegistrations::ERROR_LABELS['css_missing'] ?? '' ) );
 	$b4_check(
 		'[2] A：只有 ysmcp03b4-missing 找不到（tests、vendor、隱藏資料夾裡的不算；ysmcp03b4-missing-not-this 不算同一個）、類別照收',
 		1 === count( $b4_missing ) && false !== strpos( $b4_missing[0], 'ysmcp03b4-missing' ) && false === strpos( $b4_missing[0], 'ysmcp03-b4-mod-cards' )
@@ -612,7 +612,7 @@ try {
 
 	// ═══════════════ 7. 後台「模組註冊」分頁 ═══════════════
 	$b4_try(
-		'[7] 後台：明細列出樣式類別（區段名、名稱、群組、說明、外層、修飾、css 提醒），內容跳脫；鍵說明表有 style_classes；收件錯誤有 css_missing',
+		'[7] 後台：明細列出樣式類別（區段名、名稱、群組、說明、外層、修飾、css 提醒），內容跳脫；鍵說明表有 style_classes；註冊問題有 css_missing',
 		static function () {
 			ob_start();
 			YSAdminMenu::include_template( 'admin/modules.php', YSModuleRegistrations::admin_data() );

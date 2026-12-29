@@ -526,12 +526,22 @@ try {
 					'cat_b'  => $path( get_term_link( $cat_b, 'category' ) ),
 				];
 				$gen    = static fn(): array => array_map( static fn( string $p ): string => (string) $repo::pageGenerations( $p )[1], $pages );
-				$global = (string) $repo::generation();
-				$before = $gen();
-				YSCachePurger::begin();
-				wp_update_post( [ 'ID' => $d_pub, 'post_content' => 'ysmcp03-110d ' . microtime( true ) ] );
-				$names = YSCachePurger::end( true );
-				$after = $gen();
+				// 頁面快取沒開時 YS CACHE 沒有東西可清、世代不會換：先打開，清完還原。
+				$was = (array) $repo::get( true );
+				$off = empty( $was['enabled'] );
+				if ( $off && ! $repo::save( [ 'enabled' => true ] + $was ) ) {
+					return '打不開 YS CACHE 的頁面快取';
+				}
+				try {
+					$global = (string) $repo::generation();
+					$before = $gen();
+					YSCachePurger::begin();
+					wp_update_post( [ 'ID' => $d_pub, 'post_content' => 'ysmcp03-110d ' . microtime( true ) ] );
+					$names = YSCachePurger::end( true );
+					$after = $gen();
+				} finally {
+					$off && $repo::save( $was );
+				}
 				$changed = array_keys( array_diff_assoc( $after, $before ) );
 				sort( $changed );
 				$want = [ 'A', 'child', 'feed', 'home', 'parent', 'tag' ];

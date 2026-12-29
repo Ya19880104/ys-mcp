@@ -143,6 +143,15 @@ final class YSCacheCatalog {
 			'outer' => true,
 			'on'    => '佈景主題如果在商品頁、分類頁顯示跟購物車有關的價格或訊息，打開後顧客可能看到不對的內容。存好後請加一件商品，再逛幾頁確認。',
 		],
+		'serve_ys_cart_visitors'           => [
+			'tab'   => 'html',
+			'kind'  => 'checkbox',
+			'label' => '對 YS CART 購物車內有商品的訪客也送出快取頁面',
+			'id'    => 'Serve cached pages to YS CART shoppers with items in the cart',
+			'hint'  => 'YS CART 的購物車裡有商品的顧客也看快取頁。需要 YS CART 3.0.7 以上，版本不夠時打開也沒有作用。購物車、結帳、帳戶頁一律不快取，跟這一格無關。',
+			'outer' => true,
+			'on'    => '需要 YS CART 3.0.7 以上才有作用。佈景主題或別的外掛如果在其他頁面顯示跟購物車有關的價格或訊息，打開後顧客可能看到不對的內容。存好後請加一件商品，再逛幾頁確認。',
+		],
 		'share_devices'                    => [
 			'tab'   => 'html',
 			'kind'  => 'checkbox',

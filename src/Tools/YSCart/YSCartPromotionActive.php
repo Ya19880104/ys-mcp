@@ -17,7 +17,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSCartPromotionActive {
 
-	/** 啟用之後什麼時候開始：馬上、還沒到時間、已經過了結束時間。 */
+	/** 啟用之後什麼時候開始：馬上、還沒到時間、不會開始（YSCartPromotionWhen::never()）。 */
 	public const NOW   = 'now';
 	public const LATER = 'later';
 	public const NEVER = 'never';
@@ -126,28 +126,42 @@ final class YSCartPromotionActive {
 	 * @param bool                             $to   true＝啟用，false＝停用。
 	 * @param array<int, array<string, mixed>> $rows 它的規則或加價購商品。
 	 * @param string                           $now  現在的站台時間（Y-m-d H:i:s）。
-	 * @return array{rows: array<int, array{label: string, value: string, tone?: string}>, danger: string[], starts: string, seen: array<string, mixed>}
+	 * @return array{rows: array<int, array{label: string, value: string, tone?: string}>, danger: string[], starts: string, seen: array<string, mixed>, turns: array<string, mixed>}
 	 */
 	public static function lines( string $kind, array $row, bool $to, array $rows, string $now ): array {
-		$fields            = YSCartPromotionRow::fields( $kind, $row, $rows );
+		$all               = YSCartPromotionRow::fields( $kind, $row, $rows );
+		$turns             = isset( YSCartRecordTools::KINDS[ $kind ]['bulk'] ) ? [] : YSCartPromotionRow::turns( $kind, $all ); // 購物金活動與規則、會員等級沒有批次啟用，是打開編輯頁存一次，這幾欄會跟著變。
+		$fields            = array_diff_key( $all, $turns ); // 會跟著變的，不照原來的值說。
+		$also              = [] === $turns ? '' : YSCartPromotionWhen::turned( $kind, $turns, '' );
+		$own               = '' !== $also && 'member_tier' === $kind; // 清掉購物金設定跟什麼時候生效沒有關係，自己寫一列。
 		$read              = YSCartPromotionUse::reader( [], [], $fields, [] );
 		$list              = self::rows( $kind, $fields, $read );
 		[ $time, $starts ] = YSCartPromotionWhen::lines( $fields, $to, $now );
+		$time              = array_merge( $time, '' === $also || $own ? [] : [ YSCartPromotionWhen::ALSO . "：{$also}" ] );
 		$used              = (float) YSCartForm::scalar( $row['used_count'] ?? 0 );
 		$out               = [];
 		foreach ( self::LINES[ $kind ] ?? [] as $label => $one ) {
 			if ( self::TIME === $one ) {
 				$out[] = [ 'label' => '生效時間', 'value' => implode( "\n", $time ) ];
+				$out   = array_merge( $out, $own ? [ [ 'label' => YSCartPromotionWhen::ALSO, 'value' => $also ] ] : [] );
 			} elseif ( self::LAYER === $one ) {
 				$text = YSCartPromotionLayers::text( $fields[ YSCartPromotionLayers::FIELD ] ?? [] );
 				$out  = array_merge( $out, '' === $text ? [] : [ [ 'label' => '套用溫層', 'value' => $text ] ] );
 			} elseif ( self::ROWS === $one ) {
-				$out = array_merge( $out, 'addon_campaign' === $kind ? self::few( array_values( $list ) ) : array_values( $list ) );
+				$out = array_merge( $out, 'addon_campaign' === $kind ? self::few( $list, $read ) : array_values( $list ) );
 			} else {
 				if ( '門檻' === $label && [] !== $list && 'gift' === $read( 'type' ) && 'tiered' === $read( 'gift_mode' ) ) {
 					$one[1] = ''; // 階梯贈品的門檻寫在每一條規則裡，活動自己沒有再設就不用說沒有門檻。
 				}
-				$out = array_merge( $out, self::line( $kind, is_string( $label ) ? $label : '', (array) $one, $fields, $read, $used ) );
+				if ( '適用範圍' === $label && 'cross_category' === $read( 'type' ) ) {
+					$one[0] = preg_grep( '/^exclude_/', $one[0] ); // 紅配綠看每一組自己的分類與商品，不看適用範圍，只看排除哪些。
+				}
+				$line = self::line( $kind, is_string( $label ) ? $label : '', (array) $one, $fields, $read, $used );
+				$none = '適用範圍' === $label ? YSCartPromotionUse::unpicked( $fields ) : '';
+				if ( '' !== $none && [] !== $line ) {
+					$line[0]['value'] .= "\n沒有選{$none}，不會生效";
+				}
+				$out = array_merge( $out, $line );
 			}
 		}
 		$titles = array_column( array_map( null, array_keys( $list ), array_column( $list, 'label' ) ), 1, 0 );
@@ -156,7 +170,8 @@ final class YSCartPromotionActive {
 			'rows'   => array_merge( $out, array_map( static fn( string $text ): array => [ 'label' => '高風險', 'value' => $text, 'tone' => 'danger' ], $danger ) ),
 			'danger' => $danger,
 			'starts' => $starts,
-			'seen'   => YSCartPromotionSame::of( $fields, $titles ),
+			'seen'   => YSCartPromotionSame::of( $all, $titles ),
+			'turns'  => YSCartPromotionSeen::kept( $turns ),
 		];
 	}
 
@@ -172,12 +187,13 @@ final class YSCartPromotionActive {
 	}
 
 	/**
-	 * 加價購商品很多時只列前面幾個，其餘說有幾件（純函式）。
+	 * 加價購商品很多時只列前面幾個，其餘說有幾件、最低賣多少（純函式）：賣 $0 的排在後面也看得出來。
 	 *
-	 * @param array<int, array{label: string, value: string}> $list 每個商品一列。
+	 * @param array<string, array{label: string, value: string}> $list 每個商品一列：addon_items[0] => 那一列。
+	 * @param callable                                           $read function( 欄位名 ): 值。
 	 * @return array<int, array{label: string, value: string}>
 	 */
-	private static function few( array $list ): array {
+	private static function few( array $list, callable $read ): array {
 		$out  = [];
 		$long = 0;
 		foreach ( array_slice( $list, 0, self::MAX_ITEMS ) as $one ) {
@@ -187,8 +203,14 @@ final class YSCartPromotionActive {
 			}
 			$out[] = $one;
 		}
-		$rest = count( $list ) - count( $out );
-		return array_merge( $out, $rest > 0 ? [ [ 'label' => '其他加價購商品', 'value' => "其餘 {$rest} 件沒有列在這裡，要看全部請開後台的加價購活動。" ] ] : [] );
+		$rest = array_keys( array_slice( $list, count( $out ) ) );
+		if ( [] === $rest ) {
+			return $out;
+		}
+		$on    = array_filter( $rest, static fn( string $row ): bool => YSCartPromotionText::is_on( $read( "{$row}[is_active]" ) ?? '1' ) );
+		$price = array_map( static fn( string $row ): float => (float) YSCartForm::scalar( $read( "{$row}[addon_price]" ) ?? 0 ), $on );
+		$least = [] === $price ? '都是關的' : '加價購價格最低 ' . YSCartPromotionText::money( min( $price ) );
+		return array_merge( $out, [ [ 'label' => '其他加價購商品', 'value' => '其餘 ' . count( $rest ) . " 件沒有列在這裡（{$least}），要看全部請開後台的加價購活動。" ] ] );
 	}
 
 	/**
@@ -201,7 +223,7 @@ final class YSCartPromotionActive {
 		$say = [
 			self::NOW   => '啟用後立刻影響顧客結帳金額。',
 			self::LATER => '還沒到開始時間，到了會自動生效，不用再核准一次。',
-			self::NEVER => '結束時間已經過了，啟用後顧客也用不到；要用的話請先改結束時間。',
+			self::NEVER => '啟用後顧客也用不到，原因寫在「生效時間」；要用的話請先改好再啟用。',
 		];
 		$out = [];
 		foreach ( $say as $when => $text ) {
@@ -317,6 +339,9 @@ final class YSCartPromotionActive {
 		$zero  = 0 === YSCartPromotionMap::rank( $kind, $name ) && 'plain' !== YSCartPromotionMap::format( $kind, $name, $read );
 		if ( '' === $value || ( ! $zero && YSCartPromotionUse::is_blank( $value ) ) ) {
 			return '';
+		}
+		if ( YSCartPromotionRow::is_zero( $value ) ) {
+			return '0000-00-00，YS CART 當成已經過期';
 		}
 		$total = is_array( $value ) ? count( $value ) : 0;
 		return YSCartPromotionText::value( $kind, $name, $m, $total > self::MAX_IDS ? array_slice( $value, 0, self::MAX_IDS ) : $value, $read ) . ( $total > self::MAX_IDS ? "，一共 {$total} 個" : '' );

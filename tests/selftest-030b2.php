@@ -8,7 +8,7 @@
  *   破壞性（post-trash）的 inputSchema 有這個參數；純唯讀（posts-list）與一般寫入（post-create）沒有。
  *   直接呼叫 YSToolCatalog::input_schema() 與經 tools/list（代理＋授權）兩種都看；嚴格驗參數（rest_validate_value_from_schema，
  *   additionalProperties=false）時帶核准單號可以通過；工具說明講到重送流程。
- * 2 截斷提醒：註冊的字串超過上限照樣截斷，「收件錯誤」記 truncated（列在 NOTICE_CODES、不算錯誤；同一請求不重複）。
+ * 2 截斷提醒：註冊的字串超過上限照樣截斷，「註冊問題」記 truncated（列在 NOTICE_CODES、不算錯誤；同一請求不重複）。
  * 3 角括號：<slug>、<post_id>、<script> 在註冊資料、module-profile（直接呼叫與經 YSToolCaller 的回應）、後台「模組註冊」頁
  *   （跳脫成文字）、SKILLS 解析裡原樣保留；後台表格名稱欄不用 ys-mcp-code-wrap（不在字元中間斷）。
  * 自建的東西一律帶 ysmcp03 前綴：wp-content/plugins/ysmcp03-b2-mod（沒有外掛標頭的暫時檔）、資料表 {prefix}ysmcp03_b2_mod_rows、
@@ -349,7 +349,7 @@ try {
 	$b2_mod  = YSModuleRegistrations::module( $b2_slug );
 	$b2_cutl = $b2_cuts();
 	$b2_check( '[2] 註冊照收（module() 有資料）', is_array( $b2_mod ), $b2_json( YSModuleRegistrations::errors() ) );
-	$b2_check( '[2] truncated 列在 NOTICE_CODES（後台「收件錯誤」數字不算）', in_array( 'truncated', YSModuleRegistrations::NOTICE_CODES, true ) );
+	$b2_check( '[2] truncated 列在 NOTICE_CODES（後台「註冊問題」數字不算）', in_array( 'truncated', YSModuleRegistrations::NOTICE_CODES, true ) );
 	$b2_check( '[2] options 的 description 超過 500 字：只收前 500 字、記提醒', is_array( $b2_mod ) && 500 === mb_strlen( (string) ( $b2_mod['options']['ysmcp03_b2_mod_long']['description'] ?? '' ) ) && $b2_cut_has( $b2_cutl, 'options.ysmcp03_b2_mod_long.description' ), $b2_json( $b2_cutl ) );
 	$b2_check( '[2] tables 的 description 超過 500 字：只收前 500 字、記提醒', is_array( $b2_mod ) && 500 === mb_strlen( (string) ( $b2_mod['tables'][ $b2_table ]['description'] ?? '' ) ) && $b2_cut_has( $b2_cutl, 'tables.' . $b2_bare . '.description' ), $b2_json( $b2_cutl ) );
 	$b2_check( '[2] 內容模型 label（80）與 schema 類型 label（80）超過：記提醒', $b2_cut_has( $b2_cutl, 'content_models.ysmcp03-b2-mod-layout.label' ) && $b2_cut_has( $b2_cutl, 'content_models.ysmcp03-b2-mod-layout.schema.card.label' ), $b2_json( $b2_cutl ) );

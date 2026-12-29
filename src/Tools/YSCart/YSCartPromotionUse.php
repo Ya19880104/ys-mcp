@@ -163,6 +163,24 @@ final class YSCartPromotionUse {
 	}
 
 	/**
+	 * 折扣的適用範圍要選、卻沒有選的是什麼（純函式）；有選、不用選的回空字串。沒有選，YS CART 就算不到任何商品。
+	 * 判斷跟 YS CART 一樣（YSDiscountEligibilityService::apply_scope_filter()）：指定商品、指定分類只選了品牌也不算；「指定商品與分類」只選品牌會照品牌算；紅配綠不看範圍。
+	 *
+	 * @param array<string, array<string, mixed>> $fields YSCartPromotionRow::fields()。
+	 */
+	public static function unpicked( array $fields ): string {
+		$read  = self::reader( [], [], $fields, [] );
+		$none  = static fn( string ...$names ): bool => [] === array_filter( array_map( static fn( string $name ): array => (array) $read( "apply_{$name}_ids[]" ), $names ) );
+		$needs = [
+			'products'   => [ '商品', [ 'product', 'variant' ] ],
+			'categories' => [ '分類', [ 'category' ] ],
+			'brands'     => [ '品牌', [ 'brand' ] ],
+			'mixed'      => [ '商品或分類', [ 'product', 'variant', 'category', 'brand' ] ],
+		][ YSCartForm::scalar( $read( 'apply_scope' ) ) ] ?? null;
+		return null !== $needs && 'cross_category' !== $read( 'type' ) && $none( ...$needs[1] ) ? $needs[0] : '';
+	}
+
+	/**
 	 * 這一欄要存進去的每一個條件（外層在前）。
 	 *
 	 * @param string                              $kind   種類。

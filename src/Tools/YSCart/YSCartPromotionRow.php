@@ -15,11 +15,14 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSCartPromotionRow {
 
+	/** 會員等級的購物金設定：商店沒有開購物金時後台編輯頁沒有這兩格，存一次檔就會清掉。 */
+	public const TIER_CREDIT = [ 'birthday_credit', 'order_credit_percent' ];
+
 	/** 固定金額或百分比。 */
 	private const METHODS = [ 'fixed' => '固定金額', 'percent' => '百分比' ];
 
 	/** 開關欄位：開或關。 */
-	private const SWITCHES = [ 'first_purchase_only', 'show_in_center', 'is_cyclic', 'exclusive', 'renew_enabled', 'downgrade_enabled', 'is_default', 'first_purchase_upgrade', '[is_active]' ];
+	private const SWITCHES = [ 'first_purchase_only', 'show_in_center', 'is_cyclic', 'exclusive', 'manual_apply', 'renew_enabled', 'downgrade_enabled', 'is_default', 'first_purchase_upgrade', '[is_active]' ];
 
 	/** 購物金活動與事件規則：後台是同一張表單；第三個是資料表的欄位（跟表單不同名的才寫）。 */
 	private const CREDIT = [
@@ -111,6 +114,7 @@ final class YSCartPromotionRow {
 			'exclude_brand_ids[]'         => [ '排除品牌' ],
 			'exclusive'                   => [ '排他規則' ],
 			'priority'                    => [ '優先順序' ],
+			'manual_apply'                => [ '手動套用' ],
 			'start_at'                    => [ '開始時間' ],
 			'end_at'                      => [ '結束時間' ],
 			'day_of_week[]'               => [ '星期限定', [ '週日', '週一', '週二', '週三', '週四', '週五', '週六' ] ],
@@ -131,7 +135,7 @@ final class YSCartPromotionRow {
 			YSCartPromotionLayers::FIELD => [ '套用溫層', [], 'apply_layer_keys' ],
 		],
 		'credit_campaign' => self::CREDIT + [ 'min_order_amount' => [ '最低消費（$）' ], 'start_at' => [ '開始時間' ], 'end_at' => [ '結束時間' ], YSCartPromotionLayers::FIELD => [ '套用溫層', [], 'apply_layer_keys' ] ],
-		'credit_rule'     => self::CREDIT + [ 'first_purchase_min_order_amount' => [ '最低消費', [], 'min_order_amount' ], 'start_at' => [ '開始時間', [], 'valid_from' ], 'end_at' => [ '結束時間', [], 'valid_to' ] ],
+		'credit_rule'     => self::CREDIT + [ 'priority' => [ '優先順序' ], 'first_purchase_min_order_amount' => [ '最低消費', [], 'min_order_amount' ], 'start_at' => [ '開始時間', [], 'valid_from' ], 'end_at' => [ '結束時間', [], 'valid_to' ] ],
 		'member_tier'     => [
 			'level'                    => [ '等級' ],
 			'is_default'               => [ '設為預設等級（新會員自動取得）' ],
@@ -158,6 +162,9 @@ final class YSCartPromotionRow {
 			'order_credit_percent'     => [ '訂單購物金回饋的百分比' ],
 		],
 	];
+
+	/** 結束的時間：YS CART 把 0000-00-00 當成已經過期；開始的當成沒有設。 */
+	private const ENDS = [ 'valid_to', 'end_at', 'claim_end' ];
 
 	/** 資料表沒有同名欄位、要算出來的：欄位名 => [ 名稱, 選項 ]。 */
 	private const MADE = [
@@ -267,6 +274,43 @@ final class YSCartPromotionRow {
 	}
 
 	/**
+	 * 只要在後台存檔，沒有送也會跟著變的（純函式）：手動套用變成自動套用，0000-00-00 的結束時間變成沒有結束時間。平常的優惠是空的。
+	 * 後台編輯頁沒有手動套用的開關，送出去一律是自動套用；0000-00-00 顯示成空白，存回去就是沒有設。
+	 * 領取結束（claim_end）不算：YS CART 不收 0000-00-00，整張不給存。
+	 * 會員等級：商店沒有開購物金時，生日購物金與訂單購物金回饋會清掉；本來就沒有設的不算。
+	 *
+	 * @param string                              $kind   種類。
+	 * @param array<string, array<string, mixed>> $fields fields()。
+	 * @return array<string, array<string, mixed>> 欄位名 => 說明。
+	 */
+	public static function turns( string $kind, array $fields ): array {
+		if ( 'member_tier' === $kind ) {
+			return self::credit_off() ? array_filter( array_intersect_key( $fields, array_flip( self::TIER_CREDIT ) ), static fn( array $m ): bool => ! YSCartPromotionUse::is_blank( $m['value'] ) ) : [];
+		}
+		return array_filter(
+			array_intersect_key( $fields, array_flip( [ 'manual_apply', 'end_at', 'valid_to' ] ) ),
+			static fn( array $m ): bool => 'checkbox' === $m['kind'] ? YSCartPromotionText::is_on( $m['value'] ) : self::is_zero( $m['value'] )
+		);
+	}
+
+	/**
+	 * 商店有沒有關掉購物金（跟 YS CART 會員等級編輯頁同一個判斷）；問不到當作有開。
+	 */
+	public static function credit_off(): bool {
+		$ask = [ '\YangSheep\Ecommerce\YSEcommerce', 'get_instance' ];
+		return is_callable( $ask ) && '1' !== $ask()->get_setting( 'credit_enabled', '0' );
+	}
+
+	/**
+	 * 每天幾點（純函式）：22:00:00 → 22:00；秒不是 0 的照寫。
+	 *
+	 * @param string $time 時間。
+	 */
+	public static function clock( string $time ): string {
+		return (string) preg_replace( '/^(\d\d:\d\d):00$/D', '$1', $time );
+	}
+
+	/**
 	 * 只記了值的（核准單上的那一份），補回跟 fields() 一樣的說明；不認得的欄位不留。
 	 *
 	 * @param string               $kind   種類。
@@ -300,7 +344,8 @@ final class YSCartPromotionRow {
 			$list  = is_string( $value ) ? json_decode( $value, true ) : $value;
 			$value = array_map( [ YSCartForm::class, 'scalar' ], array_values( array_filter( is_array( $list ) ? $list : ( '' === trim( YSCartForm::scalar( $value ?? '' ) ) ? [] : [ $value ] ), 'is_scalar' ) ) ); // 看不懂的原樣寫出來，不當成沒有設。
 		} else {
-			$value = 1 === preg_match( '/^0000-00-00/', YSCartForm::scalar( $value ?? '' ) ) ? '' : YSCartForm::scalar( $value ?? '' );
+			$value = YSCartForm::scalar( $value ?? '' );
+			$value = self::is_zero( $value ) && ! in_array( $name, self::ENDS, true ) ? '' : $value;
 		}
 		return [
 			'label' => $one[0],
@@ -309,6 +354,15 @@ final class YSCartPromotionRow {
 			'value' => $value,
 			'input' => 1 === preg_match( '/_(at|from|to|start|end|date)$/D', $name ) ? 'datetime-local' : '',
 		];
+	}
+
+	/**
+	 * 資料庫的「沒有日期」（純函式）：0000-00-00，後面可能有幾點。
+	 *
+	 * @param mixed $value 值。
+	 */
+	public static function is_zero( $value ): bool {
+		return is_string( $value ) && 0 === strpos( $value, '0000-00-00' );
 	}
 
 	/**
@@ -338,7 +392,12 @@ final class YSCartPromotionRow {
 			$row['discount_method'] = 'fixed'; // 組合價選「固定金額」存成 fixed_price。
 		}
 		foreach ( array_intersect_key( $row, [ 'time_from' => 1, 'time_to' => 1 ] ) as $name => $time ) {
-			$row[ $name ] = substr( YSCartForm::scalar( $time ?? '' ), 0, 5 ); // 22:00:00 → 22:00。
+			$row[ $name ] = self::clock( YSCartForm::scalar( $time ?? '' ) );
+		}
+		if ( array_key_exists( 'auto_apply', $row ) ) {
+			// 送贈品的（自選、指定、階梯）不看這一欄，其他的 YS CART 只自動折 1 的。後台編輯頁沒有這一格，存檔一律變成 1。
+			$gift                = 'gift' === ( $row['type'] ?? '' ) && in_array( $row['gift_mode'] ?? '', [ 'pick_one', 'specific', 'tiered' ], true );
+			$row['manual_apply'] = $gift || 0 !== (int) $row['auto_apply'] ? '0' : '1';
 		}
 		if ( 1 === (int) ( $row['max_per_order'] ?? 0 ) && ! self::once_per_order( $row ) ) {
 			unset( $row['max_per_order'] );

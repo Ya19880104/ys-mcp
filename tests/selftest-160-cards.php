@@ -16,6 +16,7 @@
  * G 跟 YS CART 的原始碼核對（有 YS CART 才跑）：YS CART 改了哪個類型用得到哪些欄位，這裡就會變紅。
  * H 讀取時查詢失敗：回傳多一個說明；只看 YS CART 的資料表；寫入、別的工具包、自己處理過的兩支不加。
  * I 啟用與停用的核准單：跟修改的核准單同一種寫法；什麼時候開始、對誰、上限、套用溫層；整組賣多少的不當成折抵；讀不到不開單；開單之後內容被改過就不啟用。
+ * S 修改時沒有送、YS CART 存檔也會一起改的：手動套用變自動套用、結束時間 0000-00-00 變沒有結束時間、沒有開購物金時會員等級的購物金設定被清掉；寫原本 → 存檔後與結果；開單之後被改過就不送。
  * M 這個網站真的後台（有 YS CART 才跑）：六種優惠各建一筆停用的、讀表單、開核准單、核准、執行、讀回，做完刪掉；組合價與每月循環一步一步改，每一步都看資料表；啟用的核准單跟後台編輯表單逐欄比（只開單，不啟用）。
  * V 工具定義與說明文件。
  * 每項印 PASS／FAIL／SKIP；有 FAIL 以 1 結束。
@@ -53,6 +54,7 @@ use YangSheep\MCP\Tools\YSCart\YSCartPromotionSeen;
 use YangSheep\MCP\Tools\YSCart\YSCartPromotionText;
 use YangSheep\MCP\Tools\YSCart\YSCartPromotionUse;
 use YangSheep\MCP\Tools\YSCart\YSCartPromotionValues;
+use YangSheep\MCP\Tools\YSCart\YSCartPromotionWhen;
 use YangSheep\MCP\Tools\YSCart\YSCartRecordTools;
 use YangSheep\MCP\Tools\YSCart\YSCartRowMarks;
 
@@ -888,7 +890,7 @@ $c_try(
 $c_try(
 	'[E13] 起訖日期：看不懂的字、沒有這一天、沒有寫幾點、結束比開始早，開單之前就擋，說哪一格、怎麼寫；後台收的寫法都過；清空照舊；這次沒送的不看；執行時再看一次',
 	static function () use ( $c_no, $c_same, $c_form, $c_fake, $c_code ) {
-		$bad  = static fn( string $label, string $name, string $text, string $why = 'YS CART 看不懂的日期會存成沒有日期，等於不限。' ): array => [ 'ys_mcp_yscart_bad_date', "「{$label}」（{$name}）要寫成 2027-02-28T23:59 這樣（年-月-日T時:分，月、日、時、分都是兩位數），而且要是真的有的日期；這次給的是「{$text}」，{$why}這次沒有送出。" ];
+		$bad  = static fn( string $label, string $name, string $text, string $why = 'YS CART 看不懂這個日期。' ): array => [ 'ys_mcp_yscart_bad_date', "「{$label}」（{$name}）要寫成 2027-02-28T23:59 這樣（年-月-日T時:分，月、日、時、分都是兩位數），而且要是真的有的日期；這次給的是「{$text}」，{$why}這次沒有送出。" ];
 		$rev  = static fn( string $from, string $to, string $a, string $b ): array => [ 'ys_mcp_yscart_bad_date', "「結束時間」（{$to}，{$b}）比「開始時間」（{$from}，{$a}）還早，活動不會生效；請改其中一個。這次沒有送出。" ];
 		$ok   = [ '', '' ];
 		$end  = static fn( $text ): array => $c_no( 'discount', [ 'type' => 'simple' ], [ 'end_at' => $text ] );
@@ -922,6 +924,58 @@ $c_try(
 				'清空'             => [ [ $c_no( 'discount', $have, [ 'end_at' => '' ] ), $c_no( 'discount', $have, [ 'start_at' => null ] ), $c_no( 'discount', $odd, [ 'start_at' => ' ' ] ) ], [ $ok, $ok, $ok ] ],
 				'沒送的不看'       => [ [ $c_no( 'discount', $odd, [ 'title' => 'B' ] ), $c_no( 'discount', $odd, [ 'discount_value' => '60' ] ), $c_no( 'discount', [ 'start_at' => '0000-00-00 00:00:00' ] + $have, [ 'end_at' => '2027-04-30T23:59' ] ) ], [ $ok, $ok, $ok ] ],
 				'執行時'           => [ [ $c_code( $late ), $c_code( $auto ) ], [ 'ys_mcp_yscart_bad_date', 'ys_mcp_yscart_bad_date' ] ],
+			]
+		);
+	}
+);
+$c_try(
+	'[E14] 領取期間、最晚到期、會員等級的起迄日期與到期日：看不懂的、沒有這一天的、結束比開始早的，跟起訖日期一樣開單之前就擋；只有日期的欄位不收幾點；讀到什麼原樣送回都不擋',
+	static function () use ( $c_no, $c_same, $c_form, $c_fake, $c_code ) {
+		$say  = static fn( string $how, string $label, string $name, string $text, string $why ): array => [ 'ys_mcp_yscart_bad_date', "「{$label}」（{$name}）要寫成 {$how}，而且要是真的有的日期；這次給的是「{$text}」，{$why}這次沒有送出。" ];
+		$time = static fn( string $label, string $name, string $text, string $why = 'YS CART 看不懂這個日期。' ): array => $say( '2027-02-28T23:59 這樣（年-月-日T時:分，月、日、時、分都是兩位數）', $label, $name, $text, $why );
+		$day  = static fn( string $label, string $name, string $text, string $why = 'YS CART 看不懂這個日期。' ): array => $say( '2027-02-28 這樣（年-月-日，月、日都是兩位數）', $label, $name, $text, $why );
+		$rev  = static fn( string $from, string $to, string $then ): array => [ 'ys_mcp_yscart_bad_date', "{$to}比{$from}還早，{$then}；請改其中一個。這次沒有送出。" ];
+		$ok   = [ '', '' ];
+		$link = [ 'claim_method' => 'link' ];
+		$days = [ 'schedule_ui_mode' => 'relative_days', 'valid_days' => '30' ] + $link;
+		$from = [ 'upgrade_type' => 'period_total', 'upgrade_period_type' => 'fixed_dates' ];
+		$till = [ 'duration_type' => 'fixed_date' ];
+		$claim = static fn( string $text ): array => $c_no( 'coupon', $link, [ 'claim_end' => $text ] );
+		$until = static fn( string $text ): array => $c_no( 'coupon', $days, [ 'valid_until' => $text ] );
+		$start = static fn( string $text ): array => $c_no( 'member_tier', $from, [ 'upgrade_period_start' => $text ] );
+		$ends  = static fn( string $text ): array => $c_no( 'member_tier', $till, [ 'duration_fixed_date' => $text ] );
+		$late  = $c_fake( static fn() => YSCartRecordTools::fill( $c_form( 'member_tier', $till ), 'member_tier', [ 'duration_fixed_date' => '明年底' ], [ 'duration_fixed_date' => '' ] ) );
+		return $c_same(
+			[
+				'領取開始'         => [ $c_no( 'coupon', $link, [ 'claim_start' => '明年二月' ] ), $time( '領取開始', 'claim_start', '明年二月' ) ],
+				'領取結束'         => [ $claim( '2027/2/31' ), $time( '領取結束', 'claim_end', '2027/2/31' ) ],
+				'領取沒寫幾點'     => [ $claim( '2027-02-28' ), $time( '領取結束', 'claim_end', '2027-02-28', '沒有寫幾點。那一天要整天都算，開始寫 T00:00，結束寫 T23:59。' ) ],
+				'領取的寫法比較嚴' => [ [ $claim( '2027-02-28 23:59' ), $claim( ' 2027-02-28T23:59' )[0] ], [ $time( '領取結束', 'claim_end', '2027-02-28 23:59' ), 'ys_mcp_yscart_bad_date' ] ],
+				'領取收的寫法'     => [ array_map( $claim, [ '2027-02-28T23:59', '2027-02-28T23:59:30', '2027-02-28 23:59:30', '' ] ), array_fill( 0, 4, $ok ) ],
+				'領取結束比開始早' => [ $c_no( 'coupon', [ 'claim_start' => '2027-03-01T10:00:00' ] + $link, [ 'claim_end' => '2027-02-01T00:00' ] ), $rev( '「領取開始」（claim_start，2027-03-01 10:00，這次沒改）', '「領取結束」（claim_end，2027-02-01 00:00）', '顧客領不到' ) ],
+				'最晚到期'         => [ [ $until( '明年底' ), $until( '2027-12-31' )[0], $until( '2027-02-30T00:00' )[0] ], [ $time( '最晚到期', 'valid_until', '明年底' ), 'ys_mcp_yscart_bad_date', 'ys_mcp_yscart_bad_date' ] ],
+				'最晚到期收的'     => [ array_map( $until, [ '2027-12-31T23:59', '2027-12-31 23:59', ' 2027-12-31T23:59:30 ', '' ] ), array_fill( 0, 4, $ok ) ],
+				'起始日期'         => [ $start( '2027/1/1' ), $day( '起始日期', 'upgrade_period_start', '2027/1/1' ) ],
+				'沒有這天'         => [ array_column( array_map( $start, [ '2027-02-29', '2027-13-01', '2027-1-5', '0000-00-00', '20270101' ] ), 0 ), array_fill( 0, 5, 'ys_mcp_yscart_bad_date' ) ],
+				'多寫了幾點'       => [ [ $start( '2027-01-01T00:00' ), $ends( '2027-12-31 23:59:59' ) ], [ $day( '起始日期', 'upgrade_period_start', '2027-01-01T00:00', '這一格只寫日期，不要寫幾點。' ), $day( '到期日', 'duration_fixed_date', '2027-12-31 23:59:59', '這一格只寫日期，不要寫幾點。' ) ] ],
+				'起始日期收的'     => [ array_map( $start, [ '2027-01-01', ' 2028-02-29 ', '' ] ), array_fill( 0, 3, $ok ) ],
+				'結束日期比較早'   => [ $c_no( 'member_tier', [ 'upgrade_period_start' => '2027-02-01' ] + $from, [ 'upgrade_period_end' => '2027-01-01' ] ), $rev( '「起始日期」（upgrade_period_start，2027-02-01，這次沒改）', '「結束日期」（upgrade_period_end，2027-01-01）', '算不到任何消費' ) ],
+				'同一天'           => [ $c_no( 'member_tier', [ 'upgrade_period_start' => '2027-02-01' ] + $from, [ 'upgrade_period_end' => '2027-02-01' ] ), $ok ],
+				'到期日'           => [ [ $ends( '明年底' ), $ends( '2027-12-31' ) ], [ $day( '到期日', 'duration_fixed_date', '明年底' ), $ok ] ],
+				'給清單'           => [ $c_no( 'member_tier', $till, [ 'duration_fixed_date' => [ '2027-12-31' ] ] ), $day( '到期日', 'duration_fixed_date', '一串清單' ) ],
+				'原樣送回'         => [
+					[
+						$c_no( 'coupon', [ 'claim_start' => '0000-00-00T00:00:00' ] + $link, [ 'claim_start' => '0000-00-00T00:00:00', 'min_amount' => '100' ] ),
+						$c_no( 'coupon', [ 'claim_start' => '2027-05-01T00:00:00', 'claim_end' => '2027-01-01T00:00:00' ] + $link, [ 'claim_start' => '2027-05-01T00:00:00', 'claim_end' => '2027-01-01T00:00:00', 'min_amount' => '100' ] ),
+						$c_no( 'member_tier', [ 'upgrade_period_start' => '0000-00-00' ] + $from, [ 'upgrade_period_start' => '0000-00-00', 'name' => 'B' ] ),
+						$c_no( 'member_tier', [ 'duration_fixed_date' => '0000-00-00' ] + $till, [ 'duration_fixed_date' => '0000-00-00', 'name' => 'B' ] ),
+						$c_no( 'coupon', [ 'valid_until' => '2027-12-31T23:59:00' ] + $days, [ 'valid_until' => '2027-12-31T23:59:00', 'min_amount' => '100' ] ),
+					],
+					array_fill( 0, 5, $ok ),
+				],
+				'意思一樣換寫法'   => [ $c_no( 'coupon', [ 'claim_end' => '2027-02-28T23:59:00' ] + $link, [ 'claim_end' => '2027-02-28 23:59' ] )[0], 'ys_mcp_yscart_bad_date' ],
+				'建立'             => [ $c_no( 'coupon', [], [ 'code' => 'A', 'discount_value' => '50', 'claim_method' => 'link', 'claim_end' => '明年二月' ], true ), $time( '領取結束', 'claim_end', '明年二月' ) ],
+				'執行時'           => [ $c_code( $late ), 'ys_mcp_yscart_bad_date' ],
 			]
 		);
 	}
@@ -995,6 +1049,47 @@ $c_try(
 				'送幾件照樣能改' => [ $c_no( 'discount', $buy, [ 'bxgy_rules[0][gift_qty]' => '2' ] ), [ '', '' ] ],
 				'別的類型'       => [ $c_no( 'discount', [ 'type' => 'simple' ], [ 'free_qty' => '2' ] ), [ 'ys_mcp_yscart_field_unused', '「折扣類型」是「基本折扣」時不會存「免費件數」。要改它，請在同一次把「折扣類型」（type）一起改成「滿額贈」（gift）；不是的話，這一欄就不要改。這次沒有送出。' ] ],
 				'最低價免費'     => [ $c_rows( $c_edit( 'discount', $gift, [ 'free_qty' => '2' ] ) )['免費件數'] ?? '（沒有）', '1 → 2' ],
+			]
+		);
+	}
+);
+
+$c_try(
+	'[E15] 折扣的適用範圍選了指定的、卻一個都沒選：YS CART 不給存，修改（只改名稱也是）與建立都在開單之前就擋，說要選哪一格；同一次有給、或改回全部商品的照常',
+	static function () use ( $c_no, $c_same, $c_form ) {
+		$more = [ '_scopes' => true, 'type' => 'simple' ];
+		$name = [ 'products' => '指定商品', 'categories' => '指定分類', 'brands' => '指定品牌', 'mixed' => '指定商品與分類' ];
+		$cell = [ '「指定商品」（apply_product_ids[]）', '「指定分類」（apply_category_ids[]）', '「指定品牌」（apply_brand_ids[]）', '「指定規格」（apply_variant_ids[]）' ];
+		$say  = static fn( string $scope, string $what ): array => [ 'ys_mcp_yscart_missing_value', "「適用範圍」是「{$name[ $scope ]}」時，一定要選{$what}，現在都沒有選，YS CART 不會存。請先問使用者要選哪些，同一次一起給（剛在後台選好的，先用 yscart-admin-form-get 重讀一次再送）；要全部商品都適用，就把「適用範圍」（apply_scope）一起改成「全部商品」（all）。這次沒有送出。" ];
+		$at   = static fn( string $scope, array $set = [] ): array => $set + [ 'apply_scope' => $scope ] + $more;
+		$edit = [ 'title' => 'A' ];
+		$fine = [ '', '' ];
+		$one  = is_callable( [ '\YangSheep\Ecommerce\Services\Discount\YSDiscountAdminPolicy', 'variant_scope_in_use' ] ); // 3.0.6 才有指定規格。
+		$form = array_filter( YSCartPromotionForm::parts( $c_form( 'discount', $at( 'products' ) ), 'discount' )['meta'], static fn( string $field ): bool => 0 !== strpos( $field, 'apply_product' ), ARRAY_FILTER_USE_KEY );
+		$ship = [ 'type' => 'free_shipping', 'apply_variant_ids[]' => [ '12' ] ];
+		return $c_same(
+			[
+				'指定商品、只改名稱'   => [ $c_no( 'discount', $at( 'products' ), $edit ), $say( 'products', $cell[0] ) ],
+				'指定分類、只改名稱'   => [ $c_no( 'discount', $at( 'categories' ), $edit ), $say( 'categories', $cell[1] ) ],
+				'指定品牌、只改名稱'   => [ $c_no( 'discount', $at( 'brands' ), $edit ), $say( 'brands', $cell[2] ) ],
+				'混合、只改名稱'       => [ $c_no( 'discount', $at( 'mixed' ), $edit ), $say( 'mixed', "{$cell[0]}、{$cell[1]}或{$cell[2]}" ) ],
+				'紅配綠也一樣'         => [ $c_no( 'discount', $at( 'products', [ 'type' => 'cross_category' ] ), $edit ), $say( 'products', $cell[0] ) ],
+				'指定商品、只選品牌'   => [ $c_no( 'discount', $at( 'products', [ 'apply_brand_ids[]' => [ '5' ] ] ), $edit ), $say( 'products', $cell[0] ) ],
+				'換成指定分類'         => [ $c_no( 'discount', $at( 'all' ), [ 'apply_scope' => 'categories' ] ), $say( 'categories', $cell[1] ) ],
+				'清掉選的'             => [ $c_no( 'discount', $at( 'products', [ 'apply_product_ids[]' => [ '3' ] ] ), [ 'apply_product_ids[]' => [] ] ), $say( 'products', $cell[0] ) ],
+				'清掉選的、給 null'    => [ $c_no( 'discount', $at( 'products', [ 'apply_product_ids[]' => [ '3' ] ] ), [ 'apply_product_ids[]' => null ] ), $say( 'products', $cell[0] ) ],
+				'建立'                 => [ $c_no( 'discount', $more, [ 'title' => 'A', 'apply_scope' => 'categories' ], true ), $say( 'categories', $cell[1] ) ],
+				'免運只選規格'         => [ $c_no( 'discount', $at( 'products', $ship ), $edit ), $one ? $fine : $say( 'products', $cell[0] ) ],
+				'免運什麼都沒選'       => [ $c_no( 'discount', $at( 'products', [ 'type' => 'free_shipping' ] ), $edit ), $say( 'products', $one ? "{$cell[0]}或{$cell[3]}" : $cell[0] ) ],
+				'別的類型只選規格'     => [ $c_no( 'discount', $at( 'products', [ 'type' => 'simple' ] + $ship ), $edit ), $say( 'products', $cell[0] ) ],
+				'同一次給商品'         => [ $c_no( 'discount', $at( 'products' ), $edit + [ 'apply_product_ids[]' => [ '3' ] ] ), $fine ],
+				'同一次換範圍並選好'   => [ $c_no( 'discount', $at( 'products' ), [ 'apply_scope' => 'categories', 'apply_category_ids[]' => [ '1' ] ] ), $fine ],
+				'同一次改回全部商品'   => [ $c_no( 'discount', $at( 'products' ), [ 'apply_scope' => 'all' ] ), $fine ],
+				'混合只選品牌'         => [ $c_no( 'discount', $at( 'mixed', [ 'apply_brand_ids[]' => [ '5' ] ] ), $edit ), $fine ],
+				'本來就有選'           => [ $c_no( 'discount', $at( 'categories', [ 'apply_category_ids[]' => [ '1' ] ] ), $edit ), $fine ],
+				'全部商品'             => [ $c_no( 'discount', $at( 'all' ), $edit ), $fine ],
+				'建立時選好'           => [ $c_no( 'discount', $more, [ 'title' => 'A', 'apply_scope' => 'products', 'apply_product_ids[]' => [ '3' ] ], true ), $fine ],
+				'看不到那一格的不擋'   => [ YSCartPromotionValues::error( 'discount', $edit, [], $form, [] ), null ],
 			]
 		);
 	}
@@ -1380,6 +1475,95 @@ if ( ! $c_real ) {
 		}
 	);
 	$c_try(
+		'[G10] 領取期間、最晚到期、會員等級的日期：擋的跟 YS CART 收不收一模一樣；到期日 YS CART 照存、卻看不懂，所以要先擋',
+		static function () {
+			$call = static function ( string $class, string $name, ...$args ) {
+				$method = new \ReflectionMethod( $class, $name );
+				PHP_VERSION_ID < 80100 && $method->setAccessible( true );
+				return $method->invoke( null, ...$args );
+			};
+			$no    = static function ( string $kind, array $changes, array $set = [] ): bool {
+				$m = [ 'label' => 'x', 'kind' => 'input', 'names' => [], 'value' => '' ];
+				return null !== YSCartPromotionValues::error( $kind, $changes, [], array_map( static fn() => $m, $changes ) + $set, [] );
+			};
+			$text  = [ '2027-02-28T23:59', '2027-02-28 23:59', '2027-02-28T23:59:30', '2027-02-28 23:59:30', ' 2028-02-29T00:00 ', '2027-02-28', '2027-02-29T00:00', '2027/2/28 10:00', '明年二月', '2027-2-8T10:00', '2027-02-28T24:00', '2027-02-28T10:00Z', '0000-00-00T00:00:00' ];
+			$dates = [ '2027-01-01', '2027-02-28', '2028-02-29', '2027-02-29', '2027/2/28', '2027-2-8', '明年二月', '0000-00-00', '2027-02-28T00:00', '20270228' ];
+			$bad   = [];
+			foreach ( array_merge( [ '' ], $text ) as $a ) {
+				foreach ( array_merge( [ '' ], $text ) as $b ) {
+					$want = null !== \YangSheep\Ecommerce\Services\Coupon\YSCouponInputValidator::error( [ 'discount_value' => '50', 'claim_method' => 'link', 'claim_start' => $a, 'claim_end' => $b ] );
+					if ( $want !== $no( 'coupon', [ 'claim_start' => $a, 'claim_end' => $b ] ) ) {
+						$bad[] = "領取「{$a}」到「{$b}」，YS CART " . ( $want ? '拒絕' : '收' );
+					}
+				}
+				$sched = $call( '\YangSheep\Ecommerce\Admin\YSCouponAdmin', 'relative_schedule_input', [ 'valid_days' => '30', 'valid_until' => $a ], [ 'ui_mode' => 'relative_days' ], true, 'link', false );
+				if ( ( '' !== $sched['range_error'] ) !== $no( 'coupon', [ 'valid_until' => $a ] ) ) {
+					$bad[] = "最晚到期「{$a}」，YS CART：" . wp_json_encode( $sched, 320 );
+				}
+			}
+			foreach ( $dates as $a ) {
+				foreach ( $dates as $b ) {
+					$want = ! $call( '\YangSheep\Ecommerce\Admin\YSMemberTierAdmin', 'validate_upgrade_window', [ 'upgrade_period_type' => 'fixed_dates', 'upgrade_period_start' => $a, 'upgrade_period_end' => $b ] );
+					if ( $want !== $no( 'member_tier', [ 'upgrade_period_start' => $a, 'upgrade_period_end' => $b ] ) ) {
+						$bad[] = "起迄「{$a}」到「{$b}」，YS CART " . ( $want ? '拒絕' : '收' );
+					}
+				}
+				if ( $call( '\YangSheep\Ecommerce\Handlers\YSMemberTierEngine', 'exact_tier_date', $a ) === $no( 'member_tier', [ 'duration_fixed_date' => $a ] ) ) {
+					$bad[] = "到期日「{$a}」";
+				}
+			}
+			if ( [] !== $call( '\YangSheep\Ecommerce\Admin\YSMemberTierAdmin', 'validate_tier_input', [ 'name' => 'A', 'duration_type' => 'fixed_date', 'duration_fixed_date' => '明年二月' ] ) ) {
+				$bad[] = '到期日 YS CART 會自己拒絕了，可以不用先擋';
+			}
+			return [] === $bad ? true : implode( '；', array_slice( $bad, 0, 12 ) );
+		}
+	);
+	$c_try(
+		'[G11] 適用範圍沒有選東西：說不會折的跟 YS CART 算不到商品的一模一樣；紅配綠不看適用範圍、只看排除；結束時間 0000-00-00 當成已過期；手動套用不會折、贈品照送；購物金事件規則照優先順序挑一條',
+		static function () use ( $c_source, $c_same ) {
+			$rule  = '\YangSheep\Ecommerce\Services\Discount\YSDiscountEligibilityService';
+			$cart  = [ [ 'product_id' => 3, 'variant_id' => 12, 'category_ids' => [ 1 ], 'quantity' => 1, 'unit_price' => 100 ] ];
+			$names = [ 'apply_product_ids' => 3, 'apply_variant_ids' => 12, 'apply_category_ids' => 1, 'apply_brand_ids' => 5 ];
+			if ( ! method_exists( '\YangSheep\Ecommerce\Services\Discount\YSDiscountAdminPolicy', 'variant_scope_in_use' ) ) {
+				unset( $names['apply_variant_ids'] ); // 3.0.6 才有指定規格。
+			}
+			$bad = [];
+			foreach ( [ 'all', 'products', 'categories', 'brands', 'mixed' ] as $scope ) {
+				for ( $bits = 0; $bits < 2 ** count( $names ); $bits++ ) {
+					$row = [ 'type' => 'free_shipping', 'apply_scope' => $scope ];
+					foreach ( array_keys( $names ) as $n => $name ) {
+						$row[ $name ] = $bits & ( 1 << $n ) ? "[{$names[ $name ]}]" : ( 0 === $n ? '[]' : null );
+					}
+					$none = [] === $rule::apply_scope_filter( (object) $row, $cart, static fn(): array => [ 5 ] );
+					if ( $none !== ( '' !== YSCartPromotionUse::unpicked( YSCartPromotionRow::fields( 'discount', $row, [] ) ) ) ) {
+						$bad[] = wp_json_encode( $row );
+					}
+				}
+			}
+			$cross  = [ 'type' => 'cross_category', 'apply_scope' => 'products', 'apply_product_ids' => null ];
+			$cutoff = new \ReflectionMethod( '\YangSheep\Ecommerce\Services\Coupon\YSCouponClaimService', 'claim_window_error' );
+			PHP_VERSION_ID < 80100 && $cutoff->setAccessible( true );
+			$zero   = '0000-00-00 00:00:00';
+			$engine = $c_source( '\YangSheep\Ecommerce\Handlers\YSDiscountEngine' );
+			$gifts  = $c_source( '\YangSheep\Ecommerce\Handlers\YSGiftHandler' );
+			$admin  = $c_source( '\YangSheep\Ecommerce\Admin\YSDiscountAdmin' );
+			$pick   = static fn( array $rules ): int => (int) ( \YangSheep\Ecommerce\Services\Credit\YSFirstPurchaseCredit::select_rule( array_map( static fn( array $one ): array => [ 'id' => $one[0], 'priority' => $one[1], 'fixed_amount' => $one[2], 'min_order_amount' => null, 'expire_days' => 0, 'member_tier_ids' => [] ], $rules ), 1000, static fn(): bool => true )['rule']['id'] ?? 0 );
+			return $c_same(
+				[
+					'範圍'           => [ $bad, [] ],
+					'紅配綠不看範圍' => [ [ count( $rule::apply_scope_filter( (object) $cross, $cart, null, $rule::SET_PARTICIPATION, true ) ), YSCartPromotionUse::unpicked( YSCartPromotionRow::fields( 'discount', $cross, [] ) ), false !== strpos( $engine, "SET_PARTICIPATION, 'cross_category' === \$type );" ) ], [ 1, '', true ] ],
+					'紅配綠看排除'   => [ $rule::apply_scope_filter( (object) ( [ 'exclude_product_ids' => '[3]' ] + $cross ), $cart, null, $rule::SET_PARTICIPATION, true ), [] ],
+					'結束時間'       => [ [ false !== strpos( $engine, 'AND ( start_at IS NULL OR start_at <= %s ) AND ( end_at IS NULL OR end_at >= %s ) ORDER BY priority ASC, id ASC' ), false !== strpos( $engine, 'if ( $coupon->valid_to && $now > $coupon->valid_to ) {' ) ], [ true, true ] ],
+					'領取期間'       => [ [ '' !== (string) $cutoff->invoke( null, (object) [ 'claim_start' => null, 'claim_end' => $zero ] ), $cutoff->invoke( null, (object) [ 'claim_start' => $zero, 'claim_end' => null ] ) ], [ true, null ] ],
+					'手動套用'       => [ [ false !== strpos( $engine, 'return ! empty( $d->auto_apply ); } ) );' ), 1 === preg_match( '/->auto_apply\b/', $gifts ), false !== strpos( $admin, "YSAdminFormPartial::hidden( [ 'auto_apply' => '1' ] );" ), false !== strpos( $admin, "'手動套用'" ) ], [ true, false, true, true ] ],
+					'第一次購物'     => [ [ $pick( [ [ 1, 5, 9000 ], [ 2, 1, 100 ] ] ), $pick( [ [ 1, 5, 9000 ], [ 2, 5, 100 ] ] ) ], [ 2, 1 ] ],
+					'註冊、填生日'   => [ false !== strpos( $c_source( '\YangSheep\Ecommerce\Services\Member\YSBirthdayCreditRules' ), 'ORDER BY priority ASC, id ASC' ), true ],
+					'哪幾種看'       => [ \YangSheep\Ecommerce\Services\Credit\YSCreditCampaignFields::PRIORITY_TRIGGERS, [ 'register', 'first_purchase', 'birthday_fill' ] ],
+				]
+			);
+		}
+	);
+	$c_try(
 		'[G8] 買 X 送 Y 有規則時只看規則的送幾件；贈品、免運、範圍加品牌、套用溫層的欄位：YS CART 還是這樣寫',
 		static function () use ( $c_fake, $c_db, $c_same ) {
 			$old = $c_db->tables;
@@ -1513,6 +1697,18 @@ $c_line = static function ( $card, string $label ) use ( $c_text ): string {
 	}
 	return is_array( $card ) ? '（沒有）' : $c_text( $card );
 };
+/** 購物金有沒有開（只換這次執行記住的設定，不動資料庫）。 */
+$c_credit = static function ( string $on, callable $fn ) {
+	$kept = new \ReflectionProperty( '\YangSheep\Ecommerce\YSEcommerce', 'settings_cache' );
+	PHP_VERSION_ID < 80100 && $kept->setAccessible( true );
+	$old = $kept->getValue();
+	$kept->setValue( null, array_replace_recursive( $old, [ ( $GLOBALS['wpdb']->prefix ?? 'wp_' ) . 'ys_ec_settings' => [ 'credit_enabled' => $on ] ] ) );
+	try {
+		return $fn();
+	} finally {
+		$kept->setValue( null, $old );
+	}
+};
 $c_try(
 	'[I1] 折扣值跟修改的核准單同一種寫法：每一種類型都一樣（整組賣多少、折多少、百分比），整組賣多少的不說成折抵',
 	static function () use ( $c_on, $c_disc, $c_line, $c_edit, $c_same, $c_types ) {
@@ -1585,7 +1781,7 @@ $c_try(
 				'有結束'       => [ $when( [ 'start_at' => '2026-12-01 00:00:00', 'end_at' => '2027-01-31 23:59:00' ] ), '核准後馬上生效（開始時間 2026-12-01 00:00 已過）／2027-01-31 23:59 結束' ],
 				'還沒開始'     => [ $when( [ 'start_at' => '2027-01-01 00:00:00' ] ), '2027-01-01 00:00 才開始／沒有結束時間' ],
 				'過期'         => [ $when( [ 'end_at' => '2026-12-01 00:00:00' ] ), '2026-12-01 00:00 已經結束，啟用也不會生效' ],
-				'空的日期'     => [ $when( [ 'start_at' => '0000-00-00 00:00:00', 'end_at' => '0000-00-00 00:00:00' ] ), '核准後馬上生效／沒有結束時間' ],
+				'空的開始'     => [ $when( [ 'start_at' => '0000-00-00 00:00:00', 'end_at' => null ] ), '核准後馬上生效／沒有結束時間' ],
 				'每月，輪到了' => [ $when( $month( 20, 31 ) ), '核准後馬上生效／每月 20 號到 31 號／沒有結束時間' ],
 				'每月，還沒'   => [ $when( $month( 1, 5 ) ), "{$wait}／每月 1 號到 5 號／沒有結束時間" ],
 				'每月跨月'     => [ $when( $month( 28, 3 ) ), "{$wait}／每月 28 號到下個月 3 號／沒有結束時間" ],
@@ -1597,6 +1793,8 @@ $c_try(
 				'今天星期五'   => [ $when( [ 'day_of_week' => '[5]' ] ), '核准後馬上生效／每週五／沒有結束時間' ],
 				'時段'         => [ $when( [ 'time_from' => '09:00:00', 'time_to' => '12:00:00' ] ), '核准後馬上生效／每天 09:00 到 12:00／沒有結束時間' ],
 				'過夜的時段'   => [ $when( [ 'time_from' => '22:00:00', 'time_to' => '02:00:00' ] ), "{$wait}／每天 22:00 到隔天 02:00／沒有結束時間" ],
+				'記的時段'     => [ array_column( YSCartPromotionRow::fields( 'discount', [ 'time_from' => '22:00:00', 'time_to' => '23:59:59' ], [] ), 'value' ), [ '22:00', '23:59:59' ] ],
+				'時段寫到秒'   => [ $c_line( $c_fake( static fn() => YSCartRecordTools::promotion_preview( 'discount', $c_disc( [ 'time_from' => '09:00:00', 'time_to' => '23:59:59' ] ), true, [], '2026-12-25 23:59:30' ) ), '生效時間' ), '核准後馬上生效／每天 09:00 到 23:59:59／沒有結束時間' ],
 				'優惠券'       => [ $when( [ 'code' => 'A', 'valid_from' => '2027-01-01 00:00:00', 'valid_to' => null ], true, 'coupon' ), '2027-01-01 00:00 才開始／沒有結束時間' ],
 				'購物金規則'   => [ $when( [ 'rule_type' => 'register', 'valid_from' => null, 'valid_to' => '2027-02-01 00:00:00' ], true, 'credit_rule' ), '核准後馬上生效／2027-02-01 00:00 結束' ],
 				'會員等級'     => [ $when( [ 'level' => '1' ], true, 'member_tier' ), '核准後馬上生效' ],
@@ -1607,14 +1805,14 @@ $c_try(
 );
 $c_try(
 	'[I4] 對誰、上限、適用範圍：六種優惠資料表裡有的才寫，編號寫名稱；選了很多個只寫前 10 個；都沒有設的說沒有',
-	static function () use ( $c_on, $c_disc, $c_line, $c_same ) {
+	static function () use ( $c_on, $c_disc, $c_line, $c_same, $c_credit ) {
 		$c = $c_on( 'coupon', [ 'type' => 'multi', 'discount_type' => 'percent', 'discount_value' => '15.00', 'min_amount' => '1000.00', 'max_discount' => '300.00', 'max_uses' => '50', 'max_uses_per_user' => '2', 'used_count' => '3', 'product_ids' => '[3]', 'category_ids' => null, 'exclude_product_ids' => '[1]', 'exclude_category_ids' => null, 'tier_ids' => '[99001]', 'first_purchase_only' => '1', 'claim_method' => 'code', 'show_in_center' => '1', 'max_claims' => '100', 'claim_start' => '2027-01-01 00:00:00', 'claim_end' => null, 'valid_days' => '30', 'valid_from' => null, 'valid_to' => null ] );
 		$s = $c_on( 'coupon', [ 'type' => 'single', 'discount_type' => 'fixed', 'discount_value' => '50.00', 'min_amount' => null, 'max_discount' => null, 'max_uses' => null, 'max_uses_per_user' => '5', 'used_count' => '0', 'product_ids' => null, 'tier_ids' => null, 'first_purchase_only' => '0', 'claim_method' => 'direct', 'show_in_center' => '0', 'max_claims' => null ] );
 		$d = $c_on( 'discount', $c_disc( [ 'apply_scope' => 'products', 'apply_product_ids' => wp_json_encode( range( 1, 12 ) ), 'exclude_product_ids' => '[3]', 'birthday_months' => '[1,12]', 'payment_methods' => '["ysmcp_none"]', 'max_uses' => '100', 'used_count' => '1200', 'max_per_order' => '2', 'max_uses_per_customer' => '1', 'max_quantity_per_customer' => '0', 'exclusive' => '1' ] ) );
 		$n = $c_on( 'discount', $c_disc( [] ) );
 		$k = $c_on( 'credit_campaign', [ 'campaign_type' => 'multiplier', 'multiplier' => '2.00', 'bonus_amount' => '50.00', 'min_order_amount' => '500.00', 'member_tier_ids' => '[99001]', 'applicable_products' => '[3]', 'excluded_products' => null, 'start_at' => null, 'end_at' => null ] );
 		$r = $c_on( 'credit_rule', [ 'rule_type' => 'first_purchase', 'fixed_amount' => '100.00', 'min_order_amount' => '800.00', 'expire_days' => null, 'member_tier_ids' => null, 'valid_from' => null, 'valid_to' => null ] );
-		$t = $c_on( 'member_tier', [ 'level' => '2', 'is_default' => '0', 'first_purchase_upgrade' => '1', 'upgrade_type' => 'period_total', 'upgrade_amount' => '5000.00', 'upgrade_period_type' => 'months', 'upgrade_period_months' => '12', 'upgrade_period_start' => '2026-01-01', 'duration_type' => 'period', 'duration_months' => '1', 'duration_unit' => 'years', 'renew_enabled' => '1', 'renew_type' => 'amount', 'renew_amount' => '3000.00', 'renew_order_count' => '7', 'downgrade_enabled' => '1', 'downgrade_target' => 'specific', 'downgrade_tier_id' => '99001', 'default_discount_percent' => '0.00', 'birthday_credit' => '200.00', 'order_credit_percent' => '1.50' ] );
+		$t = $c_credit( '1', static fn() => $c_on( 'member_tier', [ 'level' => '2', 'is_default' => '0', 'first_purchase_upgrade' => '1', 'upgrade_type' => 'period_total', 'upgrade_amount' => '5000.00', 'upgrade_period_type' => 'months', 'upgrade_period_months' => '12', 'upgrade_period_start' => '2026-01-01', 'duration_type' => 'period', 'duration_months' => '1', 'duration_unit' => 'years', 'renew_enabled' => '1', 'renew_type' => 'amount', 'renew_amount' => '3000.00', 'renew_order_count' => '7', 'downgrade_enabled' => '1', 'downgrade_target' => 'specific', 'downgrade_tier_id' => '99001', 'default_discount_percent' => '0.00', 'birthday_credit' => '200.00', 'order_credit_percent' => '1.50' ] ) );
 		$all = '折扣類型＝基本折扣（無門檻，全站/分類）｜折扣值＝$50｜套用方式＝每件折｜生效時間＝核准後馬上生效／沒有結束時間｜對誰＝所有顧客｜上限＝沒有設上限｜適用範圍＝全部商品';
 		return $c_same(
 			[
@@ -1653,7 +1851,7 @@ $c_try(
 				'第 N 件'  => [ $nth['warnings'], [ '#99001：第 2 階「第 3 件」的數值 100%：等於免費。', '啟用後立刻影響顧客結帳金額。' ] ],
 				'優惠券'   => [ $big['warnings'], [ '#99001：折扣值 $1,500，一次折 $1,000 以上。', '#99001：折扣值 $1,500，大於等於門檻 $1,000：剛好達門檻的訂單幾乎不用付錢。', $soon ] ],
 				'幾筆不同' => [ YSCartPromotionActive::notes( [ 1 => 'now', 2 => 'later', 3 => 'now' ] ), [ '#1、#3：啟用後立刻影響顧客結帳金額。', "#2：{$soon}" ] ],
-				'過期'     => [ $gone['warnings'], [ '結束時間已經過了，啟用後顧客也用不到；要用的話請先改結束時間。' ] ],
+				'過期'     => [ $gone['warnings'], [ '啟用後顧客也用不到，原因寫在「生效時間」；要用的話請先改好再啟用。' ] ],
 				'一般'     => [ $c_on( 'discount', $c_disc( [] ) )['warnings'], [ '啟用後立刻影響顧客結帳金額。' ] ],
 				'停用'     => [ [ $off['warnings'], $c_line( $off, '高風險' ), $c_line( $off, '折扣值' ), $off['summary'] ], [ [], '（沒有）', '100%', '停用 1 筆折扣活動' ] ],
 				'紅字'     => [ array_column( array_filter( $step['rows'], static fn( array $one ): bool => 'danger' === ( $one['tone'] ?? '' ) ), 'label' ), [ '　高風險', '　高風險' ] ],
@@ -1711,6 +1909,50 @@ if ( ! class_exists( '\YangSheep\Ecommerce\Services\Discount\YSDiscountOrderLimi
 	);
 }
 
+$c_try(
+	'[I15] 啟用了也不會折的，「生效時間」說為什麼、提醒不說立刻影響：結束時間是 0000-00-00、手動套用、適用範圍沒有選；贈品活動照送的不說；紅配綠不寫適用範圍、只寫排除',
+	static function () use ( $c_on, $c_disc, $c_line, $c_same ) {
+		$see  = static function ( array $set, string $kind = 'discount' ) use ( $c_on, $c_disc, $c_line ): array {
+			$card = $c_on( $kind, 'discount' === $kind ? $c_disc( $set ) : $set );
+			return [ $c_line( $card, '生效時間' ), end( $card['warnings'] ) ];
+		};
+		$zero = '0000-00-00 00:00:00';
+		$gone = '結束時間存的是 0000-00-00，YS CART 會當成已經過期，啟用也不會生效（後台看到的是空白，在後台打開再存一次就會變成沒有結束時間）';
+		$hand = '這個活動是手動套用，YS CART 不會自動折，啟用也不會生效（後台編輯頁沒有這個開關，在後台打開再存一次就會變成自動套用）';
+		$none = static fn( string $what ): string => "適用範圍沒有選{$what}，啟用也不會生效";
+		$why  = '啟用後顧客也用不到，原因寫在「生效時間」；要用的話請先改好再啟用。';
+		$now  = [ '核准後馬上生效／沒有結束時間', '啟用後立刻影響顧客結帳金額。' ];
+		$b    = [ 'apply_brand_ids' => '[99001]' ];
+		$area = static fn( array $set ): string => $c_line( $c_on( 'discount', $c_disc( $set ) ), '適用範圍' );
+		$two  = [ 'type' => 'cross_category', 'cross_groups' => '[{"min_qty":1,"category_ids":[1]},{"min_qty":1,"product_ids":[3]}]' ];
+		$claim = $c_on( 'coupon', [ 'type' => 'single', 'discount_type' => 'fixed', 'discount_value' => '50.00', 'claim_method' => 'link', 'claim_start' => $zero, 'claim_end' => $zero, 'valid_from' => null, 'valid_to' => null ] );
+		return $c_same(
+			[
+				'結束是 0000'      => [ $see( [ 'end_at' => $zero ] ), [ $gone, $why ] ],
+				'開始是 0000'      => [ $see( [ 'start_at' => $zero ] ), $now ],
+				'優惠券'           => [ $see( [ 'discount_type' => 'fixed', 'discount_value' => '50.00', 'valid_from' => null, 'valid_to' => $zero ], 'coupon' ), [ $gone, $why ] ],
+				'領取期間'         => [ $c_line( $claim, '領取方式' ), '連結領取／領取結束：0000-00-00，YS CART 當成已經過期' ],
+				'手動套用'         => [ $see( [ 'auto_apply' => '0' ] ), [ $hand, $why ] ],
+				'自動套用'         => [ $see( [ 'auto_apply' => '1' ] ), $now ],
+				'手動的最低價免費' => [ $see( [ 'auto_apply' => '0', 'type' => 'gift', 'gift_mode' => 'cheapest', 'min_qty' => '3' ] ), [ $hand, $why ] ],
+				'手動的贈品照送'   => [ array_map( static fn( string $mode ): array => $see( [ 'auto_apply' => '0', 'type' => 'gift', 'gift_mode' => $mode, 'min_qty' => '3' ] ), [ 'pick_one', 'specific', 'tiered' ] ), [ $now, $now, $now ] ],
+				'手動沒有這一欄'   => [ $see( [ 'auto_apply' => '0', 'type' => 'order_amount', 'gift_mode' => 'specific', 'min_amount' => '900.00' ] )[0], $hand ],
+				'商品沒選'         => [ [ $see( [ 'apply_scope' => 'products' ] ), $area( [ 'apply_scope' => 'products' ] ) ], [ [ $none( '商品' ), $why ], '指定商品／沒有選商品，不會生效' ] ],
+				'商品只選品牌'     => [ [ $see( [ 'apply_scope' => 'products' ] + $b )[0], $area( [ 'apply_scope' => 'products' ] + $b ) ], [ $none( '商品' ), '指定品牌：好茶（#99001）／沒有選商品，不會生效' ] ],
+				'分類只選品牌'     => [ [ $see( [ 'apply_scope' => 'categories', 'apply_product_ids' => '[3]' ] + $b )[0], $area( [ 'apply_scope' => 'categories', 'apply_product_ids' => '[3]' ] + $b ) ], [ $none( '分類' ), '指定品牌：好茶（#99001）／沒有選分類，不會生效' ] ],
+				'兩種都可以'       => [ [ $see( [ 'apply_scope' => 'mixed' ] )[0], $see( [ 'apply_scope' => 'mixed' ] + $b ), $area( [ 'apply_scope' => 'mixed' ] + $b ) ], [ $none( '商品或分類' ), $now, '指定品牌：好茶（#99001）' ] ],
+				'品牌沒選'         => [ $see( [ 'apply_scope' => 'brands' ] )[0], $none( '品牌' ) ],
+				'只選規格'         => [ $see( [ 'type' => 'free_shipping', 'min_amount' => '900.00', 'apply_scope' => 'products', 'apply_variant_ids' => '[12]' ] ), $now ],
+				'有選、全部商品'   => [ [ $see( [ 'apply_scope' => 'products', 'apply_product_ids' => '[3]' ] ), $see( [ 'apply_scope' => 'all' ] + $b ) ], [ $now, $now ] ],
+				'好幾個原因'       => [ $see( [ 'end_at' => $zero, 'auto_apply' => '0', 'apply_scope' => 'products' ] ), [ "{$gone}／{$hand}／" . $none( '商品' ), $why ] ],
+				'紅配綠'           => [ [ $see( [ 'apply_scope' => 'products' ] + $b + $two ), $area( [ 'apply_scope' => 'products', 'apply_product_ids' => '[3]' ] + $b + $two ), $area( [ 'apply_scope' => 'all' ] + $two ) ], [ $now, '（沒有）', '（沒有）' ] ],
+				'紅配綠的排除'     => [ $area( [ 'apply_scope' => 'products', 'apply_product_ids' => '[3]', 'exclude_product_ids' => '[1]' ] + $two ), '排除商品：紅茶（#1）' ],
+				'停用不說'         => [ $c_line( $c_on( 'discount', $c_disc( [ 'end_at' => $zero, 'auto_apply' => '0' ] ), [], false ), '生效時間' ), '核准後馬上停用' ],
+			]
+		);
+	}
+);
+
 /** 開好啟用單，後台再把內容改成 $set（規則換成 $after），執行前比一次；沒有擋是「照常」。單子記的內容照真的存法繞一次 JSON。 */
 $c_then = static function ( string $kind, array $row, array $children, array $set, ?array $after = null, string $broken = '' ) use ( $c_on, $c_with, $c_code, $c_text ): string {
 	$card = $c_on( $kind, $row, $children );
@@ -1754,6 +1996,12 @@ $c_try(
 				'沒動'             => [ $c_then( 'discount', $step, $three, [] ), '照常' ],
 				'只改標題'         => [ $c_then( 'discount', $c_disc( [] ), [], [ 'title' => '換個名字', 'description' => 'x' ] ), '照常' ],
 				'改優先順序'       => [ $c_then( 'discount', $c_disc( [ 'priority' => '10' ] ), [], [ 'priority' => '1' ] ), '優先順序 10 → 1' ],
+				'結束 0000 存成空' => [ $c_then( 'discount', $c_disc( [ 'end_at' => '0000-00-00 00:00:00' ] ), [], [ 'end_at' => null ] ), '結束時間 0000-00-00，YS CART 當成已經過期 → （沒有設）' ],
+				'開始 0000 存成空' => [ $c_then( 'discount', $c_disc( [ 'start_at' => '0000-00-00 00:00:00' ] ), [], [ 'start_at' => null ] ), '照常' ],
+				'領取結束 0000'    => [ $c_then( 'coupon', [ 'claim_method' => 'link', 'claim_end' => '0000-00-00 00:00:00' ] + $c, [], [ 'claim_end' => null ] ), '領取結束 0000-00-00，YS CART 當成已經過期 → （沒有設）' ],
+				'手動變自動'       => [ $c_then( 'discount', $c_disc( [ 'auto_apply' => '0' ] ), [], [ 'auto_apply' => '1' ] ), '手動套用 開 → 關' ],
+				'贈品的手動變自動' => [ $c_then( 'discount', $c_disc( [ 'type' => 'gift', 'gift_mode' => 'tiered', 'auto_apply' => '0' ] ), [], [ 'auto_apply' => '1' ] ), '照常' ],
+				'規則的優先順序'   => [ [ $c_then( 'credit_rule', [ 'rule_type' => 'register', 'fixed_amount' => '100.00', 'priority' => '10' ], [], [ 'priority' => '1' ] ), $c_then( 'credit_rule', [ 'rule_type' => 'birthday', 'fixed_amount' => '100.00', 'priority' => '10' ], [], [ 'priority' => '1' ] ) ], [ '優先順序 10 → 1', '照常' ] ],
 				'多用掉幾次'       => [ $c_then( 'coupon', $c, [], [ 'used_count' => '9' ] ), '照常' ],
 				'沒有設的存法不同' => [ $c_then( 'discount', $c_disc( [ 'type' => 'order_amount', 'max_uses' => null ] ), [], [ 'max_uses' => '0' ] ), '照常' ],
 				'用不到的被清掉'   => [ $c_then( 'discount', $c_disc( [ 'set_target_qty' => '4', 'free_qty' => '7', 'min_amount' => '900.00', 'apply_product_ids' => '[3]' ] ), [ $three[0] ], [ 'set_target_qty' => null, 'free_qty' => '1', 'min_amount' => null, 'apply_product_ids' => null ], [] ), '照常' ],
@@ -1888,6 +2136,11 @@ $c_try(
 		$c_db->tables['ys_ec_addon_items']     = array_merge( ...array_map( static fn( int $i ): array => array_map( static fn( array $one ): array => [ 'campaign_id' => 99000 + $i ] + $one, $items( 90 ) ), range( 1, 20 ) ) );
 		$many  = $c_fake( static fn() => YSCartRecordTools::preview_set_active( [ 'kind' => 'addon_campaign', 'ids' => range( 99001, 99020 ), 'active' => true ] ) );
 		$c_db->tables = $old;
+		$left  = static function ( array $set ) use ( $c_on, $add, $items ): string {
+			$all  = array_map( static fn( array $one, int $i ): array => ( $set[ $i ] ?? [] ) + $one, $items( 30 ), range( 0, 29 ) );
+			$rows = $c_on( 'addon_campaign', $add, $all )['rows'];
+			return end( $rows )['value'];
+		};
 		$last  = end( $long['rows'] );
 		$shown = count( preg_grep( '/^第 \d+ 個加價購商品/u', $names( $long ) ) );
 		$text  = $many['rows'][19]['value'];
@@ -1898,7 +2151,8 @@ $c_try(
 			[
 				'兩個'         => [ $few, [ '加價購活動 #99001', '觸發條件', '生效時間', '對誰', '每張訂單上限', '第 1 個加價購商品「紅茶」', '第 2 個加價購商品「#2」' ] ],
 				'剛好二十個'   => [ [ count( $edge ), end( $edge ) ], [ 25, '第 20 個加價購商品「#20」' ] ],
-				'很多個'       => [ [ $last['label'], $last['value'] ], [ '　其他加價購商品', '其餘 ' . ( 120 - $shown ) . ' 件沒有列在這裡，要看全部請開後台的加價購活動。' ] ],
+				'很多個'       => [ [ $last['label'], $last['value'] ], [ '　其他加價購商品', '其餘 ' . ( 120 - $shown ) . ' 件沒有列在這裡（加價購價格最低 $99），要看全部請開後台的加價購活動。' ] ],
+				'最低價'       => [ [ $left( [ 25 => [ 'addon_price' => '0.00' ] ] ), $left( [ 25 => [ 'addon_price' => '0.00', 'is_active' => '0' ], 29 => [ 'addon_price' => '9.50' ] ] ), $left( [ 3 => [ 'addon_price' => '0.00' ] ] ), $left( array_fill( 20, 10, [ 'is_active' => '0' ] ) ) ], [ '其餘 10 件沒有列在這裡（加價購價格最低 $0），要看全部請開後台的加價購活動。', '其餘 10 件沒有列在這裡（加價購價格最低 $9.50），要看全部請開後台的加價購活動。', '其餘 10 件沒有列在這裡（加價購價格最低 $99），要看全部請開後台的加價購活動。', '其餘 10 件沒有列在這裡（都是關的），要看全部請開後台的加價購活動。' ] ],
 				'列幾個'       => [ $shown >= 5 && $shown <= 20, true ],
 				'一次很多筆'   => [ [ count( $many['rows'] ), max( array_map( static fn( array $one ): int => mb_strlen( $one['value'] ), $many['rows'] ) ) <= YSApprovalPreview::MAX_VALUE ], [ 20, true ] ],
 				'順序都在前面' => [ [ in_array( false, $spot, true ), $spot === $sort ], [ false, true ] ],
@@ -1925,9 +2179,277 @@ $c_try(
 	}
 );
 
+echo "== S 修改時沒有送、存檔也會一起改的 ==\n";
+$c_zero = '0000-00-00 00:00:00';
+/** 資料表是 $row、表單是 $set 時，修改的核准單。 */
+$c_save = static fn( string $kind, array $row, array $changes, array $set = [], bool $on = false, string $broken = '' ) => $c_with( $kind, $row, [], $on, $broken, static fn() => $c_edit( $kind, $set, $changes ) );
+/** 每一種優惠：資料表的一列、結束時間的欄位、要改的（表單上隨便一格）。 */
+$c_ends = [
+	'discount'        => [ $c_disc( [] ), 'end_at', [ 'title' => '新名稱' ] ],
+	'coupon'          => [ [ 'discount_type' => 'fixed', 'discount_value' => '50.00', 'valid_from' => null, 'valid_to' => null ], 'valid_to', [ 'description' => '新說明' ] ],
+	'addon_campaign'  => [ [ 'trigger_type' => 'always', 'start_at' => null, 'end_at' => null ], 'end_at', [ 'title' => '新名稱' ] ],
+	'credit_campaign' => [ [ 'campaign_type' => 'multiplier', 'multiplier' => '2.00', 'start_at' => null, 'end_at' => null ], 'end_at', [ 'campaign_name' => '新名稱' ] ],
+	'credit_rule'     => [ [ 'rule_type' => 'register', 'fixed_amount' => '100.00', 'valid_from' => null, 'valid_to' => null ], 'valid_to', [ 'campaign_name' => '新名稱' ] ],
+];
+$c_try(
+	'[S1] 手動套用、結束時間 0000-00-00：核准單寫原本 → 存檔後，並寫存檔後會不會生效（啟用中、停用中、還沒到開始時間、還是不會生效的原因）；同一次給了結束時間照給的寫；平常的活動一個字都不多',
+	static function () use ( $c_save, $c_disc, $c_line, $c_rows, $c_same, $c_zero, $c_ends ) {
+		$also = '存檔時 YS CART 會一起改';
+		$to   = [ 'discount_value' => '60' ];
+		$set  = [ 'discount_value' => '50' ];
+		$off  = [ 'auto_apply' => '0' ];
+		$end  = [ 'end_at' => $c_zero ];
+		$see  = static function ( array $row, array $changes, array $form = [], bool $on = false ) use ( $c_save, $c_disc, $c_line, $also, $set ): array {
+			$card = $c_save( 'discount', $c_disc( $row ), $changes, $form + $set, $on );
+			return is_array( $card ) ? [ $c_line( $card, $also ), $card['warnings'] ] : [ $card->get_error_message(), [] ];
+		};
+		$hand = '手動套用 → 自動套用';
+		$gone = '結束時間 0000-00-00，YS CART 當成已經過期 → 沒有結束時間';
+		$now  = '這筆目前是啟用中，改完立刻影響顧客結帳金額。';
+		$say  = static fn( string $why, string $then ): string => "這筆現在不會生效（{$why}）。{$then}";
+		$h    = '手動套用，YS CART 不會自動折';
+		$e    = '結束時間是 0000-00-00，YS CART 當成已經過期';
+		$go   = '存檔後，啟用就會生效。';
+		$date = $c_save( 'discount', $c_disc( $end ), [ 'end_at' => '2099-06-30T23:59' ] + $to, $set );
+		$both = $c_save( 'discount', $c_disc( $off + $end ), [ 'end_at' => '2099-06-30T23:59' ], $set, true );
+		$all  = [
+			'手動套用'           => [ $see( $off, $to ), [ $hand, [ $say( $h, $go ) ] ] ],
+			'手動套用、啟用中'   => [ $see( $off, $to, [], true ), [ $hand, [ $say( $h, '存檔後就會開始生效。' ), $now ] ] ],
+			'沒有值也是手動'     => [ $see( [ 'auto_apply' => null ], $to )[0], $hand ],
+			'結束 0000'          => [ $see( $end, $to ), [ $gone, [ $say( $e, $go ) ] ] ],
+			'結束 0000、啟用中'  => [ $see( $end, $to, [], true ), [ $gone, [ $say( $e, '存檔後就會開始生效。' ), $now ] ] ],
+			'只有日期的 0000'    => [ $see( [ 'end_at' => '0000-00-00' ], $to )[0], $gone ],
+			'兩個一起'           => [ $see( $off + $end, $to ), [ "{$hand}／{$gone}", [ $say( "{$h}；{$e}", $go ) ] ] ],
+			'只改名稱也寫'       => [ $see( $off, [ 'title' => '新名稱' ] )[0], $hand ],
+			'有給結束時間'       => [ [ $c_line( $date, '結束時間' ), $c_line( $date, $also ), $date['warnings'], strpos( (string) wp_json_encode( $date, 320 ), '沒有結束時間' ) ], [ '0000-00-00，YS CART 當成已經過期 → 2099-06-30 23:59', '（沒有）', [ $say( $e, $go ) ], false ] ],
+			'手動、有給結束時間' => [ [ $c_line( $both, '結束時間' ), $c_line( $both, $also ), $both['warnings'] ], [ '0000-00-00，YS CART 當成已經過期 → 2099-06-30 23:59', $hand, [ $say( "{$h}；{$e}", '存檔後就會開始生效。' ), $now ] ] ],
+			'給的已經過了'       => [ $see( $end, [ 'end_at' => '2020-01-01T00:00' ] ), [ '（沒有）', [ $say( $e, '存檔後還是不會生效：2020-01-01 00:00 已經結束。' ) ] ] ],
+			'結束時間給空白'     => [ $see( $end, [ 'end_at' => '' ] + $to )[0], $gone ],
+			'改成永久有效'       => [ $see( [ 'start_at' => '2099-01-01 00:00:00' ] + $end, [ 'schedule_ui_mode' => 'always' ], [ 'schedule_ui_mode' => 'scheduled', 'start_at' => '2099-01-01T00:00' ] ), [ $gone, [ $say( $e, $go ) ] ] ],
+			'還沒到開始時間'     => [ $see( [ 'start_at' => '2099-01-01 00:00:00' ] + $off, $to, [ 'schedule_ui_mode' => 'scheduled', 'start_at' => '2099-01-01T00:00' ], true )[1], [ $say( $h, '存檔後，時間到了就會開始生效：2099-01-01 00:00 才開始、沒有結束時間。' ), $now ] ],
+			'停用、還沒到'       => [ $see( [ 'start_at' => '2099-01-01 00:00:00' ] + $off, $to, [ 'schedule_ui_mode' => 'scheduled', 'start_at' => '2099-01-01T00:00' ] )[1], [ $say( $h, '存檔後，啟用了、時間到了就會生效：2099-01-01 00:00 才開始、沒有結束時間。' ) ] ],
+			'範圍沒選就不開單'   => [ 0 === strpos( $see( [ 'apply_scope' => 'products' ] + $off, $to, [ 'apply_scope' => 'products' ] )[0], '「適用範圍」是「指定商品」時，一定要選「指定商品」' ), true ],
+			'範圍這次選了'       => [ $see( [ 'apply_scope' => 'products' ] + $off, [ 'apply_product_ids[]' => [ '3' ] ], [ 'apply_scope' => 'products' ] )[1], [ $say( $h, $go ) ] ],
+			'贈品照送的不說'     => [ array_map( static fn( string $mode ): array => $see( [ 'auto_apply' => '0', 'type' => 'gift', 'gift_mode' => $mode, 'min_qty' => '3' ], [ 'title' => '新名稱' ], [ 'type' => 'gift', 'gift_mode' => $mode, 'min_qty' => '3' ] ), [ 'pick_one', 'tiered' ] ), [ [ '（沒有）', [] ], [ '（沒有）', [] ] ] ],
+			'讀不到'             => [ $c_save( 'discount', $c_disc( $off ), $to, $set, false, 'ys_ec_discount_rules' ) instanceof \WP_Error, true ],
+		];
+		foreach ( [ '平常的' => [], '有起訖日' => [ 'start_at' => '2027-01-01 00:00:00', 'end_at' => '2099-01-01 00:00:00' ], '開始 0000' => [ 'start_at' => $c_zero ], '已經結束' => [ 'end_at' => '2020-01-01 00:00:00' ] ] as $name => $row ) {
+			$card                  = $c_save( 'discount', $c_disc( $row ), $to, $set, true );
+			$all[ "{$name}不多字" ] = [ [ array_slice( $c_rows( $card ), 1 ), $card['warnings'], $card['notes'], array_keys( $card[ YSApprovalPreview::STATE_KEY ] ) ], [ [ '折扣值' => '$50 → $60' ], [ $now ], [], [ 'seen' ] ] ];
+		}
+		foreach ( $c_ends as $kind => [ $row, $field, $changes ] ) {
+			$card                    = $c_save( $kind, [ $field => $c_zero ] + $row, $changes );
+			$plain                   = $c_save( $kind, $row, $changes );
+			$all[ "{$kind} 結束 0000" ] = [ [ $c_line( $card, $also ), $card['warnings'] ], [ $gone, [ $say( $e, $go ) ] ] ];
+			$all[ "{$kind} 平常的" ]    = [ [ $c_line( $plain, $also ), $plain['warnings'] ], [ '（沒有）', [] ] ];
+		}
+		// 星期、時段、每月幾號：固定在 2026-12-26（週六）10:00 看。
+		$week  = static function ( array $form, bool $on = true ): string {
+			$fields = array_map( static fn( $value ): array => [ 'value' => $value ], $form + [ 'schedule_ui_mode' => 'always', 'start_at' => '', 'end_at' => '', 'schedule_day_from' => '1', 'schedule_day_to' => '5' ] );
+			return YSCartPromotionWhen::saved( [ 'manual_apply' => [ 'value' => '1' ] ], $fields, YSCartPromotionUse::reader( [], [], $fields, [] ), $on, '2026-12-26 10:00:00' );
+		};
+		$dates = [ 'start_at' => '2027-01-01T00:00', 'end_at' => '2027-06-30T23:59' ];
+		$all  += [
+			'今天沒輪到'       => [ $week( [ 'day_of_week[]' => [ '1', '3' ] ] ), $say( $h, '存檔後，時間到了就會開始生效：每週一、週三、沒有結束時間。' ) ],
+			'今天輪到'         => [ $week( [ 'day_of_week[]' => [ '6' ] ] ), $say( $h, '存檔後就會開始生效。' ) ],
+			'時段還沒到'       => [ $week( [ 'time_from' => '22:00', 'time_to' => '02:00' ], false ), $say( $h, '存檔後，啟用了、時間到了就會生效：每天 22:00 到隔天 02:00、沒有結束時間。' ) ],
+			'每月循環沒輪到'   => [ $week( [ 'schedule_ui_mode' => 'recurring' ] ), $say( $h, '存檔後，時間到了就會開始生效：每月 1 號到 5 號、沒有結束時間。' ) ],
+			'每月循環看起訖日' => [ $week( [ 'schedule_ui_mode' => 'recurring' ] + $dates ), $say( $h, '存檔後，時間到了就會開始生效：2027-01-01 00:00 才開始、每月 1 號到 5 號、2027-06-30 23:59 結束。' ) ],
+			'永久有效不看日期' => [ $week( $dates ), $say( $h, '存檔後就會開始生效。' ) ],
+			'同一天比到幾點'   => [ $week( [ 'schedule_ui_mode' => 'scheduled', 'start_at' => '2026-12-26T10:01', 'end_at' => '2026-12-26T09:59' ] ), $say( $h, '存檔後還是不會生效：2026-12-26 09:59 已經結束。' ) ],
+			'同一天已經開始'   => [ $week( [ 'schedule_ui_mode' => 'scheduled', 'start_at' => '2026-12-26T09:59' ] ), $say( $h, '存檔後就會開始生效。' ) ],
+		];
+		$until = static fn( array $changes ): array => ( static fn( $card ): array => [ $c_line( $card, $also ), $card['warnings'] ] )( $c_save( 'coupon', [ 'valid_to' => $c_zero, 'valid_days' => '7' ] + $c_ends['coupon'][0], $changes, [ 'claim_method' => 'link', 'schedule_ui_mode' => 'relative_days', 'valid_days' => '7' ] ) );
+		$all  += [
+			'領取後 N 天'              => [ $until( [ 'description' => '新說明' ] ), [ $gone, [ $say( $e, $go ) ] ] ],
+			'領取後 N 天、給最晚到期' => [ $until( [ 'valid_until' => '2099-06-30T23:59' ] ), [ '結束時間 0000-00-00，YS CART 當成已經過期 → 2099-06-30 23:59', [ $say( $e, $go ) ] ] ],
+			'領取後 N 天、已經過了'   => [ $until( [ 'valid_until' => '2020-01-01T00:00' ] ), [ '結束時間 0000-00-00，YS CART 當成已經過期 → 2020-01-01 00:00', [ $say( $e, '存檔後還是不會生效：2020-01-01 00:00 已經結束。' ) ] ] ],
+		];
+		return $c_same( $all );
+	}
+);
+$c_try(
+	'[S2] 核准單記下這兩格、啟用與結果靠的那幾欄；讀不到內容不開單',
+	static function () use ( $c_save, $c_disc, $c_seen, $c_same, $c_zero, $c_code ) {
+		$to   = [ 'discount_value' => '60' ];
+		$card = $c_save( 'discount', $c_disc( [ 'auto_apply' => '0', 'end_at' => $c_zero ] ), $to, [ 'discount_value' => '50', 'apply_scope' => 'products', 'apply_product_ids[]' => [ '3' ] ] );
+		$seen = (array) $c_seen( $card );
+		$none = $c_save( 'discount', $c_disc( [ 'auto_apply' => '0' ] ), $to, [ 'discount_value' => '50' ], false, 'ys_ec_discount_rules' );
+		return $c_same(
+			[
+				'兩格與啟用' => [ $card[ YSApprovalPreview::STATE_KEY ]['turns'] ?? null, [ 'is_active' => '0', 'manual_apply' => '1', 'end_at' => $c_zero ] ],
+				'結果靠的'   => [ array_intersect_key( $seen, array_flip( [ 'type', 'apply_scope', 'apply_product_ids[]', 'schedule_ui_mode', 'start_at', 'schedule_day_from' ] ) ), [ 'type' => 'simple', 'apply_scope' => 'products', 'apply_product_ids[]' => [ '3' ], 'schedule_ui_mode' => 'always', 'start_at' => '', 'schedule_day_from' => '1' ] ],
+				'讀不到'     => [ [ $c_code( $none ), $none->get_error_message(), $none->get_error_data()[ YSApprovalPreview::NO_TICKET ] ?? null ], [ 'ys_mcp_yscart_uncertain', '讀折扣活動 #99001 的內容時資料庫沒有正常回覆，寫不出核准單。這次沒有送出，請再試一次。', true ] ],
+			]
+		);
+	}
+);
+$c_try(
+	'[S3] 開單之後、執行之前，這兩格或啟用在後台被改過（重存、改日期、啟用了、平常的變成手動）：不送，說哪一格從什麼變什麼；沒有變、別的欄位變了、不是經核准執行的照常；以前開的單沒有寫這兩格也不送',
+	static function () use ( $c_save, $c_with, $c_disc, $c_same, $c_zero, $c_ends, $c_code, $c_text ) {
+		$then = static function ( string $kind, array $row, array $set, bool $on = false, ?array $kept = null, string $broken = '' ) use ( $c_save, $c_with, $c_ends, $c_code, $c_text ): string {
+			$card = $c_save( $kind, $row, $c_ends[ $kind ][2] );
+			$kept = $kept ?? json_decode( (string) wp_json_encode( $card[ YSApprovalPreview::STATE_KEY ] ?? [] ), true );
+			$r    = $c_with( $kind, $set + $row, [], $on, $broken, static fn() => YSCartPromotionSeen::turned( $kind, 99001, $kept ) );
+			return null === $r ? '照常' : ( 'ys_mcp_yscart_content_changed' === $c_code( $r ) ? '' : $c_code( $r ) . '｜' ) . preg_replace( '/^核准單上的內容是照|，所以沒有送出。請用 yscart-admin-form-get 重讀一次，再照現在的內容重新送核准。$/u', '', $c_text( $r ) );
+		};
+		$hand = $c_disc( [ 'auto_apply' => '0' ] );
+		$end  = $c_disc( [ 'end_at' => $c_zero ] );
+		$is   = static fn( string $name, string $was, string $now ): string => "「{$name}」是{$was}寫的，後台現在是{$now}";
+		$gone = "「{$c_zero}」";
+		$all  = [
+			'沒有變'             => [ [ $then( 'discount', $hand, [] ), $then( 'discount', $end, [] ), $then( 'discount', $c_disc( [] ), [] ) ], [ '照常', '照常', '照常' ] ],
+			'手動、後台重存過'   => [ $then( 'discount', $hand, [ 'auto_apply' => '1' ] ), $is( '手動套用', '「開」', '「關」' ) ],
+			'結束、後台重存過'   => [ $then( 'discount', $end, [ 'end_at' => null ] ), $is( '結束時間', $gone, '（空白）' ) ],
+			'結束、後台改日期'   => [ $then( 'discount', $end, [ 'end_at' => '2099-01-31 23:59:00' ] ), $is( '結束時間', $gone, '「2099-01-31 23:59:00」' ) ],
+			'後台啟用了'         => [ $then( 'discount', $hand, [], true ), $is( '啟用', '「關」', '「開」' ) ],
+			'平常的變成手動'     => [ $then( 'discount', $c_disc( [] ), [ 'auto_apply' => '0' ] ), $is( '手動套用', '「關」', '「開」' ) ],
+			'平常的變成 0000'    => [ $then( 'discount', $c_disc( [] ), [ 'end_at' => $c_zero ] ), $is( '結束時間', '（空白）', $gone ) ],
+			'手動又多了 0000'    => [ $then( 'discount', $hand, [ 'end_at' => $c_zero ] ), $is( '結束時間', '（空白）', $gone ) ],
+			'平常的啟用了'       => [ $then( 'discount', $c_disc( [] ), [], true ), '照常' ],
+			'平常的換結束時間'   => [ $then( 'discount', $c_disc( [ 'end_at' => '2099-01-01 00:00:00' ] ), [ 'end_at' => '2098-01-01 00:00:00' ] ), '照常' ],
+			'贈品改成一般折扣'   => [ $then( 'discount', $c_disc( [ 'auto_apply' => '0', 'type' => 'gift', 'gift_mode' => 'pick_one', 'min_qty' => '3' ] ), [ 'type' => 'simple' ] ), $is( '手動套用', '「關」', '「開」' ) ],
+			'以前開的單'         => [ [ $then( 'discount', $hand, [], false, [] ), $then( 'discount', $c_disc( [] ), [], false, [] ) ], [ $is( '手動套用', '「關」', '「開」' ), '照常' ] ],
+			'讀不到'             => [ $then( 'discount', $hand, [], false, null, 'ys_ec_discount_rules' ), 'ys_mcp_yscart_uncertain｜讀折扣活動 #99001 的內容時資料庫沒有正常回覆，沒有辦法確認跟核准單上一不一樣。這次沒有送出，請再試一次。' ],
+			'不是經核准執行的'   => [ $c_with( 'discount', $hand, [], false, '', static fn() => YSCartPromotionSeen::turned( 'discount', 99001, null ) ), null ],
+			'分類不用比'         => [ YSCartPromotionSeen::turned( 'category', 99001, [] ), null ],
+		];
+		foreach ( $c_ends as $kind => [ $row, $field ] ) {
+			$all[ "{$kind} 後台重存過" ] = [ $then( $kind, [ $field => $c_zero ] + $row, [ $field => null ] ), $is( '結束時間', $gone, '（空白）' ) ];
+		}
+		return $c_same( $all );
+	}
+);
+
+$c_try(
+	'[S4] 購物金活動與事件規則啟用、停用時是打開編輯頁存一次，結束時間 0000-00-00 也會跟著變：核准單寫一起改的，啟用不說不會生效；優惠券、折扣、加價購用批次啟用，不會變，照舊',
+	static function () use ( $c_on, $c_line, $c_same, $c_zero, $c_ends ) {
+		$also = '存檔時 YS CART 會一起改：結束時間 0000-00-00，YS CART 當成已經過期 → 沒有結束時間';
+		$all  = [];
+		foreach ( $c_ends as $kind => [ $row, $field ] ) {
+			$form = in_array( $kind, [ 'credit_campaign', 'credit_rule' ], true );
+			$see  = static function ( array $set, bool $to ) use ( $kind, $row, $c_on, $c_line ): array {
+				$card = $c_on( $kind, $set + $row, [], $to );
+				return [ $c_line( $card, '生效時間' ), (string) end( $card['warnings'] ) ];
+			};
+			$all += [
+				"{$kind} 啟用"         => [ $form ? $see( [ $field => $c_zero ], true ) : 0 === strpos( $see( [ $field => $c_zero ], true )[0], '結束時間存的是 0000-00-00，YS CART 會當成已經過期，啟用也不會生效' ), $form ? [ "核准後馬上生效／{$also}", '啟用後立刻影響顧客結帳金額。' ] : true ],
+				"{$kind} 停用"         => [ $see( [ $field => $c_zero ], false )[0], '核准後馬上停用' . ( $form ? "／{$also}" : '' ) ],
+				"{$kind} 平常的"       => [ $see( [], true )[0], '核准後馬上生效／沒有結束時間' ],
+				"{$kind} 平常的、停用" => [ $see( [], false )[0], '核准後馬上停用' ],
+			];
+		}
+		return $c_same( $all );
+	}
+);
+$c_try(
+	'[S5] 開始、結束就在今天：後台表單上的時間有 T、有秒，存檔後會不會生效照先後說，單上不寫 T；五種優惠都一樣；每天幾點有寫秒的也一樣',
+	static function () use ( $c_save, $c_disc, $c_line, $c_same, $c_zero, $c_ends ) {
+		$t0   = (int) strtotime( current_time( 'mysql' ) . ' UTC' );
+		$time = static fn( int $more, string $as = 'Y-m-d\TH:i:s' ): string => gmdate( $as, $t0 + $more );
+		$min  = static fn( int $more ): string => gmdate( 'Y-m-d H:i', $t0 + $more );
+		$e    = '結束時間是 0000-00-00，YS CART 當成已經過期';
+		$say  = static fn( string $why, string $then ): string => "這筆現在不會生效（{$why}）。{$then}";
+		$go   = '存檔後，啟用就會生效。';
+		$all  = [];
+		foreach ( $c_ends as $kind => [ $row, $field, $changes ] ) {
+			[ $from, $to ] = 'coupon' === $kind ? [ 'valid_from', 'valid_to' ] : [ 'start_at', 'end_at' ];
+			$see = static function ( int $start, array $more = [] ) use ( $c_save, $kind, $row, $field, $changes, $from, $c_zero, $time ): string {
+				$form = 0 === $start ? [] : [ 'schedule_ui_mode' => 'scheduled', $from => $time( $start ) ];
+				$card = $c_save( $kind, [ $field => $c_zero, 'valid_to' === $field ? 'valid_from' : 'start_at' => 0 === $start ? null : $time( $start, 'Y-m-d H:i:s' ) ] + $row, $more + $changes, $form );
+				return is_array( $card ) ? (string) reset( $card['warnings'] ) : $card->get_error_message();
+			};
+			$all += [
+				"{$kind} 一小時前開始"       => [ $see( -3600 ), $say( $e, $go ) ],
+				"{$kind} 一小時後才開始"     => [ $see( 3600 ), $say( $e, '存檔後，啟用了、時間到了就會生效：' . $min( 3600 ) . ' 才開始、沒有結束時間。' ) ],
+				"{$kind} 給一小時前結束"     => [ $see( 0, [ $to => $time( -3600 ) ] ), $say( $e, '存檔後還是不會生效：' . $min( -3600 ) . ' 已經結束。' ) ],
+				"{$kind} 給一小時後結束"     => [ $see( 0, [ $to => $time( 3600 ) ] ), $say( $e, $go ) ],
+				"{$kind} 結束沒有寫秒"       => [ $see( 0, [ $to => $time( -3600, 'Y-m-d\TH:i' ) ] ), $say( $e, '存檔後還是不會生效：' . $min( -3600 ) . ' 已經結束。' ) ],
+			];
+		}
+		$hand = static function ( int $end ) use ( $c_save, $c_disc, $time ): string {
+			$card = $c_save( 'discount', $c_disc( [ 'auto_apply' => '0', 'end_at' => $time( $end, 'Y-m-d H:i:s' ) ] ), [ 'title' => '新名稱' ], [ 'schedule_ui_mode' => 'scheduled', 'end_at' => $time( $end ) ], true );
+			return (string) reset( $card['warnings'] );
+		};
+		$h    = '手動套用，YS CART 不會自動折';
+		// 差一秒：固定在 2026-12-26 10:00:00 看。
+		$week = static function ( array $form ): string {
+			$fields = array_map( static fn( $value ): array => [ 'value' => $value ], $form + [ 'schedule_ui_mode' => 'scheduled', 'start_at' => '', 'end_at' => '' ] );
+			return (string) preg_replace( '/^.*。(存檔後.*)$/u', '$1', YSCartPromotionWhen::saved( [ 'manual_apply' => [ 'value' => '1' ] ], $fields, YSCartPromotionUse::reader( [], [], $fields, [] ), true, '2026-12-26 10:00:00' ) );
+		};
+		$yes  = '存檔後就會開始生效。';
+		$wait = static fn( string $what ): string => "存檔後，時間到了就會開始生效：{$what}、沒有結束時間。";
+		$over = static fn( string $what ): string => "存檔後還是不會生效：{$what} 已經結束。";
+		return $c_same(
+			$all + [
+				'手動、一小時前結束' => [ $hand( -3600 ), $say( $h, '存檔後還是不會生效：' . $min( -3600 ) . ' 已經結束。' ) ],
+				'手動、一小時後結束' => [ $hand( 3600 ), $say( $h, $yes ) ],
+				'剛好開始'           => [ $week( [ 'start_at' => '2026-12-26T10:00:00' ] ), $yes ],
+				'差一秒開始'         => [ $week( [ 'start_at' => '2026-12-26T10:00:01' ] ), $wait( '2026-12-26 10:00 才開始' ) ],
+				'剛好結束'           => [ $week( [ 'end_at' => '2026-12-26T10:00:00' ] ), $yes ],
+				'過了一秒'           => [ $week( [ 'end_at' => '2026-12-26T09:59:59' ] ), $over( '2026-12-26 09:59' ) ],
+				'空白隔開、有秒'     => [ $week( [ 'end_at' => '2026-12-26 09:59:59' ] ), $over( '2026-12-26 09:59' ) ],
+				'空白隔開、沒有秒'   => [ $week( [ 'end_at' => '2026-12-26 10:00' ] ), $yes ],
+				'不是今天也不寫 T'   => [ $week( [ 'start_at' => '2099-01-01T00:00:30' ] ), $wait( '2099-01-01 00:00 才開始' ) ],
+				'最晚到期有秒'       => [ $week( [ 'schedule_ui_mode' => 'relative_days', 'valid_until' => '2026-12-26T09:59:59' ] ), $over( '2026-12-26 09:59' ) ],
+				'時段有秒'           => [ $week( [ 'time_from' => '10:00:00', 'time_to' => '12:00:00' ] ), $yes ],
+				'時段剛好結束'       => [ $week( [ 'time_from' => '08:00', 'time_to' => '10:00' ] ), $yes ],
+				'時段還沒到'         => [ $week( [ 'time_from' => '10:00:01', 'time_to' => '12:00:00' ] ), $wait( '每天 10:00:01 到 12:00' ) ],
+			]
+		);
+	}
+);
+$c_try(
+	'[S6] 商店沒有開購物金時，存會員等級會清掉生日購物金與訂單購物金回饋：修改、啟用、停用的核准單都寫哪幾個（原本 → 沒有）；本來就沒有設的、購物金有開的一個字都不多；開單後購物金開關或金額變了就不送',
+	static function () use ( $c_save, $c_on, $c_line, $c_same, $c_credit, $c_with, $c_text, $c_code, $c_real ) {
+		$row  = [ 'level' => '2', 'upgrade_type' => 'all_time', 'upgrade_amount' => '5000.00', 'duration_type' => 'permanent', 'default_discount_percent' => '5.00', 'birthday_credit' => '300.00', 'order_credit_percent' => '5.00', 'is_default' => '0' ];
+		$also = '存檔時 YS CART 會一起改';
+		$bday = '生日購物金的金額 $300 → 沒有';
+		$back = '訂單購物金回饋的百分比 5% → 沒有';
+		$why  = '商店沒有開購物金，存檔就會清掉；以後打開購物金，要再設一次。';
+		$none = '（沒有）';
+		$edit = static fn( string $on, array $set = [], bool $live = false ) => $c_credit( $on, static fn() => $c_save( 'member_tier', $set + $row, [ 'name' => '新名稱' ], [], $live ) );
+		$go   = static fn( string $on, bool $to, array $set = [] ) => $c_credit( $on, static fn() => $c_on( 'member_tier', $set + $row, [], $to ) );
+		$kept = static fn( $card ) => $card[ YSApprovalPreview::STATE_KEY ]['turns'] ?? null;
+		$turn = [ 'credit_enabled' => '0', 'birthday_credit' => '300.00', 'order_credit_percent' => '5.00' ];
+		$then = static function ( string $was, string $now, array $set = [], ?array $state = null ) use ( $edit, $row, $c_with, $c_credit, $c_text, $c_code ): string {
+			$state = $state ?? json_decode( (string) wp_json_encode( $edit( $was )[ YSApprovalPreview::STATE_KEY ] ?? [] ), true );
+			$r     = $c_credit( $now, static fn() => $c_with( 'member_tier', $set + $row, [], false, '', static fn() => YSCartPromotionSeen::turned( 'member_tier', 99001, $state ) ) );
+			return null === $r ? '照常' : ( 'ys_mcp_yscart_content_changed' === $c_code( $r ) ? '' : $c_code( $r ) . '｜' ) . $c_text( $r );
+		};
+		$tail = '，所以沒有送出。請用 yscart-admin-form-get 重讀一次，再照現在的內容重新送核准。';
+		$new  = '商店沒有開購物金，存檔時 YS CART 會清掉「生日購物金的金額」、「訂單購物金回饋的百分比」，核准單上沒有寫，所以沒有送出。請用 yscart-admin-form-get 重讀一次，再重新送核准。';
+		$both = static fn( $card ): array => [ $c_line( $card, $also ), $c_line( $card, '生日購物金的金額' ), $c_line( $card, '訂單購物金回饋的百分比' ), $c_line( $card, '生效時間' ), $c_line( $card, '高風險' ) ];
+		return $c_same(
+			[
+				'修改'               => [ [ $c_line( $edit( '0' ), $also ), $edit( '0' )['warnings'], $edit( '0', [], true )['warnings'] ], [ "{$bday}／{$back}／{$why}", [], [ '這筆目前是啟用中，改完立刻影響顧客結帳金額。' ] ] ],
+				'修改、只設生日'     => [ $c_line( $edit( '0', [ 'order_credit_percent' => null ] ), $also ), "{$bday}／{$why}" ],
+				'修改、只設回饋'     => [ $c_line( $edit( '0', [ 'birthday_credit' => '0.00' ] ), $also ), "{$back}／{$why}" ],
+				'修改、都沒有設'     => [ [ $c_line( $edit( '0', [ 'birthday_credit' => null, 'order_credit_percent' => '0.00' ] ), $also ), $kept( $edit( '0', [ 'birthday_credit' => null, 'order_credit_percent' => '0.00' ] ) ) ], [ $none, null ] ],
+				'修改、有開購物金'   => [ [ $c_line( $edit( '1' ), $also ), $kept( $edit( '1' ) ) ], [ $none, null ] ],
+				'修改記的'           => [ [ $kept( $edit( '0' ) ), isset( $edit( '0' )[ YSApprovalPreview::STATE_KEY ]['seen'] ) ], [ $turn, false ] ],
+				'啟用'               => [ $both( $go( '0', true ) ), [ "{$bday}／{$back}／{$why}", $none, $none, '核准後馬上生效', $none ] ],
+				'停用'               => [ $both( $go( '0', false ) ), [ "{$bday}／{$back}／{$why}", $none, $none, '核准後馬上停用', $none ] ],
+				'啟用、有開購物金'   => [ $both( $go( '1', true ) ), [ $none, '$300', '5%', '核准後馬上生效', '會員等級帶生日購物金或訂單購物金回饋：啟用後會自動發放購物金給這個等級的會員。' ] ],
+				'停用、有開購物金'   => [ [ $c_line( $go( '1', false ), $also ), $go( '1', false )[ YSApprovalPreview::STATE_KEY ] ?? null ], [ $none, null ] ],
+				'啟用、都沒有設'     => [ $c_line( $go( '0', true, [ 'birthday_credit' => null, 'order_credit_percent' => null ] ), $also ), $none ],
+				'啟用停用記的'       => [ [ $kept( $go( '0', true ) ), $kept( $go( '0', false ) ), $kept( $go( '1', true ) ) ], [ [ 99001 => $turn ], [ 99001 => $turn ], null ] ],
+				'沒有變'             => [ [ $then( '0', '0' ), $then( '1', '1' ), $then( '1', '1', [ 'birthday_credit' => '500.00' ] ) ], [ '照常', '照常', '照常' ] ],
+				'後來打開購物金'     => [ $then( '0', '1' ), '核准單上的內容是照「購物金」是「關」寫的，後台現在是「開」' . $tail ],
+				'後來關掉購物金'     => [ $then( '1', '0' ), $new ],
+				'金額變了'           => [ $then( '0', '0', [ 'birthday_credit' => '500.00' ] ), '核准單上的內容是照「生日購物金的金額」是「300.00」寫的，後台現在是「500.00」' . $tail ],
+				'以前開的單'         => [ [ $then( '0', '0', [], [] ), $then( '1', '1', [], [] ) ], [ $new, '照常' ] ],
+				'啟用單記的內容'     => [ array_intersect_key( $go( '0', true )[ YSApprovalPreview::STATE_KEY ]['active'][99001]['values'], $turn ), array_slice( $turn, 1 ) ],
+				'開關從來沒有存過'   => [ $c_real || YSCartPromotionRow::credit_off(), true ], // 預設是沒有開。
+				'別種優惠不看'       => [ $c_line( $c_credit( '0', static fn() => $c_on( 'credit_rule', [ 'rule_type' => 'birthday', 'fixed_amount' => '100.00', 'valid_from' => null, 'valid_to' => null ] ) ), $also ), $none ],
+			]
+		);
+	}
+);
+
 echo "== M 這個網站真的後台 ==\n";
 if ( ! $c_real || ! $c_wp || ! class_exists( '\YangSheep\Ecommerce\Admin\YSCouponAdmin' ) ) {
-	$c_skipped( '[M1]～[M13] 六種優惠各建一筆、改一次；組合價、每月循環；啟用的核准單；限定期間沒有日期；啟用單開單後被改', '沒有 YS CART' );
+	$c_skipped( '[M1]～[M18] 六種優惠各建一筆、改一次；組合價、每月循環；啟用的核准單；限定期間沒有日期；啟用單開單後被改', '沒有 YS CART' );
 } else {
 	/**
 	 * 一個測試代理：讀表單自動、建立與修改要核准。
@@ -2253,7 +2775,7 @@ if ( ! $c_real || ! $c_wp || ! class_exists( '\YangSheep\Ecommerce\Admin\YSCoupo
 		'第 N 件'      => [ 'discount', [ [ [ 'title' => 'ysmcp160 第二件', 'type' => 'nth_item' ], [], [] ] ], [ 'nth_tiers' => '[{"nth":1,"method":"none","value":0},{"nth":2,"method":"fixed_price","value":99}]' ], [ '第 2 階「第 2 件」＝第幾件：2／折扣方式：固定售價／數值：售價 $99' ] ],
 		'購物金活動'   => [ 'credit_campaign', [ [ [ 'campaign_name' => 'ysmcp160 填滿', 'campaign_type' => 'multiplier', 'multiplier' => '2' ], [], [] ] ], $c_who + $c_what + [ 'min_order_amount' => 500, 'end_at' => '2030-12-31 23:59:00' ], array_merge( $c_named, $c_sold, [ '倍率＝2 倍', '最低消費（$）：$500', '2030-12-31 23:59 結束' ] ) ],
 		'購物金規則'   => [ 'credit_rule', [ [ [ 'campaign_name' => 'ysmcp160 首購禮', 'trigger' => 'first_purchase', 'fixed_amount' => '100' ], [], [] ] ], $c_who + [ 'min_order_amount' => 800, 'expire_days' => 30, 'valid_from' => '2030-01-01 00:00:00' ], array_merge( $c_named, [ '觸發條件＝第一次購物', '贈送金額＝$100', '入帳後有效天數＝30 天', '最低消費：$800', '2030-01-01 00:00 才開始' ] ) ],
-		'會員等級'     => [ 'member_tier', [ [ [ 'name' => 'ysmcp160 填滿', 'upgrade_amount' => '5000' ], [], [] ] ], [ 'upgrade_type' => 'period_total', 'upgrade_period_type' => 'months', 'upgrade_period_months' => 12, 'duration_type' => 'period', 'duration_months' => 1, 'duration_unit' => 'years', 'renew_enabled' => 1, 'renew_type' => 'amount', 'renew_amount' => 3000, 'birthday_credit' => 200 ], [ '生日購物金的金額＝$200', '回溯期間：12 個月', '有效時間：1 年', '續約消費門檻：$3,000' ] ],
+		'會員等級'     => [ 'member_tier', [ [ [ 'name' => 'ysmcp160 填滿', 'upgrade_amount' => '5000' ], [], [] ] ], [ 'upgrade_type' => 'period_total', 'upgrade_period_type' => 'months', 'upgrade_period_months' => 12, 'duration_type' => 'period', 'duration_months' => 1, 'duration_unit' => 'years', 'renew_enabled' => 1, 'renew_type' => 'amount', 'renew_amount' => 3000, 'birthday_credit' => 200 ], [ '1' === \YangSheep\Ecommerce\YSEcommerce::get_instance()->get_setting( 'credit_enabled', '0' ) ? '生日購物金的金額＝$200' : '存檔時 YS CART 會一起改＝生日購物金的金額 $200 → 沒有', '回溯期間：12 個月', '有效時間：1 年', '續約消費門檻：$3,000' ] ],
 	];
 	if ( [] !== $c_goods ) {
 		$c_base = static fn( string $title ): array => [ [ [ 'title' => "ysmcp160 {$title}", 'type' => 'simple', 'discount_value' => '50' ], [], [] ] ];
@@ -2355,6 +2877,430 @@ if ( ! $c_real || ! $c_wp || ! class_exists( '\YangSheep\Ecommerce\Admin\YSCoupo
 				} finally {
 					foreach ( $ids as $id ) {
 						$wpdb->delete( $table, [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+					}
+					$clean();
+				}
+				return [] === $bad ? true : implode( "\n", $bad );
+			}
+		);
+	}
+	$c_after = '1' === (string) $GLOBALS['wpdb']->get_var( "SELECT setting_value FROM {$GLOBALS['wpdb']->prefix}ys_ec_settings WHERE setting_key = 'coupon_claim_expiry_schema_ready_302'" ); // phpcs:ignore WordPress.DB -- 資料庫升級完，後台才有「領取後 N 天」。
+	$c_until = static fn( string $until ): array => [ 'schedule_ui_mode' => 'relative_days', 'valid_days' => '30', 'valid_until' => $until ];
+	$c_days  = [
+		'coupon'      => [
+			[ 'code' => 'YSMCP170', 'discount_type' => 'fixed', 'discount_value' => '50', 'claim_method' => 'link' ],
+			[ [ 'claim_end' => '明年二月' ], [ 'claim_start' => '2030-06-30' ], [ 'claim_end' => '2030-06-30 23:59' ], [ 'claim_start' => '2030-06-30T00:00', 'claim_end' => '2030-06-01T00:00' ], ...( $c_after ? [ $c_until( '明年底' ) ] : [] ) ],
+			[ [ [ 'claim_start' => '2030-01-01T08:30', 'claim_end' => '2030-06-30 23:59:00' ], [ 'claim_start' => '2030-01-01 08:30:00', 'claim_end' => '2030-06-30 23:59:00' ] ], ...( $c_after ? [ [ $c_until( '2030-12-31 23:59' ), [ 'valid_days' => '30', 'valid_to' => '2030-12-31 23:59:00' ] ] ] : [] ) ],
+			[ [ 'claim_start' => '0000-00-00 00:00:00' ], 'claim_start', [ 'min_amount' => '100' ] ],
+		],
+		'member_tier' => [
+			[ 'name' => 'ysmcp170 日期', 'upgrade_amount' => '999999', 'upgrade_type' => 'period_total', 'upgrade_period_type' => 'fixed_dates', 'upgrade_period_start' => '2030-01-01', 'upgrade_period_end' => '2030-12-31', 'duration_type' => 'fixed_date', 'duration_fixed_date' => '2031-12-31' ],
+			[ [ 'upgrade_period_start' => '2030/1/1' ], [ 'upgrade_period_end' => '2030-02-30' ], [ 'upgrade_period_end' => '2029-12-31' ], [ 'duration_fixed_date' => '明年底' ], [ 'duration_fixed_date' => '2031-12-31T23:59' ] ],
+			[ [ [], [ 'upgrade_period_start' => '2030-01-01', 'upgrade_period_end' => '2030-12-31', 'duration_fixed_date' => '2031-12-31' ] ] ],
+			[ [ 'duration_fixed_date' => '0000-00-00' ], 'duration_fixed_date', [ 'name' => 'ysmcp170 換名稱' ] ],
+		],
+	];
+	foreach ( $c_days as $kind => [ $fields, $wrong, $good, [ $odd, $same, $also ] ] ) {
+		if ( '' !== $c_only && $kind !== $c_only ) {
+			continue;
+		}
+		$c_try(
+			"[M14] {$kind}：" . ( 'coupon' === $kind ? '領取期間與最晚到期' : '起迄日期與到期日' ) . '看不懂、多寫或少寫幾點、結束比開始早，要核准的不開單、直接建立也擋；後台收的寫法存得對；資料表是 0000-00-00 的，讀到什麼原樣送回不會被日期擋下',
+			static function () use ( $c_site, $kind, $fields, $wrong, $good, $odd, $same, $also ) {
+				global $wpdb;
+				[ $call, , $clean ] = $c_site( $kind );
+				$table = $wpdb->prefix . YSCartRecordTools::KINDS[ $kind ]['table'];
+				$count = static fn(): int => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" ); // phpcs:ignore WordPress.DB
+				$had   = $count();
+				$bad   = [];
+				$ids   = [];
+				try {
+					$call( 'yscart-admin-form-get', [ 'id' => 0 ] );
+					foreach ( $wrong as $n => $dates ) {
+						$r = $call( 'yscart-promotion-create', [ 'fields' => $dates + $fields ] );
+						if ( 'ys_mcp_yscart_bad_date' !== ( $r['data']['code'] ?? '' ) || isset( $r['data']['approval_id'] ) ) {
+							$bad[] = "要核准的第 {$n} 種：" . mb_substr( $r['text'], 0, 300 );
+						}
+						$r = YSCartRecordTools::create( [ 'kind' => $kind, 'fields' => $dates + $fields ] );
+						if ( ! is_wp_error( $r ) || 'ys_mcp_yscart_bad_date' !== $r->get_error_code() ) {
+							$bad[] = "直接建立的第 {$n} 種：" . mb_substr( is_wp_error( $r ) ? $r->get_error_message() : (string) wp_json_encode( $r, 320 ), 0, 300 );
+						}
+					}
+					if ( $had !== $count() ) {
+						$bad[] = '多了 ' . ( $count() - $had ) . ' 筆';
+					}
+					foreach ( $good as $n => [ $dates, $want ] ) {
+						$r     = YSCartRecordTools::create( [ 'kind' => $kind, 'fields' => $dates + ( 'coupon' === $kind ? [ 'code' => "YSMCP170{$n}" ] : [] ) + $fields ] );
+						$ids[] = $id = is_wp_error( $r ) ? 0 : (int) $r['id'];
+						$row   = (array) $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB
+						$have  = array_map( 'strval', array_merge( $want, array_intersect_key( $row, $want ) ) );
+						if ( [] === $row || $want !== $have ) {
+							$bad[] = '要存成 ' . wp_json_encode( $want, 320 ) . '，存成 ' . wp_json_encode( [] === $row ? $row : $have, 320 ) . ( is_wp_error( $r ) ? $r->get_error_message() : '' );
+						}
+					}
+					$wpdb->update( $table, $odd, [ 'id' => $ids[0] ] ); // phpcs:ignore WordPress.DB
+					$was = array_intersect_key( array_column( (array) ( $call( 'yscart-admin-form-get', [ 'id' => $ids[0] ] )['data']['fields'] ?? [] ), 'value', 'name' ), $also + [ $same => 1 ] );
+					$r   = $call( 'yscart-promotion-update', [ 'id' => $ids[0], 'changes' => $also + [ $same => $was[ $same ] ?? '（沒有讀到）' ], 'expected' => $was ] );
+					if ( 'ys_mcp_yscart_bad_date' === ( $r['data']['code'] ?? '' ) || (int) ( $r['data']['approval_id'] ?? 0 ) <= 0 || 0 !== strpos( (string) ( $was[ $same ] ?? '' ), '0000-00-00' ) ) {
+						$bad[] = '原樣送回：讀到 ' . wp_json_encode( $was, 320 ) . '，回覆 ' . mb_substr( $r['text'], 0, 300 );
+					}
+				} finally {
+					foreach ( $ids as $id ) {
+						$wpdb->delete( $table, [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+					}
+					$clean();
+				}
+				return [] === $bad ? true : implode( "\n", $bad );
+			}
+		);
+	}
+	if ( ( '' === $c_only || 'discount' === $c_only ) && [] !== $c_goods ) {
+		$c_try(
+			'[M15] 啟用之後 YS CART 真的算一次購物車：核准單說不會生效的都沒有折，說馬上生效的都有折；結束時間 0000-00-00、手動套用的，開單核准後後台重存一次就不啟用',
+			static function () use ( $c_site, $c_goods ) {
+				global $wpdb;
+				[ $call, , $clean ] = $c_site( 'discount' );
+				$main  = $wpdb->prefix . 'ys_ec_discounts';
+				$goods = (int) $c_goods['id'];
+				$zero  = '0000-00-00 00:00:00';
+				$group = (string) wp_json_encode( array_fill( 0, 2, [ 'min_qty' => 1, 'category_ids' => [], 'product_ids' => [ $goods ] ] ) );
+				$cart  = [ [ 'product_id' => $goods, 'variant_id' => null, 'category_ids' => [], 'title' => 'x', 'quantity' => 4, 'unit_price' => 500, 'subtotal' => 2000 ] ];
+				$cases = [
+					'一般'               => [ [], true ],
+					'開始 0000'          => [ [ 'start_at' => $zero ], true ],
+					'結束 0000'          => [ [ 'end_at' => $zero ], false ],
+					'已經結束'           => [ [ 'end_at' => '2020-01-01 00:00:00' ], false ],
+					'手動套用'           => [ [ 'auto_apply' => 0 ], false ],
+					'指定商品'           => [ [ 'apply_scope' => 'products', 'apply_product_ids' => "[{$goods}]" ], true ],
+					'指定商品沒選'       => [ [ 'apply_scope' => 'products' ], false ],
+					'指定分類選了商品'   => [ [ 'apply_scope' => 'categories', 'apply_product_ids' => "[{$goods}]" ], false ],
+					'商品與分類沒選'     => [ [ 'apply_scope' => 'mixed' ], false ],
+					'滿額折、範圍沒選'   => [ [ 'type' => 'order_amount', 'min_amount' => 100, 'apply_scope' => 'products' ], false ],
+					'紅配綠、範圍沒選'   => [ [ 'type' => 'cross_category', 'discount_value' => 600, 'cross_groups' => $group, 'apply_scope' => 'products' ], true ],
+				];
+				$bad   = [];
+				$id    = 0;
+				$now   = current_time( 'mysql' );
+				$make  = static function ( array $row ) use ( $wpdb, $main, $now ): int {
+					$wpdb->insert( $main, $row + [ 'title' => 'ysmcp170 真的算', 'type' => 'simple', 'discount_method' => 'fixed', 'discount_value' => 50, 'apply_scope' => 'all', 'auto_apply' => 1, 'priority' => 1, 'is_active' => 0, 'created_at' => $now, 'updated_at' => $now ] ); // phpcs:ignore WordPress.DB
+					return (int) $wpdb->insert_id;
+				};
+				try {
+					foreach ( $cases as $name => [ $row, $want ] ) {
+						$id   = $make( $row );
+						$full = YSCartPromotionRow::load( 'discount', 'ys_ec_discounts', $id );
+						$says = YSCartPromotionActive::NEVER !== YSCartPromotionActive::lines( 'discount', $full[0], true, $full[1], $now )['starts'];
+						$wpdb->update( $main, [ 'is_active' => 1 ], [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+						\YangSheep\Ecommerce\Handlers\YSDiscountEngine::reset_cache();
+						$got  = ( new \YangSheep\Ecommerce\Handlers\YSDiscountEngine() )->calculate( $cart );
+						$is   = false !== strpos( (string) wp_json_encode( $got['breakdown'], 320 ), 'ysmcp170 真的算' );
+						$wpdb->delete( $main, [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+						if ( $want !== $is || $want !== $says ) {
+							$bad[] = "{$name}：YS CART " . ( $is ? '有折' : '沒有折' ) . '，核准單說' . ( $says ? '會' : '不會' ) . '生效，明細 ' . mb_substr( (string) wp_json_encode( $got, 320 ), 0, 300 );
+						}
+					}
+					$id = $make( [ 'end_at' => $zero, 'auto_apply' => 0 ] );
+					$in = [ 'ids' => [ $id ], 'active' => true ];
+					$no = (int) ( $call( 'yscart-promotion-set-active', $in )['data']['approval_id'] ?? 0 );
+					\YangSheep\MCP\Approvals\YSApprovalRepository::approve( $no, get_current_user_id(), 24 );
+					$call( 'yscart-admin-form-get', [ 'id' => $id ] );
+					$ask  = [ 'id' => $id, 'changes' => [ 'title' => 'ysmcp170 換標題' ], 'expected' => [ 'title' => 'ysmcp170 真的算' ] ];
+					$save = (int) ( $call( 'yscart-promotion-update', $ask )['data']['approval_id'] ?? 0 );
+					\YangSheep\MCP\Approvals\YSApprovalRepository::approve( $save, get_current_user_id(), 24 );
+					$call( 'yscart-promotion-update', $ask + [ '_ys_approval_id' => $save ] );
+					$r    = $call( 'yscart-promotion-set-active', $in + [ '_ys_approval_id' => $no ] );
+					$row  = (array) $wpdb->get_row( $wpdb->prepare( "SELECT title, end_at, auto_apply, is_active FROM {$main} WHERE id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB
+					if ( [ 'ysmcp170 換標題', null, '1', '0' ] !== array_map( static fn( $x ) => null === $x ? null : (string) $x, array_values( $row ) ) || false === strpos( $r['text'], '手動套用 開 → 關；結束時間 0000-00-00，YS CART 當成已經過期 → （沒有設）' ) ) {
+						$bad[] = '後台重存：' . wp_json_encode( $row, 320 ) . '，回覆 ' . mb_substr( $r['text'], 0, 400 );
+					}
+				} finally {
+					$wpdb->delete( $main, [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+					\YangSheep\Ecommerce\Handlers\YSDiscountEngine::reset_cache();
+					$clean();
+				}
+				return [] === $bad ? true : implode( "\n", $bad );
+			}
+		);
+	}
+	foreach ( [ 'discount' => 'title', 'coupon' => 'code', 'credit_campaign' => 'campaign_name', 'credit_rule' => 'rule_name' ] as $c_kind => $c_title ) {
+		if ( '' !== $c_only && $c_only !== $c_kind ) {
+			continue;
+		}
+		$c_try(
+			"[M16] {$c_kind} 手動套用、結束時間 0000-00-00 的，修改一次：核准單寫會一起改的，跟存檔後的資料表一樣，存檔後真的會生效；開單後後台先重存過、或先啟用了就不送；同一次給結束時間照給的存；購物金的啟用、停用單也寫一起改的",
+			static function () use ( $c_kind, $c_title, $c_site, $c_after ) {
+				global $wpdb;
+				[ $call, $go, $clean ] = $c_site( $c_kind );
+				$main = $wpdb->prefix . YSCartRecordTools::KINDS[ $c_kind ]['table'];
+				$zero = '0000-00-00'; // 不寫幾點：離線站的 YS CART 升級沒有做完，每次開後台都重跑，會先把 0000-00-00 00:00:00 清掉，就量不到是不是存檔改的。MySQL 存進去是同一個值。
+				$is   = static fn( $value ) => YSCartPromotionRow::is_zero( $value ) ? $zero : $value;
+				$ends = in_array( $c_kind, [ 'coupon', 'credit_rule' ], true ) ? 'valid_to' : 'end_at';
+				$form = 'credit_rule' === $c_kind ? 'end_at' : $ends;
+				$own  = [
+					'discount'        => [ 'type' => 'simple', 'discount_method' => 'fixed', 'discount_value' => 50, 'apply_scope' => 'all', 'priority' => 1 ],
+					'coupon'          => [ 'type' => 'multi', 'discount_type' => 'fixed', 'discount_value' => 50 ],
+					'credit_campaign' => [ 'campaign_type' => 'multiplier', 'multiplier' => 2 ],
+					'credit_rule'     => [ 'rule_type' => 'register', 'fixed_amount' => 100, 'expire_days' => 30 ],
+				][ $c_kind ];
+				$edit = 'coupon' === $c_kind ? 'description' : ( 'discount' === $c_kind ? 'title' : 'campaign_name' );
+				$now  = current_time( 'mysql' );
+				$ids  = [];
+				$bad  = [];
+				$make = static function ( array $row ) use ( $wpdb, $main, $own, $c_title, $now, &$ids ): int {
+					$wpdb->insert( $main, $row + $own + [ $c_title => 'YSMCP170S' . count( $ids ), 'is_active' => 0, 'created_at' => $now ] ); // phpcs:ignore WordPress.DB
+					$ids[] = (int) $wpdb->insert_id;
+					return (int) $wpdb->insert_id;
+				};
+				$get  = static fn( int $id ): array => (array) $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$main} WHERE id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB
+				$ask  = static function ( int $id, array $changes ) use ( $call ): array {
+					$read = $call( 'yscart-admin-form-get', [ 'id' => $id ] );
+					$have = array_column( (array) ( $read['data']['fields'] ?? [] ), 'value', 'name' );
+					return [ 'id' => $id, 'changes' => $changes, 'expected' => array_intersect_key( $have, $changes ) ];
+				};
+				$file = static function ( array $in ) use ( $call ): array {
+					$r  = $call( 'yscart-promotion-update', $in );
+					$no = (int) ( $r['data']['approval_id'] ?? 0 );
+					\YangSheep\MCP\Approvals\YSApprovalRepository::approve( $no, get_current_user_id(), 24 );
+					return [ $no, (string) ( \YangSheep\MCP\Approvals\YSApprovalRepository::find( $no )['human_preview'] ?? '' ) . $r['text'] ];
+				};
+				$live = static function ( int $id ) use ( $c_kind, $main, $now ): string {
+					$full = YSCartPromotionRow::load( $c_kind, YSCartRecordTools::KINDS[ $c_kind ]['table'], $id );
+					return YSCartPromotionWhen::lines( YSCartPromotionRow::fields( $c_kind, ...$full ), true, $now )[1];
+				};
+				$cart = [ [ 'product_id' => 1, 'variant_id' => null, 'category_ids' => [], 'title' => 'x', 'quantity' => 4, 'unit_price' => 500, 'subtotal' => 2000 ] ];
+				$cut  = static function ( string $title ) use ( $cart ): bool {
+					\YangSheep\Ecommerce\Handlers\YSDiscountEngine::reset_cache();
+					return false !== strpos( (string) wp_json_encode( ( new \YangSheep\Ecommerce\Handlers\YSDiscountEngine() )->calculate( $cart )['breakdown'], 320 ), $title );
+				};
+				$rows = [ '結束 0000' => [ [ $ends => $zero ], [ '結束時間 0000-00-00，YS CART 當成已經過期 → 沒有結束時間' ] ] ];
+				if ( 'discount' === $c_kind ) {
+					$rows += [
+						'手動套用' => [ [ 'auto_apply' => 0 ], [ '手動套用 → 自動套用' ] ],
+						'兩個一起' => [ [ 'auto_apply' => 0, $ends => $zero ], [ '手動套用 → 自動套用', '結束時間 0000-00-00，YS CART 當成已經過期 → 沒有結束時間' ] ],
+					];
+				}
+				if ( 'coupon' === $c_kind && $c_after ) {
+					$rows += [ '領取後 N 天' => [ [ 'valid_days' => 7, 'claim_method' => 'link', 'claim_code' => md5( 'ysmcp170' ), $ends => $zero ], $rows['結束 0000'][1] ] ];
+				}
+				try {
+					foreach ( $rows as $name => [ $row, $need ] ) {
+						// 停用中的：寫一起改的那幾格，存檔後資料表真的是那樣。
+						$id  = $make( $row );
+						$was = [ $live( $id ), $get( $id ) ];
+						$go( 'yscart-promotion-update', $ask( $id, [ $edit => 'ysmcp170 改過' ] ), array_merge( [ '存檔時 YS CART 會一起改＝' ], $need ) );
+						$new = $get( $id );
+						$say = [ $was[0], $is( $was[1][ $ends ] ), null, $live( $id ), $new[ $ends ], $new['auto_apply'] ?? '1', $new['is_active'] ];
+						if ( [ YSCartPromotionActive::NEVER, $row[ $ends ] ?? null, null, YSCartPromotionActive::NOW, null, '1', '0' ] !== array_map( static fn( $x ) => is_int( $x ) ? (string) $x : $x, $say ) ) {
+							$bad[] = "{$name}、停用中：" . wp_json_encode( $say, 320 );
+						}
+						// 啟用中的折扣：存檔前沒有折、存檔後開始折；核准單說的是這個。
+						if ( 'discount' === $c_kind ) {
+							$id        = $make( $row + [ 'is_active' => 1, 'title' => 'ysmcp170 啟用中' ] );
+							$before    = $cut( 'ysmcp170' );
+							[ $no, $all ] = $file( $ask( $id, [ 'title' => 'ysmcp170 啟用中改過' ] ) );
+							$r         = $call( 'yscart-promotion-update', $ask( $id, [ 'title' => 'ysmcp170 啟用中改過' ] ) + [ '_ys_approval_id' => $no ] );
+							if ( $before || ! $r['ok'] || ! $cut( 'ysmcp170 啟用中改過' ) || false === strpos( $all, '存檔後就會開始生效。' ) ) {
+								$bad[] = "{$name}、啟用中：" . wp_json_encode( [ $before, $r['ok'], $cut( 'ysmcp170 啟用中改過' ), mb_substr( $all, 0, 900 ), $get( $id ) ], 320 );
+							}
+							$wpdb->update( $main, [ 'is_active' => 0 ], [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+						}
+						// 開單核准後，後台先重存過；或先啟用了：不送。
+						foreach ( [ '先重存過' => [ $ends => null ] + ( 'discount' === $c_kind ? [ 'auto_apply' => 1 ] : [] ), '先啟用了' => [ 'is_active' => 1 ] ] as $what => $set ) {
+							$id      = $make( $row );
+							$in      = $ask( $id, [ $edit => 'ysmcp170 不該存到' ] );
+							[ $no, $all ] = $file( $in );
+							$wpdb->update( $main, $set, [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+							$r       = $call( 'yscart-promotion-update', $in + [ '_ys_approval_id' => $no ] );
+							if ( $r['ok'] || false === strpos( $r['text'], '核准單上的內容是照「' ) || false !== strpos( (string) wp_json_encode( $get( $id ), 320 ), '不該存到' ) ) {
+								$bad[] = "{$name}、{$what}：" . mb_substr( $r['text'], 0, 500 ) . ' ' . wp_json_encode( $get( $id ), 320 );
+							}
+							$wpdb->update( $main, [ 'is_active' => 0 ], [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+						}
+					}
+					// 購物金活動與規則的啟用、停用是打開編輯頁存一次：核准單寫一起改的，資料表真的是那樣；開單後後台先重存過就不啟用。
+					foreach ( in_array( $c_kind, [ 'credit_campaign', 'credit_rule' ], true ) ? [ [ true, '核准後馬上生效／存檔時 YS CART 會一起改：結束時間 0000-00-00' ], [ false, '核准後馬上停用／存檔時 YS CART 會一起改：結束時間 0000-00-00' ] ] : [] as [ $to, $need ] ) {
+						$id = $make( [ $ends => $zero, 'is_active' => $to ? 0 : 1 ] );
+						$go( 'yscart-promotion-set-active', [ 'ids' => [ $id ], 'active' => $to ], [ $need ] );
+						$row = $get( $id );
+						if ( [ null, $to ? '1' : '0' ] !== [ $row[ $ends ], (string) $row['is_active'] ] ) {
+							$bad[] = ( $to ? '啟用' : '停用' ) . '：' . wp_json_encode( $row, 320 );
+						}
+						$wpdb->update( $main, [ 'is_active' => 0 ], [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+					}
+					// 批次啟用的（優惠券、折扣）只改啟用，不會一起改：核准單說不會生效。
+					if ( isset( YSCartRecordTools::KINDS[ $c_kind ]['bulk'] ) ) {
+						$id = $make( [ $ends => $zero ] );
+						$go( 'yscart-promotion-set-active', [ 'ids' => [ $id ], 'active' => true ], [ '啟用也不會生效' ] );
+						$row = $get( $id );
+						if ( [ $zero, '1' ] !== [ $is( $row[ $ends ] ), (string) $row['is_active'] ] ) {
+							$bad[] = '批次啟用：' . wp_json_encode( $row, 320 );
+						}
+						$wpdb->update( $main, [ 'is_active' => 0 ], [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+					}
+					// 同一次給了結束時間：照給的寫、照給的存。
+					$id = $make( [ $ends => $zero ] );
+					$in = $ask( $id, [ $form => '2099-06-30T23:59' ] );
+					[ $no, $all ] = $file( $in );
+					$r  = $call( 'yscart-promotion-update', $in + [ '_ys_approval_id' => $no ] );
+					if ( ! $r['ok'] || '2099-06-30 23:59:00' !== $get( $id )[ $ends ] || false === strpos( $all, '當成已經過期 → 2099-06-30 23:59' ) || false !== strpos( $all, '沒有結束時間' ) ) {
+						$bad[] = '給結束時間：' . mb_substr( $r['text'] . $all, 0, 1200 ) . wp_json_encode( $get( $id ), 320 );
+					}
+					// 開始、結束就在今天（後台表單的時間帶 T、帶秒）：單上說的跟存檔後照先後算的一樣。
+					$from  = 'end_at' === $ends ? 'start_at' : 'valid_from';
+					$t0    = (int) strtotime( current_time( 'mysql' ) . ' UTC' );
+					$clock = static fn( int $more, string $as = 'Y-m-d H:i:s' ): string => gmdate( $as, $t0 + $more );
+					$today = [
+						'一小時前開始'     => [ [ $from => $clock( -3600 ), $ends => $zero ], [], YSCartPromotionActive::NOW, '存檔後，啟用就會生效。' ],
+						'一個半小時後開始' => [ [ $from => $clock( 5400 ), $ends => $zero ], [], YSCartPromotionActive::LATER, '時間到了就會生效：' . $clock( 5400, 'Y-m-d H:i' ) . ' 才開始' ],
+						'給一小時前結束'   => [ [ $ends => $zero ], [ $form => $clock( -3600, 'Y-m-d\TH:i:s' ) ], YSCartPromotionActive::NEVER, '存檔後還是不會生效：' . $clock( -3600, 'Y-m-d H:i' ) . ' 已經結束。' ],
+						'給一個半小時後結束' => [ [ $ends => $zero ], [ $form => $clock( 5400, 'Y-m-d\TH:i:s' ) ], YSCartPromotionActive::NOW, '存檔後，啟用就會生效。' ],
+					] + ( 'discount' !== $c_kind ? [] : [
+						'手動、一小時前結束' => [ [ 'auto_apply' => 0, $ends => $clock( -3600 ) ], [], YSCartPromotionActive::NEVER, '存檔後還是不會生效：' . $clock( -3600, 'Y-m-d H:i' ) . ' 已經結束。' ],
+					] );
+					foreach ( $today as $name => [ $row, $set, $want, $need ] ) {
+						$id = $make( $row );
+						$in = $ask( $id, $set + [ $edit => 'ysmcp170 今天' ] );
+						[ $no, $all ] = $file( $in );
+						$r    = $call( 'yscart-promotion-update', $in + [ '_ys_approval_id' => $no ] );
+						$real = $live( $id );
+						if ( ! $r['ok'] || $want !== $real || false === strpos( $all, $need ) ) {
+							$bad[] = "今天、{$name}：資料表是 {$real}，" . mb_substr( $r['text'] . $all, 0, 900 );
+						}
+					}
+					// 平常的：不多字，照常存。
+					$id = $make( [] );
+					$in = $ask( $id, [ $edit => 'ysmcp170 平常的' ] );
+					[ $no, $all ] = $file( $in );
+					$r  = $call( 'yscart-promotion-update', $in + [ '_ys_approval_id' => $no ] );
+					if ( ! $r['ok'] || false !== strpos( $all, '一起改' ) || false !== strpos( $all, '現在不會生效' ) || false !== strpos( $all, 'turns' ) ) {
+						$bad[] = '平常的：' . mb_substr( $r['text'] . $all, 0, 1200 );
+					}
+				} finally {
+					foreach ( $ids as $one ) {
+						$wpdb->delete( $main, [ 'id' => $one ] ); // phpcs:ignore WordPress.DB
+					}
+					\YangSheep\Ecommerce\Handlers\YSDiscountEngine::reset_cache();
+					$clean();
+				}
+				return [] === $bad ? true : implode( "\n", $bad );
+			}
+		);
+	}
+	/** 會員等級：商店沒有開購物金時，存一次就清掉的兩格。 */
+	if ( '' === $c_only || 'member_tier' === $c_only ) {
+		$c_try(
+			'[M17] 會員等級，購物金關著、開著各做一次：修改、啟用、停用的核准單寫會清掉的，跟存檔後的資料表一樣；開著的不多字、存檔後還在；開單後購物金開關變了就不送',
+			static function () use ( $c_site ) {
+				global $wpdb;
+				[ $call, $go, $clean ] = $c_site( 'member_tier' );
+				$main = $wpdb->prefix . 'ys_ec_member_tiers';
+				$shop = \YangSheep\Ecommerce\YSEcommerce::get_instance();
+				$was  = $shop->get_setting( 'credit_enabled' );
+				$id   = 0;
+				$bad  = [];
+				$gone = '存檔時 YS CART 會一起改＝生日購物金的金額 $300 → 沒有／訂單購物金回饋的百分比 5% → 沒有／商店沒有開購物金';
+				$put  = static function ( array $set ) use ( $wpdb, $main, &$id ): void {
+					$wpdb->update( $main, $set + [ 'birthday_credit' => 300, 'order_credit_percent' => 5 ], [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+				};
+				$get  = static function () use ( $wpdb, $main, &$id ): array {
+					return array_map( static fn( $value ) => null === $value ? null : (float) $value, (array) $wpdb->get_row( $wpdb->prepare( "SELECT birthday_credit, order_credit_percent, is_active FROM {$main} WHERE id = %d", $id ), ARRAY_N ) ); // phpcs:ignore WordPress.DB
+				};
+				$ask  = static function ( string $title ) use ( $call, &$id ): array {
+					$have = array_column( (array) ( $call( 'yscart-admin-form-get', [ 'id' => $id ] )['data']['fields'] ?? [] ), 'value', 'name' );
+					return [ 'yscart-promotion-update', [ 'id' => $id, 'changes' => [ 'name' => $title ], 'expected' => [ 'name' => $have['name'] ?? '' ] ] ];
+				};
+				try {
+					$call( 'yscart-admin-form-get', [ 'id' => 0 ] );
+					$id = (int) ( $go( 'yscart-promotion-create', [ 'fields' => [ 'name' => 'ysmcp170 購物金', 'upgrade_amount' => '5000' ] ], [] )['id'] ?? 0 );
+					$do = [
+						'修改' => [ 0, static fn(): array => $ask( 'ysmcp170 購物金' . wp_rand( 100, 999 ) ), 0.0 ],
+						'啟用' => [ 0, static function () use ( &$id ): array { return [ 'yscart-promotion-set-active', [ 'ids' => [ $id ], 'active' => true ] ]; }, 1.0 ],
+						'停用' => [ 1, static function () use ( &$id ): array { return [ 'yscart-promotion-set-active', [ 'ids' => [ $id ], 'active' => false ] ]; }, 0.0 ],
+					];
+					foreach ( [ '0', '1' ] as $on ) {
+						foreach ( $do as $what => [ $before, $in, $after ] ) {
+							$shop->update_setting( 'credit_enabled', $on );
+							$put( [ 'is_active' => $before ] );
+							[ $tool, $args ] = $in();
+							$r   = $call( $tool, $args );
+							$no  = (int) ( $r['data']['approval_id'] ?? 0 );
+							$see = (array) json_decode( (string) ( \YangSheep\MCP\Approvals\YSApprovalRepository::find( $no )['human_preview'] ?? '' ), true );
+							$all = implode( "\n", array_map( static fn( array $one ): string => ltrim( $one['label'], '　' ) . '＝' . str_replace( "\n", '／', $one['value'] ), (array) ( $see['rows'] ?? [] ) ) );
+							if ( getenv( 'YS_CARDS_SHOW' ) ) {
+								echo "      〔{$what}，購物金" . ( '1' === $on ? '開' : '關' ) . "〕\n      " . str_replace( "\n", "\n      ", $all ) . "\n";
+							}
+							\YangSheep\MCP\Approvals\YSApprovalRepository::approve( $no, get_current_user_id(), 24 );
+							$r    = $call( $tool, $args + [ '_ys_approval_id' => $no ] );
+							$want = '1' === $on ? [ 300.0, 5.0, $after ] : [ null, null, $after ];
+							if ( ! $r['ok'] || $get() !== $want || ( '0' === $on ) !== ( false !== strpos( $all, $gone ) ) || ( '1' === $on && false !== strpos( $all, '一起改' ) ) ) {
+								$bad[] = "{$what}、{$on}：" . wp_json_encode( $get(), 320 ) . mb_substr( $r['text'], 0, 300 ) . "\n{$all}";
+							}
+							// 開單核准之後，購物金開關被改過：不送，資料表沒有動。
+							$put( [ 'is_active' => $before ] );
+							[ $tool, $args ] = $in();
+							$no = (int) ( $call( $tool, $args )['data']['approval_id'] ?? 0 );
+							\YangSheep\MCP\Approvals\YSApprovalRepository::approve( $no, get_current_user_id(), 24 );
+							$shop->update_setting( 'credit_enabled', '1' === $on ? '0' : '1' );
+							$r = $call( $tool, $args + [ '_ys_approval_id' => $no ] );
+							if ( $no <= 0 || $r['ok'] || 'ys_mcp_yscart_content_changed' !== ( $r['data']['code'] ?? '' ) || $get() !== [ 300.0, 5.0, (float) $before ] || false === strpos( $r['text'], '1' === $on ? '商店沒有開購物金，存檔時 YS CART 會清掉「生日購物金的金額」、「訂單購物金回饋的百分比」' : '「購物金」是「關」寫的，後台現在是「開」' ) ) {
+								$bad[] = "{$what}、{$on}、開關變了：" . wp_json_encode( $get(), 320 ) . mb_substr( $r['text'], 0, 500 );
+							}
+						}
+					}
+				} finally {
+					null === $was ? $wpdb->delete( $wpdb->prefix . 'ys_ec_settings', [ 'setting_key' => 'credit_enabled' ] ) : $shop->update_setting( 'credit_enabled', $was ); // phpcs:ignore WordPress.DB
+					$wpdb->delete( $main, [ 'id' => $id ] ); // phpcs:ignore WordPress.DB
+					$clean();
+				}
+				return [] === $bad ? true : implode( "\n", $bad );
+			}
+		);
+	}
+	/** 折扣：適用範圍選了指定的、卻一個都沒選。 */
+	if ( [] !== $c_goods && ( '' === $c_only || 'discount' === $c_only ) ) {
+		$c_try(
+			'[M18] 適用範圍沒有選的折扣，只改名稱：開單之前就擋；不經過檢查直接在後台存，YS CART 真的不給存；同一次選了商品就照常存',
+			static function () use ( $c_site, $c_goods ) {
+				global $wpdb;
+				[ $call, $go, $clean ] = $c_site( 'discount' );
+				$main = $wpdb->prefix . 'ys_ec_discounts';
+				$ids  = [];
+				$bad  = [];
+				$pair = (string) wp_json_encode( array_fill( 0, 2, [ 'min_qty' => 1, 'category_ids' => [], 'product_ids' => [ (int) $c_goods['id'] ] ] ) );
+				$rows = [
+					'指定商品'         => [ 'apply_scope' => 'products' ],
+					'指定商品、手動'   => [ 'apply_scope' => 'products', 'auto_apply' => 0 ],
+					'指定分類'         => [ 'apply_scope' => 'categories' ],
+					'指定品牌'         => [ 'apply_scope' => 'brands' ],
+					'混合'             => [ 'apply_scope' => 'mixed' ],
+					'紅配綠'           => [ 'apply_scope' => 'products', 'type' => 'cross_category', 'cross_groups' => $pair ],
+					'免運'             => [ 'apply_scope' => 'products', 'type' => 'free_shipping' ],
+				];
+				try {
+					foreach ( $rows as $name => $row ) {
+						$wpdb->insert( $main, $row + [ 'title' => 'ysmcp170 沒選', 'type' => 'simple', 'discount_method' => 'fixed', 'discount_value' => 50, 'priority' => 1, 'is_active' => 0, 'created_at' => current_time( 'mysql' ) ] ); // phpcs:ignore WordPress.DB
+						$id    = (int) $wpdb->insert_id;
+						$ids[] = $id;
+						$get   = static fn(): string => (string) $wpdb->get_var( $wpdb->prepare( "SELECT title FROM {$main} WHERE id = %d", $id ) ); // phpcs:ignore WordPress.DB
+						$have  = array_column( (array) ( $call( 'yscart-admin-form-get', [ 'id' => $id ] )['data']['fields'] ?? [] ), 'value', 'name' );
+						$ask   = static fn( array $set ): array => [ 'id' => $id, 'changes' => $set, 'expected' => array_intersect_key( $have, $set ) ];
+						$stop  = $call( 'yscart-promotion-update', $ask( [ 'title' => 'ysmcp170 改名' ] ) );
+						$raw   = \YangSheep\MCP\Tools\YSCart\YSCartAdminSession::with( static fn( $s ) => \YangSheep\MCP\Tools\YSCart\YSCartFormOps::submit_form( $s, YSCartRecordTools::form_path( 'discount', $id ), [ 'id' => 'ys-ec-discount-form' ], static fn( YSCartForm $form ) => $form->set( 'title', 'ysmcp170 硬存' ), null ) );
+						if ( 'ys_mcp_yscart_missing_value' !== ( $stop['data']['code'] ?? '' ) || isset( $stop['data']['approval_id'] ) || 'ysmcp170 沒選' !== $get() ) {
+							$bad[] = "{$name}：" . mb_substr( $stop['text'], 0, 300 ) . ' 硬存之後：' . $get() . ' ' . mb_substr( is_wp_error( $raw ) ? $raw->get_error_message() : (string) wp_json_encode( $raw, 320 ), 0, 300 );
+							continue;
+						}
+						if ( isset( $row['type'] ) ) {
+							continue;
+						}
+						$go( 'yscart-promotion-update', $ask( [ 'title' => 'ysmcp170 選好', 'apply_scope' => 'products', 'apply_product_ids[]' => [ (string) $c_goods['id'] ] ] ), [ '指定商品' ] );
+						if ( 'ysmcp170 選好' !== $get() ) {
+							$bad[] = "{$name}、選好：" . $get();
+						}
+					}
+				} finally {
+					foreach ( $ids as $one ) {
+						$wpdb->delete( $main, [ 'id' => $one ] ); // phpcs:ignore WordPress.DB
 					}
 					$clean();
 				}
@@ -2486,8 +3432,10 @@ $c_try(
 				'建立' => [ $c_has( $one, [ "[ YSCartRecordTools::class, 'validate_create' ]", "[ YSCartRecordTools::class, 'preview_create' ]" ] ), true ],
 				'指引' => [ $c_has( $guide, [ 'ys_mcp_yscart_field_unused', 'read_warning', '建立優惠要核准時' ] ), true ],
 				'指引：數字、期間、錯誤代碼' => [ $c_has( $guide, [ '整組賣多少', '`schedule_ui_mode`', '`schedule_day_from`', '至少要有一個日期', 'ys_mcp_yscart_bad_number', 'ys_mcp_yscart_missing_value' ] ), true ],
-				'指引：日期' => [ $c_has( $guide, [ '`2027-02-28T23:59`', 'ys_mcp_yscart_bad_date', '沒有寫幾點' ] ), true ],
+				'指引：日期' => [ $c_has( $guide, [ '`2027-02-28T23:59`', 'ys_mcp_yscart_bad_date', '沒有寫幾點', '`claim_start`', '`upgrade_period_start`', '`2027-12-31`' ] ), true ],
 				'指引：啟用、買送' => [ $c_has( $guide, [ '開單之後優惠在後台被改過', '`bxgy_rules[…][gift_qty]`' ] ), true ],
+				'指引：存檔會一起改' => [ $c_has( $guide, [ '有兩種舊資料只要存檔就會變', '「存檔時 YS CART 會一起改」', '商店沒有開購物金時' ] ), true ],
+				'指引：範圍要選' => [ $c_has( $guide, [ '適用範圍選了指定的卻一個都沒選' ] ), true ],
 				'指引只教一種' => [ false !== strpos( $guide, 'schedule_mode' ), false ],
 			]
 		);

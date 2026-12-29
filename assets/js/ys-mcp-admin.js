@@ -1089,6 +1089,7 @@
 				}
 			} );
 			focusInto( modal, panel( step ).querySelector( '.ysca-wizard__panel-title' ) );
+			modal.querySelector( '.ysca-modal' ).scrollTop = 0; // 手機：從上一步的底部過來時，也看得到這一步的開頭（金鑰只顯示一次）。
 		}
 
 		function prepare( mode ) {

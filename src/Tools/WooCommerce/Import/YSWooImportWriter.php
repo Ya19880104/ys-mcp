@@ -279,6 +279,7 @@ final class YSWooImportWriter {
 			$maps = $built['maps'];
 			if ( null !== $p['attributes'] ) {
 				$product->set_attributes( $built['objects'] );
+				YSWooImportWoomp::fill( $product, $built['objects'] );
 			}
 		}
 		if ( null !== $p['default_attrs'] ) {

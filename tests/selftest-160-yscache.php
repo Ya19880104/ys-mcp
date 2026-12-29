@@ -6,7 +6,7 @@
  * - 本機：php tests/selftest-160-yscache.php（不載入 WordPress；需要 WordPress 或 YS CACHE 的項目寫 SKIP）
  * - 網站：wp eval-file <外掛目錄>/tests/selftest-160-yscache.php --user=<管理員>
  * 涵蓋：
- * A 清單：YS CACHE 的 75 格與舊版的 1 格都有歸類（可以改、只能看、不開放）；人工確認的勾選、金鑰、編號都不能改。
+ * A 清單：YS CACHE 的 76 格與舊版的 1 格都有歸類（可以改、只能看、不開放）；人工確認的勾選、金鑰、編號都不能改。
  * B 讀：每一格的名稱、現值、選項、上下限；金鑰只說填了沒有、編號只剩後 4 碼；網站沒有的不列、不認得的照列。
  * 測試材料的最外層格子照這個網站的 YS CACHE 版本留；這一版沒有的格子寫 SKIP。
  * C 計畫：開關、數字範圍、選項、長度、遮蔽字樣、少給現值、讀取之後被改過、CDN 層換過、沒有改變。
@@ -179,13 +179,13 @@ $t_providers = [
 ];
 $t_settings = [
 	'enabled' => true, 'ttl_seconds' => 28800, 'ttl_unit' => 'hr', 'auto_purge' => true, 'always_purge' => '/news/', 'auto_detect' => true, 'early' => true, 'serve_cart_visitors' => false,
-	'share_devices' => false, 'preload' => true, 'preload_pages' => 45, 'preload_delay' => 0.5, 'preload_skip' => [ 'tags' ], 'preload_exclude' => '', 'prefetch' => true, 'opcache_upkeep' => 'full',
+	'serve_ys_cart_visitors' => false, 'share_devices' => false, 'preload' => true, 'preload_pages' => 45, 'preload_delay' => 0.5, 'preload_skip' => [ 'tags' ], 'preload_exclude' => '', 'prefetch' => true, 'opcache_upkeep' => 'full',
 	'object_upkeep' => 'full', 'object_limit_mb' => 256, 'upkeep_hour' => 5, 'ignore_params' => '', 'cache_query_params' => '', 'cache_search' => false, 'early_paths' => '', 'early_pixel_shell' => false,
 	'guest_template' => false, 'exclude_paths' => "/members/*\n/orders/*", 'exclude_cookies' => '', 'exclude_agents' => '', 'ttl_paths' => '', 'public_cf7_paths' => '', 'public_form_fragments' => false,
 	'providers' => $t_providers,
 	'assets'    => [ 'css_minify' => true, 'js_minify' => false, 'js_defer' => false, 'css_excludes' => 'theme-style', 'js_excludes' => 'jquery-core', 'js_defer_include' => '' ],
 ];
-$t_absent = null === $t_tops ? [] : array_diff_key( $t_settings, array_flip( $t_tops ) ); // 0.2.0-beta.15 有、這一版沒有的格子。
+$t_absent = null === $t_tops ? [] : array_diff_key( $t_settings, array_flip( $t_tops ) ); // 0.2.0-beta.21 有、這一版沒有的格子。
 $t_settings = array_diff_key( $t_settings, $t_absent );
 $t_shape = [
 	'enhance'     => [ 'enabled' => false, 'delegate_html' => false, 'rules_verified' => false, 'url' => '', 'domain_id' => '', 'org_id' => '', 'token' => '' ],
@@ -233,11 +233,11 @@ $t_plan = static function ( array $changes, ?array $site = null, ?array $expecte
 
 echo "── A 清單\n";
 
-/** YS CACHE 0.2.0-beta.15 的 75 格，加上 0.2.0-beta.14 以前的 providers.opcache.enabled，與歸類：w 可以改、r 只能看、x 不開放。 */
+/** YS CACHE 0.2.0-beta.21 的 76 格，加上 0.2.0-beta.14 以前的 providers.opcache.enabled，與歸類：w 可以改、r 只能看、x 不開放。 */
 $t_names = [];
 foreach (
 	[
-		'w' => 'enabled ttl_seconds ttl_unit early serve_cart_visitors share_devices cache_search preload preload_pages preload_delay preload_types.home preload_types.shop preload_types.blog preload_types.pages preload_types.posts'
+		'w' => 'enabled ttl_seconds ttl_unit early serve_cart_visitors serve_ys_cart_visitors share_devices cache_search preload preload_pages preload_delay preload_types.home preload_types.shop preload_types.blog preload_types.pages preload_types.posts'
 			. ' preload_types.products preload_types.product_categories preload_types.ys_products preload_types.ys_categories preload_types.categories preload_types.tags preload_types.other preload_types.sitemap preload_exclude prefetch'
 			. ' ignore_params cache_query_params auto_purge always_purge exclude_paths exclude_cookies exclude_agents ttl_paths public_cf7_paths public_form_fragments upkeep_hour opcache_upkeep object_upkeep object_limit_mb'
 			. ' assets.css_minify assets.css_excludes assets.js_minify assets.js_defer assets.js_defer_include assets.js_excludes auto_detect providers.alias_hosts providers.cdn[].scope providers.cdn[].auto_purge providers.cdn[].enabled'
@@ -254,7 +254,7 @@ foreach (
 }
 
 $t_try(
-	'[A1] 75 格與舊版的 1 格都有歸類，而且歸得對',
+	'[A1] 76 格與舊版的 1 格都有歸類，而且歸得對',
 	static function () use ( $t_names ) {
 		$bad = [];
 		foreach ( $t_names as $name => $kind ) {
@@ -263,11 +263,11 @@ $t_try(
 				$bad[] = $name . '＝' . ( '' === $got ? '沒有歸類' : $got );
 			}
 		}
-		return 76 === count( $t_names ) && [] === $bad ? true : count( $t_names ) . ' 格；' . implode( '、', $bad );
+		return 77 === count( $t_names ) && [] === $bad ? true : count( $t_names ) . ' 格；' . implode( '、', $bad );
 	}
 );
 $t_try(
-	'[A2] 清單裡沒有多出這 76 格以外的名稱；每一格都有分頁、中文名稱、種類、一句「會怎樣」；只能看的有原因',
+	'[A2] 清單裡沒有多出這 77 格以外的名稱；每一格都有分頁、中文名稱、種類、一句「會怎樣」；只能看的有原因',
 	static function () use ( $t_names ) {
 		$bad = [];
 		foreach ( YSCacheCatalog::FIELDS as $name => $def ) {
@@ -1189,6 +1189,7 @@ $t_try_edit(
 				'總開關'   => $t_says( $w( [ 'enabled' => false ] ), [ '重新產生' ] ),
 				'延後'     => $t_says( $w( [ 'assets.js_defer' => true ] ), [ '購物車', '結帳', '實際' ] ),
 				'延後清單' => $t_says( $w( [ 'assets.js_defer_include' => 'slider' ] ), [ '結帳', '實際' ] ) && $t_says( $w( [ 'assets.js_defer_include' => '' ], $t_site( [ 'assets' => [ 'js_defer_include' => 'slider' ] + $t_site()['settings']['assets'] ] ) ), [ '結帳', '實際' ] ),
+				'YS CART 購物車' => isset( $t_absent['serve_ys_cart_visitors'] ) || ( $t_says( $w( [ 'serve_ys_cart_visitors' => true ] ), [ '3.0.7', '佈景主題' ] ) && ! $t_says( $w( [ 'serve_ys_cart_visitors' => false ], $t_site( [ 'serve_ys_cart_visitors' => true ] ) ), [ '3.0.7' ] ) ),
 				'購物車'   => $t_says( $w( [ 'serve_cart_visitors' => true ] ), [ '佈景主題' ] ) && ! $t_says( $w( [ 'serve_cart_visitors' => false ], $t_site( [ 'serve_cart_visitors' => true ] ) ), [ '佈景主題' ] ),
 				'共用'     => isset( $t_absent['share_devices'] ) || $t_says( $w( [ 'share_devices' => true ] ), [ '手機' ] ),
 				'少掉'     => $t_says( $w( [ 'exclude_paths' => '/orders/*' ] ), [ '/members/*', '開始被快取' ] ) && ! $t_says( $w( [ 'exclude_paths' => "/members/*\n/orders/*\n/new/" ] ), [ '開始被快取' ] ),
@@ -1426,7 +1427,7 @@ if ( null === $t_live ) {
 				[
 					'供應商裡的' => $t_says( $warn( $b ), [ '內容會不見', 'old_switch.enabled', 'old_switch.mode' ] ) && ! $t_says( $warn( $b ), [ 'OPcache' ] ),
 					'最外層的'   => ! $t_whole || ( $t_says( $warn( $a ), [ '內容會不見', '「old_top」', '「old_on」' ] ) && ! $t_says( $warn( $a ), [ 'old_off' ] ) && $t_says( $notes( $a ), [ 'old_off' ] ) && $t_says( $warn( $b ), [ '「old_top」' ] ) ),
-					'換回舊版的' => [] === $t_absent || ( ! is_wp_error( $back ) && $t_says( $warn( $back ), [ '內容會不見', $t_term( 'object_upkeep' ), $t_term( 'upkeep_hour' ) ] ) && ! $t_says( $warn( $back ), [ $t_term( 'share_devices' ) ] ) && ! $t_says( $warn( $back ), [ $t_term( 'object_limit_mb' ) ] ) && ! $t_says( $warn( $back ), [ $t_term( 'opcache_upkeep' ) ] ) ),
+					'換回舊版的' => ! isset( $t_absent['object_upkeep'] ) || ( ! is_wp_error( $back ) && $t_says( $warn( $back ), [ '內容會不見', $t_term( 'object_upkeep' ), $t_term( 'upkeep_hour' ) ] ) && ! $t_says( $warn( $back ), [ $t_term( 'share_devices' ) ] ) && ! $t_says( $warn( $back ), [ $t_term( 'object_limit_mb' ) ] ) && ! $t_says( $warn( $back ), [ $t_term( 'opcache_upkeep' ) ] ) ),
 					'沒送供應商' => ! $t_whole || $t_says( $warn( $a ), [ 'old_switch.enabled' ] ), // 整份整理時供應商也會重新整理。
 					'平常不說'   => ! $t_says( $warn( $plain ), [ '會不見' ] ) && ! $t_says( $notes( $plain ), [ '不是這次要改的' ] ),
 				]
@@ -1556,12 +1557,16 @@ if ( null === $t_live ) {
 			return [] === $bad ? true : implode( '、', $bad );
 		}
 	);
-	if ( 'zh_TW' === get_locale() && '0.2.0-beta.15' === $t_live['version'] ) {
+	if ( 'zh_TW' === get_locale() && version_compare( $t_live['version'], '0.2.0-beta.15', '>=' ) ) {
 		$t_try(
-			'[G7] 自己備用的中文名稱與選項，跟 YS CACHE 0.2.0-beta.15 畫面上的一樣（每一句英文原文都找得到翻譯）',
-			static function () {
-				$bad = [];
+			'[G7] 自己備用的中文名稱與選項，跟 YS CACHE 畫面上的一樣（0.2.0-beta.15 以上；這一版沒有的格子不看；每一句英文原文都找得到翻譯）',
+			static function () use ( $t_absent ) {
+				$bad  = [];
+				$gone = array_map( static fn( string $name ): string => YSCacheCatalog::def( $name )['id'] ?? '', array_keys( $t_absent ) );
 				foreach ( YSCacheCatalog::terms() as $id => $own ) {
+					if ( in_array( $id, $gone, true ) ) {
+						continue;
+					}
 					$theirs = translate( $id, 'ys-cache' ); // phpcs:ignore WordPress.WP.I18n -- 核對用。
 					if ( $theirs !== $own ) {
 						$bad[] = "{$id}：{$theirs} ≠ {$own}";
@@ -1571,7 +1576,7 @@ if ( null === $t_live ) {
 			}
 		);
 	} else {
-		$t_skipped( '[G7] 備用的中文名稱跟畫面一樣', '只在繁體中文網站、0.2.0-beta.15 核對' );
+		$t_skipped( '[G7] 備用的中文名稱跟畫面一樣', '只在繁體中文網站、0.2.0-beta.15 以上核對' );
 	}
 	$t_try(
 		'[G16] 資料庫沒連上時（wpdb 不留錯誤訊息，YS CACHE 會回預設值）：讀設定要回讀不到，不能把預設值當現值',

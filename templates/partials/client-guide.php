@@ -22,6 +22,7 @@ $ys_mcp_gid   = (string) ( $ys_mcp['id'] ?? 'ys-mcp-guide' );
 $ys_mcp_ep    = (string) $ys_mcp_g['endpoint'];
 $ys_mcp_snips = (array) $ys_mcp_g['snippets'];
 $ys_mcp_cx    = (array) ( $ys_mcp_g['codex'] ?? [] );
+$ys_mcp_own   = ! empty( $ys_mcp_g['approvals_own'] ); // 看畫面的人能不能核准自己的單（1.7.0）。
 $ys_mcp_tabs  = [
 	'chatgpt' => 'ChatGPT',
 	'claude'  => 'Claude',
@@ -103,7 +104,7 @@ $ys_mcp_gpt_note  = '圖上橘色圓圈的數字是步驟編號。ChatGPT 畫面
 			<div class="ys-admin-note">
 				<ul class="ys-mcp-notes">
 					<li>方案：完整的 MCP（含寫入）主要開放給 Business、Enterprise、Edu，而且只有網頁版、由工作區管理員或擁有者建立；Plus、Pro 可能只能用唯讀。以 OpenAI 最新說明為準：<a href="https://help.openai.com/articles/12584461" target="_blank" rel="noopener noreferrer">https://help.openai.com/articles/12584461</a>。</li>
-					<li>ChatGPT 自己可能會在執行寫入動作前再問你一次；那是 ChatGPT 端的確認。這個網站設成「要核准」的工具，照樣要到「<a href="<?php echo esc_url( (string) $ys_mcp_g['approvals_url'] ); ?>"><?php echo esc_html( (string) ( $ys_mcp_g['approvals_label'] ?? '我的核准單' ) ); ?></a>」核准後才會執行。</li>
+					<li>ChatGPT 自己可能會在執行寫入動作前再問你一次；那是 ChatGPT 端的確認。這個網站設成「要核准」的工具，照樣要<?php echo $ys_mcp_own ? '到' : '由網站管理員核准後才會執行（核准單列在'; ?>「<a href="<?php echo esc_url( (string) $ys_mcp_g['approvals_url'] ); ?>"><?php echo esc_html( (string) ( $ys_mcp_g['approvals_label'] ?? '我的核准單' ) ); ?></a>」<?php echo $ys_mcp_own ? '核准後才會執行' : '）'; ?>。</li>
 				</ul>
 			</div>
 			<h5 class="ysca-field__label">怎麼確認連上了</h5>
