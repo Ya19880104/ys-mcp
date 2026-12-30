@@ -175,11 +175,14 @@ final class YSPluginHubClient {
     /**
      * WP admin footer 加入 YANGSHEEP CLOUD 標示
      *
-     * @param string $text 原始 footer 文字
+     * 別的外掛掛在同一個 filter、只印出文字沒有回傳時，這裡收到 null，所以參數不寫型別。
+     *
+     * @param mixed $text 原始 footer 文字
      * @return string
      */
-    public function admin_footer_text( string $text ): string {
-        return $text . ' | ' . self::developer_credit_html( 'footer' );
+    public function admin_footer_text( $text ): string {
+        $credit = self::developer_credit_html( 'footer' );
+        return is_string( $text ) && '' !== $text ? $text . ' | ' . $credit : $credit;
     }
 
     /**
