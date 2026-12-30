@@ -31,37 +31,40 @@ $ys_mcp_rows = $ys_mcp['rows'];
 				<label class="ysca-field__label" for="ys-mcp-c-q">搜尋</label>
 				<input class="ysca-input" type="search" id="ys-mcp-c-q" name="q" value="<?php echo esc_attr( (string) $ys_mcp_f['q'] ); ?>" placeholder="名稱、說明、帳號">
 			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-c-status">狀態</label>
-				<select class="ysca-select" id="ys-mcp-c-status" name="status">
-					<?php foreach ( YSConsolePage::STATUS_FILTERS as $ys_mcp_key => $ys_mcp_label ) : ?>
-						<option value="<?php echo esc_attr( $ys_mcp_key ); ?>" <?php selected( $ys_mcp_f['status'], $ys_mcp_key ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
-					<?php endforeach; ?>
-				</select>
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-c-user">綁定帳號</label>
-				<select class="ysca-select" id="ys-mcp-c-user" name="user_id">
-					<option value="0">全部</option>
-					<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_label ) : ?>
-						<option value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>" <?php selected( (int) $ys_mcp_f['user_id'], (int) $ys_mcp_uid ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
-					<?php endforeach; ?>
-				</select>
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-c-sort">排序</label>
-				<select class="ysca-select" id="ys-mcp-c-sort" name="sort">
-					<?php foreach ( YSConsolePage::SORTS as $ys_mcp_key => $ys_mcp_label ) : ?>
-						<option value="<?php echo esc_attr( $ys_mcp_key ); ?>" <?php selected( $ys_mcp_f['sort'], $ys_mcp_key ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
-					<?php endforeach; ?>
-				</select>
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-c-order">順序</label>
-				<select class="ysca-select" id="ys-mcp-c-order" name="order">
-					<option value="desc" <?php selected( $ys_mcp_f['order'], 'desc' ); ?>>由大到小／新到舊</option>
-					<option value="asc" <?php selected( $ys_mcp_f['order'], 'asc' ); ?>>由小到大／舊到新</option>
-				</select>
+			<button type="button" class="ys-mcp-more ys-mcp-filterbar__toggle" data-ys-mcp-filter-toggle aria-expanded="false" aria-controls="ys-mcp-c-more">狀態、帳號與排序</button>
+			<div class="ys-mcp-filterbar__more" id="ys-mcp-c-more">
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-c-status">狀態</label>
+					<select class="ysca-select" id="ys-mcp-c-status" name="status">
+						<?php foreach ( YSConsolePage::STATUS_FILTERS as $ys_mcp_key => $ys_mcp_label ) : ?>
+							<option value="<?php echo esc_attr( $ys_mcp_key ); ?>" <?php selected( $ys_mcp_f['status'], $ys_mcp_key ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-c-user">綁定帳號</label>
+					<select class="ysca-select" id="ys-mcp-c-user" name="user_id">
+						<option value="0">全部</option>
+						<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_label ) : ?>
+							<option value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>" <?php selected( (int) $ys_mcp_f['user_id'], (int) $ys_mcp_uid ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-c-sort">排序</label>
+					<select class="ysca-select" id="ys-mcp-c-sort" name="sort">
+						<?php foreach ( YSConsolePage::SORTS as $ys_mcp_key => $ys_mcp_label ) : ?>
+							<option value="<?php echo esc_attr( $ys_mcp_key ); ?>" <?php selected( $ys_mcp_f['sort'], $ys_mcp_key ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-c-order">順序</label>
+					<select class="ysca-select" id="ys-mcp-c-order" name="order">
+						<option value="desc" <?php selected( $ys_mcp_f['order'], 'desc' ); ?>>由大到小／新到舊</option>
+						<option value="asc" <?php selected( $ys_mcp_f['order'], 'asc' ); ?>>由小到大／舊到新</option>
+					</select>
+				</div>
 			</div>
 			<div class="ys-admin-actions">
 				<button type="submit" class="ysca-btn">套用</button>
@@ -73,13 +76,13 @@ $ys_mcp_rows = $ys_mcp['rows'];
 			<p class="ysca-field__hint">沒有符合的連線。</p>
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
-				<table class="ysca-table ys-admin-table--compact">
+				<table class="ysca-table ys-admin-table--compact ys-mcp-brief">
 					<thead>
 						<tr>
 							<th scope="col">名稱</th>
 							<th scope="col">建立者</th>
 							<th scope="col">綁定帳號</th>
-							<th scope="col" class="ys-mcp-nowrap">狀態</th>
+							<th scope="col" class="ys-mcp-nowrap" data-ys-mcp-side>狀態</th>
 							<th scope="col" class="ys-mcp-nowrap">到期</th>
 							<th scope="col">最後使用</th>
 							<th scope="col" class="ys-mcp-nowrap">可用工具</th>
@@ -106,9 +109,9 @@ $ys_mcp_rows = $ys_mcp['rows'];
 									<br><span class="ysca-badge ysca-badge--neutral">金鑰已作廢</span>
 								<?php endif; ?>
 							</td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['last_used_at'] ) ); ?><?php if ( '' !== (string) $ys_mcp_row['last_used_ip'] ) : ?><br><small><?php echo esc_html( (string) $ys_mcp_row['last_used_ip'] ); ?></small><?php endif; ?></td>
-							<td><?php echo esc_html( (int) $ys_mcp_row['effective'] . '／' . (int) $ys_mcp_row['grants'] ); ?><?php if ( (int) ( $ys_mcp_row['gone'] ?? 0 ) > 0 ) : ?><br><small><?php echo esc_html( '另 ' . (int) $ys_mcp_row['gone'] . ' 個已不存在' ); ?></small><?php endif; ?><?php if ( (int) $ys_mcp_row['oauth'] > 0 ) : ?><br><small>OAuth <?php echo esc_html( (string) (int) $ys_mcp_row['oauth'] ); ?> 條</small><?php endif; ?></td>
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></td>
+							<td><span class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['last_used_at'] ) ); ?></span><?php if ( '' !== (string) $ys_mcp_row['last_used_ip'] ) : ?><br><small><?php echo esc_html( (string) $ys_mcp_row['last_used_ip'] ); ?></small><?php endif; ?></td>
+							<td><?php echo esc_html( (int) $ys_mcp_row['effective'] . '／' . (int) $ys_mcp_row['grants'] ); ?><?php if ( (int) ( $ys_mcp_row['gone'] ?? 0 ) > 0 ) : ?><br><small><?php echo esc_html( '另 ' . (int) $ys_mcp_row['gone'] . ' 個已不存在' ); ?></small><?php endif; ?><?php if ( (int) $ys_mcp_row['oauth'] > 0 ) : ?><br><small class="ys-mcp-nowrap">OAuth <?php echo esc_html( (string) (int) $ys_mcp_row['oauth'] ); ?> 條</small><?php endif; ?></td>
 							<td>
 								<?php if ( [] === $ys_mcp_row['ips'] ) : ?>
 									不限

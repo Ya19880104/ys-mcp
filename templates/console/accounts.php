@@ -21,13 +21,13 @@ defined( 'ABSPATH' ) || exit;
 			<p class="ysca-field__hint">還沒有任何連線。</p>
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
-				<table class="ysca-table ys-admin-table--compact">
+				<table class="ysca-table ys-admin-table--compact ys-mcp-brief">
 					<thead>
 						<tr>
 							<th scope="col">帳號</th>
 							<th scope="col">角色</th>
-							<th scope="col" class="ys-mcp-nowrap">連線</th>
-							<th scope="col">權限上限</th>
+							<th scope="col" class="ys-mcp-nowrap" data-ys-mcp-keep>連線</th>
+							<th scope="col" data-ys-mcp-keep>權限上限</th>
 							<th scope="col">核准</th>
 							<th scope="col">最後使用</th>
 							<th scope="col" class="ys-mcp-nowrap">主控台</th>

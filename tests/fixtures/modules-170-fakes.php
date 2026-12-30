@@ -1,9 +1,9 @@
 <?php
 /**
- * selftest-170-rido.php 用的替身（只在沒有 WordPress 時用）
+ * selftest-170-modules.php 用的替身（只在沒有 WordPress 時用）
  *
  * - 最少的 WordPress 函式：外掛清單、標頭、hook、跳脫、使用者。外掛資料夾是測試當場建的暫存夾，做完刪掉。
- * - YSRidoDb：資料表放在記憶體（MCP 設定、快取、YS CART 訂單與會員、模組的資料表）；寫入設定的次數記下來。
+ * - YSFake170Db：資料表放在記憶體（MCP 設定、快取、YS CART 訂單與會員、模組的資料表）；寫入設定的次數記下來。
  *
  * @package YangSheep\MCP
  */
@@ -11,7 +11,7 @@
 defined( 'ABSPATH' ) || exit;
 
 if ( ! function_exists( 'add_filter' ) ) {
-	define( 'YS_RIDO_NO_WP', true );
+	define( 'YS_FAKE170_NO_WP', true );
 	define( 'ARRAY_A', 'ARRAY_A' );
 	define( 'ARRAY_N', 'ARRAY_N' );
 	define( 'OBJECT', 'OBJECT' );
@@ -36,7 +36,7 @@ if ( ! function_exists( 'add_filter' ) ) {
 		}
 	);
 
-	$GLOBALS['ys_rido'] = [
+	$GLOBALS['ys_fake170'] = [
 		'user'      => 1,
 		'caps'      => [ 1 => [ 'manage_options' ] ],
 		'active'    => [],
@@ -97,7 +97,7 @@ if ( ! function_exists( 'add_filter' ) ) {
 	class UpdraftPlus {
 	}
 	/** 後台動作回應（WordPress 送完就結束；這裡丟出來給測試看）。 */
-	class YSRidoJson extends \Exception {
+	class YSFake170Json extends \Exception {
 		public $ok;
 		public $data;
 		public function __construct( bool $ok, $data ) {
@@ -108,10 +108,10 @@ if ( ! function_exists( 'add_filter' ) ) {
 	}
 
 	function wp_send_json_success( $data = null, $status = 200 ): void {
-		throw new YSRidoJson( true, $data );
+		throw new YSFake170Json( true, $data );
 	}
 	function wp_send_json_error( $data = null, $status = 200 ): void {
-		throw new YSRidoJson( false, $data );
+		throw new YSFake170Json( false, $data );
 	}
 	function check_ajax_referer( $action, $arg = false, $stop = true ) {
 		return 1;
@@ -129,7 +129,7 @@ if ( ! function_exists( 'add_filter' ) ) {
 	function wp_max_upload_size(): int {
 		return 67108864;
 	}
-	/** 後台頁面替身：$GLOBALS['ys_rido']['pages'] 是「網址裡有這段字 => 頁面」；送出去的請求記在 sent。 */
+	/** 後台頁面替身：$GLOBALS['ys_fake170']['pages'] 是「網址裡有這段字 => 頁面」；送出去的請求記在 sent。 */
 	class WP_Session_Tokens {
 		public static function get_instance( $user ): self {
 			return new self();
@@ -154,7 +154,7 @@ if ( ! function_exists( 'add_filter' ) ) {
 	}
 	class_alias( WP_Block_Type_Registry::class, 'WP_Block_Patterns_Registry' );
 	/** YS CART 的訂單（3.0.6 的欄名），資料在 wp_ys_ec_orders。 */
-	class YSRidoOrder {
+	class YSFake170Order {
 		public static function forget( $id ): void {
 		}
 		public static function find( $id ) {
@@ -162,7 +162,7 @@ if ( ! function_exists( 'add_filter' ) ) {
 			return null === $row ? null : (object) $row;
 		}
 	}
-	class_alias( 'YSRidoOrder', 'YangSheep\Ecommerce\Models\YSOrder' );
+	class_alias( 'YSFake170Order', 'YangSheep\Ecommerce\Models\YSOrder' );
 	define( 'SECURE_AUTH_COOKIE', 'sec' );
 	define( 'AUTH_COOKIE', 'auth' );
 	define( 'LOGGED_IN_COOKIE', 'in' );
@@ -179,8 +179,8 @@ if ( ! function_exists( 'add_filter' ) ) {
 		return true;
 	}
 	function wp_remote_request( $url, $args = [] ) {
-		$GLOBALS['ys_rido']['sent'][] = [ $args['method'] ?? 'GET', $url ];
-		foreach ( $GLOBALS['ys_rido']['pages'] ?? [] as $part => $html ) {
+		$GLOBALS['ys_fake170']['sent'][] = [ $args['method'] ?? 'GET', $url ];
+		foreach ( $GLOBALS['ys_fake170']['pages'] ?? [] as $part => $html ) {
 			if ( false !== strpos( $url, $part ) ) {
 				return [ 'code' => 200, 'body' => $html ];
 			}
@@ -244,22 +244,22 @@ if ( ! function_exists( 'add_filter' ) ) {
 	function get_registered_meta_keys( $type, $subtype = '' ): array {
 		return [];
 	}
-	/** ACF 的欄位：$GLOBALS['ys_rido']['acf']（欄位陣列，測試自己放）。讀寫值的函式沒有做，所以整體仍算「沒有 ACF」。 */
+	/** ACF 的欄位：$GLOBALS['ys_fake170']['acf']（欄位陣列，測試自己放）。讀寫值的函式沒有做，所以整體仍算「沒有 ACF」。 */
 	function acf_get_field_groups( $screen = [] ): array {
 		return [ [ 'title' => '商品資料' ] ];
 	}
 	function acf_get_fields( $group ): array {
-		return $GLOBALS['ys_rido']['acf'] ?? [];
+		return $GLOBALS['ys_fake170']['acf'] ?? [];
 	}
-	/** 註冊過的工具：$GLOBALS['ys_rido']['abilities']（名稱 => WP_Ability，測試自己放）。 */
+	/** 註冊過的工具：$GLOBALS['ys_fake170']['abilities']（名稱 => WP_Ability，測試自己放）。 */
 	function wp_get_abilities(): array {
-		return $GLOBALS['ys_rido']['abilities'];
+		return $GLOBALS['ys_fake170']['abilities'];
 	}
 	function wp_has_ability( $name ): bool {
-		return isset( $GLOBALS['ys_rido']['abilities'][ $name ] );
+		return isset( $GLOBALS['ys_fake170']['abilities'][ $name ] );
 	}
 	function wp_get_ability( $name ) {
-		return $GLOBALS['ys_rido']['abilities'][ $name ] ?? null;
+		return $GLOBALS['ys_fake170']['abilities'][ $name ] ?? null;
 	}
 	function wp_using_ext_object_cache(): bool {
 		return false;
@@ -283,10 +283,13 @@ if ( ! function_exists( 'add_filter' ) ) {
 		}
 	}
 	function did_action( $hook ): int {
-		return (int) ( $GLOBALS['ys_rido']['actions'][ $hook ] ?? ( $GLOBALS['wp_actions'][ $hook ] ?? 0 ) );
+		return (int) ( $GLOBALS['ys_fake170']['actions'][ $hook ] ?? ( $GLOBALS['wp_actions'][ $hook ] ?? 0 ) );
 	}
 	function doing_action( $hook = null ): bool {
 		return in_array( $hook, $GLOBALS['wp_current_filter'], true );
+	}
+	function wp_specialchars_decode( $text, $quotes = ENT_NOQUOTES ) {
+		return htmlspecialchars_decode( (string) $text, ENT_QUOTES );
 	}
 	function esc_html( $text ): string {
 		return htmlspecialchars( (string) $text, ENT_QUOTES );
@@ -381,10 +384,10 @@ if ( ! function_exists( 'add_filter' ) ) {
 		return 1;
 	}
 	function get_current_user_id(): int {
-		return (int) $GLOBALS['ys_rido']['user'];
+		return (int) $GLOBALS['ys_fake170']['user'];
 	}
 	function user_can( $user, $cap ): bool {
-		return in_array( $cap, $GLOBALS['ys_rido']['caps'][ (int) ( is_object( $user ) ? $user->ID : $user ) ] ?? [], true );
+		return in_array( $cap, $GLOBALS['ys_fake170']['caps'][ (int) ( is_object( $user ) ? $user->ID : $user ) ] ?? [], true );
 	}
 	function current_user_can( $cap ): bool {
 		return user_can( get_current_user_id(), $cap );
@@ -400,27 +403,27 @@ if ( ! function_exists( 'add_filter' ) ) {
 		$user->user_login   = 'user' . $id;
 		return $user;
 	}
-	/** 網站設定：值在 $GLOBALS['ys_rido']['options']，wp_options 只放查詢要的欄位。 */
+	/** 網站設定：值在 $GLOBALS['ys_fake170']['options']，wp_options 只放查詢要的欄位。 */
 	function get_option( $name, $default = false ) {
-		return 'active_plugins' === $name ? apply_filters( 'option_active_plugins', $GLOBALS['ys_rido']['active'] ) : ( $GLOBALS['ys_rido']['options'][ $name ] ?? $default );
+		return 'active_plugins' === $name ? apply_filters( 'option_active_plugins', $GLOBALS['ys_fake170']['active'] ) : ( $GLOBALS['ys_fake170']['options'][ $name ] ?? $default );
 	}
 	function add_option( $name, $value = '', $old = '', $autoload = null ): bool {
-		$GLOBALS['ys_rido']['options'][ $name ]           = $value;
+		$GLOBALS['ys_fake170']['options'][ $name ]           = $value;
 		$GLOBALS['wpdb']->rows['wp_options'][ $name ] = [ 'option_name' => $name, 'bytes' => '20', 'autoload' => 'off' ];
 		return true;
 	}
 	function delete_option( $name ): bool {
-		unset( $GLOBALS['ys_rido']['options'][ $name ], $GLOBALS['wpdb']->rows['wp_options'][ $name ] );
+		unset( $GLOBALS['ys_fake170']['options'][ $name ], $GLOBALS['wpdb']->rows['wp_options'][ $name ] );
 		return true;
 	}
 	function get_site_transient( $name ) {
 		return false;
 	}
 	function get_registered_settings(): array {
-		return $GLOBALS['ys_rido']['settings'] ?? [];
+		return $GLOBALS['ys_fake170']['settings'] ?? [];
 	}
 	function is_plugin_active( $basename ): bool {
-		return in_array( $basename, $GLOBALS['ys_rido']['active'], true );
+		return in_array( $basename, $GLOBALS['ys_fake170']['active'], true );
 	}
 	function get_file_data( $file, $headers ): array {
 		$text = (string) file_get_contents( $file );
@@ -460,7 +463,7 @@ if ( ! function_exists( 'add_filter' ) ) {
 	// phpcs:enable
 
 	/** 資料庫替身。 */
-	final class YSRidoDb { // phpcs:ignore
+	final class YSFake170Db { // phpcs:ignore
 
 		/** @var string */
 		public $prefix = 'wp_';
@@ -589,5 +592,5 @@ if ( ! function_exists( 'add_filter' ) ) {
 		}
 	}
 
-	$GLOBALS['wpdb'] = new YSRidoDb();
+	$GLOBALS['wpdb'] = new YSFake170Db();
 }

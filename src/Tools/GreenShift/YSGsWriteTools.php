@@ -690,6 +690,10 @@ final class YSGsWriteTools {
 			wp_cache_delete( 'alloptions', 'options' );
 			return new \WP_Error( 'ys_mcp_gs_readback_failed', '寫入後讀回不一致，已還原，沒有改動。' );
 		}
+		// 1.7.2：記下新增的名稱，之後才認得是自己建的、改得動。
+		if ( null === $index && ! YSGsClassNames::remember( $value ) ) {
+			$warnings[] = self::item( 'class_name_not_recorded', $value, '類別已經新增，但名稱沒有記下來；之後要改它會被當成站上原本就有的類別而拒收。請告訴使用者。' );
+		}
 		YSCachePurger::on_site_wide( 'GreenShift 全域類別' );
 		// 0.3.0-beta.8：GreenShift 自己的類別清單（greenshift_global_classes）跟著換掉或補上（主設定已經寫好，這份失敗不還原主設定）。
 		$copy = self::sync_copy( $value, $entry );
@@ -862,7 +866,7 @@ final class YSGsWriteTools {
 		// 0.3.0-beta.4：模組宣告的樣式類別（含修飾類別；模組被排除時也算，它的 CSS 照樣在前台）不准建立或修改同名的全域類別。
 		$module = self::module_owner( $value );
 		if ( '' !== $module ) {
-			return new \WP_Error( 'ys_mcp_gs_class_is_module', 'class_is_module：' . $value . ' 是模組「' . $module . '」用 ys_mcp_register 宣告的樣式類別，樣式在模組自己的 CSS；不能建立或修改同名的全域類別（會蓋掉或打架模組的樣式）。要用它就直接在 className 引用；要不同的樣子請另取 ys- 開頭的新名稱，或請模組開發者改模組的 CSS。' );
+			return new \WP_Error( 'ys_mcp_gs_class_is_module', 'class_is_module：' . $value . ' 是模組「' . $module . '」用 ys_mcp_register 宣告的樣式類別，樣式在模組自己的 CSS；不能建立或修改同名的全域類別（會蓋掉或打架模組的樣式）。要用它就直接在 className 引用；要不同的樣子請另取' . YSGsClassNames::hint() . '的新名稱，或請模組開發者改模組的 CSS。' );
 		}
 		// 0.3.0-beta.6：模組的保留前綴（模組被排除時也算，它的 CSS 照樣在前台）開頭的全域類別不准建立或修改。
 		$reserved = self::reserved_owner( $value );
@@ -875,16 +879,9 @@ final class YSGsWriteTools {
 		if ( null !== $front ) {
 			return new \WP_Error( 'ys_mcp_gs_class_in_module_css', self::front_css_upsert_message( $value, $front ) );
 		}
-		$prefixes = YSGsEnvironment::class_prefixes();
-		$ok_name  = 1 === preg_match( '/^[a-z0-9-]+$/', $value ) && strlen( $value ) <= 60;
-		$ok_pref  = false;
-		foreach ( $prefixes as $prefix ) {
-			if ( 0 === strpos( $value, $prefix ) && strlen( $value ) > strlen( $prefix ) ) {
-				$ok_pref = true;
-			}
-		}
-		if ( ! $ok_name || ! $ok_pref ) {
-			return new \WP_Error( 'ys_mcp_gs_class_name', '全域類別名要以 ' . implode( '、', $prefixes ) . ' 開頭、只用小寫英數與 -（例 ys-card-note）。' );
+		$name_problem = self::name_problem( $value );
+		if ( '' !== $name_problem ) {
+			return new \WP_Error( 'ys_mcp_gs_class_name', $name_problem );
 		}
 
 		$raw      = YSGsEnvironment::raw_option();
@@ -901,6 +898,12 @@ final class YSGsWriteTools {
 			if ( is_array( $entry ) && ( $entry['value'] ?? null ) === $value ) {
 				$index = $i;
 				break;
+			}
+		}
+		// 1.7.2：站上原本就有的類別（不是 class-upsert 新增的）唯讀，也不准用它的名稱新增。
+		if ( ! YSGsClassNames::is_managed( $value ) ) {
+			if ( null !== $index || self::is_site_class( $value, $settings ) ) {
+				return new \WP_Error( 'ys_mcp_gs_class_readonly', self::readonly_message( $value ) );
 			}
 		}
 		$expected_class = (string) ( $input['expected_class_hash'] ?? '' );
@@ -990,6 +993,47 @@ final class YSGsWriteTools {
 	}
 
 	/**
+	 * 全域類別名不合命名法則時的說明（1.7.2；class-upsert 與 markup-validate 的 global_css 共用）。可以用回空字串。
+	 *
+	 * @param string $value 類別名。
+	 */
+	public static function name_problem( string $value ): string {
+		$why = isset( YSGsEnvironment::global_map()[ $value ] ) ? '' : YSGsClassNames::problem( $value );
+		return '' === $why ? '' : 'class_name：全域類別名「' . mb_substr( $value, 0, 80 ) . '」不能用：' . $why . '。' . YSGsClassNames::rules();
+	}
+
+	/**
+	 * 這個名稱是不是站上原本就有的全域類別（1.7.2；不是 class-upsert 管的，class-upsert 與 markup-validate 共用）。
+	 * 主設定的類別、只有 CSS 的舊條目，以及 greenshift_global_classes 那份都算。
+	 *
+	 * @param string               $value    類別名。
+	 * @param array<string, mixed> $settings GreenShift 全域設定。
+	 */
+	public static function is_site_class( string $value, array $settings ): bool {
+		if ( '' === $value || YSGsClassNames::is_managed( $value ) ) {
+			return false;
+		}
+		if ( isset( YSGsEnvironment::global_map()[ $value ] ) || null !== self::copy_state( $value )['index'] ) {
+			return true;
+		}
+		foreach ( YSGsEnvironment::legacy_classes( $settings ) as $row ) {
+			if ( in_array( $value, $row['names'], true ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 站上原本就有的類別拒收時的說明。
+	 *
+	 * @param string $value 類別名。
+	 */
+	public static function readonly_message( string $value ): string {
+		return 'class_readonly：' . $value . ' 是站上原本就有的全域類別（不是 AI 建的），工具不改。要用它的樣子就直接在 className 引用；要不同的樣子請另取一個新名稱，或請使用者在 GreenShift 編輯器改。';
+	}
+
+	/**
 	 * 全域類別名用了哪個模組的保留前綴（0.3.0-beta.6；class-upsert 與 markup-validate 的 global_css 共用）。
 	 * 收下的註冊都算（模組被排除在模組清單外時，它的 CSS 照樣在前台）。
 	 *
@@ -1023,8 +1067,8 @@ final class YSGsWriteTools {
 	 */
 	public static function front_css_upsert_message( string $value, array $hit ): string {
 		return 'class_in_module_css：' . $value . ' 是模組「' . (string) $hit['module'] . '」前台 CSS（' . (string) $hit['file'] . '）裡的類別選擇器 .' . $value
-			. '；建立或修改同名的全域類別會蓋掉或打架模組自己的樣式，一律不收。要用模組的樣子就直接在 className 引用；要全站樣式請另取 '
-			. implode( '、', YSGsEnvironment::class_prefixes() ) . ' 開頭、不在模組 CSS 裡的名稱（先用 greenshift-classes-list 查）。';
+			. '；建立或修改同名的全域類別會蓋掉或打架模組自己的樣式，一律不收。要用模組的樣子就直接在 className 引用；要全站樣式請另取'
+			. YSGsClassNames::hint() . '、不在模組 CSS 裡的名稱（先用 greenshift-classes-list 查）。';
 	}
 
 	/**
@@ -1036,8 +1080,8 @@ final class YSGsWriteTools {
 	public static function reserved_upsert_message( string $value, array $hit ): string {
 		return 'class_is_module_prefix：' . $value . ' 用了模組「' . YSGsEnvironment::module_label( $hit ) . '」的保留前綴 ' . $hit['prefix']
 			. '（模組宣告了自己的類別，這個開頭的類別由模組自己輸出）；不能建立或修改這個開頭的全域類別（會跟模組的樣式打架）。'
-			. '要用模組的類別就直接在 className 引用（greenshift-classes-list 的 source=module）；要全站樣式請另取 '
-			. implode( '、', YSGsEnvironment::class_prefixes() ) . ' 開頭、不是保留前綴（site-info 的 reserved_prefixes）的名稱。';
+			. '要用模組的類別就直接在 className 引用（greenshift-classes-list 的 source=module）；要全站樣式請另取'
+			. YSGsClassNames::hint() . '、不是保留前綴（site-info 的 reserved_prefixes）的名稱。';
 	}
 
 	/* ───────────── 內部 ───────────── */

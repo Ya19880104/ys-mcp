@@ -25,6 +25,12 @@ $ys_mcp_full = $ys_mcp_live >= (int) $ys_mcp['limit'];
 	<div class="ys-admin-note ys-admin-note--warning"><p>找不到這個連線，或它不是你的。</p></div>
 <?php endif; ?>
 
+<?php
+if ( $ys_mcp_live > 0 ) { // 還沒有連線時先建立連線；建立完成的視窗也有這段。
+	YSAdminMenu::include_template( 'partials/starter-prompt.php', [ 'id' => 'ys-mcp-starter-connections' ] );
+}
+?>
+
 <div class="ys-admin-note ys-admin-note--info">
 	<p>你的權限上限：<strong><?php echo esc_html( (string) $ys_mcp['summary'] ); ?></strong>（可以勾的工具 <?php echo esc_html( (string) (int) $ys_mcp['selectable'] ); ?> 個）。核准：<?php echo esc_html( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ? '依核准規則：' . YSApprovalRules::LABELS[ YSApprovalRules::NONE ] . '。「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。' : ( $ys_mcp['self_approve'] ? '你可以核准自己的 AI 送來的單。' : '破壞性工具的核准單要由網站管理員核准。' ) ); ?></p>
 </div>
@@ -44,17 +50,17 @@ $ys_mcp_full = $ys_mcp_live >= (int) $ys_mcp['limit'];
 			<p class="ysca-field__hint">還沒有連線。按「建立連線」，選你要用的 AI、勾好可以用的工具就完成。</p>
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
-				<table class="ysca-table ys-admin-table--compact">
+				<table class="ysca-table ys-admin-table--compact ys-mcp-brief">
 					<thead>
 						<tr>
 							<th scope="col">名稱</th>
-							<th scope="col">狀態</th>
+							<th scope="col" data-ys-mcp-side>狀態</th>
 							<th scope="col">金鑰</th>
-							<th scope="col">可用工具</th>
-							<th scope="col">OAuth 連線</th>
+							<th scope="col" class="ys-mcp-nowrap">可用工具</th>
+							<th scope="col" class="ys-mcp-nowrap">OAuth 連線</th>
 							<th scope="col">到期</th>
 							<th scope="col">最後使用</th>
-							<th scope="col" class="ysca-table__actions">動作</th>
+							<th scope="col" data-ys-mcp-act>動作</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -81,9 +87,9 @@ $ys_mcp_full = $ys_mcp_live >= (int) $ys_mcp['limit'];
 							</td>
 							<td><?php echo esc_html( (string) (int) ( $ys_mcp['effective'][ $ys_mcp_id ] ?? 0 ) ); ?></td>
 							<td><?php echo esc_html( (string) (int) ( $ys_mcp['oauth'][ $ys_mcp_id ] ?? 0 ) ); ?></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['last_used_at'] ) ); ?></td>
-							<td class="ysca-table__actions">
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></td>
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['last_used_at'] ) ); ?></td>
+							<td>
 								<div class="ys-admin-actions ys-mcp-rowactions">
 									<?php if ( ! $ys_mcp_revoked ) : ?>
 										<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-edit="<?php echo esc_attr( (string) wp_json_encode( $ys_mcp['edit'][ $ys_mcp_id ] ?? [] ) ); ?>" aria-label="<?php echo esc_attr( '編輯「' . $ys_mcp_name . '」' ); ?>">編輯</button>

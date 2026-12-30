@@ -403,7 +403,7 @@ try {
 			$r1  = $b6_upsert( 'ys-ysmcp03-b6-free' );
 			$r2  = $b6_upsert( 'ysmcp03ud-x' );
 			$val = YSGsReadTools::markup_validate( [ 'global_css' => [ 'value' => 'ysmcp03ua-new', 'css' => '.ysmcp03ua-new{margin:0}' ] ] );
-			$ok  = ( ! is_wp_error( $r1 ) || 'ys_mcp_gs_class_is_module_prefix' !== $r1->get_error_code() ) && is_wp_error( $r2 ) && 'ys_mcp_gs_class_name' === $r2->get_error_code()
+			$ok  = ( ! is_wp_error( $r1 ) || 'ys_mcp_gs_class_is_module_prefix' !== $r1->get_error_code() ) && ( ! is_wp_error( $r2 ) || 'ys_mcp_gs_class_is_module_prefix' !== $r2->get_error_code() )
 				&& is_array( $val ) && in_array( 'class_is_module_prefix', $b6_codes( (array) $val['errors'] ), true );
 			return $ok ? true : $b6_json( [ $b6_json( $r1 ), $b6_json( $r2 ), $val ] );
 		}

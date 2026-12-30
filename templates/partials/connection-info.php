@@ -43,5 +43,6 @@ $ys_mcp_cid = (string) ( $ys_mcp['id'] ?? 'ys-mcp-info' );
 			'id'    => $ys_mcp_cid . '-guide',
 		]
 	);
+	YSAdminMenu::include_template( 'partials/starter-prompt.php', [ 'id' => $ys_mcp_cid . '-starter' ] );
 	?>
 </div>

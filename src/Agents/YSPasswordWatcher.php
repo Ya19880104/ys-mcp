@@ -15,6 +15,8 @@
  *   wp_authenticate_email_password() 會用「同一個明文」呼叫 wp_set_password() 重算雜湊（wp-includes/user.php）。
  *   這不是改密碼，所以第三個參數（6.7 起：更新前的使用者資料）的舊雜湊能驗過這次的明文時不動作。
  *
+ * - ys_admin_menu_2fa_sessions_revoked：YS Admin Menu 的兩步驟登入被重設、第一次啟用或登出所有裝置；只撤銷 OAuth，不動代理金鑰。
+ *
  * 帳號被刪除另由 YSUserCleanup 處理（代理停用）。
  *
  * 多站：代理與權杖的資料表是每個站各一份，逐一切到這個帳號所屬的站處理（站上沒有本外掛的表就跳過）。
@@ -102,21 +104,22 @@ final class YSPasswordWatcher {
 	/**
 	 * 撤銷這個帳號的 OAuth 權杖、作廢他名下代理的金鑰（所屬的每個站）。
 	 *
-	 * @param int    $user_id 使用者 ID。
-	 * @param string $why     原因（稽核用）。
+	 * @param int    $user_id   使用者 ID。
+	 * @param string $why       原因（稽核用）。
+	 * @param bool   $with_keys 是否連代理金鑰一起作廢。
 	 */
-	public static function handle( int $user_id, string $why ): void {
+	public static function handle( int $user_id, string $why, bool $with_keys = true ): void {
 		if ( $user_id <= 0 ) {
 			return;
 		}
 		if ( ! is_multisite() ) {
-			self::handle_current_site( $user_id, $why );
+			self::handle_current_site( $user_id, $why, $with_keys );
 			return;
 		}
 		foreach ( array_keys( (array) get_blogs_of_user( $user_id ) ) as $blog_id ) {
 			switch_to_blog( (int) $blog_id );
 			try {
-				self::handle_current_site( $user_id, $why );
+				self::handle_current_site( $user_id, $why, $with_keys );
 			} finally {
 				restore_current_blog();
 			}
@@ -124,12 +127,24 @@ final class YSPasswordWatcher {
 	}
 
 	/**
+	 * ys_admin_menu_2fa_sessions_revoked（YS Admin Menu 1.13.0 起）：兩步驟登入被重設、第一次啟用，或管理員替他登出所有裝置。
+	 *
+	 * 只撤銷 OAuth 權杖與授權碼（那是登入這個網站換來的），重新登入授權就能再用；代理金鑰是另外產生的，不動。
+	 *
+	 * @param int|mixed $user_id 使用者 ID。
+	 */
+	public static function on_two_factor_sessions_revoked( $user_id = 0 ): void {
+		self::handle( is_numeric( $user_id ) ? (int) $user_id : 0, '重設兩步驟登入或登出所有裝置', false );
+	}
+
+	/**
 	 * 目前這個站的處理。
 	 *
-	 * @param int    $user_id 使用者 ID。
-	 * @param string $why     原因。
+	 * @param int    $user_id   使用者 ID。
+	 * @param string $why       原因。
+	 * @param bool   $with_keys 是否連代理金鑰一起作廢。
 	 */
-	private static function handle_current_site( int $user_id, string $why ): void {
+	private static function handle_current_site( int $user_id, string $why, bool $with_keys = true ): void {
 		global $wpdb;
 		$table = YSTableMaker::table( 'agents' );
 		// lower_case_table_names=1＋前綴有大寫（WP_）時 SHOW TABLES 回小寫：直接比會永遠當成沒有表，改密碼就不會收回存取權（tail030）。
@@ -137,7 +152,7 @@ final class YSPasswordWatcher {
 			return; // 這個站沒有本外掛的資料表。
 		}
 		$tokens = YSTokenRepository::revoke_for_user( $user_id );
-		$keys   = YSAgentRepository::invalidate_keys_for_user( $user_id );
+		$keys   = $with_keys ? YSAgentRepository::invalidate_keys_for_user( $user_id ) : 0;
 		if ( $tokens + $keys <= 0 ) {
 			return;
 		}
@@ -145,8 +160,10 @@ final class YSPasswordWatcher {
 			[
 				'user_id'    => $user_id,
 				'result'     => YSAuditRepository::RESULT_SUCCESS,
-				'error_code' => 'password_changed',
-				'message'    => "帳號{$why}：撤銷 {$tokens} 個 OAuth 權杖、作廢 {$keys} 把代理金鑰（要在後台重新產生金鑰、重新授權）。",
+				'error_code' => $with_keys ? 'password_changed' : 'sessions_revoked',
+				'message'    => $with_keys
+					? "帳號{$why}：撤銷 {$tokens} 個 OAuth 權杖、作廢 {$keys} 把代理金鑰（要在後台重新產生金鑰、重新授權）。"
+					: "帳號{$why}：撤銷 {$tokens} 個 OAuth 權杖（AI 要重新登入授權；代理金鑰照常可用）。",
 				'ip'         => YSIpMatcher::client_ip(),
 			]
 		);

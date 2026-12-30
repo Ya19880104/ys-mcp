@@ -570,7 +570,11 @@ try {
 		}
 	);
 	$b5_yam = WP_PLUGIN_DIR . '/ys-admin-menu/assets/ys-admin-ui/';
-	if ( is_dir( $b5_yam ) ) {
+	$b5_ver = static fn( string $css ): string => 1 === preg_match( '/@version\s+([\d.]+)/', $css, $m ) ? $m[1] : '';
+	$b5_two = [ $b5_ver( $b5_read( 'assets/ys-admin-ui/ys-admin-ui.css' ) ), is_readable( $b5_yam . 'ys-admin-ui.css' ) ? $b5_ver( (string) file_get_contents( $b5_yam . 'ys-admin-ui.css' ) ) : '' ]; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	if ( is_dir( $b5_yam ) && $b5_two[0] !== $b5_two[1] ) {
+		$b5_skipped( '[4] 內附中央樣式跟 YS Admin Menu 比對', '兩邊版本不同（' . implode( '／', $b5_two ) . '）' );
+	} elseif ( is_dir( $b5_yam ) ) {
 		$b5_try(
 			'[4] 內附中央樣式四支跟 YS Admin Menu 內附的一樣（去掉 CSS 註解後比；換行一律算 LF）',
 			static function () use ( $b5_yam, $b5_read ) {

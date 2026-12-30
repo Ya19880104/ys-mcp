@@ -124,10 +124,10 @@
 		}
 	} );
 
-	// 1.4.0：核准規則頁某角色選「不用核准」時，那一列顯示「多個角色取最寬」的提醒；改回其他規則就收起來。
+	// 1.4.0：核准規則頁某角色選「不用核准」時，那個角色下面顯示「多個角色取最寬」的提醒；改回其他規則就收起來。
 	document.addEventListener( 'change', function ( event ) {
 		var select = event.target && event.target.closest ? event.target.closest( '[data-ys-mcp-rule-select]' ) : null;
-		var row    = select && select.closest( 'tr' );
+		var row    = select && select.closest( '.ysca-field' );
 		var hint   = row && row.querySelector( '[data-ys-mcp-rule-none-hint]' );
 		if ( hint ) {
 			hint.hidden = 'none' !== select.value;
@@ -141,6 +141,13 @@
 		}
 		if ( 'Escape' === event.key ) {
 			event.preventDefault();
+			// 在有字的搜尋框按 Esc 只清掉搜尋字，不關視窗（1.7.2）。
+			var typed = event.target;
+			if ( typed && typed.matches && typed.matches( 'input[type="search"]' ) && '' !== typed.value ) {
+				typed.value = '';
+				typed.dispatchEvent( new Event( 'input', { bubbles: true } ) );
+				return;
+			}
 			hideModal( openModal );
 			return;
 		}
@@ -191,23 +198,13 @@
 		} );
 	}
 
-	document.querySelectorAll( '[data-ys-mcp-guide]' ).forEach( function ( guide ) {
-		var bar = guide.querySelector( '[data-ys-mcp-guide-tabs]' );
-		if ( ! bar ) {
-			return;
-		}
-		bar.addEventListener( 'click', function ( event ) {
-			var tab = event.target.closest( '[data-ys-mcp-guide-tab]' );
-			if ( tab ) {
-				selectTab( guide, tab.getAttribute( 'data-ys-mcp-guide-tab' ), false );
-			}
-		} );
-		// 分頁的鍵盤操作：左右鍵換頁、Home／End 到頭尾（WAI-ARIA tabs）。
+	// 分頁的鍵盤操作：左右鍵換頁、Home／End 到頭尾（WAI-ARIA tabs）。
+	function tabKeys( bar, choose ) {
 		bar.addEventListener( 'keydown', function ( event ) {
 			if ( -1 === [ 'ArrowLeft', 'ArrowRight', 'Home', 'End' ].indexOf( event.key ) ) {
 				return;
 			}
-			var tabs = Array.prototype.filter.call( bar.querySelectorAll( '[data-ys-mcp-guide-tab]' ), function ( tab ) {
+			var tabs = Array.prototype.filter.call( bar.querySelectorAll( '[role="tab"]' ), function ( tab ) {
 				return ! tab.hidden;
 			} );
 			var at = tabs.indexOf( document.activeElement );
@@ -223,7 +220,23 @@
 			} else {
 				to = ( at + ( 'ArrowRight' === event.key ? 1 : -1 ) + tabs.length ) % tabs.length;
 			}
-			selectTab( guide, tabs[ to ].getAttribute( 'data-ys-mcp-guide-tab' ), true );
+			choose( tabs[ to ] );
+		} );
+	}
+
+	document.querySelectorAll( '[data-ys-mcp-guide]' ).forEach( function ( guide ) {
+		var bar = guide.querySelector( '[data-ys-mcp-guide-tabs]' );
+		if ( ! bar ) {
+			return;
+		}
+		bar.addEventListener( 'click', function ( event ) {
+			var tab = event.target.closest( '[data-ys-mcp-guide-tab]' );
+			if ( tab ) {
+				selectTab( guide, tab.getAttribute( 'data-ys-mcp-guide-tab' ), false );
+			}
+		} );
+		tabKeys( bar, function ( tab ) {
+			selectTab( guide, tab.getAttribute( 'data-ys-mcp-guide-tab' ), true );
 		} );
 	} );
 
@@ -310,6 +323,13 @@
 	// 全選、「全部」、預設組合只勾 data-ys-mcp-bulk 的列（可以勾、在權限上限內、帳號也有權限）；
 	// 剛勾起來、模式沒被手動改過的列設成預設模式（data-ys-mcp-default）。送出時只送有勾的列。
 	var pickers = new Map();
+
+	// 表單裡的搜尋框按 Enter 只是找，不要把整張表單送出去。
+	function noSubmit( event ) {
+		if ( 'Enter' === event.key ) {
+			event.preventDefault();
+		}
+	}
 
 	function makePicker( picker ) {
 		var summary = picker.querySelector( '[data-ys-mcp-grant-summary]' );
@@ -457,10 +477,65 @@
 			refresh( '' );
 		} );
 
+		// 搜尋（1.7.2）：比對顯示名稱與工具名稱，只留符合的列，有符合的分類打開；清掉搜尋就回到原本的開合。
+		// 搜尋時不出分類的「全選」與上面的「全部」「全部取消」：它們會連看不到的工具一起動。搜尋框沒有欄位名稱，不會送出。
+		var search = picker.querySelector( '[data-ys-mcp-grant-search]' );
+		var opened = null;
+		function find() {
+			var q = search ? search.value.trim().toLowerCase() : '';
+			var hits = 0;
+			picker.querySelectorAll( '[data-ys-mcp-grant-group]' ).forEach( function ( group, at ) {
+				var fold = group.querySelector( 'details' );
+				var here = 0;
+				rows( group ).forEach( function ( row ) {
+					var match = '' === q || -1 !== toolText( row ).indexOf( q );
+					row.hidden = ! match;
+					here += match ? 1 : 0;
+				} );
+				hits += here;
+				group.hidden = 0 === here;
+				group.querySelector( '[data-ys-mcp-group-all]' ).hidden = '' !== q;
+				if ( '' !== q ) {
+					fold.open = here > 0;
+				} else if ( opened ) {
+					fold.open = opened[ at ];
+				}
+			} );
+			picker.querySelector( '[data-ys-mcp-grant-nomatch]' ).hidden = hits > 0;
+			picker.querySelectorAll( '[data-ys-mcp-grant-all], [data-ys-mcp-grant-none]' ).forEach( function ( button ) {
+				button.hidden = '' !== q;
+			} );
+		}
+		function toolText( row ) {
+			var names = row.querySelectorAll( 'label, .ys-mcp-toolname' );
+			return ( row.getAttribute( 'data-ys-mcp-ability' ) + ' ' + Array.prototype.map.call( names, function ( node ) {
+				return node.textContent;
+			} ).join( ' ' ) ).toLowerCase();
+		}
+		if ( search ) {
+			search.addEventListener( 'input', function () {
+				if ( ! opened ) {
+					opened = Array.prototype.map.call( picker.querySelectorAll( '[data-ys-mcp-grant-group] > details' ), function ( fold ) {
+						return fold.open;
+					} );
+				}
+				find();
+				if ( '' === search.value.trim() ) {
+					opened = null;
+				}
+			} );
+			search.addEventListener( 'keydown', noSubmit );
+		}
+
 		var api = {
 			refresh: refresh,
 			// 全部不勾、模式回到預設、分類收起來（建立連線）。
 			reset: function () {
+				if ( search ) {
+					search.value = '';
+					opened = null;
+					find();
+				}
 				rows().forEach( function ( row ) {
 					var b = box( row );
 					if ( b ) {
@@ -559,6 +634,7 @@
 	// REST 路由授權的搜尋：只顯示符合的列；有符合的組自動展開。
 	document.querySelectorAll( '[data-ys-mcp-route-search]' ).forEach( function ( input ) {
 		var form = input.closest( 'form' );
+		input.addEventListener( 'keydown', noSubmit );
 		input.addEventListener( 'input', function () {
 			var q = input.value.trim().toLowerCase();
 			form.querySelectorAll( '[data-ys-mcp-route-group]' ).forEach( function ( group ) {
@@ -762,9 +838,83 @@
 		sync(); // 瀏覽器回上一頁時會自己填回選單，畫面要跟著。
 	} );
 
-	// 換內容類型、勾選就直接重新列，不用再按搜尋。
+	/* ───── 還沒儲存的提醒（1.7.2）─────
+	 * 內容跟剛打開（或上次存好）時不同，就在儲存按鈕旁寫「還沒儲存」；改回原樣就拿掉。沒存就離開這一頁，瀏覽器會先問。
+	 * 彈窗裡的表單和建立代理的表單（data-ys-mcp-keyform）不算：那是要新建一個，不是改了沒存。
+	 */
+	var savedForms = new Map();
+
+	function snapshot( form ) {
+		var list = [];
+		formBody( form ).forEach( function ( value, key ) {
+			list.push( key + '=' + ( 'string' === typeof value ? value : value.name ) );
+		} );
+		return list.join( '\n' );
+	}
+
+	// 瀏覽器回上一頁時會把沒存的內容填回來：跟伺服器給的值不同，從頭就算沒存。
+	function isRefilled( form ) {
+		return Array.prototype.some.call( form.elements, function ( field ) {
+			if ( ! field.name || field.disabled ) {
+				return false;
+			}
+			if ( 'checkbox' === field.type || 'radio' === field.type ) {
+				return field.checked !== field.defaultChecked;
+			}
+			if ( 'SELECT' === field.tagName ) {
+				var first = Array.prototype.findIndex.call( field.options, function ( option ) {
+					return option.defaultSelected;
+				} );
+				return ! field.multiple && field.selectedIndex !== Math.max( 0, first );
+			}
+			return ( 'text' === field.type || 'TEXTAREA' === field.tagName ) && field.value !== field.defaultValue;
+		} );
+	}
+
+	function isUnsaved( form ) {
+		return savedForms.has( form ) && snapshot( form ) !== savedForms.get( form );
+	}
+
+	function anyUnsaved() {
+		return Array.from( savedForms.keys() ).some( isUnsaved );
+	}
+
+	function markUnsaved( form ) {
+		var on = isUnsaved( form );
+		if ( on !== form.hasAttribute( 'data-ys-mcp-dirty' ) ) {
+			form.toggleAttribute( 'data-ys-mcp-dirty', on );
+			setStatus( form, on ? i18n.unsaved : '' );
+		}
+	}
+
+	document.querySelectorAll( 'form[data-ys-mcp-form]' ).forEach( function ( form ) {
+		if ( form.matches( '[data-ys-mcp-keyform], [data-ys-mcp-modal] *' ) ) {
+			return;
+		}
+		savedForms.set( form, isRefilled( form ) ? null : snapshot( form ) );
+		[ 'input', 'change', 'click' ].forEach( function ( name ) {
+			form.addEventListener( name, function () {
+				markUnsaved( form );
+			} );
+		} );
+		markUnsaved( form );
+	} );
+
+	window.addEventListener( 'beforeunload', function ( event ) {
+		if ( anyUnsaved() ) {
+			event.preventDefault();
+			event.returnValue = '';
+		}
+	} );
+
+	// 換內容類型、勾選就直接重新列，不用再按搜尋。下面有改了還沒存的，先問。
 	document.querySelectorAll( '[data-ys-mcp-autosubmit]' ).forEach( function ( input ) {
 		input.addEventListener( 'change', function () {
+			if ( anyUnsaved() && ! window.confirm( i18n.leave ) ) {
+				input.form.reset();
+				return;
+			}
+			savedForms.clear();
 			input.form.submit();
 		} );
 	} );
@@ -774,6 +924,7 @@
 	document.querySelectorAll( 'form[data-ys-mcp-form]' ).forEach( function ( form ) {
 		form.addEventListener( 'submit', function ( event ) {
 			event.preventDefault();
+			var sent = snapshot( form );
 			var button = form.querySelector( 'button[type="submit"]' );
 			if ( button ) {
 				button.disabled = true;
@@ -785,6 +936,11 @@
 					if ( ! res || ! res.success ) {
 						setStatus( form, data.message || i18n.failed, true );
 						return;
+					}
+					// 存的是送出去的那份；存的途中又改的還是算沒存。
+					if ( savedForms.has( form ) ) {
+						savedForms.set( form, sent );
+						form.toggleAttribute( 'data-ys-mcp-dirty', isUnsaved( form ) );
 					}
 					setStatus( form, data.message || i18n.saved );
 					if ( form.hasAttribute( 'data-ys-mcp-keyform' ) ) {
@@ -1533,25 +1689,72 @@
 	/* ───── 手機上放不下的表格：一列一塊（樣式是 .ys-mcp-stack）─────
 	 * 寬度 782px 以下、而且表格比外框寬才改；第一欄當標題，其餘每一格前面寫表頭的欄名。沒有 JavaScript 時照舊左右捲。
 	 * 核准單、自訂欄位有自己的窄螢幕寫法，不碰。
+	 *
+	 * 1.7.2：表頭可以標 data-ys-mcp-side（跟標題同一行，放在右邊）、data-ys-mcp-act（按鈕，不寫欄名）。
+	 * data-ys-mcp-pick（勾選欄）不當標題也不寫欄名。表格的 data-ys-mcp-more 是「更多資料」要改寫的字。
+	 * 表格有 .ys-mcp-brief 時，手機上先顯示標題、side、act 和標 data-ys-mcp-keep 的欄，其餘收在「更多資料」裡。
 	 */
 	var narrow = window.matchMedia( '(max-width: 782px)' );
 
 	function labelCells( table ) {
+		var brief = table.classList.contains( 'ys-mcp-brief' );
+		var labelled = table.classList.contains( 'ys-mcp-approvals' ); // 核准單的欄名由模板寫。
 		var heads = Array.prototype.map.call( table.querySelectorAll( ':scope > thead > tr:last-child > th' ), function ( th ) {
-			return th.querySelector( '.screen-reader-text, input' ) ? '' : th.textContent.trim();
+			return {
+				text: th.hasAttribute( 'data-ys-mcp-pick' ) || th.querySelector( '.screen-reader-text, input' ) ? '' : th.textContent.trim(),
+				side: th.hasAttribute( 'data-ys-mcp-side' ),
+				act: th.hasAttribute( 'data-ys-mcp-act' ),
+				keep: th.hasAttribute( 'data-ys-mcp-keep' )
+			};
 		} );
-		var title = heads.findIndex( function ( text ) {
-			return '' !== text;
+		var title = heads.findIndex( function ( head ) {
+			return '' !== head.text;
 		} );
-		table.querySelectorAll( ':scope > tbody > tr' ).forEach( function ( row ) {
+		table.querySelectorAll( ':scope > tbody > tr:not(.ys-mcp-detail-row)' ).forEach( function ( row ) {
 			var at = 0;
+			var more = null !== row.querySelector( '.ys-mcp-grants__desc' );
 			Array.prototype.forEach.call( row.children, function ( cell ) {
-				if ( 1 === cell.colSpan && at !== title && heads[ at ] ) {
-					cell.setAttribute( 'data-label', heads[ at ] );
-				}
+				var head = heads[ at ] || {};
+				var first = at === title;
 				at += cell.colSpan;
+				if ( first ) {
+					cell.classList.add( 'ys-mcp-cell-title' );
+				}
+				if ( 1 !== cell.colSpan || first || ! head.text || cell.classList.contains( 'ys-mcp-morecell' ) ) {
+					return;
+				}
+				if ( head.side || head.act ) {
+					cell.classList.add( head.side ? 'ys-mcp-cell-side' : 'ys-mcp-cell-act' );
+					return;
+				}
+				if ( ! labelled ) {
+					cell.setAttribute( 'data-label', head.text );
+				}
+				if ( brief && ! head.keep ) {
+					cell.classList.add( 'ys-mcp-cell-extra' );
+					more = true;
+				}
 			} );
+			if ( more && ! row.querySelector( ':scope > .ys-mcp-morecell' ) ) {
+				addMore( row, table.getAttribute( 'data-ys-mcp-more' ) || i18n.more );
+			}
 		} );
+	}
+
+	/** 列表的一列尾端加「更多資料」（桌機的表格由樣式藏起來）。 */
+	function addMore( row, label ) {
+		var cell = document.createElement( 'td' );
+		var button = document.createElement( 'button' );
+		cell.className = 'ys-mcp-morecell';
+		button.type = 'button';
+		button.className = 'ys-mcp-more';
+		button.textContent = label;
+		button.setAttribute( 'aria-expanded', 'false' );
+		button.addEventListener( 'click', function () {
+			button.setAttribute( 'aria-expanded', row.classList.toggle( 'is-more' ) ? 'true' : 'false' );
+		} );
+		cell.appendChild( button );
+		row.appendChild( cell );
 	}
 
 	function fitTables() {
@@ -1567,6 +1770,69 @@
 			}
 		} );
 	}
+
+	document.querySelectorAll( '.ys-mcp-approvals' ).forEach( labelCells );
+
+	/* 一頁分成幾塊，一次看一塊（1.7.2：編輯連線）。目前這塊記在網址 # 後面，重新整理還在同一塊。 */
+	document.querySelectorAll( '[data-ys-mcp-parts]' ).forEach( function ( bar ) {
+		var tabs = Array.from( bar.querySelectorAll( '[data-ys-mcp-part-tab]' ) );
+		function show( tab, focus ) {
+			var name = tab.getAttribute( 'data-ys-mcp-part-tab' );
+			tabs.forEach( function ( item ) {
+				var on = item === tab;
+				item.classList.toggle( 'is-active', on );
+				item.setAttribute( 'aria-selected', on ? 'true' : 'false' );
+				item.setAttribute( 'tabindex', on ? '0' : '-1' );
+			} );
+			document.querySelectorAll( '[data-ys-mcp-part]' ).forEach( function ( part ) {
+				part.hidden = name !== part.getAttribute( 'data-ys-mcp-part' );
+			} );
+			if ( focus ) {
+				window.history.replaceState( null, '', '#' + name );
+				tab.focus();
+			}
+			fitTables(); // 收起來的時候量不到裡面表格的寬度。
+		}
+		function current() {
+			return tabs.find( function ( tab ) {
+				return '#' + tab.getAttribute( 'data-ys-mcp-part-tab' ) === window.location.hash;
+			} );
+		}
+		bar.hidden = false;
+		show( current() || tabs[ 0 ], false );
+		bar.addEventListener( 'click', function ( event ) {
+			var tab = event.target.closest( '[data-ys-mcp-part-tab]' );
+			if ( tab ) {
+				show( tab, true );
+			}
+		} );
+		tabKeys( bar, function ( tab ) {
+			show( tab, true );
+		} );
+		window.addEventListener( 'hashchange', function () {
+			var tab = current(); // 不是分塊名稱（例如「跳至主要內容」）就留在原本那塊。
+			if ( tab ) {
+				show( tab, false );
+			}
+		} );
+	} );
+
+	/* 篩選列（1.7.2）：手機上只留搜尋框，其餘收在按鈕後面；有設定的條件就先打開。 */
+	document.querySelectorAll( '[data-ys-mcp-filter-toggle]' ).forEach( function ( button ) {
+		var form = button.closest( 'form' );
+		var used = Array.prototype.some.call( form.querySelectorAll( '.ys-mcp-filterbar__more :is(select, input)' ), function ( field ) {
+			return 'SELECT' === field.tagName ? field.selectedIndex > 0 : '' !== field.value;
+		} );
+		function toggle( on ) {
+			form.classList.toggle( 'is-open', on );
+			button.setAttribute( 'aria-expanded', on ? 'true' : 'false' );
+		}
+		form.classList.add( 'is-foldable' );
+		toggle( used );
+		button.addEventListener( 'click', function () {
+			toggle( ! form.classList.contains( 'is-open' ) );
+		} );
+	} );
 
 	var fitTimer = 0;
 	fitTables();

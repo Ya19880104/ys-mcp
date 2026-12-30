@@ -49,6 +49,8 @@ final class YSSettings {
 		'open_fields'                    => [],
 		// 1.7.0：成功註冊過的自建模組（前綴、永不開放的表、工具的核准等級、AI 連線有沒有收到；YSModuleMemory 自己維護，不是給人填的）。
 		'module_memory'                  => [],
+		// 1.7.2：AI 經 class-upsert 新增、不是 ys- 開頭的 GreenShift 全域類別名（YSGsClassNames 自己維護，不是給人填的）。
+		'gs_class_names'                 => [],
 	];
 
 	/**
@@ -166,6 +168,8 @@ final class YSSettings {
 				return implode( "\n", \YangSheep\MCP\OAuth\YSRedirectUriPolicy::parse_host_list( is_string( $value ) ? $value : '' ) );
 			case 'module_memory':
 				return \YangSheep\MCP\Tools\Modules\YSModuleMemory::normalize( $value );
+			case 'gs_class_names':
+				return \YangSheep\MCP\Tools\GreenShift\YSGsClassNames::normalize( $value );
 			case 'module_allowlist':
 			case 'module_blocklist':
 				return self::sanitize_lines( is_string( $value ) ? $value : '', '/^[a-z0-9][a-z0-9_.\-]{0,119}$/', true );

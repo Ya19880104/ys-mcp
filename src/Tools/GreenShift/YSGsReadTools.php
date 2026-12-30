@@ -149,7 +149,8 @@ final class YSGsReadTools {
 			// 0.3.0-beta.6：宣告了 class_prefixes 或 style_classes 的模組，這些開頭的類別由模組自己輸出。
 			'reserved_prefixes'  => $reserved,
 			'reserved_note'      => self::reserved_note( $reserved ),
-			'upsert_prefixes'    => YSGsEnvironment::class_prefixes(),
+			'upsert_prefixes'    => YSGsClassNames::required_prefixes(), // 1.7.2：空陣列＝名稱自己決定。
+			'class_naming'       => YSGsClassNames::rules(),
 			'theme'              => [
 				'template'   => get_template(),
 				'stylesheet' => get_stylesheet(),
@@ -162,8 +163,8 @@ final class YSGsReadTools {
 	/**
 	 * greenshift-classes-list：GreenShift 全域類別（source=global）與模組用 ys_mcp_register 宣告的樣式類別（source=module，0.3.0-beta.4）。
 	 *
-	 * 篩選：source（all 預設／global／global_legacy／module）、module（只列這個模組的類別，不列全域類別）、prefix（預設 ys-，只套在全域類別；
-	 * 明確給的話也套在舊式全域類別的 names 與模組類別）、search（全域比對名稱與 CSS；舊式比對 names、label、CSS；模組比對名稱、說明、群組、
+	 * 篩選：source（all 預設／global／global_legacy／module）、module（只列這個模組的類別，不列全域類別）、prefix（預設不篩；給了就套在
+	 * 全域類別、舊式全域類別的 names 與模組類別）、search（全域比對名稱與 CSS；舊式比對 names、label、CSS；模組比對名稱、說明、群組、
 	 * parent、modifiers）、tag（只看全域與舊式類別的標籤，給了就不列模組類別）。排序：全域類別依名稱，接著舊式全域類別（0.3.0-beta.7），
 	 * 再接模組類別（模組依註冊順序、同一模組依名稱）；分頁照 page／per_page。
 	 * 模組類別不附 CSS（樣式在模組自己的 CSS 檔），include_css 只對全域類別有用。
@@ -176,7 +177,7 @@ final class YSGsReadTools {
 		$source      = in_array( $input['source'] ?? 'all', [ 'all', 'global', 'global_legacy', 'module' ], true ) ? (string) ( $input['source'] ?? 'all' ) : 'all';
 		$module      = isset( $input['module'] ) ? strtolower( trim( (string) $input['module'] ) ) : '';
 		$prefix_set  = array_key_exists( 'prefix', $input );
-		$prefix      = $prefix_set ? (string) $input['prefix'] : 'ys-';
+		$prefix      = $prefix_set ? (string) $input['prefix'] : '';
 		$search      = isset( $input['search'] ) ? mb_strtolower( trim( (string) $input['search'] ) ) : '';
 		$tag         = isset( $input['tag'] ) ? strtolower( trim( (string) $input['tag'] ) ) : '';
 		$include_css = ! empty( $input['include_css'] );
@@ -204,7 +205,7 @@ final class YSGsReadTools {
 				}
 			)
 		);
-		// 0.3.0-beta.7：舊式全域類別（class-upsert 不管的條目）。預設的 ys- 不套用（它們本來就不是 ys- 開頭）；明確給的 prefix、search、tag 照套。
+		// 0.3.0-beta.7：舊式全域類別（class-upsert 不管的條目）。prefix、search、tag 照套。
 		$legacy_all = YSGsEnvironment::legacy_classes( $settings );
 		$legacy     = in_array( $source, [ 'all', 'global_legacy' ], true ) && '' === $module ? array_values(
 			array_filter(
@@ -356,7 +357,7 @@ final class YSGsReadTools {
 			. ( $head_inline
 				? '（這站開了 enable_head_inline：區塊 className 用到的類別才輸出，沒有 value 的條目不會輸出）'
 				: '（GreenShift 預設把 global_classes 每個條目的 CSS 都放進 greenshift-global-css、不看 value，前台頁面都會載入；有些模組或主題只在沒有 GreenShift 區塊的頁面移除它）' )
-			. '。共 ' . count( $legacy ) . ' 個（classes-list 的 source=global_legacy）：名稱不是 upsert 前綴開頭或沒有 value，不是 class-upsert 管的，工具不會改也不會刪；新樣式不要引用它們。'
+			. '。共 ' . count( $legacy ) . ' 個（classes-list 的 source=global_legacy）：站上原本就有、不是 AI 建的（或沒有 value），工具不會改也不會刪；有 value、沒撞到模組的可以在 className 引用，要不同的樣子就另取新名稱。'
 			. ( $conflicts > 0 ? '其中 ' . $conflicts . ' 個撞到模組類別或保留前綴（conflicts_with_module），會跟模組自己的 CSS 互相覆蓋，請站長到 GreenShift 的全域類別設定確認後移除；'
 				. '用了保留前綴、又不是模組宣告的類別，寫進新內容的 className 會被拒收（module_reserved_prefix），舊內容沒改的只警告。' : '' );
 	}
@@ -685,7 +686,7 @@ final class YSGsReadTools {
 				$errors[] = [
 					'code'    => 'class_is_module',
 					'path'    => 'global_css',
-					'message' => $value . ' 是模組「' . $owner . '」宣告的樣式類別（樣式在模組自己的 CSS），greenshift-class-upsert 會拒收同名的全域類別；請另取 ys- 開頭的新名稱。',
+					'message' => $value . ' 是模組「' . $owner . '」宣告的樣式類別（樣式在模組自己的 CSS），greenshift-class-upsert 會拒收同名的全域類別；請另取' . YSGsClassNames::hint() . '的新名稱。',
 				];
 			} else {
 				// 0.3.0-beta.6：保留前綴開頭的，class-upsert 一樣會拒收（同一段說明）。
@@ -703,6 +704,19 @@ final class YSGsReadTools {
 						'code'    => 'class_in_module_css',
 						'path'    => 'global_css',
 						'message' => YSGsWriteTools::front_css_upsert_message( $value, $front ),
+					];
+				} elseif ( '' !== $value && '' !== YSGsWriteTools::name_problem( $value ) ) {
+					// 1.7.2：名稱不合時 class-upsert 會拒收，先說。
+					$errors[] = [
+						'code'    => 'class_name',
+						'path'    => 'global_css',
+						'message' => YSGsWriteTools::name_problem( $value ),
+					];
+				} elseif ( YSGsWriteTools::is_site_class( $value, YSGsEnvironment::settings() ) ) {
+					$errors[] = [
+						'code'    => 'class_readonly',
+						'path'    => 'global_css',
+						'message' => YSGsWriteTools::readonly_message( $value ),
 					];
 				}
 			}

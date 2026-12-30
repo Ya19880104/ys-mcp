@@ -108,16 +108,16 @@ foreach ( $ys_mcp_rows as $ys_mcp_row ) {
 			<p class="ysca-field__hint">沒有符合的核准單。</p>
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
-				<table class="ysca-table ys-admin-table--compact ys-mcp-approvals">
+				<table class="ysca-table ys-admin-table--compact ys-mcp-approvals ys-mcp-brief">
 					<thead>
 						<tr>
 							<th scope="col" class="ys-mcp-nowrap">單號</th>
 							<th scope="col">建立</th>
 							<th scope="col">代理</th>
-							<th scope="col" class="ys-mcp-col-tool">工具</th>
-							<th scope="col" class="ys-mcp-col-content">內容</th>
-							<th scope="col">狀態</th>
-							<th scope="col" class="ys-mcp-nowrap">動作</th>
+							<th scope="col" class="ys-mcp-col-tool" data-ys-mcp-keep>工具</th>
+							<th scope="col" class="ys-mcp-col-content" data-ys-mcp-keep>內容</th>
+							<th scope="col" data-ys-mcp-side>狀態</th>
+							<th scope="col" class="ys-mcp-nowrap" data-ys-mcp-act>動作</th>
 						</tr>
 					</thead>
 					<tbody>

@@ -93,14 +93,14 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 				<p class="ysca-field__hint">沒有符合的代理。</p>
 			<?php else : ?>
 			<div class="ys-admin-table-frame">
-				<table class="ysca-table ys-admin-table--compact" id="ys-mcp-agents-table">
+				<table class="ysca-table ys-admin-table--compact ys-mcp-brief" id="ys-mcp-agents-table">
 					<thead>
 						<tr>
-							<th scope="col" class="ys-mcp-col-pick"><input type="checkbox" data-ys-mcp-bulk-all aria-label="勾選這一頁全部代理"></th>
+							<th scope="col" class="ys-mcp-col-pick" data-ys-mcp-pick><input type="checkbox" data-ys-mcp-bulk-all aria-label="勾選這一頁全部代理"></th>
 							<th scope="col">名稱</th>
 							<th scope="col">綁定帳號</th>
 							<th scope="col">存取政策</th>
-							<th scope="col">狀態</th>
+							<th scope="col" data-ys-mcp-side>狀態</th>
 							<th scope="col">金鑰</th>
 							<th scope="col">可用工具</th>
 							<th scope="col">OAuth 連線</th>
@@ -137,8 +137,8 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 								<?php endif; ?>
 							</td>
 							<td><?php echo esc_html( (string) ( $ys_mcp['oauth_count'][ $ys_mcp_id ] ?? 0 ) ); ?></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></td>
-							<td>
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['expires_at'] ) ); ?></td>
+							<td class="ys-mcp-nowrap">
 								<?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['last_used_at'] ) ); ?>
 								<?php if ( '' !== (string) $ys_mcp_row['last_used_ip'] ) : ?>
 									<br><small><?php echo esc_html( (string) $ys_mcp_row['last_used_ip'] ); ?></small>
@@ -170,7 +170,7 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 							<th scope="col">回呼主機</th>
 							<th scope="col">授權時間</th>
 							<th scope="col">最後使用</th>
-							<th scope="col"><span class="screen-reader-text">動作</span></th>
+							<th scope="col" data-ys-mcp-act>動作</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -183,8 +183,8 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 							<td><strong><?php echo esc_html( $ys_mcp_cname ); ?></strong><br><code class="ys-mcp-toolname"><?php echo esc_html( (string) $ys_mcp_conn['client_id'] ); ?></code></td>
 							<td><a href="<?php echo esc_url( YSAdminMenu::url( 'connections', [ 'agent' => (int) $ys_mcp_conn['agent_id'] ] ) ); ?>"><?php echo esc_html( (string) $ys_mcp_conn['agent_name'] ); ?></a></td>
 							<td><?php echo esc_html( YSAdminMenu::redirect_hosts( $ys_mcp_client ) ); ?></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_conn['connected_at'] ) ); ?></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_conn['last_used_at'] ) ); ?></td>
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_conn['connected_at'] ) ); ?></td>
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_conn['last_used_at'] ) ); ?></td>
 							<td>
 								<div class="ys-admin-actions">
 									<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--danger" data-ys-mcp-action="ys_mcp_oauth_revoke" data-agent_id="<?php echo esc_attr( (string) (int) $ys_mcp_conn['agent_id'] ); ?>" data-family="<?php echo esc_attr( (string) $ys_mcp_conn['family_id'] ); ?>" data-confirm="撤銷後這個客戶端要重新授權才能再連線。確定撤銷？">撤銷</button>
@@ -212,9 +212,9 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 						<tr>
 							<th scope="col">帳號</th>
 							<th scope="col">建立時間</th>
-							<th scope="col">名下代理</th>
+							<th scope="col" class="ys-mcp-nowrap">名下代理</th>
 							<th scope="col">額外能力</th>
-							<th scope="col"><span class="screen-reader-text">動作</span></th>
+							<th scope="col" data-ys-mcp-act>動作</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -223,8 +223,8 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 						$ys_mcp_caps = array_keys( array_filter( (array) $ys_mcp_user->caps, static fn( $v, $k ): bool => (bool) $v && ! wp_roles()->is_role( (string) $k ), ARRAY_FILTER_USE_BOTH ) );
 						?>
 						<tr>
-							<td><strong><?php echo esc_html( $ys_mcp_user->display_name ); ?></strong><br><code class="ys-mcp-toolname"><?php echo esc_html( $ys_mcp_user->user_login ); ?></code></td>
-							<td><?php echo esc_html( YSAdminMenu::local_time( (string) $ys_mcp_user->user_registered ) ); ?></td>
+							<td class="ys-mcp-nowrap"><strong><?php echo esc_html( $ys_mcp_user->display_name ); ?></strong><br><code class="ys-mcp-toolname"><?php echo esc_html( $ys_mcp_user->user_login ); ?></code></td>
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( (string) $ys_mcp_user->user_registered ) ); ?></td>
 							<td><?php echo esc_html( (string) ( $ys_mcp_assist_agents[ (int) $ys_mcp_user->ID ] ?? 0 ) ); ?></td>
 							<td><?php echo esc_html( [] === $ys_mcp_caps ? '—' : implode( '、', $ys_mcp_caps ) ); ?></td>
 							<td>
@@ -246,33 +246,35 @@ YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['g
 	<summary class="ysca-card__head"><div><h3 class="ysca-card__title">建立代理（進階）</h3><p class="ysca-card__sub">自己選綁定帳號、建立後再逐一勾工具。一般情況用「快速建立」比較快。</p></div></summary>
 	<div class="ysca-card__body">
 		<form class="ys-admin-stack ys-admin-stack--tight" data-ys-mcp-form="ys_mcp_agent_create" data-ys-mcp-keyform>
-			<div class="ysca-field">
-				<label class="ysca-field__label ysca-field__label--required" for="ys-mcp-name">名稱</label>
-				<input class="ysca-input ys-admin-w-md" type="text" id="ys-mcp-name" name="name" maxlength="191" required placeholder="例：Claude Code（辦公室電腦）">
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label ysca-field__label--required" for="ys-mcp-user">綁定的 WordPress 帳號</label>
-				<select class="ysca-select ys-admin-w-md" id="ys-mcp-user" name="user_id" required>
-					<option value="">選擇帳號</option>
-					<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_label ) : ?>
-						<option value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>"><?php echo esc_html( $ys_mcp_label ); ?></option>
-					<?php endforeach; ?>
-				</select>
-				<p class="ysca-field__hint">代理做的每件事都以這個帳號的權限檢查，新文章的作者也會是這個帳號。帳號要在存取政策裡，代理才能用工具。</p>
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-desc">說明</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-desc" name="description" rows="2"></textarea>
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-exp">到期日</label>
-				<input class="ysca-input ys-admin-w-sm" type="date" id="ys-mcp-exp" name="expires_at">
-				<p class="ysca-field__hint">當天 23:59（網站時區）後金鑰失效。留空＝不到期。</p>
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-ip">IP 白名單</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-ip" name="ip_allowlist" rows="2" placeholder="一行一個，可填 IPv4、IPv6 或 CIDR（例 203.0.113.0/24）"></textarea>
-				<p class="ysca-field__hint">留空＝不限 IP。網站在 CDN 或反向代理後面時，看到的可能是代理伺服器的 IP。</p>
+			<div class="ys-mcp-rows">
+				<div class="ysca-field">
+					<label class="ysca-field__label ysca-field__label--required" for="ys-mcp-name">名稱</label>
+					<input class="ysca-input" type="text" id="ys-mcp-name" name="name" maxlength="191" required placeholder="例：Claude Code（辦公室電腦）">
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label ysca-field__label--required" for="ys-mcp-user">綁定的 WordPress 帳號</label>
+					<select class="ysca-select" id="ys-mcp-user" name="user_id" required>
+						<option value="">選擇帳號</option>
+						<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_label ) : ?>
+							<option value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>"><?php echo esc_html( $ys_mcp_label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+					<p class="ysca-field__hint">代理做的每件事都以這個帳號的權限檢查，新文章的作者也會是這個帳號。帳號要在存取政策裡，代理才能用工具。</p>
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-desc">說明</label>
+					<textarea class="ysca-textarea" id="ys-mcp-desc" name="description" rows="2"></textarea>
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-exp">到期日</label>
+					<input class="ysca-input" type="date" id="ys-mcp-exp" name="expires_at">
+					<p class="ysca-field__hint">當天 23:59（網站時區）後金鑰失效。留空＝不到期。</p>
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-ip">IP 白名單</label>
+					<textarea class="ysca-textarea" id="ys-mcp-ip" name="ip_allowlist" rows="2" placeholder="一行一個，可填 IPv4、IPv6 或 CIDR（例 203.0.113.0/24）"></textarea>
+					<p class="ysca-field__hint">留空＝不限 IP。網站在 CDN 或反向代理後面時，看到的可能是代理伺服器的 IP。</p>
+				</div>
 			</div>
 			<div class="ys-admin-actions">
 				<button type="submit" class="ysca-btn ysca-btn--primary">建立代理並產生金鑰</button>

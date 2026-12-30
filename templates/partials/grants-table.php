@@ -8,6 +8,8 @@
  *   （破壞性與規定要核准的維持要核准，其他自動），不能勾的列不動。JS 在 assets/js/ys-mcp-admin.js 的「權限元件」。
  * - 每列標出：超出綁定帳號的權限上限、綁定帳號沒有對應權限、鎖在要核准（永遠要核准，或核准規則是「只有管理員能核准」的破壞性工具）。
  *   個人頁列出全部工具：不能勾的停用並寫原因；原本就有、但現在不能勾的授權顯示成已勾＋停用（伺服器端保留，由閘門決定能不能用）。
+ * - 1.7.2：分類上面有搜尋框（不帶欄位名稱，不會送出）；手機上每支工具先顯示名稱、風險、模式，說明按「工具說明」才列出來，
+ *   「不能勾」的原因一律看得到。
  * - embed＝true（嵌在彈窗的表單裡）：不包 form、不出儲存列；否則包一個 grants_save 的表單。
  * 送出時 JS 只送有勾的列（grants[ability]=1、modes[ability]），工具上百個也不會碰到 max_input_vars。
  *
@@ -70,6 +72,11 @@ if ( isset( $ys_mcp['grant_groups']['ys-mcp-module'] ) ) {
 	<?php if ( YSApprovalRules::NONE === ( $ys_mcp['approval_rule'] ?? '' ) ) : ?>
 		<p class="ysca-field__hint">依核准規則：<?php echo esc_html( YSApprovalRules::LABELS[ YSApprovalRules::NONE ] ); ?>。<?php echo esc_html( $ys_mcp_is_admin ? '綁定帳號' : '你' ); ?>的 AI 呼叫設「要核准」也直接執行；標「永遠要核准」的工具與依輸入算破壞性的呼叫照樣要網站管理員核准。</p>
 	<?php endif; ?>
+	<div class="ysca-field ys-mcp-search">
+		<label class="screen-reader-text" for="<?php echo esc_attr( $ys_mcp_pid . '-search' ); ?>">搜尋工具</label>
+		<input class="ysca-input" type="search" id="<?php echo esc_attr( $ys_mcp_pid . '-search' ); ?>" placeholder="搜尋工具，例：文章、post-update" data-ys-mcp-grant-search autocomplete="off">
+	</div>
+	<p class="ysca-field__hint" data-ys-mcp-grant-nomatch hidden>沒有符合的工具。</p>
 	<?php foreach ( (array) $ys_mcp['grant_groups'] as $ys_mcp_cat => $ys_mcp_rows ) : ?>
 		<?php
 		++$ys_mcp_group_no;
@@ -99,8 +106,8 @@ if ( isset( $ys_mcp['grant_groups']['ys-mcp-module'] ) ) {
 					<p class="ysca-field__hint">這個網站有自己的元件模組。這組都是唯讀工具，勾了 AI 才看得到元件的寫法，能照網站的元件組頁；沒勾的話 AI 只會用 WordPress 內建區塊。</p>
 				<?php endif; ?>
 				<div class="ys-admin-table-frame">
-					<table class="ysca-table ys-admin-table--compact ys-mcp-grants">
-						<thead><tr><th scope="col" class="ys-mcp-grants__pick">授權</th><th scope="col">工具</th><th scope="col" class="ys-mcp-grants__risk">風險</th><th scope="col" class="ys-mcp-grants__mode">模式</th></tr></thead>
+					<table class="ysca-table ys-admin-table--compact ys-mcp-grants" data-ys-mcp-more="工具說明">
+						<thead><tr><th scope="col" class="ys-mcp-grants__pick" data-ys-mcp-pick>授權</th><th scope="col">工具</th><th scope="col" class="ys-mcp-grants__risk" data-ys-mcp-side>風險</th><th scope="col" class="ys-mcp-grants__mode" data-ys-mcp-act>模式</th></tr></thead>
 						<tbody>
 						<?php foreach ( (array) $ys_mcp_rows as $ys_mcp_row ) : ?>
 							<?php
@@ -135,13 +142,15 @@ if ( isset( $ys_mcp['grant_groups']['ys-mcp-module'] ) ) {
 									$ys_mcp_desc    = (string) $ys_mcp_ability->get_description();
 									$ys_mcp_excerpt = YSAdminMenu::description_excerpt( $ys_mcp_desc );
 									?>
-									<p class="ysca-field__hint ys-mcp-pre-wrap"><?php echo esc_html( $ys_mcp_excerpt['text'] ); ?></p>
-									<?php if ( $ys_mcp_excerpt['cut'] ) : ?>
-										<details class="ys-mcp-preview">
-											<summary><?php echo esc_html( '看完整說明（' . number_format_i18n( mb_strlen( $ys_mcp_desc ) ) . ' 字）' ); ?></summary>
-											<pre class="ys-mcp-pre"><?php echo esc_html( $ys_mcp_desc ); ?></pre>
-										</details>
-									<?php endif; ?>
+									<div class="ys-mcp-grants__desc">
+										<p class="ysca-field__hint ys-mcp-pre-wrap"><?php echo esc_html( $ys_mcp_excerpt['text'] ); ?></p>
+										<?php if ( $ys_mcp_excerpt['cut'] ) : ?>
+											<details class="ys-mcp-preview">
+												<summary><?php echo esc_html( '看完整說明（' . number_format_i18n( mb_strlen( $ys_mcp_desc ) ) . ' 字）' ); ?></summary>
+												<pre class="ys-mcp-pre"><?php echo esc_html( $ys_mcp_desc ); ?></pre>
+											</details>
+										<?php endif; ?>
+									</div>
 								</td>
 								<td class="ys-mcp-grants__risk"><?php echo YSAdminMenu::risk_badge( (string) $ys_mcp_row['risk'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?></td>
 								<td class="ys-mcp-grants__mode">

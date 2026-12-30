@@ -48,7 +48,7 @@ foreach ( $ys_mcp_groups as $ys_mcp_list ) {
 		<legend class="ys-admin-chipset__legend">逐一勾選的工具 <span class="ys-admin-chipset__count">共 <?php echo esc_html( (string) $ys_mcp_total ); ?> 個，已勾 <span data-ys-mcp-tool-count><?php echo esc_html( (string) count( $ys_mcp_scope['tools'] ) ); ?></span> 個</span></legend>
 		<p class="ysca-field__hint">預設組合已經包含的工具會自動勾起來。另外要加的工具在這裡勾；「永遠要核准」的工具照樣要核准。</p>
 		<label class="screen-reader-text" for="<?php echo esc_attr( $ys_mcp_pid . '-q' ); ?>">搜尋工具</label>
-		<input type="search" id="<?php echo esc_attr( $ys_mcp_pid . '-q' ); ?>" class="ysca-input ys-admin-chipset__q" placeholder="搜尋工具，例：post-update、選單" data-ys-mcp-tool-search autocomplete="off">
+		<input type="search" id="<?php echo esc_attr( $ys_mcp_pid . '-q' ); ?>" class="ysca-input ys-admin-chipset__q ys-mcp-search" placeholder="搜尋工具，例：post-update、選單" data-ys-mcp-tool-search autocomplete="off">
 		<?php foreach ( $ys_mcp_groups as $ys_mcp_cat => $ys_mcp_list ) : ?>
 			<details class="ys-mcp-fold" data-ys-mcp-tool-group>
 				<summary><?php echo esc_html( YSPackRegistry::category_label( (string) $ys_mcp_cat ) ); ?> <small>（<?php echo esc_html( (string) count( (array) $ys_mcp_list ) ); ?> 個）</small></summary>

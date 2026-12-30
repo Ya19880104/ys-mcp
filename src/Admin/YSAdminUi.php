@@ -1,6 +1,6 @@
 <?php
 /**
- * YS 後台中央樣式（內附 assets/ys-admin-ui/ 1.1.1）
+ * YS 後台中央樣式（內附 assets/ys-admin-ui/ 1.2.0）
  *
  * 四支：設計系統三支（ysca-tokens、ysca-admin-base、ys-cart-admin-components）＋共用版面 ys-admin-ui.css。
  * 其他 YS 外掛內附同一份、用同一組代稱；同一頁只註冊一份，取版本最高的那份。
@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 final class YSAdminUi {
 
 	/** 內附的中央樣式版本（assets/ys-admin-ui/ys-admin-ui.css 檔頭的 @version）。 */
-	public const VERSION = '1.1.1';
+	public const VERSION = '1.2.0';
 
 	/**
 	 * 註冊四支樣式（只註冊，用到的頁面再 enqueue ys-admin-ui）。

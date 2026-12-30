@@ -166,7 +166,7 @@ final class YSModuleRegistrations {
 		'Bootstrap 的元件類別'                                           => [ 'btn', 'nav', 'navbar', 'card', 'alert', 'badge', 'modal', 'dropdown', 'carousel', 'accordion', 'breadcrumb', 'pagination', 'progress', 'spinner', 'toast', 'tooltip', 'popover', 'form', 'input', 'table', 'list', 'img', 'figure', 'placeholder', 'offcanvas', 'collapse', 'close' ],
 		'圖示字型（Font Awesome、Bootstrap Icons、Dashicons、Elementor…）' => [ 'fa', 'fas', 'far', 'fab', 'fal', 'fad', 'fat', 'fass', 'fasr', 'fasl', 'icon', 'icons', 'bi', 'ion', 'mdi', 'dashicons', 'eicon', 'glyphicon', 'material' ],
 		'WordPress 核心與佈景慣用的類別'                                  => [ 'menu', 'page', 'post', 'widget', 'site', 'entry', 'screen', 'sub', 'current', 'comment', 'comments', 'search', 'custom', 'logo', 'admin', 'login' ],
-		'YANGSHEEP 站的 GreenShift 全域類別（AI 建的全站類別都用 ys-）'     => [ 'ys' ],
+		'GreenShift 全域類別（1.7.2 以前 AI 建的都用 ys-）'              => [ 'ys' ],
 	];
 
 	/** 類別前綴 .css 掃描在快取表（YSCacheStore）的鍵前綴（後面接代稱與簽章）。 */

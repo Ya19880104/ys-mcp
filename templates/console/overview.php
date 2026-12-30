@@ -12,9 +12,9 @@ use YangSheep\MCP\Admin\YSConsolePage;
 
 defined( 'ABSPATH' ) || exit;
 
-// 0.4.0-beta.5：一排四張（同 YS CART 儀表板與「MCP 系統設定 → 總覽」）；標題是卡片標題（不是連結），
-// 後方一個箭頭連結（中央按鈕元件 ysca-btn--ghost ysca-btn--icon-sm，hover／focus 樣式由中央提供），aria-label 寫要去哪；
-// 「啟用中」「被拒」寫在卡片第二行（中央 ysca-kpi-card__label），六個數字都還在。
+// 0.4.0-beta.5：四個數字；標題不是連結，後方一個箭頭連結（中央按鈕元件 ysca-btn--ghost ysca-btn--icon-sm），
+// aria-label 寫要去哪；「啟用中」「被拒」寫在數字下面，六個數字都還在。
+// 1.7.2：數字和「查看待核准的核准單」排在最前面，手機一打開就看得到有沒有單要處理；提示詞在後面。
 $ys_mcp_kpis = [
 	[ '連線總數', (int) $ys_mcp['total'], YSConsolePage::url( 'connections' ), '查看全部連線', '啟用中 ' . number_format_i18n( (int) $ys_mcp['active'] ) ],
 	[ '7 天內到期', (int) $ys_mcp['expiring_count'], YSConsolePage::url( 'connections', [ 'status' => 'expiring' ] ), '查看 7 天內到期的連線', '' ],
@@ -34,6 +34,16 @@ $ys_mcp_kpis = [
 		</div>
 	<?php endforeach; ?>
 </div>
+
+<div class="ys-admin-actions ys-mcp-shortcuts">
+	<?php if ( (int) $ys_mcp['pending'] > 0 ) : ?>
+		<a class="ysca-btn ysca-btn--primary" href="<?php echo esc_url( YSConsolePage::url( 'approvals' ) ); ?>">查看待核准的核准單</a>
+	<?php endif; ?>
+	<a class="ysca-btn" href="<?php echo esc_url( YSConsolePage::url( 'connections' ) ); ?>">全部連線</a>
+	<a class="ysca-btn" href="<?php echo esc_url( YSConsolePage::url( 'logs' ) ); ?>">使用紀錄</a>
+</div>
+
+<?php YSAdminMenu::include_template( 'partials/starter-prompt.php', [ 'id' => 'ys-mcp-starter-console' ] ); ?>
 
 <section class="ysca-card">
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title">7 天內到期的連線</h3><p class="ysca-card__sub">到期後金鑰失效，AI 客戶端會連不上。要延長請連線的擁有者在「連線 AI 助理」改到期日，或由網站管理員在「MCP 系統設定」改。</p></div></div>
@@ -68,7 +78,7 @@ $ys_mcp_kpis = [
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
 				<table class="ysca-table ys-admin-table--compact">
-					<thead><tr><th scope="col">名稱</th><th scope="col">綁定帳號</th><th scope="col">狀態</th><th scope="col">最後使用</th></tr></thead>
+					<thead><tr><th scope="col">名稱</th><th scope="col">綁定帳號</th><th scope="col" data-ys-mcp-side>狀態</th><th scope="col">最後使用</th></tr></thead>
 					<tbody>
 					<?php foreach ( $ys_mcp['recent'] as $ys_mcp_row ) : ?>
 						<tr>

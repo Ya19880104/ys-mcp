@@ -24,11 +24,12 @@ $ys_mcp_agent = $ys_mcp['agent'];
 $ys_mcp_id    = (int) $ys_mcp_agent['id'];
 $ys_mcp_keys  = [
 	'valid'   => '有效',
+	'keyless' => '不用金鑰（OAuth）',
 	'void'    => '已作廢（要重新產生）',
 	'revoked' => '已撤銷',
 ];
 ?>
-<p><a href="<?php echo esc_url( YSConsolePage::url( 'connections' ) ); ?>">‹ 回到全部連線</a></p>
+<p class="ys-mcp-back"><a href="<?php echo esc_url( YSConsolePage::url( 'connections' ) ); ?>">‹ 回到全部連線</a></p>
 
 <section class="ysca-card">
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php echo esc_html( (string) $ys_mcp_agent['name'] ); ?></h3><p class="ysca-card__sub"><?php echo esc_html( '' !== (string) $ys_mcp_agent['description'] ? (string) $ys_mcp_agent['description'] : '連線 #' . $ys_mcp_id ); ?></p></div></div>
@@ -43,7 +44,7 @@ $ys_mcp_keys  = [
 					</td></tr>
 					<tr><th scope="row">綁定帳號</th><td><?php echo esc_html( (string) $ys_mcp['user_label'] ); ?> <?php echo YSAdminMenu::policy_badge( (bool) $ys_mcp['allowed'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape ?><?php if ( ! empty( $ys_mcp['user_missing'] ) ) : ?> <span class="ysca-badge ysca-badge--danger">帳號已不在</span><?php endif; ?></td></tr>
 					<tr><th scope="row">建立者</th><td><?php echo esc_html( (string) $ys_mcp['creator_label'] . ' · ' . YSAdminMenu::local_time( $ys_mcp_agent['created_at'] ) ); ?></td></tr>
-					<tr><th scope="row">金鑰</th><td><?php echo esc_html( ( $ys_mcp_keys[ $ys_mcp_agent['key_state'] ] ?? '—' ) . ( 'revoked' !== $ys_mcp_agent['key_state'] ? '，產生於 ' . YSAdminMenu::local_time( $ys_mcp_agent['key_created_at'] ) : '' ) ); ?></td></tr>
+					<tr><th scope="row">金鑰</th><td><?php echo esc_html( ( $ys_mcp_keys[ $ys_mcp_agent['key_state'] ] ?? '—' ) . ( ! in_array( $ys_mcp_agent['key_state'], [ 'revoked', 'keyless' ], true ) ? '，產生於 ' . YSAdminMenu::local_time( $ys_mcp_agent['key_created_at'] ) : '' ) ); ?></td></tr>
 					<tr><th scope="row">到期</th><td><?php echo esc_html( empty( $ys_mcp_agent['expires_at'] ) ? '不到期' : YSAdminMenu::local_time( $ys_mcp_agent['expires_at'] ) ); ?></td></tr>
 					<tr><th scope="row">最後使用</th><td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_agent['last_used_at'] ) . ( '' !== (string) $ys_mcp_agent['last_used_ip'] ? ' · ' . (string) $ys_mcp_agent['last_used_ip'] : '' ) ); ?></td></tr>
 					<tr><th scope="row">IP 白名單</th><td>
@@ -106,7 +107,7 @@ $ys_mcp_keys  = [
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
 				<table class="ysca-table ys-admin-table--compact">
-					<thead><tr><th scope="col">工具</th><th scope="col">分類</th><th scope="col" class="ys-mcp-nowrap">風險</th><th scope="col" class="ys-mcp-nowrap">模式</th></tr></thead>
+					<thead><tr><th scope="col">工具</th><th scope="col">分類</th><th scope="col" class="ys-mcp-nowrap" data-ys-mcp-side>風險</th><th scope="col" class="ys-mcp-nowrap">模式</th></tr></thead>
 					<tbody>
 					<?php foreach ( $ys_mcp['granted'] as $ys_mcp_row ) : ?>
 						<tr>
@@ -166,7 +167,7 @@ $ys_mcp_keys  = [
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
 				<table class="ysca-table ys-admin-table--compact ys-mcp-audit">
-					<thead><tr><th scope="col" class="ys-mcp-nowrap">時間</th><th scope="col" class="ys-mcp-col-tool">工具</th><th scope="col" class="ys-mcp-nowrap">結果</th><th scope="col">說明</th></tr></thead>
+					<thead><tr><th scope="col" class="ys-mcp-nowrap">時間</th><th scope="col" class="ys-mcp-col-tool">工具</th><th scope="col" class="ys-mcp-nowrap" data-ys-mcp-side>結果</th><th scope="col">說明</th></tr></thead>
 					<tbody>
 					<?php foreach ( $ys_mcp['recent'] as $ys_mcp_row ) : ?>
 						<tr>

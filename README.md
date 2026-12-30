@@ -2,7 +2,7 @@
 
 站內 MCP 伺服器：讓 Claude、ChatGPT、Claude Code、Codex（桌面版 App、Codex CLI）、Cursor 等 AI 客戶端用 OAuth 2.1 或「代理金鑰」操作 WordPress 網站。預設什麼都不開，管理員逐一授權工具；破壞性操作要核准；每次工具呼叫都寫稽核紀錄。
 
-- 版本：1.7.1（變更見 `CHANGELOG.md`）
+- 版本：1.7.2（變更見 `CHANGELOG.md`）
 - 需求：WordPress 6.9 以上（Abilities API）、PHP 8.0 以上；MySQL 5.7.5 或 MariaDB 10.0.2 以上（InnoDB、utf8mb4；商品匯入在同一條資料庫連線同時拿多把 `GET_LOCK` 具名鎖，更舊的版本拿新鎖會放掉前一把，匯入會偵測到並停下那一列）
 - 網站要能從外部以 https 連到（claude.ai、ChatGPT 是從它們的伺服器連過來）
 
@@ -241,7 +241,7 @@ AI 讀到的網頁、文件、留言可能藏著指示（prompt injection），�
 | woocommerce | WooCommerce | 22 | 商品、訂單、備註、優惠券、銷售報表；改價、訂單狀態、退款紀錄（不呼叫金流）要核准；批次上架與匯入（1.4.0）：`woocommerce-products-import-preview`／`-import`（列資料，最多 50 列）、`-import-file`（`.xlsx`（1.6.0）或 CSV，背景分段）、`import-job-get`／`-cancel`、`products-bulk-status`；上架或改已上架商品只限網站管理員核准 |
 | elementor | Elementor | 13 | 頁面與元素讀取、改內容與樣式、插入、移動、複製；刪元素與整頁替換要核准。動態標籤（`dynamic` 參數與 `elementor-dynamic-tags-list`：文章欄位、ACF、JetEngine；會執行程式或讀網址參數、使用者資料的標籤與資料來源不開放，1.4.0）；JetEngine listing 範本可編。給 V3 頁面用（V4 原子元件頁面用 Elementor 官方能力，見下面）；頁面有比正式版新的待發布內容時寫入工具拒絕（`elementor_pending_draft`，1.2.0） |
 | jetengine | JetEngine | 8～12 | 自訂內容類型（CCT 模組開著才有：列表、項目列表、存、刪（永遠核准））、選項頁讀寫、關聯查詢與連結、Query Builder 與 listing 範本列表；寫入預設要核准；meta box 欄位接到 core 的欄位工具（1.4.0） |
-| greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別是破壞性、預設要核准（全域類別 1.4.0 起不在永遠要核准，可以改自動；`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
+| greenshift | GreenShift | 12 | 頁面、全域類別、舊式全域類別與模組宣告的樣式類別（唯讀；全域與舊式全域類別撞到模組的都標 `conflicts_with_module`）、調色盤、區塊驗證；建草稿、改區塊、local CSS（類別名撞到偵測到的模組前台 `.css` 裡的類別時警告）；整頁替換與全域類別是破壞性、預設要核准（全域類別 1.4.0 起不在永遠要核准，可以改自動；1.7.2 起名稱由 AI 照命名法則決定，要限定開頭用 filter `ys_mcp_greenshift_class_prefixes`；`class-upsert` 一併同步 GreenShift 的 `greenshift_global_classes`） |
 | rankmath | Rank Math | 13～24 | 文章 SEO 讀寫（含麵包屑標題、基石內容、主要分類、唯讀 SEO 分數）、索引設定（破壞性）；分類項目 SEO 讀寫（Rank Math 有 SEO 欄位的分類法都可以，含自訂分類法；改 robots、advanced_robots 或 canonical 一律核准）；作者頁 SEO 讀寫（`author-seo-get`、`author-seo-update`）；社群分享讀寫（`social-get`、`social-update`，文章、分類項目、作者頁）；schema 讀寫與刪除（`post-schema-delete` 一律核准）要 Schema 模組開著；全站設定（`settings-get`、`settings-update`，白名單、不回金鑰，寫入一律核准）與模組開關（`modules-list`、`module-toggle`，一律核准）；轉址（`redirects-list`／`-get`／`-create`／`-update`／`-delete`）、404 紀錄（`404-list`、`404-delete`）、IndexNow（`indexnow-submit`，一律核准）在對應模組開著時才有 |
 | multilingual | TranslatePress（部分工具要 ys-translatepress-addons） | 5～11 | 字串讀寫、偵測；add-on 開著時另有顯示規則、slug、AI 翻譯（永遠要核准） |
 | content | 有外掛宣告結構化內容模型（例：ys-product-builder 1.32.0 以上） | 4 | 區塊存在 post meta 的建構器：`content-models-list`、`content-get`（唯讀）、`content-update`（ops：update、insert、move、delete；已發佈或有 delete 要核准）、`content-restore`（一律要核准）；寫前備份、讀回比對、渲染檢查 |

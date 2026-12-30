@@ -236,14 +236,14 @@ final class YSConsolePage {
 	/* ───────────── 資料 ───────────── */
 
 	/**
-	 * 給模板的連線：拿掉金鑰雜湊與前綴，補金鑰狀態（valid／void／revoked）。
+	 * 給模板的連線：拿掉金鑰雜湊與前綴，補金鑰狀態（valid／keyless／void／revoked）。
 	 *
 	 * @param array<string, mixed> $agent 代理資料列。
 	 * @return array<string, mixed>
 	 */
 	public static function safe_agent( array $agent ): array {
 		$revoked            = YSAgentRepository::STATUS_REVOKED === (string) $agent['status'];
-		$agent['key_state'] = $revoked ? 'revoked' : ( null !== ( $agent['key_hash'] ?? null ) ? 'valid' : 'void' );
+		$agent['key_state'] = $revoked ? 'revoked' : ( null !== ( $agent['key_hash'] ?? null ) ? 'valid' : ( YSAgentRepository::is_keyless( $agent ) ? 'keyless' : 'void' ) );
 		unset( $agent['key_hash'], $agent['key_prefix'] );
 		return $agent;
 	}

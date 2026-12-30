@@ -9,6 +9,8 @@
 
 use YangSheep\MCP\Admin\YSAdminMenu;
 use YangSheep\MCP\Admin\YSConnectPage;
+use YangSheep\MCP\Admin\YSConsolePage;
+use YangSheep\MCP\Agents\YSQuickCreate;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -39,6 +41,14 @@ $ys_mcp_json = wp_json_encode(
 			<code class="ys-mcp-code" id="ys-mcp-endpoint"><?php echo esc_html( $ys_mcp['endpoint'] ); ?></code>
 			<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-copy="#ys-mcp-endpoint">複製</button>
 		</div>
+		<div class="ys-admin-actions ys-mcp-shortcuts">
+			<?php if ( YSQuickCreate::enabled() ) : ?>
+				<a class="ysca-btn ysca-btn--primary" href="<?php echo esc_url( YSAdminMenu::url( 'quick' ) ); ?>">快速建立</a>
+			<?php endif; ?>
+			<a class="ysca-btn" href="<?php echo esc_url( YSAdminMenu::url( 'connections' ) ); ?>">全站連線</a>
+			<a class="ysca-btn" href="<?php echo esc_url( YSAdminMenu::url( 'policy' ) ); ?>">存取政策</a>
+			<a class="ysca-btn" href="<?php echo esc_url( YSConsolePage::url( 'approvals' ) ); ?>">查看核准單</a>
+		</div>
 		<div class="ys-admin-note ys-admin-note--info">
 			<p><strong>開始使用：</strong></p>
 			<ol class="ys-mcp-notes ys-mcp-notes--steps">
@@ -53,15 +63,21 @@ $ys_mcp_json = wp_json_encode(
 <section class="ysca-card">
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title">用代理金鑰連線</h3><p class="ysca-card__sub">Claude Code、Codex、Cursor 等本機客戶端。把 <code>ysmcp_你的金鑰</code> 換成代理的金鑰。</p></div></div>
 	<div class="ysca-card__body ys-admin-stack">
-		<p class="ysca-field__label">Claude Code</p>
-		<div class="ys-mcp-copyrow">
-			<pre class="ys-mcp-pre" id="ys-mcp-cmd-claude"><?php echo esc_html( YSAdminMenu::claude_command() ); ?></pre>
-			<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-copy="#ys-mcp-cmd-claude">複製</button>
-		</div>
-		<p class="ysca-field__label">其他支援 HTTP 的 MCP 客戶端（Cursor、VS Code…）</p>
-		<div class="ys-mcp-copyrow">
-			<pre class="ys-mcp-pre" id="ys-mcp-cmd-json"><?php echo esc_html( (string) $ys_mcp_json ); ?></pre>
-			<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-copy="#ys-mcp-cmd-json">複製</button>
+		<div class="ys-mcp-rows">
+			<div class="ys-mcp-row ys-mcp-row--text">
+				<p class="ysca-field__label">Claude Code</p>
+				<div class="ys-mcp-copyrow">
+					<pre class="ys-mcp-pre" id="ys-mcp-cmd-claude"><?php echo esc_html( YSAdminMenu::claude_command() ); ?></pre>
+					<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-copy="#ys-mcp-cmd-claude">複製</button>
+				</div>
+			</div>
+			<div class="ys-mcp-row ys-mcp-row--text">
+				<p class="ysca-field__label">其他支援 HTTP 的 MCP 客戶端（Cursor、VS Code…）</p>
+				<div class="ys-mcp-copyrow">
+					<pre class="ys-mcp-pre" id="ys-mcp-cmd-json"><?php echo esc_html( (string) $ys_mcp_json ); ?></pre>
+					<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-copy="#ys-mcp-cmd-json">複製</button>
+				</div>
+			</div>
 		</div>
 		<div class="ys-admin-note">
 			<ul class="ys-mcp-notes">
@@ -79,29 +95,39 @@ $ys_mcp_json = wp_json_encode(
 		<?php if ( empty( $ys_mcp['dcr_enabled'] ) ) : ?>
 			<div class="ys-admin-note ys-admin-note--warning"><p>「OAuth 與進階設定」裡的「允許 AI 客戶端自動登記」目前關閉，claude.ai、ChatGPT 與 Codex 無法新增連線。要用的話請先打開。</p></div>
 		<?php endif; ?>
-		<p class="ysca-field__label">MCP 伺服器網址（三邊都用這個）</p>
-		<div class="ys-mcp-copyrow">
-			<code class="ys-mcp-code" id="ys-mcp-endpoint-oauth"><?php echo esc_html( $ys_mcp['endpoint'] ); ?></code>
-			<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-copy="#ys-mcp-endpoint-oauth">複製</button>
+		<div class="ys-mcp-rows">
+			<div class="ys-mcp-row ys-mcp-row--text">
+				<p class="ysca-field__label">MCP 伺服器網址（三邊都用這個）</p>
+				<div class="ys-mcp-copyrow">
+					<code class="ys-mcp-code" id="ys-mcp-endpoint-oauth"><?php echo esc_html( $ys_mcp['endpoint'] ); ?></code>
+					<button type="button" class="ysca-btn ysca-btn--sm" data-ys-mcp-copy="#ys-mcp-endpoint-oauth">複製</button>
+				</div>
+			</div>
+			<div class="ys-mcp-row ys-mcp-row--text">
+				<p class="ysca-field__label">claude.ai</p>
+				<ol class="ys-mcp-notes ys-mcp-notes--steps">
+					<li>先在「<a href="<?php echo esc_url( YSConnectPage::url() ); ?>">連線 AI 助理</a>」建立一個連線，勾好可以用的工具。</li>
+					<li>claude.ai 的「設定 → 連接器」按「新增自訂連接器」，名稱自訂，網址貼上面的 MCP 伺服器網址，進階設定留空。</li>
+					<li>按「連線」後會開到本站：登入、選代理、按「允許連線」，回到 claude.ai 就完成。</li>
+				</ol>
+			</div>
+			<div class="ys-mcp-row ys-mcp-row--text">
+				<p class="ysca-field__label">ChatGPT</p>
+				<ol class="ys-mcp-notes ys-mcp-notes--steps">
+					<li>同樣先在「連線 AI 助理」準備好一個連線。</li>
+					<li>ChatGPT 的「設定 → 應用程式與連接器 → 進階設定」打開「開發者模式」，回到連接器按「建立」。</li>
+					<li>填名稱、MCP 伺服器網址貼上面的網址、驗證方式選「OAuth」，建立後依畫面跳到本站登入、選代理、允許連線。</li>
+				</ol>
+			</div>
+			<div class="ys-mcp-row ys-mcp-row--text">
+				<p class="ysca-field__label">Codex（桌面版 App、Codex CLI）</p>
+				<ol class="ys-mcp-notes ys-mcp-notes--steps">
+					<li>同樣先在「連線 AI 助理」準備好一個連線（選 Codex）。</li>
+					<li>照「<a href="<?php echo esc_url( YSConnectPage::url( 'guide' ) ); ?>">連線說明</a>」Codex 分頁的指令加上這個網站（<code>codex mcp add</code>，或寫進桌面版 App 與 CLI 共用的 <code>config.toml</code>），再執行 <code>codex mcp login</code>。</li>
+					<li>瀏覽器會開到本站：登入、選代理、按「允許連線」，授權結果直接交回你電腦上的 Codex。</li>
+				</ol>
+			</div>
 		</div>
-		<p class="ysca-field__label">claude.ai</p>
-		<ol class="ys-mcp-notes ys-mcp-notes--steps">
-			<li>先在「<a href="<?php echo esc_url( YSConnectPage::url() ); ?>">連線 AI 助理</a>」建立一個連線，勾好可以用的工具。</li>
-			<li>claude.ai 的「設定 → 連接器」按「新增自訂連接器」，名稱自訂，網址貼上面的 MCP 伺服器網址，進階設定留空。</li>
-			<li>按「連線」後會開到本站：登入、選代理、按「允許連線」，回到 claude.ai 就完成。</li>
-		</ol>
-		<p class="ysca-field__label">ChatGPT</p>
-		<ol class="ys-mcp-notes ys-mcp-notes--steps">
-			<li>同樣先在「連線 AI 助理」準備好一個連線。</li>
-			<li>ChatGPT 的「設定 → 應用程式與連接器 → 進階設定」打開「開發者模式」，回到連接器按「建立」。</li>
-			<li>填名稱、MCP 伺服器網址貼上面的網址、驗證方式選「OAuth」，建立後依畫面跳到本站登入、選代理、允許連線。</li>
-		</ol>
-		<p class="ysca-field__label">Codex（桌面版 App、Codex CLI）</p>
-		<ol class="ys-mcp-notes ys-mcp-notes--steps">
-			<li>同樣先在「連線 AI 助理」準備好一個連線（選 Codex）。</li>
-			<li>照「<a href="<?php echo esc_url( YSConnectPage::url( 'guide' ) ); ?>">連線說明</a>」Codex 分頁的指令加上這個網站（<code>codex mcp add</code>，或寫進桌面版 App 與 CLI 共用的 <code>config.toml</code>），再執行 <code>codex mcp login</code>。</li>
-			<li>瀏覽器會開到本站：登入、選代理、按「允許連線」，授權結果直接交回你電腦上的 Codex。</li>
-		</ol>
 		<div class="ys-admin-note">
 			<ul class="ys-mcp-notes">
 				<li>選單名稱以各服務當下的畫面為準；方案限制（例如團隊版要由管理員新增）請看各服務的說明。</li>
@@ -118,7 +144,7 @@ $ys_mcp_json = wp_json_encode(
 	<div class="ysca-card__body">
 		<div class="ys-admin-table-frame">
 			<table class="ysca-table ys-admin-table--compact">
-				<thead><tr><th scope="col">工具包</th><th scope="col">說明</th><th scope="col">狀態</th></tr></thead>
+				<thead><tr><th scope="col">工具包</th><th scope="col">說明</th><th scope="col" data-ys-mcp-side>狀態</th></tr></thead>
 				<tbody>
 				<?php foreach ( (array) $ys_mcp['packs'] as $ys_mcp_pack ) : ?>
 					<tr>

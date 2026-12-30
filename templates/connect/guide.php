@@ -13,6 +13,8 @@ use YangSheep\MCP\Admin\YSConnectPage;
 use YangSheep\MCP\Policy\YSApprovalRules;
 
 defined( 'ABSPATH' ) || exit;
+
+YSAdminMenu::include_template( 'partials/starter-prompt.php', [ 'id' => 'ys-mcp-starter-guide' ] );
 ?>
 <section class="ysca-card">
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title">MCP 伺服器網址</h3><p class="ysca-card__sub">所有 AI 用戶端都連這個網址。</p></div></div>

@@ -71,6 +71,8 @@ $ys_mcp_gpt_note  = '圖上橘色圓圈的數字是步驟編號。ChatGPT 畫面
 		<?php endforeach; ?>
 	</div>
 
+	<p class="ysca-field__hint ys-mcp-guide__login" data-ys-mcp-guide-auth="oauth">網站有隱藏登入網址的話，用登入授權（OAuth）連線前，請先在同一個瀏覽器登入這個網站的後台。連線時看到要你先登入的提示或找不到頁面，登入後重新整理那一頁；還是不行就回到 AI 用戶端再按一次連線。</p>
+
 	<section class="ys-mcp-guide__panel" role="tabpanel" id="<?php echo esc_attr( $ys_mcp_gid . '-panel-chatgpt' ); ?>" aria-labelledby="<?php echo esc_attr( $ys_mcp_gid . '-tab-chatgpt' ); ?>" data-ys-mcp-guide-panel="chatgpt" tabindex="0">
 		<div class="ys-admin-stack" data-ys-mcp-guide-auth="oauth">
 			<h4 class="ysca-card__title">ChatGPT（OAuth，不用金鑰）</h4>

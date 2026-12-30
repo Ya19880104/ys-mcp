@@ -16,15 +16,15 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 <form data-ys-mcp-form="ys_mcp_settings_save">
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">紀錄與核准</h3></div></div>
-		<div class="ysca-card__body ys-admin-fields">
+		<div class="ysca-card__body ys-mcp-rows">
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-retention">稽核紀錄保留天數</label>
-				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-retention" name="audit_retention_days" min="1" max="3650" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['audit_retention_days'] ); ?>">
+				<input class="ysca-input" type="number" id="ys-mcp-retention" name="audit_retention_days" min="1" max="3650" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['audit_retention_days'] ); ?>">
 				<p class="ysca-field__hint">1～3650 天。每天清一次超過天數的稽核紀錄與已結束的核准單。</p>
 			</div>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-ttl">核准單有效時數</label>
-				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-ttl" name="approval_ttl_hours" min="1" max="168" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['approval_ttl_hours'] ); ?>">
+				<input class="ysca-input" type="number" id="ys-mcp-ttl" name="approval_ttl_hours" min="1" max="168" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['approval_ttl_hours'] ); ?>">
 				<p class="ysca-field__hint">1～168 小時。建單後這段時間內沒核准就過期；核准後重新計時，這段時間內沒被使用也過期。</p>
 			</div>
 		</div>
@@ -33,7 +33,7 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 	<?php $ys_mcp_updraft = \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::state(); ?>
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">破壞性操作前先備份（UpdraftPlus）</h3><p class="ysca-card__sub">AI 要做刪除、清空這類破壞性操作時，人按核准之後、真正執行之前，先用 UpdraftPlus 備份一次資料庫（只有資料庫），備份完成才執行；備份失敗或逾時就不執行，核准單會寫原因，可以按「重試備份」。遠端上傳照 UpdraftPlus 的設定。</p></div></div>
-		<div class="ysca-card__body ys-admin-fields">
+		<div class="ysca-card__body ys-mcp-rows">
 			<?php if ( 'active' === $ys_mcp_updraft ) : ?>
 				<?php
 				$ys_mcp_remote   = \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::configured_storage();
@@ -63,29 +63,27 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 				</div>
 			<?php endif; ?>
 			<input type="hidden" name="updraft_pre_backup" value="0">
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="updraft_pre_backup" value="1" <?php checked( (int) $ys_mcp_s['updraft_pre_backup'], 1 ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>執行破壞性操作前，先用 UpdraftPlus 備份資料庫</strong>只對要核准的破壞性工具（含「永遠要核准」的工具）作用；授權設成自動、不用核准的不會先備份。核准規則是「不用核准（直接執行）」的帳號，本來要核准的破壞性操作由系統代為核准，一樣先備份、完成才執行。核准單預覽會寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」，稽核紀錄會記下備份的工作 ID。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">執行破壞性操作前，先用 UpdraftPlus 備份資料庫</span>
+				<span class="ysca-toggle"><input type="checkbox" name="updraft_pre_backup" value="1" <?php checked( (int) $ys_mcp_s['updraft_pre_backup'], 1 ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">只對要核准的破壞性工具（含「永遠要核准」的工具）作用；授權設成自動、不用核准的不會先備份。核准規則是「不用核准（直接執行）」的帳號，本來要核准的破壞性操作由系統代為核准，一樣先備份、完成才執行。核准單預覽會寫「核准後會先備份資料庫（UpdraftPlus），完成後才執行。」，稽核紀錄會記下備份的工作 ID。</span>
 			</label>
 			<input type="hidden" name="updraft_pre_backup_always" value="0">
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="updraft_pre_backup_always" value="1" <?php checked( (int) $ys_mcp_s['updraft_pre_backup_always'], 1 ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>永遠要核准、但不是破壞性的操作，也先備份</strong>上面那個打開時才作用：關掉後，這些操作（例如建立使用者、寄重設密碼信、改網站設定）核准了就執行，不等備份；刪除、清空這類破壞性操作照樣先備份。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">永遠要核准、但不是破壞性的操作，也先備份</span>
+				<span class="ysca-toggle"><input type="checkbox" name="updraft_pre_backup_always" value="1" <?php checked( (int) $ys_mcp_s['updraft_pre_backup_always'], 1 ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">上面那個打開時才作用：關掉後，這些操作（例如建立使用者、寄重設密碼信、改網站設定）核准了就執行，不等備份；刪除、清空這類破壞性操作照樣先備份。</span>
 			</label>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-updraft-reuse">幾分鐘內不重複備份</label>
-				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-updraft-reuse" name="updraft_reuse_minutes" min="0" max="1440" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_reuse_minutes'] ); ?>">
+				<input class="ysca-input" type="number" id="ys-mcp-updraft-reuse" name="updraft_reuse_minutes" min="0" max="1440" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_reuse_minutes'] ); ?>">
 				<p class="ysca-field__hint">0～1440 分鐘。這段時間內已經有成功的資料庫備份（不管是誰觸發的）就引用那一次，核准單會寫明引用哪一次；這段時間裡的變動不在那份備份裡。執行時再從當下往回算一次，引用的備份超過這段時間就重新備份。0＝每次都重新備份。</p>
 			</div>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-updraft-timeout">備份逾時（分鐘）</label>
-				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-updraft-timeout" name="updraft_backup_timeout_minutes" min="5" max="240" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_backup_timeout_minutes'] ); ?>">
+				<input class="ysca-input" type="number" id="ys-mcp-updraft-timeout" name="updraft_backup_timeout_minutes" min="5" max="240" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['updraft_backup_timeout_minutes'] ); ?>">
 				<p class="ysca-field__hint">5～240 分鐘。備份超過這個時間還沒完成就算失敗、不執行；排隊等網站排程開始也最多等這麼久（至少 5 分鐘）。每次備份都會算進 UpdraftPlus 的保留份數，太舊的備份會被輪替掉。</p>
 			</div>
 		</div>
@@ -93,10 +91,10 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">允許的來源（Origin）</h3><p class="ysca-card__sub">桌面版與命令列的 AI 客戶端不會帶 Origin，不受影響。瀏覽器裡的客戶端會帶 Origin：預設只接受本站，其他網站的頁面不能用訪客的瀏覽器打這個端點（防 DNS rebinding）。</p></div></div>
-		<div class="ysca-card__body">
+		<div class="ysca-card__body ys-mcp-rows">
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-origins">額外允許的來源</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-origins" name="allowed_origins" rows="3" placeholder="https://example.com"><?php echo esc_textarea( (string) $ys_mcp_s['allowed_origins'] ); ?></textarea>
+				<textarea class="ysca-textarea" id="ys-mcp-origins" name="allowed_origins" rows="3" placeholder="https://example.com"><?php echo esc_textarea( (string) $ys_mcp_s['allowed_origins'] ); ?></textarea>
 				<p class="ysca-field__hint">一行一個，只填 scheme://網域[:埠]，其他部分會被拿掉。</p>
 			</div>
 		</div>
@@ -104,7 +102,7 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">OAuth 連線（claude.ai、ChatGPT）</h3><p class="ysca-card__sub">claude.ai 連接器與 ChatGPT 會先自動登記一個客戶端（動態註冊），再讓你登入、選代理後取得權杖。只接受 PKCE（S256）與 https 回呼網址（本機的 http://localhost、127.0.0.1 例外）。</p></div></div>
-		<div class="ysca-card__body">
+		<div class="ysca-card__body ys-mcp-rows">
 			<?php if ( ! $ys_mcp_oauth_ok ) : ?>
 				<div class="ys-admin-note ys-admin-note--warning">
 					<p>這兩項只有<?php echo esc_html( is_multisite() ? '超級管理員' : '具備完整管理員權限（' . implode( '、', \YangSheep\MCP\Database\YSSettings::PROTECTED_CAPS ) . '）的帳號' ); ?>能改：放寬回呼主機或打開動態註冊，等於讓外部網站能來要權杖。你的帳號只能看。</p>
@@ -112,16 +110,15 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 			<?php else : ?>
 				<input type="hidden" name="oauth_dcr_enabled" value="0">
 			<?php endif; ?>
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="oauth_dcr_enabled" value="1" <?php checked( (int) $ys_mcp_s['oauth_dcr_enabled'], 1 ); ?><?php disabled( ! $ys_mcp_oauth_ok ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>允許 AI 客戶端自動登記（動態客戶端註冊）</strong>關掉後新的客戶端無法登記，claude.ai 與 ChatGPT 就不能新增連線；已經連上的不受影響（要中斷請到代理頁撤銷）。只用代理金鑰的網站可以關掉。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">允許 AI 客戶端自動登記（動態客戶端註冊）</span>
+				<span class="ysca-toggle"><input type="checkbox" name="oauth_dcr_enabled" value="1" <?php checked( (int) $ys_mcp_s['oauth_dcr_enabled'], 1 ); ?><?php disabled( ! $ys_mcp_oauth_ok ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">關掉後新的客戶端無法登記，claude.ai 與 ChatGPT 就不能新增連線；已經連上的不受影響（要中斷請到代理頁撤銷）。只用代理金鑰的網站可以關掉。</span>
 			</label>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-redirect-hosts">允許的回呼主機</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-redirect-hosts" name="oauth_redirect_hosts" rows="3" placeholder="claude.ai&#10;chatgpt.com"<?php disabled( ! $ys_mcp_oauth_ok ); ?>><?php echo esc_textarea( (string) $ys_mcp_s['oauth_redirect_hosts'] ); ?></textarea>
+				<textarea class="ysca-textarea" id="ys-mcp-redirect-hosts" name="oauth_redirect_hosts" rows="3" placeholder="claude.ai&#10;chatgpt.com"<?php disabled( ! $ys_mcp_oauth_ok ); ?>><?php echo esc_textarea( (string) $ys_mcp_s['oauth_redirect_hosts'] ); ?></textarea>
 				<p class="ysca-field__hint">一行一個主機（例如 claude.ai），<code>*.example.com</code> 代表它底下的子網域（不含 example.com 本身）；貼整個網址也可以，只會留主機。有填時，清單以外的回呼主機不能登記、也不能授權；空白＝不限制。不管有沒有填，回呼主機不是 claude.ai、chatgpt.com、chat.openai.com 或本機（localhost、127.0.0.1、[::1]）時，同意頁都會顯示紅色警告，要使用者勾選「我確認信任這個網站」才能允許。</p>
 			</div>
 			<div class="ys-admin-note ys-admin-note--info">
@@ -133,26 +130,25 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">媒體上傳</h3><p class="ysca-card__sub">AI 用 media-upload（直接傳檔案）或 media-sideload（從網址下載）加進媒體庫的檔案。只收 WordPress 允許的檔案類型，並依檔案內容判斷類型（副檔名和內容不符就拒收）。</p></div></div>
-		<div class="ysca-card__body ys-admin-fields">
+		<div class="ysca-card__body ys-mcp-rows">
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-media-max">檔案大小上限（MB）</label>
-				<input class="ysca-input ys-admin-w-xs" type="number" id="ys-mcp-media-max" name="media_max_mb" min="1" max="1024" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['media_max_mb'] ); ?>">
+				<input class="ysca-input" type="number" id="ys-mcp-media-max" name="media_max_mb" min="1" max="1024" value="<?php echo esc_attr( (string) (int) $ys_mcp_s['media_max_mb'] ); ?>">
 				<p class="ysca-field__hint">1～1024；實際上限取這裡和伺服器上傳上限（目前 <?php echo esc_html( size_format( wp_max_upload_size() ) ); ?>）較小的那個。直接傳檔案還受 MCP 請求 1 MB 的限制（base64 後約 750 KB），大檔請用網址下載。</p>
 			</div>
 			<input type="hidden" name="media_allow_svg" value="0">
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="media_allow_svg" value="1" <?php checked( (int) $ys_mcp_s['media_allow_svg'], 1 ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>允許 AI 上傳 SVG</strong>SVG 可以夾帶程式碼，預設拒收。打開後每個 SVG 都先淨化（只留白名單裡的元素與屬性，拿掉 script、事件屬性、外部連結與外部載入），淨化不了的拒收。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">允許 AI 上傳 SVG</span>
+				<span class="ysca-toggle"><input type="checkbox" name="media_allow_svg" value="1" <?php checked( (int) $ys_mcp_s['media_allow_svg'], 1 ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">SVG 可以夾帶程式碼，預設拒收。打開後每個 SVG 都先淨化（只留白名單裡的元素與屬性，拿掉 script、事件屬性、外部連結與外部載入），淨化不了的拒收。</span>
 			</label>
 		</div>
 	</section>
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">寫入內容的 HTML</h3><p class="ysca-card__sub">AI 經 MCP 寫進文章、區塊、選單、說明等前台內容時，一律不收會執行程式或把訪客帶走的 HTML：on 開頭的事件屬性（onclick、onerror…）、script、iframe、object、embed、base、meta http-equiv、送到外站的表單，以及 javascript:、vbscript:、data:text/html 網址。不管綁定的帳號有沒有 unfiltered_html（不受 HTML 過濾的權限）都一樣；內容裡原本就有、這次沒動到的只提醒、不擋。</p></div></div>
-		<div class="ysca-card__body">
+		<div class="ysca-card__body ys-mcp-rows">
 			<?php if ( ! $ys_mcp_oauth_ok ) : ?>
 				<div class="ys-admin-note ys-admin-note--warning">
 					<p>這一項只有<?php echo esc_html( is_multisite() ? '超級管理員' : '具備完整管理員權限（' . implode( '、', \YangSheep\MCP\Database\YSSettings::PROTECTED_CAPS ) . '）的帳號' ); ?>能改。你的帳號只能看。</p>
@@ -160,12 +156,11 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 			<?php else : ?>
 				<input type="hidden" name="allow_raw_html" value="0">
 			<?php endif; ?>
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="allow_raw_html" value="1" <?php checked( (int) $ys_mcp_s['allow_raw_html'], 1 ); ?><?php disabled( ! $ys_mcp_oauth_ok ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>允許有 unfiltered_html 的帳號經 MCP 寫入原始 HTML</strong>預設關閉。打開後，綁定帳號有 unfiltered_html 時，post-create、post-update、block-insert、block-update 才收上面這類 HTML，而且每一次都要管理員核准（自動授權也一樣），核准單會用紅色列出不安全的地方。其他工具照樣拒收。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">允許有 unfiltered_html 的帳號經 MCP 寫入原始 HTML</span>
+				<span class="ysca-toggle"><input type="checkbox" name="allow_raw_html" value="1" <?php checked( (int) $ys_mcp_s['allow_raw_html'], 1 ); ?><?php disabled( ! $ys_mcp_oauth_ok ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">預設關閉。打開後，綁定帳號有 unfiltered_html 時，post-create、post-update、block-insert、block-update 才收上面這類 HTML，而且每一次都要管理員核准（自動授權也一樣），核准單會用紅色列出不安全的地方。其他工具照樣拒收。</span>
 			</label>
 			<div class="ys-admin-note ys-admin-note--warning">
 				<p><strong>打開之前請想清楚。</strong>AI 讀到的網頁、文件或留言可能藏著指示，誘導它把追蹤程式或釣魚表單寫進你的網站。只有在你要 AI 幫忙放自己的追蹤碼、嵌入碼，而且每次都會看核准單時才打開，用完建議關掉。</p>
@@ -175,25 +170,25 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">自建模組</h3><p class="ysca-card__sub">YS MCP 會自動找出這個站自己寫的模組：代稱 ys- 開頭、作者是 YANGSHEEP、網址指向本站或自家網域（不是 WordPress.org 的外掛），以及子主題。產品型外掛（YS CART、YS MENU、從 Hub 發佈的外掛）不算。這裡只是補充或排除，不用每站設定。</p></div></div>
-		<div class="ysca-card__body ys-admin-fields">
+		<div class="ysca-card__body ys-mcp-rows">
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-module-allow">模組白名單</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-module-allow" name="module_allowlist" rows="2" placeholder="acme-site-blocks"><?php echo esc_textarea( (string) $ys_mcp_s['module_allowlist'] ); ?></textarea>
+				<textarea class="ysca-textarea" id="ys-mcp-module-allow" name="module_allowlist" rows="2" placeholder="acme-site-blocks"><?php echo esc_textarea( (string) $ys_mcp_s['module_allowlist'] ); ?></textarea>
 				<p class="ysca-field__hint">一行一個外掛代稱（資料夾名）；佈景寫 <code>theme-佈景資料夾名</code>。沒被自動找到、但其實是這個站自己寫的外掛放這裡（可以蓋過產品型排除）。</p>
 			</div>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-module-block">模組黑名單</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-module-block" name="module_blocklist" rows="2"><?php echo esc_textarea( (string) $ys_mcp_s['module_blocklist'] ); ?></textarea>
+				<textarea class="ysca-textarea" id="ys-mcp-module-block" name="module_blocklist" rows="2"><?php echo esc_textarea( (string) $ys_mcp_s['module_blocklist'] ); ?></textarea>
 				<p class="ysca-field__hint">一行一個代稱。被誤判成模組、不想讓 AI 讀它的設定與資料表時放這裡。</p>
 			</div>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-module-domains">自家網域</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-module-domains" name="module_domains" rows="2" placeholder="example.com"><?php echo esc_textarea( (string) $ys_mcp_s['module_domains'] ); ?></textarea>
+				<textarea class="ysca-textarea" id="ys-mcp-module-domains" name="module_domains" rows="2" placeholder="example.com"><?php echo esc_textarea( (string) $ys_mcp_s['module_domains'] ); ?></textarea>
 				<p class="ysca-field__hint">一行一個主機（含子網域）。本站網址與 yangsheep.com.tw、yangsheep.art 已內建。</p>
 			</div>
 			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-module-authors">模組作者</label>
-				<textarea class="ysca-textarea ys-admin-w-md" id="ys-mcp-module-authors" name="module_authors" rows="2"><?php echo esc_textarea( (string) $ys_mcp_s['module_authors'] ); ?></textarea>
+				<textarea class="ysca-textarea" id="ys-mcp-module-authors" name="module_authors" rows="2"><?php echo esc_textarea( (string) $ys_mcp_s['module_authors'] ); ?></textarea>
 				<p class="ysca-field__hint">一行一個；外掛標頭的 Author 完全相同就算自建模組。含 YANGSHEEP 的作者已內建。</p>
 			</div>
 		</div>
@@ -201,28 +196,26 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">快速建立與精靈</h3><p class="ysca-card__sub">「快速建立」分頁可以一鍵建立最高權限或指定權限的 MCP，也可以用精靈建立只給 MCP 用的專用帳號（AI 助理）。不想讓其他管理員這樣做時關掉。</p></div></div>
-		<div class="ysca-card__body">
+		<div class="ysca-card__body ys-mcp-rows">
 			<input type="hidden" name="quick_create_enabled" value="0">
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="quick_create_enabled" value="1" <?php checked( (int) $ys_mcp_s['quick_create_enabled'], 1 ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>開放快速建立與專用帳號精靈</strong>關掉後「快速建立」分頁不出現，送出的請求也會被拒絕。已經建立的代理與專用帳號不受影響。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">開放快速建立與專用帳號精靈</span>
+				<span class="ysca-toggle"><input type="checkbox" name="quick_create_enabled" value="1" <?php checked( (int) $ys_mcp_s['quick_create_enabled'], 1 ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">關掉後「快速建立」分頁不出現，送出的請求也會被拒絕。已經建立的代理與專用帳號不受影響。</span>
 			</label>
 		</div>
 	</section>
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">單一入口模式</h3><p class="ysca-card__sub">外掛自己的 MCP 端點（例：Elementor 4.4 起的 /elementor/mcp）與 WordPress 能力 API 的執行端點，都能讓 AI 直接改網站，不經過 YS MCP 的逐工具授權、核准與稽核。打開後只留 YS MCP 一個入口；這些能力照樣可以在「授權」分頁授權給代理，經 YS MCP 使用。</p></div></div>
-		<div class="ysca-card__body">
+		<div class="ysca-card__body ys-mcp-rows">
 			<input type="hidden" name="single_entry" value="0">
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="single_entry" value="1" <?php checked( (int) $ys_mcp_s['single_entry'], 1 ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>只允許經 YS MCP 使用網站的能力</strong>預設關閉。打開後擋掉：其他 MCP 伺服器的端點（路徑有一段是 mcp，例：/elementor/mcp、/mcp/mcp-adapter-default-server）、MCP 代理（mcp-proxy、mcp-media-upload），以及 /wp-abilities/v1/abilities/…/run。能力清單與說明照常可讀，Elementor 的 MCP 開關不用關（關了 YS MCP 也拿不到 Elementor 的能力）。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">只允許經 YS MCP 使用網站的能力</span>
+				<span class="ysca-toggle"><input type="checkbox" name="single_entry" value="1" <?php checked( (int) $ys_mcp_s['single_entry'], 1 ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">預設關閉。打開後擋掉：其他 MCP 伺服器的端點（路徑有一段是 mcp，例：/elementor/mcp、/mcp/mcp-adapter-default-server）、MCP 代理（mcp-proxy、mcp-media-upload），以及 /wp-abilities/v1/abilities/…/run。能力清單與說明照常可讀，Elementor 的 MCP 開關不用關（關了 YS MCP 也拿不到 Elementor 的能力）。</span>
 			</label>
 			<div class="ys-admin-note ys-admin-note--warning">
 				<p><strong>打開後這些功能可能不能用：</strong>Elementor 編輯器裡的 Angie 與其他瀏覽器 AI 助理（它們經 mcp-proxy 或 /run 執行）；用 request-media-upload 上傳圖片（要改用 upload-media 給圖片網址，或 YS MCP 的媒體工具）；其他直接呼叫 /wp-abilities/…/run 的外掛或程式。另外由 WP-CLI 在主機上跑的 MCP（STDIO）不受這個開關影響。</p>
@@ -232,14 +225,13 @@ $ys_mcp_oauth_ok = \YangSheep\MCP\Database\YSSettings::can_change_protected( get
 
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div><h3 class="ysca-card__title">刪除外掛時</h3></div></div>
-		<div class="ysca-card__body">
+		<div class="ysca-card__body ys-mcp-rows">
 			<input type="hidden" name="purge_on_uninstall" value="0">
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle">
-					<input type="checkbox" name="purge_on_uninstall" value="1" <?php checked( (int) $ys_mcp_s['purge_on_uninstall'], 1 ); ?>>
-					<span class="slider"></span>
-				</span>
-				<span class="ys-admin-switch__text"><strong>刪除外掛時一併刪除所有資料</strong>代理、授權、核准單、稽核紀錄、OAuth 客戶端與權杖、設定全部刪除，無法復原。沒打開時資料表保留，重新安裝後可以繼續用（外掛刪除後端點不存在，金鑰也就無法使用）。</span>
+			<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+				<span class="ys-admin-onoff__name">刪除外掛時一併刪除所有資料</span>
+				<span class="ysca-toggle"><input type="checkbox" name="purge_on_uninstall" value="1" <?php checked( (int) $ys_mcp_s['purge_on_uninstall'], 1 ); ?>><span class="slider"></span></span>
+				<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+				<span class="ysca-field__hint">代理、授權、核准單、稽核紀錄、OAuth 客戶端與權杖、設定全部刪除，無法復原。沒打開時資料表保留，重新安裝後可以繼續用（外掛刪除後端點不存在，金鑰也就無法使用）。</span>
 			</label>
 		</div>
 	</section>

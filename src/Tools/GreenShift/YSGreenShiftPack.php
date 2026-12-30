@@ -94,7 +94,7 @@ final class YSGreenShiftPack extends YSAbstractPack {
 		return [
 			'site-info'       => [
 				'label'        => 'GreenShift 環境',
-				'description'  => '開工前先呼叫：GreenShift 版本、local CSS 輸出方式、斷點、全域類別數量（依前綴；撞到模組類別或保留前綴的 global_conflict_count、global_conflicts 與 global_conflict_note）、舊式全域類別（legacy_class_count、撞到模組的 legacy_conflicts 與 legacy_note：不是 class-upsert 管的條目，GreenShift 照樣輸出）、模組宣告的樣式類別數量與來源模組、模組的保留前綴（reserved_prefixes：這些開頭的類別由模組自己輸出，不要手寫或另外定義；寫入時 className、dynamicGClasses 用了這些開頭、又不是模組宣告的類別一律拒收，GreenShift 全域類別有同名的也一樣）、主題、調色盤來源、驗證模式。',
+				'description'  => '開工前先呼叫：GreenShift 版本、local CSS 輸出方式、斷點、全域類別數量（依前綴；撞到模組類別或保留前綴的 global_conflict_count、global_conflicts 與 global_conflict_note）、舊式全域類別（legacy_class_count、撞到模組的 legacy_conflicts 與 legacy_note：不是 class-upsert 管的條目，GreenShift 照樣輸出）、模組宣告的樣式類別數量與來源模組、模組的保留前綴（reserved_prefixes：這些開頭的類別由模組自己輸出，不要手寫或另外定義；寫入時 className、dynamicGClasses 用了這些開頭、又不是模組宣告的類別一律拒收，GreenShift 全域類別有同名的也一樣）、主題、調色盤來源、驗證模式、全域類別的命名法則（class_naming）。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => $empty,
@@ -103,7 +103,7 @@ final class YSGreenShiftPack extends YSAbstractPack {
 			],
 			'classes-list'    => [
 				'label'        => '列出可用類別',
-				'description'  => '寫任何區塊前先查：列出 GreenShift 全域類別（source=global，預設只列 ys- 開頭；標籤、重點樣式摘要；撞到模組類別或保留前綴的標 conflicts_with_module 與 warning）、舊式全域類別（source=global_legacy、readonly：名稱不是 upsert 前綴開頭或沒有 value 的條目，GreenShift 照樣輸出；撞到模組類別或保留前綴的標 conflicts_with_module 與 warning）與模組用 ys_mcp_register 宣告的樣式類別（source=module、readonly：說明、群組、parent 外層類別、modifiers 修飾類別、範例；樣式在模組自己的 CSS，不附 CSS、不能用 class-upsert 改），以及各模組的保留前綴（reserved_prefixes：這些開頭的類別只能用 source=module 列出的，全域類別裡有同名的也不行）。回傳的 hash 是 greenshift-class-upsert 的 expected_option_hash。',
+				'description'  => '寫任何區塊前先查：列出 GreenShift 全域類別（source=global；標籤、重點樣式摘要；撞到模組類別或保留前綴的標 conflicts_with_module 與 warning）、舊式全域類別（source=global_legacy、readonly：站上原本就有、不是 AI 建的，GreenShift 照樣輸出，沒撞到模組的可以引用、不能改；撞到模組類別或保留前綴的標 conflicts_with_module 與 warning）與模組用 ys_mcp_register 宣告的樣式類別（source=module、readonly：說明、群組、parent 外層類別、modifiers 修飾類別、範例；樣式在模組自己的 CSS，不附 CSS、不能用 class-upsert 改），以及各模組的保留前綴（reserved_prefixes：這些開頭的類別只能用 source=module 列出的，全域類別裡有同名的也不行）。回傳的 hash 是 greenshift-class-upsert 的 expected_option_hash。',
 				'risk'         => YSAbilityPolicy::RISK_READ,
 				'capability'   => 'edit_posts',
 				'input_schema' => [
@@ -111,7 +111,7 @@ final class YSGreenShiftPack extends YSAbstractPack {
 					'properties'           => [
 						'source'      => [ 'type' => 'string', 'enum' => [ 'all', 'global', 'global_legacy', 'module' ], 'description' => 'all（預設，全域類別在前、舊式全域類別其次、模組類別在後）、global（只列 class-upsert 管的全域類別）、global_legacy（只列舊式全域類別）或 module（只列模組類別）。' ],
 						'module'      => [ 'type' => 'string', 'description' => '只列這個模組代稱宣告的類別（不列全域類別與舊式全域類別）。' ],
-						'prefix'      => [ 'type' => 'string', 'description' => '全域類別名前綴，預設 ys-；空字串＝全部。預設值不套用到舊式全域類別；明確給的話也套用到舊式全域類別（比對 names）與模組類別。' ],
+						'prefix'      => [ 'type' => 'string', 'description' => '只列這個開頭的類別（舊式全域類別比對 names）；不給＝全部。' ],
 						'search'      => [ 'type' => 'string', 'description' => '關鍵字：全域類別比對名稱與 CSS；舊式全域類別比對 names、label 與 CSS；模組類別比對名稱、說明、群組、parent、modifiers。' ],
 						'tag'         => [ 'type' => 'string', 'description' => '只列這個標籤的全域類別（例 h2；給了就不列模組類別）。' ],
 						'include_css' => [ 'type' => 'boolean', 'description' => '是否附全域類別的完整 CSS（預設 false；模組類別一律不附）。' ],
@@ -132,7 +132,7 @@ final class YSGreenShiftPack extends YSAbstractPack {
 				'input_schema' => [
 					'type'                 => 'object',
 					'properties'           => [
-						'value'       => [ 'type' => 'string', 'description' => '類別名（例 ys-card）。' ],
+						'value'       => [ 'type' => 'string', 'description' => '類別名（例 lumo-card）。' ],
 						'with_usage'  => [ 'type' => 'boolean', 'description' => '是否查使用處（預設 true）。' ],
 						'usage_limit' => [ 'type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'description' => '使用處最多列幾筆（預設 50）。' ],
 					],
@@ -295,7 +295,7 @@ final class YSGreenShiftPack extends YSAbstractPack {
 			],
 			'class-upsert'    => [
 				'label'        => '新增或修改全域類別',
-				'description'  => '新增或修改 GreenShift 全域類別，全站所有用到它的頁面立即生效。名稱要用站上允許的前綴（預設 ys-），不能跟模組宣告的樣式類別（classes-list 的 source=module，含 modifiers）同名，也不能用模組的保留前綴（reserved_prefixes）開頭，也不能是模組前台 .css 裡的類別選擇器（class_in_module_css，例如模組 CSS 裡的 ys-sec：全站生效會蓋掉模組的樣式）。新增時 expected_class_hash 填 "new"；修改時填 greenshift-class-get 的 hash。不提供刪除與改名（改名＝新增一個再改頁面）。GreenShift 自己的類別清單 greenshift_global_classes 存在時一併依 value 換掉或補上（回應 global_classes_copy）。',
+				'description'  => '新增或修改 GreenShift 全域類別，全站所有用到它的頁面立即生效。名稱照站上既有的命名自己決定（命名法則見 site-info 的 class_naming：站台前綴-元件-部位，例 lumo-card-title；太通用的開頭例 card-、btn- 不收），不能跟站上原本就有的類別或模組宣告的樣式類別（classes-list 的 source=module，含 modifiers）同名，也不能用模組的保留前綴（reserved_prefixes）開頭，也不能是模組前台 .css 裡的類別選擇器（class_in_module_css，例如模組 CSS 裡的 ys-sec：全站生效會蓋掉模組的樣式）。新增時 expected_class_hash 填 "new"；修改時填 greenshift-class-get 的 hash。不提供刪除與改名（改名＝新增一個再改頁面）。GreenShift 自己的類別清單 greenshift_global_classes 存在時一併依 value 換掉或補上（回應 global_classes_copy）。',
 				// 1.4.0：不在「永遠要核准」（站主自己維護全站外觀）。寫入前沒有可以還原的快照、也沒有還原工具（只有核准單預覽看得到改之前的 CSS，
 				// 讀回失敗才自動換回），所以維持破壞性：新授權預設要核准，管理員可以改自動，本人依核准規則可以核准自己的單。
 				'risk'         => YSAbilityPolicy::RISK_DESTRUCTIVE,
@@ -303,7 +303,7 @@ final class YSGreenShiftPack extends YSAbstractPack {
 				'input_schema' => [
 					'type'                 => 'object',
 					'properties'           => [
-						'value'                => [ 'type' => 'string', 'description' => '類別名（例 ys-card-note）。' ],
+						'value'                => [ 'type' => 'string', 'description' => '類別名（例 lumo-card-note）。' ],
 						'css'                  => [ 'type' => 'string', 'description' => '主規則（只准 .value 開頭，可含 :hover 與 @media (max-width:…)）。' ],
 						'selectors'            => [
 							'type'  => 'array',

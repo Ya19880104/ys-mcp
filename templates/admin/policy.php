@@ -19,7 +19,7 @@ $ys_mcp_policy = $ys_mcp['policy'];
 $ys_mcp_edit   = $ys_mcp['edit'];
 ?>
 <?php if ( null !== $ys_mcp_edit ) : ?>
-	<p><a href="<?php echo esc_url( YSAdminMenu::url( 'policy' ) ); ?>">‹ 回到存取政策</a></p>
+	<p class="ys-mcp-back"><a href="<?php echo esc_url( YSAdminMenu::url( 'policy' ) ); ?>">‹ 回到存取政策</a></p>
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div>
 			<h3 class="ysca-card__title">權限上限：<?php echo esc_html( ( 'role' === $ys_mcp_edit['type'] ? '角色 ' : '使用者 ' ) . $ys_mcp_edit['label'] ); ?></h3>
@@ -57,35 +57,38 @@ $ys_mcp_edit   = $ys_mcp['edit'];
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title">可以用 MCP 的角色與使用者</h3><p class="ysca-card__sub">勾選的角色、指定的使用者才看得到「連線 AI 助理」選單、能建立自己的連線，綁給他們的代理才能用工具。拿掉後立即生效：選單消失、名下代理暫時一個工具都不能用（代理與授權保留，加回來就恢復）。新加入的預設上限是「唯讀」。</p></div></div>
 	<div class="ysca-card__body">
 		<form data-ys-mcp-form="ys_mcp_policy_allowed_save" data-ys-mcp-reload>
-			<fieldset class="ys-admin-chipset">
-				<legend class="ys-admin-chipset__legend">角色 <span class="ys-admin-chipset__count">可複選</span></legend>
-				<div class="ys-admin-chips">
-					<?php foreach ( $ys_mcp['roles'] as $ys_mcp_role => $ys_mcp_label ) : ?>
-						<label class="ys-admin-chip">
-							<input type="checkbox" name="roles[]" value="<?php echo esc_attr( (string) $ys_mcp_role ); ?>" <?php checked( isset( $ys_mcp_policy['roles'][ $ys_mcp_role ] ) ); ?>>
-							<span><?php echo esc_html( (string) $ys_mcp_label ); ?> <small>（<?php echo esc_html( (string) (int) ( $ys_mcp['role_counts'][ $ys_mcp_role ] ?? 0 ) ); ?> 人）</small></span>
-						</label>
-					<?php endforeach; ?>
+			<div class="ys-mcp-rows">
+				<div class="ys-mcp-row" role="group" aria-labelledby="ys-mcp-policy-roles">
+					<span class="ys-mcp-row__label" id="ys-mcp-policy-roles">角色</span>
+					<div class="ys-admin-chips">
+						<?php foreach ( $ys_mcp['roles'] as $ys_mcp_role => $ys_mcp_label ) : ?>
+							<label class="ys-admin-chip">
+								<input type="checkbox" name="roles[]" value="<?php echo esc_attr( (string) $ys_mcp_role ); ?>" <?php checked( isset( $ys_mcp_policy['roles'][ $ys_mcp_role ] ) ); ?>>
+								<span><?php echo esc_html( (string) $ys_mcp_label ); ?> <small>（<?php echo esc_html( (string) (int) ( $ys_mcp['role_counts'][ $ys_mcp_role ] ?? 0 ) ); ?> 人）</small></span>
+							</label>
+						<?php endforeach; ?>
+					</div>
+					<p class="ysca-field__hint">可複選</p>
 				</div>
-			</fieldset>
-
-			<fieldset class="ys-admin-chipset" data-ys-mcp-userpick>
-				<legend class="ys-admin-chipset__legend">指定使用者 <span class="ys-admin-chipset__count">角色以外再加的人；可以給比角色更大或更小的上限</span></legend>
-				<div class="ys-admin-chips" data-ys-mcp-userpick-chips>
-					<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_label ) : ?>
-						<label class="ys-admin-chip">
-							<input type="checkbox" name="users[]" value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>" checked>
-							<span><?php echo esc_html( (string) $ys_mcp_label ); ?></span>
-						</label>
-					<?php endforeach; ?>
+				<div class="ys-mcp-row" role="group" aria-labelledby="ys-mcp-policy-users" data-ys-mcp-userpick>
+					<span class="ys-mcp-row__label" id="ys-mcp-policy-users">指定使用者</span>
+					<div class="ys-admin-chips" data-ys-mcp-userpick-chips>
+						<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_label ) : ?>
+							<label class="ys-admin-chip">
+								<input type="checkbox" name="users[]" value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>" checked>
+								<span><?php echo esc_html( (string) $ys_mcp_label ); ?></span>
+							</label>
+						<?php endforeach; ?>
+					</div>
+					<p class="ysca-field__hint" data-ys-mcp-userpick-empty <?php echo [] === $ys_mcp['users'] ? '' : 'hidden'; ?>>還沒有指定使用者。</p>
+					<p class="ysca-field__hint">角色以外再加的人；可以給比角色更大或更小的上限</p>
+					<div class="ys-mcp-picker">
+						<label class="ysca-field__label" for="ys-mcp-user-q">加入使用者</label>
+						<input type="search" id="ys-mcp-user-q" class="ysca-input" placeholder="輸入登入名、顯示名稱或信箱" autocomplete="off" data-ys-mcp-userpick-q>
+						<ul class="ys-mcp-picker__results" data-ys-mcp-userpick-results role="listbox" aria-label="搜尋結果" hidden></ul>
+					</div>
 				</div>
-				<p class="ysca-field__hint" data-ys-mcp-userpick-empty <?php echo [] === $ys_mcp['users'] ? '' : 'hidden'; ?>>還沒有指定使用者。</p>
-				<div class="ys-mcp-picker">
-					<label class="ysca-field__label" for="ys-mcp-user-q">加入使用者</label>
-					<input type="search" id="ys-mcp-user-q" class="ysca-input ys-admin-w-md" placeholder="輸入登入名、顯示名稱或信箱" autocomplete="off" data-ys-mcp-userpick-q>
-					<ul class="ys-mcp-picker__results" data-ys-mcp-userpick-results role="listbox" aria-label="搜尋結果" hidden></ul>
-				</div>
-			</fieldset>
+			</div>
 
 			<div class="ys-admin-savebar">
 				<button type="submit" class="ysca-btn ysca-btn--primary">儲存</button>
@@ -108,7 +111,7 @@ $ys_mcp_edit   = $ys_mcp['edit'];
 							<th scope="col">對象</th>
 							<th scope="col">權限上限</th>
 							<th scope="col">核准規則</th>
-							<th scope="col"><span class="screen-reader-text">動作</span></th>
+							<th scope="col" data-ys-mcp-act>動作</th>
 						</tr>
 					</thead>
 					<tbody>

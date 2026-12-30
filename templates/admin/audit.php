@@ -37,45 +37,48 @@ $ys_mcp_viewer  = get_current_user_id();
 			<input type="hidden" name="page" value="<?php echo esc_attr( $ys_mcp_slug ); ?>">
 			<input type="hidden" name="tab" value="<?php echo esc_attr( $ys_mcp_tab ); ?>">
 			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-f-agent"><?php echo esc_html( $ys_mcp_own || $ys_mcp_console ? '連線' : '代理' ); ?></label>
-				<select class="ysca-select" id="ys-mcp-f-agent" name="agent_id">
-					<option value="0">全部</option>
-					<?php foreach ( $ys_mcp['agents'] as $ys_mcp_aid => $ys_mcp_aname ) : ?>
-						<option value="<?php echo esc_attr( (string) $ys_mcp_aid ); ?>" <?php selected( (int) $ys_mcp_f['agent_id'], (int) $ys_mcp_aid ); ?>><?php echo esc_html( $ys_mcp_aname ); ?></option>
-					<?php endforeach; ?>
-				</select>
-			</div>
-			<?php if ( isset( $ys_mcp['users'] ) && $ys_mcp_console ) : ?>
-				<div class="ysca-field">
-					<label class="ysca-field__label" for="ys-mcp-f-user">帳號</label>
-					<select class="ysca-select" id="ys-mcp-f-user" name="user_id">
-						<option value="0">全部</option>
-						<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_ulabel ) : ?>
-							<option value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>" <?php selected( (int) $ys_mcp_f['user_id'], (int) $ys_mcp_uid ); ?>><?php echo esc_html( (string) $ys_mcp_ulabel ); ?></option>
-						<?php endforeach; ?>
-					</select>
-				</div>
-			<?php endif; ?>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-f-result">結果</label>
-				<select class="ysca-select" id="ys-mcp-f-result" name="result">
-					<option value="">全部</option>
-					<?php foreach ( YSAuditRepository::RESULTS as $ys_mcp_key => $ys_mcp_label ) : ?>
-						<option value="<?php echo esc_attr( $ys_mcp_key ); ?>" <?php selected( $ys_mcp_f['result'], $ys_mcp_key ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
-					<?php endforeach; ?>
-				</select>
-			</div>
-			<div class="ysca-field">
 				<label class="ysca-field__label" for="ys-mcp-f-ability">工具</label>
 				<input class="ysca-input" type="search" id="ys-mcp-f-ability" name="ability" value="<?php echo esc_attr( $ys_mcp_f['ability'] ); ?>" placeholder="例：post-update">
 			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-f-from">從</label>
-				<input class="ysca-input" type="date" id="ys-mcp-f-from" name="from" value="<?php echo esc_attr( $ys_mcp_f['from'] ); ?>">
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-f-to">到</label>
-				<input class="ysca-input" type="date" id="ys-mcp-f-to" name="to" value="<?php echo esc_attr( $ys_mcp_f['to'] ); ?>">
+			<button type="button" class="ys-mcp-more ys-mcp-filterbar__toggle" data-ys-mcp-filter-toggle aria-expanded="false" aria-controls="ys-mcp-f-more">更多篩選條件</button>
+			<div class="ys-mcp-filterbar__more" id="ys-mcp-f-more">
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-f-agent"><?php echo esc_html( $ys_mcp_own || $ys_mcp_console ? '連線' : '代理' ); ?></label>
+					<select class="ysca-select" id="ys-mcp-f-agent" name="agent_id">
+						<option value="0">全部</option>
+						<?php foreach ( $ys_mcp['agents'] as $ys_mcp_aid => $ys_mcp_aname ) : ?>
+							<option value="<?php echo esc_attr( (string) $ys_mcp_aid ); ?>" <?php selected( (int) $ys_mcp_f['agent_id'], (int) $ys_mcp_aid ); ?>><?php echo esc_html( $ys_mcp_aname ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
+				<?php if ( isset( $ys_mcp['users'] ) && $ys_mcp_console ) : ?>
+					<div class="ysca-field">
+						<label class="ysca-field__label" for="ys-mcp-f-user">帳號</label>
+						<select class="ysca-select" id="ys-mcp-f-user" name="user_id">
+							<option value="0">全部</option>
+							<?php foreach ( $ys_mcp['users'] as $ys_mcp_uid => $ys_mcp_ulabel ) : ?>
+								<option value="<?php echo esc_attr( (string) $ys_mcp_uid ); ?>" <?php selected( (int) $ys_mcp_f['user_id'], (int) $ys_mcp_uid ); ?>><?php echo esc_html( (string) $ys_mcp_ulabel ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</div>
+				<?php endif; ?>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-f-result">結果</label>
+					<select class="ysca-select" id="ys-mcp-f-result" name="result">
+						<option value="">全部</option>
+						<?php foreach ( YSAuditRepository::RESULTS as $ys_mcp_key => $ys_mcp_label ) : ?>
+							<option value="<?php echo esc_attr( $ys_mcp_key ); ?>" <?php selected( $ys_mcp_f['result'], $ys_mcp_key ); ?>><?php echo esc_html( $ys_mcp_label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-f-from">從</label>
+					<input class="ysca-input" type="date" id="ys-mcp-f-from" name="from" value="<?php echo esc_attr( $ys_mcp_f['from'] ); ?>">
+				</div>
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-f-to">到</label>
+					<input class="ysca-input" type="date" id="ys-mcp-f-to" name="to" value="<?php echo esc_attr( $ys_mcp_f['to'] ); ?>">
+				</div>
 			</div>
 			<div class="ys-admin-actions">
 				<button type="submit" class="ysca-btn">篩選</button>
@@ -93,13 +96,13 @@ $ys_mcp_viewer  = get_current_user_id();
 			<p class="ysca-field__hint">沒有符合的紀錄。</p>
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
-				<table class="ysca-table ys-admin-table--compact ys-mcp-audit">
+				<table class="ysca-table ys-admin-table--compact ys-mcp-audit ys-mcp-brief">
 					<thead>
 						<tr>
 							<th scope="col" class="ys-mcp-nowrap">時間</th>
 							<th scope="col">代理</th>
-							<th scope="col" class="ys-mcp-col-tool">工具</th>
-							<th scope="col" class="ys-mcp-nowrap">結果</th>
+							<th scope="col" class="ys-mcp-col-tool" data-ys-mcp-keep>工具</th>
+							<th scope="col" class="ys-mcp-nowrap" data-ys-mcp-side>結果</th>
 							<th scope="col">說明</th>
 							<th scope="col" class="ys-mcp-nowrap">參數</th>
 						</tr>
@@ -108,7 +111,7 @@ $ys_mcp_viewer  = get_current_user_id();
 					<?php foreach ( $ys_mcp_rows as $ys_mcp_row ) : ?>
 						<?php $ys_mcp_user = get_userdata( (int) $ys_mcp_row['user_id'] ); ?>
 						<tr>
-							<td><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['created_at'] ) ); ?><br><small><?php echo esc_html( (string) $ys_mcp_row['ip'] ); ?><?php echo (int) $ys_mcp_row['duration_ms'] > 0 ? esc_html( ' · ' . (int) $ys_mcp_row['duration_ms'] . ' ms' ) : ''; ?></small></td>
+							<td class="ys-mcp-nowrap"><?php echo esc_html( YSAdminMenu::local_time( $ys_mcp_row['created_at'] ) ); ?><br><small><?php echo esc_html( (string) $ys_mcp_row['ip'] ); ?><?php echo (int) $ys_mcp_row['duration_ms'] > 0 ? esc_html( ' · ' . (int) $ys_mcp_row['duration_ms'] . ' ms' ) : ''; ?></small></td>
 							<td><?php echo esc_html( $ys_mcp['agents'][ (int) $ys_mcp_row['agent_id'] ] ?? '#' . (int) $ys_mcp_row['agent_id'] ); ?><br><small><?php echo esc_html( $ys_mcp_user ? $ys_mcp_user->user_login : '' ); ?></small></td>
 							<td><code class="ys-mcp-toolname"><?php echo YSApprovalPreview::esc_literal( '' !== (string) $ys_mcp_row['ability'] ? YSAbilityPolicy::tool_name( (string) $ys_mcp_row['ability'] ) : '—' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape（逐字顯示） ?></code></td>
 							<td>

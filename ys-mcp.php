@@ -3,7 +3,7 @@
  * Plugin Name: YS MCP
  * Plugin URI:  https://yangsheep.com.tw
  * Description: 站內 MCP 伺服器 — 讓 Claude、ChatGPT、Codex、Cursor 等 AI 客戶端透過代理金鑰或 OAuth 操作網站；預設什麼都不開，逐一授權工具、破壞性操作進核准佇列、每次呼叫寫稽核紀錄。
- * Version:     1.7.1
+ * Version:     1.7.2
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 /* ──────────────────────────────────────────────
  * 常數定義
  * ────────────────────────────────────────────── */
-define( 'YS_MCP_VERSION', '1.7.1' );
+define( 'YS_MCP_VERSION', '1.7.2' );
 define( 'YS_MCP_PLUGIN_FILE', __FILE__ );
 define( 'YS_MCP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_MCP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -124,6 +124,7 @@ add_action( 'remove_user_from_blog', [ \YangSheep\MCP\Agents\YSUserCleanup::clas
 add_action( 'after_password_reset', [ \YangSheep\MCP\Agents\YSPasswordWatcher::class, 'on_after_password_reset' ], 10, 1 );
 add_action( 'profile_update', [ \YangSheep\MCP\Agents\YSPasswordWatcher::class, 'on_profile_update' ], 10, 2 );
 add_action( 'wp_set_password', [ \YangSheep\MCP\Agents\YSPasswordWatcher::class, 'on_set_password' ], 10, 3 );
+add_action( 'ys_admin_menu_2fa_sessions_revoked', [ \YangSheep\MCP\Agents\YSPasswordWatcher::class, 'on_two_factor_sessions_revoked' ], 10, 1 );
 
 /* ──────────────────────────────────────────────
  * 存取政策（0.2.0-beta.2）：ys_mcp_connect 依政策動態給（不寫進角色）；帳號被刪時拿掉他的個人設定。

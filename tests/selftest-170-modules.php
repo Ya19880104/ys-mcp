@@ -3,8 +3,8 @@
  * YS MCP 1.7.0 自我測試：核准的地方照看畫面的人、個資字詞、訂單與會員表單遮個資、註冊失效不開放資料表、備份設定分開
  *
  * 用法：
- * - 本機（不用 WordPress）：php tests/selftest-170-rido.php
- * - 測試站：wp eval-file <外掛目錄>/tests/selftest-170-rido.php --user=<管理員>
+ * - 本機（不用 WordPress）：php tests/selftest-170-modules.php
+ * - 測試站：wp eval-file <外掛目錄>/tests/selftest-170-modules.php --user=<管理員>
  * 涵蓋：
  * A 連線說明、建立連線的彈窗、單一連線頁：開得了主控台核准的人寫「MCP 主控台 → 核准單」，其他人寫「連線 AI 助理 → 我的核准單」；
  *   依核准規則不能自己核准的人，寫明由網站管理員核准。
@@ -36,7 +36,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 	);
 }
-require_once __DIR__ . '/fixtures/rido-170-fakes.php';
+require_once __DIR__ . '/fixtures/modules-170-fakes.php';
 
 use YangSheep\MCP\Admin\YSAdminAjax;
 use YangSheep\MCP\Admin\YSAdminMenu;
@@ -66,7 +66,7 @@ use YangSheep\MCP\Tools\YSCart\YSCartOrderTools;
 use YangSheep\MCP\Tools\YSCart\YSCartPack;
 use YangSheep\MCP\Tools\YSCart\YSCartSettingsTools;
 
-$r_wp   = ! defined( 'YS_RIDO_NO_WP' );
+$r_wp   = ! defined( 'YS_FAKE170_NO_WP' );
 $r_root = dirname( __DIR__ );
 $r_fail = 0;
 $r_pass = 0;
@@ -142,7 +142,7 @@ $r_page = static function ( string $template, bool $console ) use ( $r_wp ): str
 	if ( $r_wp ) {
 		wp_set_current_user( $console ? $before : 0 );
 	} else {
-		$GLOBALS['ys_rido']['user'] = $console ? 1 : 2;
+		$GLOBALS['ys_fake170']['user'] = $console ? 1 : 2;
 	}
 	$data['guide'] = YSAdminMenu::guide_data(); // 說明頁的連結照看畫面的人。
 	ob_start();
@@ -153,7 +153,7 @@ $r_page = static function ( string $template, bool $console ) use ( $r_wp ): str
 		if ( $r_wp ) {
 			wp_set_current_user( $before );
 		} else {
-			$GLOBALS['ys_rido']['user'] = 1;
+			$GLOBALS['ys_fake170']['user'] = 1;
 		}
 	}
 	return $html;
@@ -427,9 +427,9 @@ if ( $r_wp ) {
 		'[B9] ACF 的欄位標題：跟欄名同一套（替身沒有商品這個類型，借會員的畫面；判斷的是同一行）',
 		static function () use ( $r_same, $r_wrong, $r_goods, $r_people ) {
 			$is = static function ( string $label ): bool {
-				$GLOBALS['ys_rido']['acf'] = [ [ 'key' => 'field_1', 'name' => 'f1', 'label' => $label, 'type' => 'text' ] ];
+				$GLOBALS['ys_fake170']['acf'] = [ [ 'key' => 'field_1', 'name' => 'f1', 'label' => $label, 'type' => 'text' ] ];
 				$fields                    = ( new YSAcfFieldProvider() )->fields( 'user', '' );
-				unset( $GLOBALS['ys_rido']['acf'] );
+				unset( $GLOBALS['ys_fake170']['acf'] );
 				return $fields[0]['pii'];
 			};
 			return $r_same(
@@ -529,7 +529,7 @@ if ( $r_wp ) {
 	};
 	$GLOBALS['wpdb']->rows['wp_ys_ec_orders']['88']   = $r_order;
 	$GLOBALS['wpdb']->rows['wp_ys_ec_customers']['7'] = [ 'id' => '7', 'birthday' => '1990-05-06' ];
-	$GLOBALS['ys_rido']['pages'] = [
+	$GLOBALS['ys_fake170']['pages'] = [
 		'action=view&id=88'  => '<html><body>'
 			. '<form method="post"><input type="hidden" name="change_status_order_id" value="88"><input type="hidden" name="expected_status" value="pending"><select name="new_status"><option value="pending" selected>待付款</option><option value="processing">處理中</option></select><button type="submit" name="go">更新</button></form>'
 			. '<form method="post"><input type="hidden" name="admin_note_order_id" value="88"><textarea name="admin_note"></textarea></form>'
@@ -612,7 +612,7 @@ if ( $r_wp ) {
 			}
 			$out['送出的那一步也擋']   = [ $r_code( YSCartOrderTools::update_customer( [ 'order_id' => 88, 'fields' => [ 'billing_name' => '王＊＊' ] ] ) ), 'ys_mcp_masked_value' ];
 			$out['核准單也不開']       = [ $r_code( YSCartOrderTools::preview_customer( [ 'order_id' => 88, 'fields' => [ 'billing_name' => '王＊＊' ] ] ) ), 'ys_mcp_masked_value' ];
-			$out['沒有送出任何表單']   = [ array_filter( $GLOBALS['ys_rido']['sent'] ?? [], static fn( array $one ): bool => 'GET' !== $one[0] ), [] ];
+			$out['沒有送出任何表單']   = [ array_filter( $GLOBALS['ys_fake170']['sent'] ?? [], static fn( array $one ): bool => 'GET' !== $one[0] ), [] ];
 			$out['真的內容']           = [ [ $order( [ 'billing_name' => '王大明', 'shipping_address' => '光復路 2 號 *請按電鈴' ] ), $who( [ 'birthday' => '1991-01-02', 'expected_birthday' => '1990-05-06' ] ), $who( [ 'birthday' => '' ] ) ], [ true, true, true ] ];
 			$out['生日真的不同才說不同'] = [ $r_code( $who( [ 'birthday' => '1991-01-02', 'expected_birthday' => '1980-01-01' ] ) ), 'ys_mcp_yscart_content_changed' ];
 			$GLOBALS['wpdb']->rows['wp_ys_ec_orders']['88']['shipping_address'] = '光復路 2 號 **請按電鈴**';
@@ -753,7 +753,7 @@ if ( $r_wp ) {
 				$_POST = $post;
 				try {
 					YSAdminAjax::settings_save();
-				} catch ( \YSRidoJson $e ) {
+				} catch ( \YSFake170Json $e ) {
 					return [ $e->ok, YSSettings::get( 'updraft_pre_backup' ), YSSettings::get( 'updraft_pre_backup_always' ) ];
 				} finally {
 					$_POST = [];
@@ -803,15 +803,15 @@ $r_try(
 /* ───────────── D 註冊失效時資料表不開放 ───────────── */
 
 echo "== D 模組資料表：永不開放、註冊失效 ==\n";
-/** 建一個暫時的模組外掛檔；include 它得到註冊用的回呼，怎麼註冊看 $GLOBALS['ys_rido_reg'][代稱]。$r_domain＝Text Domain（空的＝跟代稱一樣）。 */
+/** 建一個暫時的模組外掛檔；include 它得到註冊用的回呼，怎麼註冊看 $GLOBALS['ys_fake170_reg'][代稱]。$r_domain＝Text Domain（空的＝跟代稱一樣）。 */
 $r_plugin = static function ( string $r_slug, string $r_name, string $r_const, string $r_domain = '' ): void {
 	$r_domain = '' === $r_domain ? $r_slug : $r_domain;
 	mkdir( WP_PLUGIN_DIR . '/' . $r_slug );
 	file_put_contents(
 		WP_PLUGIN_DIR . '/' . $r_slug . '/' . $r_slug . '.php',
 		"<?php\n/*\nPlugin Name: {$r_name}\nText Domain: {$r_domain}\nVersion: 1.0\nAuthor: YANGSHEEP DESIGN\n*/\ndefined( '{$r_const}_VERSION' ) || define( '{$r_const}_VERSION', '1.0' );\n"
-		. "return static function ( \$registrar ): void {\n\t\$do = \$GLOBALS['ys_rido_reg']['{$r_slug}'];\n\tif ( 'throw' === \$do ) {\n\t\tthrow new \\RuntimeException( '讀不到自己的設定' );\n\t}\n"
-		. "\tif ( 'late' === \$do ) {\n\t\t\$GLOBALS['ys_rido_late'] = static function () use ( \$registrar ): void {\n\t\t\t\$registrar->module( '{$r_slug}', [ 'contract' => 1 ] );\n\t\t};\n\t\treturn;\n\t}\n\t\$registrar->module( \$do[0], \$do[1] );\n};\n"
+		. "return static function ( \$registrar ): void {\n\t\$do = \$GLOBALS['ys_fake170_reg']['{$r_slug}'];\n\tif ( 'throw' === \$do ) {\n\t\tthrow new \\RuntimeException( '讀不到自己的設定' );\n\t}\n"
+		. "\tif ( 'late' === \$do ) {\n\t\t\$GLOBALS['ys_fake170_late'] = static function () use ( \$registrar ): void {\n\t\t\t\$registrar->module( '{$r_slug}', [ 'contract' => 1 ] );\n\t\t};\n\t\treturn;\n\t}\n\t\$registrar->module( \$do[0], \$do[1] );\n};\n"
 	);
 };
 if ( $r_wp ) {
@@ -828,8 +828,8 @@ if ( $r_wp ) {
 	$r_clinic = static fn( array $more = [] ): array => [ 'ys-care-clinic', $more + [ 'contract' => 1, 'name' => '診所預約', 'prefixes' => [ 'ys_cc' ], 'tables' => [ 'ys_care_clinic_slots' => [] ] ] ];
 	/** 換一個請求：哪些外掛啟用、各自怎麼註冊（null＝沒有掛）。 */
 	$r_boot = static function ( array $reg ): void {
-		$GLOBALS['ys_rido_reg']      = $reg;
-		$GLOBALS['ys_rido']['active'] = array_map( static fn( string $slug ): string => "{$slug}/{$slug}.php", array_keys( $reg ) );
+		$GLOBALS['ys_fake170_reg']      = $reg;
+		$GLOBALS['ys_fake170']['active'] = array_map( static fn( string $slug ): string => "{$slug}/{$slug}.php", array_keys( $reg ) );
 		// 照護外掛只在要用時放進外掛資料夾：它裝著的話，診所的前綴 ys_care_clinic 會因為跟它的 ys_care 重疊而被拒收。
 		$folder = [ WP_CONTENT_DIR . '/off-ys-care', WP_PLUGIN_DIR . '/ys-care' ];
 		$on     = array_key_exists( 'ys-care', $reg );
@@ -845,7 +845,7 @@ if ( $r_wp ) {
 		YSSettings::flush_cache();
 		YSModuleRegistrations::reset( true );
 		YSModuleRegistry::reset();
-		foreach ( empty( $GLOBALS['ys_rido_quiet'] ) ? array_keys( $reg ) : [] as $slug ) {
+		foreach ( empty( $GLOBALS['ys_fake170_quiet'] ) ? array_keys( $reg ) : [] as $slug ) {
 			YSModuleRegistrations::module( $slug ); // 真的請求裡，內容模型與工具清單會問到。
 		}
 	};
@@ -902,7 +902,7 @@ if ( $r_wp ) {
 				}
 				$r_boot( [ 'ys-care-clinic' => $do ] );
 				if ( 'late' === $do ) {
-					$GLOBALS['ys_rido_late']();
+					$GLOBALS['ys_fake170_late']();
 				}
 				$no                  = YSModuleTableTools::query( [ 'module' => 'ys-care-clinic', 'table' => 'ys_care_clinic_slots' ] );
 				$out[ $what ]        = [ [ $r_tables( 'ys-care-clinic' ), $r_query( 'ys-care-clinic', 'ys_cc_notes' ), $r_query( 'ys-care-clinic', 'ys_care_clinic_patients' ) ], [ [], 'ys_mcp_module_registration_lost', 'ys_mcp_module_registration_lost' ] ];
@@ -989,7 +989,7 @@ if ( $r_wp ) {
 		$_POST = $post;
 		try {
 			YSAdminAjax::module_release();
-		} catch ( \YSRidoJson $done ) {
+		} catch ( \YSFake170Json $done ) {
 			return [ $done->ok, (string) ( $done->data['message'] ?? '' ) ];
 		} finally {
 			$_POST = [];
@@ -1028,9 +1028,9 @@ if ( $r_wp ) {
 			YSModuleMemory::note_connection(); // AI 連線也收到了：解除到這裡為止（後台收到不算，見 [G3]）。
 			$r_boot( [ 'ys-care-clinic' => null ] );
 			$out['再失效：又不開放']   = [ $r_tables( 'ys-care-clinic' ), [] ];
-			$GLOBALS['ys_rido']['caps'][1] = [];
+			$GLOBALS['ys_fake170']['caps'][1] = [];
 			$out['不是管理員不准']         = [ $r_ajax( [ 'module' => $id, 'step' => 'detect' ] )[0], false ];
-			$GLOBALS['ys_rido']['caps'][1] = [ 'manage_options' ];
+			$GLOBALS['ys_fake170']['caps'][1] = [ 'manage_options' ];
 			$r_boot( [ 'ys-care-clinic' => $closed ] );
 			$out['還在註冊的不能解除']     = [ [ $r_ajax( [ 'module' => $id, 'step' => 'detect' ] )[0], $r_tables( 'ys-care-clinic' ) ], [ false, [ 'ys_care_clinic_slots' ] ] ];
 			return $r_same( $out );
@@ -1188,10 +1188,10 @@ if ( $r_wp ) {
 			$r_boot( [ 'ys-care-clinic' => 'throw' ] );
 			[ $one, $profile, $guide ] = $read();
 			$out['失效']   = [ [ $r_has( (string) ( $one['registration_lost'] ?? '' ), [ '模組的註冊程式執行時出錯' ] ), $r_has( $profile, [ 'registration_lost', '模組工具先不能讀寫它的設定' ] ), $r_has( $guide, [ '註冊沒有生效' ] ), $one['counts']['tables'] ], [ true, true, true, 0 ] ];
-			$GLOBALS['ys_rido']['caps'][1] = [ 'edit_posts' ];
+			$GLOBALS['ys_fake170']['caps'][1] = [ 'edit_posts' ];
 			[ $one, $profile, $guide ] = $read();
 			$out['不是管理員不列'] = [ [ isset( $one['registration_lost'] ), $r_has( $profile, [ 'registration_lost' ] ), $r_has( $guide, [ '註冊沒有生效' ] ) ], [ false, false, false ] ];
-			$GLOBALS['ys_rido']['caps'][1] = [ 'manage_options' ];
+			$GLOBALS['ys_fake170']['caps'][1] = [ 'manage_options' ];
 			return $r_same( $out );
 		}
 	);
@@ -1222,7 +1222,7 @@ if ( $r_wp ) {
 	echo "== F 註冊失效時：工具的核准等級、設定 ==\n";
 	/** 放一個工具；執行回呼是那個外掛檔裡的函式（空字串＝不在任何模組裡）。 */
 	$r_tool = static function ( string $name, bool $read, string $slug ): void {
-		$GLOBALS['ys_rido']['abilities'][ $name ] = new \WP_Ability( $name, [ 'annotations' => [ 'readonly' => $read, 'destructive' => false ] ], '' === $slug ? 'strlen' : include WP_PLUGIN_DIR . "/{$slug}/{$slug}.php" );
+		$GLOBALS['ys_fake170']['abilities'][ $name ] = new \WP_Ability( $name, [ 'annotations' => [ 'readonly' => $read, 'destructive' => false ] ], '' === $slug ? 'strlen' : include WP_PLUGIN_DIR . "/{$slug}/{$slug}.php" );
 	};
 	$r_boot( [ 'ys-care-clinic' => null, 'ys-care' => null ] );
 	$r_tool( 'ys-care-clinic/patient-delete', false, 'ys-care-clinic' ); // 宣告 always。
@@ -1238,7 +1238,7 @@ if ( $r_wp ) {
 	 */
 	$r_level = static function (): array {
 		$out = [];
-		foreach ( $GLOBALS['ys_rido']['abilities'] as $name => $ability ) {
+		foreach ( $GLOBALS['ys_fake170']['abilities'] as $name => $ability ) {
 			$always = YSAbilityPolicy::is_always_approval( $ability );
 			$now    = [ $always, YSApprovalRules::admin_only_ability( $name ), YSAbilityPolicy::effective_mode( YSAbilityPolicy::risk( $ability ), 'auto', $always ), YSAbilityPolicy::sanitize_mode( $name, 'auto' ), YSAbilityPolicy::default_mode_for( $ability ) ];
 			$kind   = array_search( $now, [ 'always' => [ true, true, 'approval', 'approval', 'approval' ], 'approval' => [ false, false, 'auto', 'auto', 'approval' ], '' => [ false, false, 'auto', 'auto', 'auto' ] ], true );
@@ -1354,7 +1354,7 @@ if ( $r_wp ) {
 			foreach ( array_merge( $all, [ 'ys_care_theme' ] ) as $name ) {
 				add_option( $name, [ 'a' => 1 ] );
 			}
-			$GLOBALS['ys_rido']['settings'] = [ 'ys_care_clinic_rules' => [ 'type' => 'object' ] ]; // 照護的程式也寫了 register_setting 這一個。
+			$GLOBALS['ys_fake170']['settings'] = [ 'ys_care_clinic_rules' => [ 'type' => 'object' ] ]; // 照護的程式也寫了 register_setting 這一個。
 			$r_forget();
 			$r_boot( [ 'ys-care-clinic' => null, 'ys-care' => null ] );
 			$out['從來沒有註冊過：照名稱'] = [ [ $list( 'ys-care-clinic' ), $list( 'ys-care' ), $edit( 'ys_care_clinic_extra' ) ], [ $all, [ 'ys_care_clinic_rules', 'ys_care_theme' ], 'ys_mcp_module_option_changed' ] ];
@@ -1375,7 +1375,7 @@ if ( $r_wp ) {
 			foreach ( array_merge( $all, [ 'ys_care_theme' ] ) as $name ) {
 				delete_option( $name );
 			}
-			unset( $GLOBALS['ys_rido']['settings'] );
+			unset( $GLOBALS['ys_fake170']['settings'] );
 			return $r_same( $out );
 		}
 	);
@@ -1536,9 +1536,9 @@ if ( $r_wp ) {
 		static function () use ( $r_same, $r_forget, $r_reg_g, $r_boot, $r_row, $r_writes, $r_tables, $r_query ) {
 			$out  = [];
 			$ping = static function ( $do, string $broken = '' ) use ( $r_boot ): void {
-				$GLOBALS['ys_rido_quiet'] = true; // 這個請求只有 ping，沒有程式問到模組。
+				$GLOBALS['ys_fake170_quiet'] = true; // 這個請求只有 ping，沒有程式問到模組。
 				$r_boot( [ 'ys-care-clinic' => $do ] );
-				unset( $GLOBALS['ys_rido_quiet'] );
+				unset( $GLOBALS['ys_fake170_quiet'] );
 				$GLOBALS['wpdb']->broken = $broken;
 				YSMcpServer::dispatch( [ 'jsonrpc' => '2.0', 'id' => 7, 'method' => 'ping' ] );
 				$GLOBALS['wpdb']->broken = '';
@@ -1590,10 +1590,10 @@ $r_try(
 	'[D12] 用真的外掛檔、資料表、設定表走一次：自動偵測 → 註冊 → 出錯 → 沒有掛 → 改回自動偵測 → 清掉保留的限制（暫時的東西都刪掉）',
 	static function () use ( $r_same, $r_wp, $r_plugin, $r_code, $r_has, $r_root ) {
 		$db    = $GLOBALS['wpdb'];
-		$slug  = 'ysmcp03-rido-clinic';
+		$slug  = 'ysmcp03-fake-clinic';
 		$id    = 'plugin:' . $slug . '/';
 		$dir   = WP_PLUGIN_DIR . '/' . $slug;
-		$names = [ 'ysmcp03_rido_clinic_notes', 'ysmcp03_rido_clinic_slots' ];
+		$names = [ 'ysmcp03_fake_clinic_notes', 'ysmcp03_fake_clinic_slots' ];
 		$set   = YSTableMaker::table( 'settings' );
 		if ( file_exists( $dir ) ) {
 			return '暫時的外掛資料夾已經在了（上次沒有清乾淨？），請先看過再刪：' . $slug;
@@ -1603,7 +1603,7 @@ $r_try(
 		$active = static fn( $list ): array => array_merge( (array) $list, [ "{$slug}/{$slug}.php" ] );
 		$hook   = null;
 		$boot   = static function ( $do ) use ( &$hook, $slug ): void {
-			$GLOBALS['ys_rido_reg'][ $slug ] = $do;
+			$GLOBALS['ys_fake170_reg'][ $slug ] = $do;
 			remove_action( 'ys_mcp_register', $hook );
 			if ( null !== $do ) {
 				add_action( 'ys_mcp_register', $hook );
@@ -1613,7 +1613,7 @@ $r_try(
 			YSModuleRegistry::reset();
 			YSModuleRegistrations::module( $slug );
 		};
-		$opts   = [ 'ysmcp03_rido_clinic_rules', 'ysmcp03_rido_clinic_extra' ];
+		$opts   = [ 'ysmcp03_fake_clinic_rules', 'ysmcp03_fake_clinic_extra' ];
 		$level  = static fn(): string => YSModuleRegistrations::ability_approval( $slug . '/patient-delete' );
 		/** 設定：讀清單（回名稱或錯誤代碼）、改沒宣告過的那一個（錯誤代碼）。 */
 		$conf   = static function () use ( $slug, $opts, $r_code ): array {
@@ -1627,7 +1627,7 @@ $r_try(
 		];
 		$out    = [];
 		try {
-			$r_plugin( $slug, 'ysmcp03 測試診所', 'YSMCP03_RIDO_CLINIC' );
+			$r_plugin( $slug, 'ysmcp03 測試診所', 'YSMCP03_FAKE_CLINIC' );
 			$hook = include "{$dir}/{$slug}.php";
 			foreach ( $names as $name ) {
 				if ( $r_wp ) {
@@ -1648,7 +1648,7 @@ $r_try(
 			$boot( $reg );
 			$out['註冊']                   = [ [ $see(), $conf(), $level() ], [ [ [ $names[1] ], 'ys_mcp_table_closed', '' ], [ [ $opts[0] ], 'ys_mcp_module_option_not_owned' ], 'always' ] ];
 			$saved                         = json_decode( (string) ( $row()['setting_value'] ?? '' ), true )[ $id ] ?? [];
-			$out['存進設定表']             = [ [ $saved['slug'] ?? '', $saved['prefixes'] ?? [], $saved['closed'] ?? [], $saved['tools'] ?? null, $saved['released'] ?? null ], [ $slug, [ 'ysmcp03_rido_clinic' ], [ $names[0] ], [ $slug . '/patient-delete' => 'always' ], 0 ] ];
+			$out['存進設定表']             = [ [ $saved['slug'] ?? '', $saved['prefixes'] ?? [], $saved['closed'] ?? [], $saved['tools'] ?? null, $saved['released'] ?? null ], [ $slug, [ 'ysmcp03_fake_clinic' ], [ $names[0] ], [ $slug . '/patient-delete' => 'always' ], 0 ] ];
 			$lost                          = [ [ [], 'ys_mcp_module_registration_lost', 'ys_mcp_module_registration_lost' ], [ 'ys_mcp_module_registration_lost', 'ys_mcp_module_registration_lost' ], 'always' ];
 			$boot( 'throw' );
 			$out['回呼出錯']               = [ [ $see(), $conf(), $level() ], $lost ];

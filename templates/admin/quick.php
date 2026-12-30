@@ -1,6 +1,6 @@
 <?php
 /**
- * 系統設定：快速建立（最高權限 MCP、指定權限 MCP、專用帳號精靈）
+ * 系統設定：快速建立（指定權限 MCP、最高權限 MCP、專用帳號精靈）
  *
  * 三種都在伺服器端再驗：快速建立有沒有被關、manage_options、綁定帳號能不能管（can_bind）、精靈要 create_users。
  * 可以在「OAuth 與進階設定 → 快速建立與精靈」整個關掉，關掉後這個分頁不顯示、AJAX 一律拒絕。
@@ -20,39 +20,18 @@ $ys_mcp_me = (int) $ys_mcp['me'];
 <?php // 三種快速建立的金鑰都用同一個金鑰視窗顯示（金鑰只在 AJAX 回應裡，關掉視窗就清掉）。 ?>
 <?php YSAdminMenu::include_template( 'partials/key-modal.php', [ 'guide' => $ys_mcp['guide'], 'next_label' => '看這個代理的設定' ] ); ?>
 
-<section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title">最高權限 MCP</h3><p class="ysca-card__sub">綁定你自己的帳號，勾選網站上所有的工具。適合站長自己用 Claude Code 管網站。</p></div></div>
-	<div class="ysca-card__body">
-		<form class="ys-admin-stack ys-admin-stack--tight" data-ys-mcp-form="ys_mcp_quick_full" data-ys-mcp-keyform>
-			<div class="ys-admin-note ys-admin-note--error">
-				<p><strong>這個代理能用網站上所有的工具，權限等同你的管理員帳號。</strong></p>
-				<ul class="ys-mcp-notes">
-					<li>金鑰外洩等於管理員帳號外洩：請只放在你自己的電腦，不要貼到聊天室或共用文件。</li>
-					<li>破壞性工具（刪除、改設定、退款等）預設要核准；可以在代理頁改成自動，但不建議。</li>
-					<li>你的權限上限不是「全部」時，會替你加一筆個人設定「全部」。</li>
-				</ul>
-			</div>
-			<div class="ysca-field">
-				<label class="ysca-field__label" for="ys-mcp-q-full-name">名稱</label>
-				<input class="ysca-input ys-admin-w-md" type="text" id="ys-mcp-q-full-name" name="name" maxlength="191" placeholder="AI 助理（最高權限）">
-			</div>
-			<label class="ys-admin-check">
-				<input type="checkbox" name="confirm" value="1" required>
-				<span>我了解這個代理能用網站上所有的工具，金鑰要當管理員密碼保管。</span>
-			</label>
-			<div class="ys-admin-actions">
-				<button type="submit" class="ysca-btn ysca-btn--danger">建立最高權限 MCP</button>
-				<span class="ys-mcp-status" data-ys-mcp-status role="status" aria-live="polite"></span>
-			</div>
-		</form>
-	</div>
-</section>
+<?php // 1.7.2：一次看一種；沒有 JavaScript 時三種都列出來。 ?>
+<div class="ysca-segmented ys-mcp-parts" role="tablist" aria-label="建立方式" data-ys-mcp-parts hidden>
+	<?php foreach ( [ 'scoped' => '指定權限 MCP', 'full' => '最高權限 MCP', 'wizard' => '專用帳號精靈' ] as $ys_mcp_part => $ys_mcp_label ) : ?>
+		<button type="button" class="ysca-segmented__item" role="tab" id="<?php echo esc_attr( 'ys-mcp-tab-' . $ys_mcp_part ); ?>" aria-controls="<?php echo esc_attr( 'ys-mcp-part-' . $ys_mcp_part ); ?>" data-ys-mcp-part-tab="<?php echo esc_attr( $ys_mcp_part ); ?>"><?php echo esc_html( $ys_mcp_label ); ?></button>
+	<?php endforeach; ?>
+</div>
 
-<section class="ysca-card">
+<section class="ysca-card" id="ys-mcp-part-scoped" role="tabpanel" aria-labelledby="ys-mcp-tab-scoped" data-ys-mcp-part="scoped">
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title">指定權限 MCP</h3><p class="ysca-card__sub">選預設組合或逐一勾工具，綁你自己或另一個帳號。綁定帳號本身沒有權限的工具不會授權（建立後會告訴你跳過幾個）。</p></div></div>
 	<div class="ysca-card__body">
 		<form class="ys-admin-stack ys-admin-stack--tight" data-ys-mcp-form="ys_mcp_quick_scoped" data-ys-mcp-keyform>
-			<div class="ys-admin-grid-2">
+			<div class="ys-mcp-rows">
 				<div class="ysca-field">
 					<label class="ysca-field__label" for="ys-mcp-q-scoped-name">名稱</label>
 					<input class="ysca-input" type="text" id="ys-mcp-q-scoped-name" name="name" maxlength="191" placeholder="AI 助理（指定權限）">
@@ -84,11 +63,15 @@ $ys_mcp_me = (int) $ys_mcp['me'];
 				]
 			);
 			?>
-			<input type="hidden" name="add_policy" value="0">
-			<label class="ys-admin-switch">
-				<span class="ysca-toggle"><input type="checkbox" name="add_policy" value="1" checked><span class="slider"></span></span>
-				<span class="ys-admin-switch__text"><strong>把這個範圍加進綁定帳號的權限上限</strong>綁定帳號不在存取政策裡、或上限比這個範圍小時，替他加一筆個人設定（和原本的取聯集）。不加的話，超出上限的工具代理看不到。</span>
-			</label>
+			<div class="ys-mcp-rows">
+				<input type="hidden" name="add_policy" value="0">
+				<label class="ys-admin-onoff ys-mcp-row ys-mcp-row--switch">
+					<span class="ys-admin-onoff__name">把這個範圍加進綁定帳號的權限上限</span>
+					<span class="ysca-toggle"><input type="checkbox" name="add_policy" value="1" checked><span class="slider"></span></span>
+					<span class="ys-admin-onoff__state" aria-hidden="true"><span class="ys-admin-onoff__on">開啟</span><span class="ys-admin-onoff__off">關閉</span></span>
+					<span class="ysca-field__hint">綁定帳號不在存取政策裡、或上限比這個範圍小時，替他加一筆個人設定（和原本的取聯集）。不加的話，超出上限的工具代理看不到。</span>
+				</label>
+			</div>
 			<div class="ys-admin-actions">
 				<button type="submit" class="ysca-btn ysca-btn--primary">建立指定權限 MCP</button>
 				<span class="ys-mcp-status" data-ys-mcp-status role="status" aria-live="polite"></span>
@@ -97,7 +80,37 @@ $ys_mcp_me = (int) $ys_mcp['me'];
 	</div>
 </section>
 
-<section class="ysca-card">
+<section class="ysca-card" id="ys-mcp-part-full" role="tabpanel" aria-labelledby="ys-mcp-tab-full" data-ys-mcp-part="full">
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title">最高權限 MCP</h3><p class="ysca-card__sub">綁定你自己的帳號，勾選網站上所有的工具。適合站長自己用 Claude Code 管網站。</p></div></div>
+	<div class="ysca-card__body">
+		<form class="ys-admin-stack ys-admin-stack--tight" data-ys-mcp-form="ys_mcp_quick_full" data-ys-mcp-keyform>
+			<div class="ys-admin-note">
+				<p><strong>這個代理能用網站上所有的工具，權限等同你的管理員帳號。</strong></p>
+				<ul class="ys-mcp-notes">
+					<li>金鑰外洩等於管理員帳號外洩：請只放在你自己的電腦，不要貼到聊天室或共用文件。</li>
+					<li>破壞性工具（刪除、改設定、退款等）預設要核准；可以在代理頁改成自動，但不建議。</li>
+					<li>你的權限上限不是「全部」時，會替你加一筆個人設定「全部」。</li>
+				</ul>
+			</div>
+			<div class="ys-mcp-rows">
+				<div class="ysca-field">
+					<label class="ysca-field__label" for="ys-mcp-q-full-name">名稱</label>
+					<input class="ysca-input" type="text" id="ys-mcp-q-full-name" name="name" maxlength="191" placeholder="AI 助理（最高權限）">
+				</div>
+			</div>
+			<label class="ys-admin-check">
+				<input type="checkbox" name="confirm" value="1" required>
+				<span>我了解這個代理能用網站上所有的工具，金鑰要當管理員密碼保管。</span>
+			</label>
+			<div class="ys-admin-actions">
+				<button type="submit" class="ysca-btn ysca-btn--primary">建立最高權限 MCP</button>
+				<span class="ys-mcp-status" data-ys-mcp-status role="status" aria-live="polite"></span>
+			</div>
+		</form>
+	</div>
+</section>
+
+<section class="ysca-card" id="ys-mcp-part-wizard" role="tabpanel" aria-labelledby="ys-mcp-tab-wizard" data-ys-mcp-part="wizard">
 	<div class="ysca-card__head"><div><h3 class="ysca-card__title">專用帳號精靈</h3><p class="ysca-card__sub">替 AI 建一個專用的 WordPress 帳號，只給它剛好夠用的權限，AI 寫的內容作者會是這個帳號，稽核也分得清楚。帳號不能登入後台、不能重設密碼。</p></div></div>
 	<div class="ysca-card__body">
 		<?php if ( empty( $ys_mcp['can_users'] ) ) : ?>

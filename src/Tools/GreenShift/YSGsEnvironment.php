@@ -323,34 +323,18 @@ final class YSGsEnvironment {
 	}
 
 	/**
-	 * 這個全域類別名是不是 class-upsert 管的（0.3.0-beta.7）：以 upsert 前綴（class_prefixes()，預設 ys-）開頭。
-	 *
-	 * @param string        $value    類別名。
-	 * @param string[]|null $prefixes class_prefixes()；不給＝現算。
-	 */
-	public static function is_managed_value( string $value, ?array $prefixes = null ): bool {
-		foreach ( $prefixes ?? self::class_prefixes() as $prefix ) {
-			if ( '' !== (string) $prefix && 0 === strpos( $value, (string) $prefix ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * class-upsert 管的全域類別（0.3.0-beta.7；classes-list 的 source=global）：有 value、以 upsert 前綴開頭。
+	 * class-upsert 管的全域類別（0.3.0-beta.7；classes-list 的 source=global）：有 value、YSGsClassNames::is_managed()。
 	 *
 	 * @param array<string, mixed>|null $settings option（null＝自己讀）。
 	 * @return array<int, array<string, mixed>>
 	 */
 	public static function managed_classes( ?array $settings = null ): array {
-		$prefixes = self::class_prefixes();
-		return array_values( array_filter( self::global_classes( $settings ), static fn( array $c ): bool => self::is_managed_value( (string) $c['value'], $prefixes ) ) );
+		return array_values( array_filter( self::global_classes( $settings ), static fn( array $c ): bool => YSGsClassNames::is_managed( (string) $c['value'] ) ) );
 	}
 
 	/**
 	 * 舊式全域類別（0.3.0-beta.7；classes-list 的 source=global_legacy）：gspb_global_settings['global_classes'] 裡 class-upsert 不管的條目——
-	 * 名稱不是 upsert 前綴開頭（例 GreenShift 介面或早期建置建的 acme-scope），或沒有 value、只有 CSS。
+	 * 不是 ys- 開頭、也不是經 class-upsert 新增的（例 GreenShift 介面或早期建置建的 acme-scope），或沒有 value、只有 CSS。
 	 * GreenShift 13.2.4 前台（init.php gspb_global_assets，沒開 enable_head_inline 時）把每個條目的 css 與 selectors[].css 全部串進
 	 * greenshift-global-css，不看 value；開了 enable_head_inline 時（helper.php）只輸出區塊 className 用到的（照 value 比對）。
 	 * names：value 加上 CSS 裡每條規則的主類別（YSGsCssParser::classes_in_css）。conflicts：名稱是模組宣告的類別（module_class）
@@ -362,7 +346,6 @@ final class YSGsEnvironment {
 	public static function legacy_classes( ?array $settings = null ): array {
 		$settings = $settings ?? self::settings();
 		$classes  = isset( $settings['global_classes'] ) && is_array( $settings['global_classes'] ) ? $settings['global_classes'] : [];
-		$prefixes = self::class_prefixes();
 		$rows     = [];
 		$ctx      = null;
 		foreach ( $classes as $entry ) {
@@ -370,7 +353,7 @@ final class YSGsEnvironment {
 				continue;
 			}
 			$row = self::entry_names( $entry );
-			if ( null !== $row['value'] && self::is_managed_value( $row['value'], $prefixes ) ) {
+			if ( null !== $row['value'] && YSGsClassNames::is_managed( $row['value'] ) ) {
 				continue;
 			}
 			if ( null === $row['value'] && '' === trim( $row['css'] ) ) {
@@ -466,21 +449,6 @@ final class YSGsEnvironment {
 			}
 		}
 		return $conflicts;
-	}
-
-	/**
-	 * class-upsert 允許的全域類別名前綴。
-	 *
-	 * @return string[]
-	 */
-	public static function class_prefixes(): array {
-		/**
-		 * greenshift-class-upsert 允許的全域類別名前綴（預設只有 ys-）。
-		 *
-		 * @param string[] $prefixes 前綴。
-		 */
-		$prefixes = (array) apply_filters( 'ys_mcp_greenshift_class_prefixes', [ 'ys-' ] );
-		return array_values( array_filter( $prefixes, static fn( $p ): bool => is_string( $p ) && 1 === preg_match( '/^[a-z][a-z0-9-]*$/', $p ) ) );
 	}
 
 	/**
