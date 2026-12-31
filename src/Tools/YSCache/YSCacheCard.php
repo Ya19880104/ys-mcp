@@ -9,6 +9,7 @@
 
 namespace YangSheep\MCP\Tools\YSCache;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Tools\YSCart\YSCartSettingsFields;
 
 defined( 'ABSPATH' ) || exit;
@@ -34,20 +35,23 @@ final class YSCacheCard {
 				'value' => self::change( $m, $new ),
 				'tone'  => 'warning',
 			];
-			$hints[] = $m['label'] . '：' . $m['hint'];
+			$hints[] = sprintf( /* translators: 1: 名稱 2: 內容 */ __( '%1$s：%2$s', 'ys-mcp' ), $m['label'], YSCacheTexts::of( $m['hint'] ) );
 		}
 		$labels             = array_column( $rows, 'label' );
 		[ $clears, $notes ] = self::clearing( $plan );
 		$lost = array_filter( $plan['also'], static fn( array $m ): bool => $m['lost'] );
 		$else = array_diff_key( $plan['also'], $lost );
 		if ( [] !== $lost ) {
-			$clears[] = '存完這幾格的內容會不見：' . YSCacheChecks::listed( $lost ) . '。這幾格是 YS MCP 不認得的，或這一版 YS CACHE 沒有的，不是這次要改的；還要用的話請先不要核准。';
+			$clears[] = sprintf( /* translators: %s: 幾格的名稱 */ __( '存完這幾格的內容會不見：%s。這幾格是 YS MCP 不認得的，或這一版 YS CACHE 沒有的，不是這次要改的；還要用的話請先不要核准。', 'ys-mcp' ), YSCacheChecks::listed( $lost ) );
 		}
 		if ( [] !== $else ) {
-			$notes[] = '存的時候 YS CACHE 會自己補上、換掉或拿掉這幾格，不是這次要改的：' . YSCacheChecks::listed( $else ) . '。';
+			$notes[] = sprintf( /* translators: %s: 幾格的名稱 */ __( '存的時候 YS CACHE 會自己補上、換掉或拿掉這幾格，不是這次要改的：%s。', 'ys-mcp' ), YSCacheChecks::listed( $else ) );
 		}
+		$first = implode( __( '、', 'ys-mcp' ), array_slice( $labels, 0, 4 ) );
 		return [
-			'summary'  => '修改 YS CACHE 設定：' . implode( '、', array_slice( $labels, 0, 4 ) ) . ( count( $labels ) > 4 ? ' 等 ' . count( $labels ) . ' 項' : '' ),
+			'summary'  => count( $labels ) > 4
+				? sprintf( /* translators: 1: 前幾項的名稱 2: 一共幾項 */ __( '修改 YS CACHE 設定：%1$s 等 %2$d 項', 'ys-mcp' ), $first, count( $labels ) )
+				: sprintf( /* translators: %s: 設定的名稱 */ __( '修改 YS CACHE 設定：%s', 'ys-mcp' ), $first ),
 			'rows'     => $rows,
 			'warnings' => array_merge( self::effects( $plan ), $clears ),
 			'notes'    => array_merge( $notes, count( $hints ) <= self::MAX_HINTS ? $hints : [] ),
@@ -65,15 +69,20 @@ final class YSCacheCard {
 			return self::text( $m, $m['value'] ) . ' → ' . self::text( $m, $new );
 		}
 		if ( '' === $m['value'] ) {
-			return '（空白） →' . self::block( YSCacheInput::lines( $new ), ' ' );
+			return __( '（空白）', 'ys-mcp' ) . ' →' . self::block( YSCacheInput::lines( $new ), ' ' );
 		}
 		if ( '' === $new ) {
 			$old = YSCacheInput::lines( $m['value'] );
-			return implode( "\n", $old ) . ( count( $old ) > 1 ? "\n" : ' ' ) . '→ （空白）';
+			return implode( "\n", $old ) . ( count( $old ) > 1 ? "\n" : ' ' ) . '→ ' . __( '（空白）', 'ys-mcp' );
 		}
 		[ $less, $more ] = YSCacheChecks::line_changes( $m['value'], $new );
-		$out             = array_filter( [ [] === $more ? '' : '多出：' . self::block( $more ), [] === $less ? '' : '少掉：' . self::block( $less ) ] );
-		return [] === $out ? '只換了順序。' : implode( "\n", $out );
+		$out             = array_filter(
+			[
+				[] === $more ? '' : sprintf( /* translators: %s: 多出的內容 */ __( '多出：%s', 'ys-mcp' ), self::block( $more ) ),
+				[] === $less ? '' : sprintf( /* translators: %s: 少掉的內容 */ __( '少掉：%s', 'ys-mcp' ), self::block( $less ) ),
+			]
+		);
+		return [] === $out ? __( '只換了順序。', 'ys-mcp' ) : implode( "\n", $out );
 	}
 
 	/**
@@ -98,10 +107,26 @@ final class YSCacheCard {
 		}
 		$text = YSCartSettingsFields::text( $m, $value );
 		if ( 'number' === $m['kind'] ) {
-			$time  = '秒' === $m['unit'] ? YSCacheFields::duration( $value ) : '';
-			$text .= ' ' . $m['unit'] . ( '' !== $time ? "（{$time}）" : '' );
+			$time = '秒' === $m['unit'] ? YSCacheFields::duration( $value ) : '';
+			$text = self::with_unit( $text, $m['unit'] );
+			$text = '' !== $time ? sprintf( /* translators: 1: 秒數 2: 換算成幾小時幾分鐘 */ __( '%1$s（%2$s）', 'ys-mcp' ), $text, $time ) : $text;
 		}
-		return '' === $text ? '（空白）' : $text;
+		return '' === $text ? __( '（空白）', 'ys-mcp' ) : $text;
+	}
+
+	/**
+	 * 數字加單位（1.8.0：清單裡的單位是中文，在這裡換成目前畫面的語言）。
+	 *
+	 * @param string $text 數字。
+	 * @param string $unit 清單的 unit。
+	 */
+	private static function with_unit( string $text, string $unit ): string {
+		$known = [
+			'秒' => /* translators: %s: 數字 */ __( '%s 秒', 'ys-mcp' ),
+			'頁' => YSAdminUi::pick( /* translators: %s: 數字 */ __( '%s 頁|每分鐘', 'ys-mcp' ) ),
+			'點' => /* translators: %s: 幾點（0～23） */ __( '%s 點', 'ys-mcp' ),
+		];
+		return isset( $known[ $unit ] ) ? sprintf( $known[ $unit ], $text ) : $text . ' ' . $unit;
 	}
 
 	/**
@@ -113,10 +138,10 @@ final class YSCacheCard {
 	private static function clearing( array $plan ): array {
 		$settings = $plan['site']['settings'];
 		$owner    = YSCacheEnv::page_cache( $settings );
-		$blocked  = isset( $owner['blocked_by'] ) ? [ '現在網站的頁面快取不是 YS CACHE 在做：' . $owner['blocked_by'] ] : [];
+		$blocked  = isset( $owner['blocked_by'] ) ? [ sprintf( /* translators: %s: YS CACHE 自己的說明 */ __( '現在網站的頁面快取不是 YS CACHE 在做：%s', 'ys-mcp' ), $owner['blocked_by'] ) ] : [];
 		$clears   = array_filter( array_intersect_key( $plan['fields'], $plan['changes'] ), static fn( array $m ): bool => ! $m['keep'] );
 		if ( [] === $clears ) {
-			return [ [], array_merge( [ '存好的頁面快取會留著，不會清掉。' ], $blocked ) ];
+			return [ [], array_merge( [ __( '存好的頁面快取會留著，不會清掉。', 'ys-mcp' ) ], $blocked ) ];
 		}
 		if ( 'off' === $owner['managed_by'] ) {
 			return [ [], $blocked ];
@@ -124,9 +149,13 @@ final class YSCacheCard {
 		$outer = array_filter( array_keys( $clears ), static fn( $name ): bool => ! empty( YSCacheCatalog::def( (string) $name )['outer'] ) );
 		$auto  = $plan['changes']['auto_purge'] ?? ! empty( $settings['auto_purge'] );
 		$also  = self::has_outer_cache( $settings ) && ( [] !== $outer || 'ys-cache' !== $owner['managed_by'] );
-		$say   = [ '存好後，整站的頁面快取會清掉' . ( $also && $auto ? '，伺服器與 CDN 的快取也會一起清' : '' ) . '。重新產生之前，網站可能暫時變慢。' ];
+		$say   = [
+			$also && $auto
+				? __( '存好後，整站的頁面快取會清掉，伺服器與 CDN 的快取也會一起清。重新產生之前，網站可能暫時變慢。', 'ys-mcp' )
+				: __( '存好後，整站的頁面快取會清掉。重新產生之前，網站可能暫時變慢。', 'ys-mcp' ),
+		];
 		if ( $also && ! $auto ) {
-			$say[] = '「自動清除」是關的，所以伺服器與 CDN 的快取不會跟著清；要馬上生效，存好後要另外清。';
+			$say[] = __( '「自動清除」是關的，所以伺服器與 CDN 的快取不會跟著清；要馬上生效，存好後要另外清。', 'ys-mcp' );
 		}
 		return [ $say, $blocked ];
 	}
@@ -175,10 +204,11 @@ final class YSCacheCard {
 			}
 			$lines = YSCacheInput::quoted( $less );
 			foreach ( array_unique( array_filter( $say ) ) as $text ) {
-				$out[] = '「' . $m['label'] . '」：' . strtr( $text, [
+				$text  = strtr( YSCacheTexts::of( $text ), [
 					'{ttl}'  => '' !== $longest ? $longest : self::text( $ttl, $seconds ),
 					'{less}' => $lines,
 				] );
+				$out[] = sprintf( /* translators: 1: 哪一格 2: 提醒 */ __( '「%1$s」：%2$s', 'ys-mcp' ), $m['label'], $text );
 			}
 		}
 		return $out;
@@ -195,7 +225,7 @@ final class YSCacheCard {
 		$out = [];
 		foreach ( $watch as $pattern => $text ) {
 			$hits  = (array) preg_grep( $pattern, $more );
-			$out[] = [] === $hits ? '' : $text . '：' . YSCacheInput::quoted( $hits );
+			$out[] = [] === $hits ? '' : sprintf( /* translators: 1: 提醒 2: 哪幾行 */ __( '%1$s：%2$s', 'ys-mcp' ), YSCacheTexts::of( $text ), YSCacheInput::quoted( $hits ) );
 		}
 		return $out;
 	}

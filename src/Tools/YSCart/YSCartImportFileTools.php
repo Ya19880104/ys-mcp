@@ -11,6 +11,7 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Import\YSImportApproval;
 use YangSheep\MCP\Import\YSImportFileJob;
@@ -31,18 +32,6 @@ final class YSCartImportFileTools {
 
 	/** 行號最多列幾個，其餘寫「等 N 件」。 */
 	private const MAX_LINES = 30;
-
-	/**
-	 * 核准單單獨一列、dry_run 的 warnings 也要說的（YSCartImportFilePlan::make() 的 marks）=> 名稱、說明。
-	 * free 是會讓顧客不用付錢的，核准單放在「會改價格」前面、用紅色。
-	 */
-	public const MARKS = [
-		'free'       => [ '會變成 0 元', '寫完之後顧客不用付錢就能買。' ],
-		'same_sale'  => [ '特價跟售價一樣，當成沒有特價', '網站上原本有特價的會清掉，特價期間也一起清掉。' ],
-		'same_sku'   => [ '改成別件已經在用的貨號', '會寫入，但之後用貨號匯入會對到好幾件。' ],
-		'unpriced'   => [ '沒有售價，先存成草稿', '補上售價之後再上架。' ],
-		'stock_kept' => [ '庫存跟網站不同，沒有寫', '檔案沒有「匯出時的庫存」，分不出是你改的，還是匯出之後賣掉的。要以檔案為準，帶 overwrite_stock: true。' ],
-	];
 
 	/**
 	 * 工具定義。
@@ -214,19 +203,20 @@ final class YSCartImportFileTools {
 		}
 		$n    = $plan['counts'];
 		$free = self::lines( $plan, 'free' );
+		$says = self::mark_texts();
 		$rows = [
-			[ 'label' => '檔案', 'value' => YSImportFileSource::label( $input ) . "，{$plan['total']} 件商品（" . YSImportFileSource::rows_label( $plan['about'], $plan['csv_rows'] ) . '）' ],
-			[ 'label' => '整個檔案', 'value' => "新增 {$n['create']} 件、更新 {$n['update']} 件、略過 {$n['skip']} 件（沒有要改的）、不合格 {$n['error']} 件（不會寫）", 'tone' => $n['error'] > 0 ? 'warning' : 'normal' ],
+			[ 'label' => YSAdminUi::pick( __( '檔案|匯入', 'ys-mcp' ) ), 'value' => sprintf( /* translators: 1: 檔案名稱 2: 幾件商品 3: 檔案有幾列 */ __( '%1$s，%2$s 件商品（%3$s）', 'ys-mcp' ), YSImportFileSource::label( $input ), $plan['total'], YSImportFileSource::rows_label( $plan['about'], $plan['csv_rows'] ) ) ],
+			[ 'label' => __( '整個檔案', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 新增幾件 2: 更新幾件 3: 略過幾件 4: 不合格幾件 */ __( '新增 %1$s 件、更新 %2$s 件、略過 %3$s 件（沒有要改的）、不合格 %4$s 件（不會寫）', 'ys-mcp' ), $n['create'], $n['update'], $n['skip'], $n['error'] ), 'tone' => $n['error'] > 0 ? 'warning' : 'normal' ],
 		];
 		if ( '' !== $free ) {
-			$rows[] = [ 'label' => self::MARKS['free'][0], 'value' => $free . '。' . self::MARKS['free'][1], 'tone' => 'danger' ];
+			$rows[] = [ 'label' => $says['free'][0], 'value' => sprintf( /* translators: 1: 一句 2: 接著的一句 */ __( '%1$s。%2$s', 'ys-mcp' ), $free, $says['free'][1] ), 'tone' => 'danger' ];
 		}
-		$rows[] = [ 'label' => '會改價格', 'value' => "{$n['price']} 件", 'tone' => $n['price'] > 0 ? 'danger' : 'normal' ];
-		$rows[] = [ 'label' => '會上架', 'value' => "{$n['publish']} 件", 'tone' => $n['publish'] > 0 ? 'danger' : 'normal' ];
-		$rows[] = [ 'label' => '會改庫存', 'value' => "{$n['stock']} 件", 'tone' => $n['stock'] > 0 ? 'warning' : 'normal' ];
-		foreach ( array_diff_key( self::MARKS, [ 'free' => 1 ] ) as $mark => [ $label, $text ] ) {
+		$rows[] = [ 'label' => __( '會改價格', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 幾件商品 */ __( '%s 件', 'ys-mcp' ), $n['price'] ), 'tone' => $n['price'] > 0 ? 'danger' : 'normal' ];
+		$rows[] = [ 'label' => __( '會上架', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 幾件商品 */ __( '%s 件', 'ys-mcp' ), $n['publish'] ), 'tone' => $n['publish'] > 0 ? 'danger' : 'normal' ];
+		$rows[] = [ 'label' => __( '會改庫存', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 幾件商品 */ __( '%s 件', 'ys-mcp' ), $n['stock'] ), 'tone' => $n['stock'] > 0 ? 'warning' : 'normal' ];
+		foreach ( array_diff_key( $says, [ 'free' => 1 ] ) as $mark => [ $label, $text ] ) {
 			if ( isset( $plan['marks'][ $mark ] ) ) {
-				$rows[] = [ 'label' => $label, 'value' => self::lines( $plan, $mark ) . '。' . $text, 'tone' => 'warning' ];
+				$rows[] = [ 'label' => $label, 'value' => sprintf( /* translators: 1: 一句 2: 接著的一句 */ __( '%1$s。%2$s', 'ys-mcp' ), self::lines( $plan, $mark ), $text ), 'tone' => 'warning' ];
 			}
 		}
 		$shown = 0;
@@ -234,30 +224,38 @@ final class YSCartImportFileTools {
 		foreach ( $plan['items'] as $item ) {
 			if ( 'error' === $item['action'] ) {
 				if ( count( $bad ) < self::APPROVAL_PROBLEMS ) {
-					$bad[] = "第 {$item['line']} 行「" . self::name( $item ) . '」：' . implode( '；', array_slice( $item['errors'], 0, 3 ) );
+					$bad[] = sprintf( /* translators: 1: 行號 2: 商品名稱 3: 原因 */ __( '第 %1$s 行「%2$s」：%3$s', 'ys-mcp' ), $item['line'], self::name( $item ), implode( __( '；', 'ys-mcp' ), array_slice( $item['errors'], 0, 3 ) ) );
 				}
 			} elseif ( [] !== $item['changes'] ) {
 				++$shown;
 				$rows[] = [
-					'label' => ( 'create' === $item['action'] ? '新增' : "更新 #{$item['id']}" ) . '「' . self::name( $item ) . '」',
-					'value' => mb_substr( implode( "\n", array_merge( $item['changes'], array_map( static fn( string $note ): string => '※ ' . $note, $item['notes'] ) ) ), 0, 3800 ),
+					'label' => 'create' === $item['action']
+						/* translators: %s: 名稱 */
+						? sprintf( __( '新增「%s」', 'ys-mcp' ), self::name( $item ) )
+						/* translators: 1: 商品 ID 2: 商品名稱 */
+						: sprintf( __( '更新 #%1$s「%2$s」', 'ys-mcp' ), $item['id'], self::name( $item ) ),
+					'value' => mb_substr( implode( "\n", array_merge( $item['changes'], array_map( static fn( string $note ): string => sprintf( /* translators: %s: 提醒的一句話 */ __( '※ %s', 'ys-mcp' ), $note ), $item['notes'] ) ) ), 0, 3800 ),
 					'tone'  => $item['price'] || $item['publish'] ? 'danger' : 'warning',
 				];
 			}
 		}
 		$rest = $n['create'] + $n['update'] - $shown;
 		if ( $rest > 0 ) {
-			$rows[] = [ 'label' => '其他', 'value' => "還有 {$rest} 件會寫入，沒有逐件列出。每一件寫入前會再檢查一次，不合格的不寫，記在工作結果裡（yscart-import-job-get）。" ];
+			$rows[] = [ 'label' => __( '其他', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 幾件 */ __( '還有 %s 件會寫入，沒有逐件列出。每一件寫入前會再檢查一次，不合格的不寫，記在工作結果裡（yscart-import-job-get）。', 'ys-mcp' ), $rest ) ];
 		}
 		if ( [] !== $bad ) {
-			$rows[] = [ 'label' => '不合格（不會寫）', 'value' => mb_substr( implode( "\n", $bad ), 0, 3800 ) . ( $n['error'] > count( $bad ) ? "\n…共 {$n['error']} 件" : '' ), 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '不合格（不會寫）', 'ys-mcp' ), 'value' => mb_substr( implode( "\n", $bad ), 0, 3800 ) . ( $n['error'] > count( $bad ) ? "\n" . sprintf( /* translators: %s: 幾件 */ __( '…共 %s 件', 'ys-mcp' ), $n['error'] ) : '' ), 'tone' => 'warning' ];
 		}
-		$warnings = [ '核准後在背景逐件寫入：一件失敗不影響其他件，已經寫好的不會退回。核准之後商品被別人改過，那一件不寫。' ];
+		$warnings = [ __( '核准後在背景逐件寫入：一件失敗不影響其他件，已經寫好的不會退回。核准之後商品被別人改過，那一件不寫。', 'ys-mcp' ) ];
 		if ( $n['price'] > 0 || $n['publish'] > 0 ) {
-			$warnings[] = '改價格和上架會馬上影響顧客看到的商品與結帳金額，請先確認上面的數字。';
+			$warnings[] = __( '改價格和上架會馬上影響顧客看到的商品與結帳金額，請先確認上面的數字。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => "從檔案匯入 YS CART 商品 {$plan['total']} 件：新增 {$n['create']}、更新 {$n['update']}、略過 {$n['skip']}、不合格 {$n['error']}；" . ( '' === $free ? '' : self::MARKS['free'][0] . ' ' . count( $plan['marks']['free'] ) . ' 件、' ) . "{$n['price']} 件會改價格、{$n['publish']} 件會上架",
+			'summary'  => '' === $free
+				/* translators: 1: 總共幾件 2: 新增 3: 更新 4: 略過 5: 不合格 6: 會改價格幾件 7: 會上架幾件 */
+				? sprintf( __( '從檔案匯入 YS CART 商品 %1$s 件：新增 %2$s、更新 %3$s、略過 %4$s、不合格 %5$s；%6$s 件會改價格、%7$s 件會上架', 'ys-mcp' ), $plan['total'], $n['create'], $n['update'], $n['skip'], $n['error'], $n['price'], $n['publish'] )
+				/* translators: 1: 總共幾件 2: 新增 3: 更新 4: 略過 5: 不合格 6: 會變成 0 元幾件 7: 會改價格幾件 8: 會上架幾件 */
+				: sprintf( __( '從檔案匯入 YS CART 商品 %1$s 件：新增 %2$s、更新 %3$s、略過 %4$s、不合格 %5$s；會變成 0 元 %6$s 件、%7$s 件會改價格、%8$s 件會上架', 'ys-mcp' ), $plan['total'], $n['create'], $n['update'], $n['skip'], $n['error'], count( $plan['marks']['free'] ), $n['price'], $n['publish'] ),
 			'rows'     => $rows,
 			'warnings' => array_slice( array_merge( $warnings, $plan['warnings'] ), 0, 20 ),
 			// 伺服器端紀錄（不顯示）：每一件的指紋，核准後建立工作時再比。
@@ -392,6 +390,22 @@ final class YSCartImportFileTools {
 	/* ───────────── 小工具 ───────────── */
 
 	/**
+	 * 核准單單獨一列、dry_run 的 warnings 也要說的（YSCartImportFilePlan::make() 的 marks）=> 名稱、說明（1.8.0：目前畫面的語言）。
+	 * free 是會讓顧客不用付錢的，核准單放在「會改價格」前面、用紅色。
+	 *
+	 * @return array<string, array{0: string, 1: string}>
+	 */
+	private static function mark_texts(): array {
+		return [
+			'free'       => [ __( '會變成 0 元', 'ys-mcp' ), __( '寫完之後顧客不用付錢就能買。', 'ys-mcp' ) ],
+			'same_sale'  => [ __( '特價跟售價一樣，當成沒有特價', 'ys-mcp' ), __( '網站上原本有特價的會清掉，特價期間也一起清掉。', 'ys-mcp' ) ],
+			'same_sku'   => [ __( '改成別件已經在用的貨號', 'ys-mcp' ), __( '會寫入，但之後用貨號匯入會對到好幾件。', 'ys-mcp' ) ],
+			'unpriced'   => [ __( '沒有售價，先存成草稿', 'ys-mcp' ), __( '補上售價之後再上架。', 'ys-mcp' ) ],
+			'stock_kept' => [ __( '庫存跟網站不同，沒有寫', 'ys-mcp' ), __( '檔案沒有「匯出時的庫存」，分不出是你改的，還是匯出之後賣掉的。要以檔案為準，帶 overwrite_stock: true。', 'ys-mcp' ) ],
+		];
+	}
+
+	/**
 	 * 是不是 dry_run（preview_when：只預覽、什麼都不寫，不用核准）。
 	 *
 	 * @param mixed $input 輸入。
@@ -408,9 +422,9 @@ final class YSCartImportFileTools {
 	 */
 	private static function marked( array $plan ): array {
 		$out = [];
-		foreach ( self::MARKS as $mark => [ $label, $text ] ) {
+		foreach ( self::mark_texts() as $mark => [ $label, $text ] ) {
 			if ( isset( $plan['marks'][ $mark ] ) ) {
-				$out[] = "{$label} " . self::lines( $plan, $mark ) . "。{$text}";
+				$out[] = sprintf( /* translators: 1: 一句 2: 接著的一句 */ __( '%1$s。%2$s', 'ys-mcp' ), $label . ' ' . self::lines( $plan, $mark ), $text );
 			}
 		}
 		return $out;
@@ -420,12 +434,20 @@ final class YSCartImportFileTools {
 	 * 幾件、第幾行；沒有回空字串。
 	 *
 	 * @param array<string, mixed> $plan YSCartImportFilePlan::make()。
-	 * @param string               $mark MARKS 的鍵。
+	 * @param string               $mark mark_texts() 的鍵。
 	 */
 	private static function lines( array $plan, string $mark ): string {
 		$lines = $plan['marks'][ $mark ] ?? [];
 		$n     = count( $lines );
-		return 0 === $n ? '' : "{$n} 件（第 " . implode( '、', array_slice( $lines, 0, self::MAX_LINES ) ) . ' 行' . ( $n > self::MAX_LINES ? "等 {$n} 件" : '' ) . '）';
+		if ( 0 === $n ) {
+			return '';
+		}
+		$list = implode( __( '、', 'ys-mcp' ), array_slice( $lines, 0, self::MAX_LINES ) );
+		return $n > self::MAX_LINES
+			/* translators: 1: 幾件商品 2: 前幾件的行號 */
+			? sprintf( __( '%1$s 件（第 %2$s 行等 %1$s 件）', 'ys-mcp' ), $n, $list )
+			/* translators: 1: 幾件商品 2: 行號 */
+			: sprintf( __( '%1$s 件（第 %2$s 行）', 'ys-mcp' ), $n, $list );
 	}
 
 	/**

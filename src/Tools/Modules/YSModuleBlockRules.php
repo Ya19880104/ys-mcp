@@ -45,13 +45,13 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSModuleBlockRules {
 
-	/** 拒收與警告共用的一句話（0.3.0-beta.7；文件與測試照這句找）。 */
+	/** 拒收與警告共用的一句話（0.3.0-beta.7；文件與測試照這句找。1.8.0 起訊息整句翻譯，改這句要一起改下面的訊息）。 */
 	public const ITEM_PHRASE = '這個欄位區塊不認得，不會生效';
 
 	/** 0.4.0-beta.3：className 用了模組保留前綴的錯誤，在錯誤 data.details 的 rule。 */
 	public const CLASS_RULE = 'module_reserved_prefix';
 
-	/** 0.4.0-beta.4：模組前台 CSS 的類別手寫在 className 的警告裡一定有的一句（文件與測試照這句找）。 */
+	/** 0.4.0-beta.4：模組前台 CSS 的類別手寫在 className 的警告裡一定有的一句（文件與測試照這句找。1.8.0 起訊息整句翻譯，改這句要一起改 front_message()）。 */
 	public const FRONT_PHRASE = '這是模組 render 輸出的類別';
 
 	/** 0.4.0-beta.4：模組前台 CSS 類別警告在 markup-validate 的代碼。 */
@@ -490,12 +490,12 @@ final class YSModuleBlockRules {
 		foreach ( $groups as $g ) {
 			$files = [];
 			foreach ( $g['files'] as $file => $tokens ) {
-				$files[] = implode( '、', array_slice( $tokens, 0, 6 ) ) . ( count( $tokens ) > 6 ? '…' : '' ) . ( '' !== (string) $file ? '（' . $file . '）' : '' );
+				$list    = implode( __( '、', 'ys-mcp' ), array_slice( $tokens, 0, 6 ) ) . ( count( $tokens ) > 6 ? '…' : '' );
+				$files[] = '' !== (string) $file ? sprintf( /* translators: 1: 類別名單 2: 檔案 */ __( '%1$s（%2$s）', 'ys-mcp' ), $list, $file ) : $list;
 			}
-			$parts[] = '模組「' . YSGsEnvironment::module_label( $g ) . '」前台 CSS 的 ' . implode( '、', array_slice( $files, 0, 4 ) );
+			$parts[] = sprintf( /* translators: 1: 模組名稱 2: 類別名單 */ __( '模組「%1$s」前台 CSS 的 %2$s', 'ys-mcp' ), YSGsEnvironment::module_label( $g ), implode( __( '、', 'ys-mcp' ), array_slice( $files, 0, 4 ) ) );
 		}
-		return 'wp:' . $name . ' 的 className 用了' . implode( '；', $parts ) . '。' . self::FRONT_PHRASE . '（不是模組宣告能手寫的 style_classes），手寫可能撞到模組的樣式'
-			. '（版面、間距、顏色被模組的 CSS 改掉）；要模組的樣子請用模組區塊，照 module-block-example 的真實寫法，自訂樣式請另取類別名（例 pg- 開頭）。這次沒擋。';
+		return sprintf( /* translators: 1: 區塊名 2: 哪些模組的哪些類別 */ __( 'wp:%1$s 的 className 用了%2$s。這是模組 render 輸出的類別（不是模組宣告能手寫的 style_classes），手寫可能撞到模組的樣式（版面、間距、顏色被模組的 CSS 改掉）；要模組的樣子請用模組區塊，照 module-block-example 的真實寫法，自訂樣式請另取類別名（例 pg- 開頭）。這次沒擋。', 'ys-mcp' ), $name, implode( __( '；', 'ys-mcp' ), $parts ) );
 	}
 
 	/**
@@ -546,30 +546,27 @@ final class YSModuleBlockRules {
 		$parts = [];
 		foreach ( $groups as $g ) {
 			$label = YSGsEnvironment::module_label( $g );
-			$text  = '模組「' . $label . '」的保留前綴 ' . $g['prefix'] . '：' . implode( '、', array_slice( $g['tokens'], 0, 8 ) ) . ( count( $g['tokens'] ) > 8 ? '…' : '' );
+			$text  = sprintf( /* translators: 1: 模組名稱 2: 前綴 3: 類別名單 */ __( '模組「%1$s」的保留前綴 %2$s：%3$s', 'ys-mcp' ), $label, $g['prefix'], implode( __( '、', 'ys-mcp' ), array_slice( $g['tokens'], 0, 8 ) ) . ( count( $g['tokens'] ) > 8 ? '…' : '' ) );
 			foreach ( $g['css'] as $file => $tokens ) {
-				$text .= '（' . implode( '、', array_slice( $tokens, 0, 4 ) ) . ' 在模組的 ' . $file . '，是區塊 render 自己輸出的類別，不要手寫）';
+				$text = sprintf( /* translators: 1: 前面的說明 2: 類別名單 3: 檔案 */ __( '%1$s（%2$s 在模組的 %3$s，是區塊 render 自己輸出的類別，不要手寫）', 'ys-mcp' ), $text, implode( __( '、', 'ys-mcp' ), array_slice( $tokens, 0, 4 ) ), $file );
 			}
 			if ( [] !== $g['global'] ) {
-				$text .= '（' . implode( '、', array_slice( $g['global'], 0, 4 ) ) . ' 是 GreenShift 全域類別：greenshift-class-upsert 現在不能建保留前綴開頭的全域類別，'
-					. '站上這個是以前建的舊全域類別或在 GreenShift 介面手動建的，全域類別裡有它不代表能用）';
+				$text = sprintf( /* translators: 1: 前面的說明 2: 類別名單 */ __( '%1$s（%2$s 是 GreenShift 全域類別：greenshift-class-upsert 現在不能建保留前綴開頭的全域類別，站上這個是以前建的舊全域類別或在 GreenShift 介面手動建的，全域類別裡有它不代表能用）', 'ys-mcp' ), $text, implode( __( '、', 'ys-mcp' ), array_slice( $g['global'], 0, 4 ) ) );
 			}
 			if ( empty( $g['active'] ) ) {
-				$text .= '；這個模組不在模組清單裡（被排除），' . $g['prefix'] . ' 開頭的類別一律不收';
+				$text = sprintf( /* translators: 1: 前面的說明 2: 前綴 */ __( '%1$s；這個模組不在模組清單裡（被排除），%2$s 開頭的類別一律不收', 'ys-mcp' ), $text, $g['prefix'] );
 			} elseif ( ! empty( $g['declares'] ) ) {
-				$text .= '；能手寫的只有模組宣告的 style_classes（module-get 的 registration.style_classes，或 greenshift-classes-list source=module）';
+				$text = sprintf( /* translators: %s: 前面的說明 */ __( '%s；能手寫的只有模組宣告的 style_classes（module-get 的 registration.style_classes，或 greenshift-classes-list source=module）', 'ys-mcp' ), $text );
 			} else {
-				$text .= '；這個模組沒有宣告能手寫的 style_classes，' . $g['prefix'] . ' 開頭的類別一律不收';
+				$text = sprintf( /* translators: 1: 前面的說明 2: 前綴 */ __( '%1$s；這個模組沒有宣告能手寫的 style_classes，%2$s 開頭的類別一律不收', 'ys-mcp' ), $text, $g['prefix'] );
 			}
 			$parts[] = $text;
 		}
-		$where = implode( '、', array_keys( $attrs ) );
+		$where = implode( __( '、', 'ys-mcp' ), array_keys( $attrs ) );
 		if ( $gs ) {
-			return 'wp:' . $name . ' 的 ' . $where . ' 用了' . implode( '；', $parts ) . '。保留前綴開頭的類別由模組自己輸出；GreenShift 區塊要模組的樣式只能用模組宣告的類別'
-				. '（greenshift-classes-list 的 source=module），或改用模組區塊（module-block-example 看寫法）；自訂樣式請改用不是保留前綴開頭的類別名（例 pg- 開頭的本頁 local 類別，local_css 或 greenshift-local-css-set 定義）。';
+			return sprintf( /* translators: 1: 區塊名 2: 屬性 3: 哪些模組的哪些類別 */ __( 'wp:%1$s 的 %2$s 用了%3$s。保留前綴開頭的類別由模組自己輸出；GreenShift 區塊要模組的樣式只能用模組宣告的類別（greenshift-classes-list 的 source=module），或改用模組區塊（module-block-example 看寫法）；自訂樣式請改用不是保留前綴開頭的類別名（例 pg- 開頭的本頁 local 類別，local_css 或 greenshift-local-css-set 定義）。', 'ys-mcp' ), $name, $where, implode( __( '；', 'ys-mcp' ), $parts ) );
 		}
-		return 'wp:' . $name . ' 的 ' . $where . ' 用了' . implode( '；', $parts ) . '。保留前綴開頭的類別由模組自己輸出；要模組的樣式請用模組區塊（module-profile、module-block-example 看寫法），'
-			. '自訂樣式請改用不是保留前綴開頭的類別名（例 pg- 開頭）。';
+		return sprintf( /* translators: 1: 區塊名 2: 屬性 3: 哪些模組的哪些類別 */ __( 'wp:%1$s 的 %2$s 用了%3$s。保留前綴開頭的類別由模組自己輸出；要模組的樣式請用模組區塊（module-profile、module-block-example 看寫法），自訂樣式請改用不是保留前綴開頭的類別名（例 pg- 開頭）。', 'ys-mcp' ), $name, $where, implode( __( '；', 'ys-mcp' ), $parts ) );
 	}
 
 	/**
@@ -586,7 +583,7 @@ final class YSModuleBlockRules {
 		} catch ( \Throwable $e ) {
 			return '';
 		}
-		return 'wp:' . $name . ' 是這個站的自建模組區塊，沒有宣告屬性 ' . $key . '，站上也沒用過；請照 module-block-get 的 attributes 或 module-block-example 的真實寫法。';
+		return sprintf( /* translators: 1: 區塊名 2: 屬性 */ __( 'wp:%1$s 是這個站的自建模組區塊，沒有宣告屬性 %2$s，站上也沒用過；請照 module-block-get 的 attributes 或 module-block-example 的真實寫法。', 'ys-mcp' ), $name, $key );
 	}
 
 	/**
@@ -648,8 +645,7 @@ final class YSModuleBlockRules {
 			'legacy'   => $shape['legacy'],
 			'residual' => [],
 			'warnings' => [
-				'wp:' . $name . ' 的 ' . $key . ' 項目有站上沒用過的欄位：' . implode( '、', array_slice( $extra, 0, 10 ) ) . '。' . self::ITEM_PHRASE
-					. '（這個區塊沒有宣告子欄位，是照站上已有的內容判斷的）；認得的欄位：' . implode( '、', array_slice( $used, 0, self::LIST_MAX ) ) . '。',
+				sprintf( /* translators: 1: 區塊名 2: 屬性 3: 欄位名單 4: 認得的欄位名單 */ __( 'wp:%1$s 的 %2$s 項目有站上沒用過的欄位：%3$s。這個欄位區塊不認得，不會生效（這個區塊沒有宣告子欄位，是照站上已有的內容判斷的）；認得的欄位：%4$s。', 'ys-mcp' ), $name, $key, implode( __( '、', 'ys-mcp' ), array_slice( $extra, 0, 10 ) ), implode( __( '、', 'ys-mcp' ), array_slice( $used, 0, self::LIST_MAX ) ) ),
 			],
 		];
 	}
@@ -692,7 +688,7 @@ final class YSModuleBlockRules {
 				if ( in_array( 'array', $types, true ) ) {
 					return $none;
 				}
-				$message = 'wp:' . $name . ' 的 ' . $key . ' 應該是物件（{子鍵: 值}），收到清單（[…]）。';
+				$message = sprintf( /* translators: 1: 區塊名 2: 屬性 */ __( 'wp:%1$s 的 %2$s 應該是物件（{子鍵: 值}），收到清單（[…]）。', 'ys-mcp' ), $name, $key );
 				// 0.3.0-beta.12：跟原本一模一樣的清單（沒改）只算 legacy。
 				$same = null !== $old && self::same( $old, $value );
 				return [
@@ -726,8 +722,7 @@ final class YSModuleBlockRules {
 			'legacy'   => [],
 			'residual' => [],
 			'warnings' => [
-				'wp:' . $name . ' 的 ' . $key . ' 有站上沒用過的子鍵：' . implode( '、', array_slice( $extra, 0, 10 ) ) . '。' . self::ITEM_PHRASE
-					. '（這個區塊沒有宣告子鍵，是照站上已有的內容判斷的）；認得的子鍵：' . implode( '、', array_slice( $used, 0, self::LIST_MAX ) ) . '。',
+				sprintf( /* translators: 1: 區塊名 2: 屬性 3: 子鍵名單 4: 認得的子鍵名單 */ __( 'wp:%1$s 的 %2$s 有站上沒用過的子鍵：%3$s。這個欄位區塊不認得，不會生效（這個區塊沒有宣告子鍵，是照站上已有的內容判斷的）；認得的子鍵：%4$s。', 'ys-mcp' ), $name, $key, implode( __( '、', 'ys-mcp' ), array_slice( $extra, 0, 10 ) ), implode( __( '、', 'ys-mcp' ), array_slice( $used, 0, self::LIST_MAX ) ) ),
 			],
 		];
 	}
@@ -751,7 +746,6 @@ final class YSModuleBlockRules {
 		$legacy   = [];
 		$unknown  = [ [], [] ]; // [ 這次新加或改值的, 跟原本一樣的 ]。
 		$residual = [];
-		$label    = 'wp:' . $name . ' 的 ' . $key;
 		$was      = is_array( $old ) && 'map' === self::shape( $old ) ? $old : [];
 		foreach ( $value as $field => $sub ) {
 			$field = (string) $field;
@@ -769,17 +763,17 @@ final class YSModuleBlockRules {
 			if ( null === $sub ) {
 				continue;
 			}
-			$path    = $label . '.' . $field;
+			$path    = self::where( $name, $key . '.' . $field );
 			$message = '';
 			if ( isset( $known['props'][ $field ] ) ) {
 				$valid = rest_validate_value_from_schema( $sub, $known['props'][ $field ], $key . '.' . $field );
 				if ( is_wp_error( $valid ) ) {
-					$message = $path . '：' . $valid->get_error_message();
+					$message = sprintf( /* translators: 1: 位置 2: 原因 */ __( '%1$s：%2$s', 'ys-mcp' ), $path, $valid->get_error_message() );
 				}
 			} else {
 				$shapes = (array) ( $known['fields'][ $field ] ?? [] );
 				if ( [] !== $shapes && ! self::shape_ok( self::shape( $sub ), $shapes ) ) {
-					$message = $path . ' 應該是' . self::shape_label( $shapes ) . '（照範例、預設值或範本裡的寫法），收到' . self::shape_label( [ self::shape( $sub ) => true ] ) . '。';
+					$message = sprintf( /* translators: 1: 位置 2: 應該的格式 3: 收到的格式 */ __( '%1$s 應該是%2$s（照範例、預設值或範本裡的寫法），收到%3$s。', 'ys-mcp' ), $path, self::shape_label( $shapes ), self::shape_label( [ self::shape( $sub ) => true ] ) );
 				}
 			}
 			if ( '' !== $message ) {
@@ -790,9 +784,14 @@ final class YSModuleBlockRules {
 				}
 			}
 		}
-		$unknown_message = static fn( array $fields ): string => $label . ( '' !== $kind ? '（' . $kind . '）' : '' ) . ' 有區塊沒有宣告的子鍵：' . implode( '、', array_slice( array_keys( $fields ), 0, 10 ) ) . '。' . self::ITEM_PHRASE
-			. '；認得的子鍵：' . implode( '、', array_slice( array_keys( $known['fields'] ), 0, self::LIST_MAX ) )
-			. '（依據：' . implode( '、', $known['sources'] ) . '）。請照 module-block-get 與 module-block-example 的寫法，不要自創子鍵。';
+		$unknown_message = static fn( array $fields ): string => sprintf(
+			/* translators: 1: 位置 2: 子鍵名單 3: 認得的子鍵名單 4: 依據的來源 */
+			__( '%1$s 有區塊沒有宣告的子鍵：%2$s。這個欄位區塊不認得，不會生效；認得的子鍵：%3$s（依據：%4$s）。請照 module-block-get 與 module-block-example 的寫法，不要自創子鍵。', 'ys-mcp' ),
+			self::where( $name, $key, $kind ),
+			implode( __( '、', 'ys-mcp' ), array_slice( array_keys( $fields ), 0, 10 ) ),
+			implode( __( '、', 'ys-mcp' ), array_slice( array_keys( $known['fields'] ), 0, self::LIST_MAX ) ),
+			self::source_list( $known['sources'] )
+		);
 		if ( [] !== $unknown[0] ) {
 			array_unshift( $errors, $unknown_message( $unknown[0] ) );
 		}
@@ -918,7 +917,6 @@ final class YSModuleBlockRules {
 		$legacy   = [];
 		$unknown  = [ [], [] ]; // [ 這次新加或改值的, 跟原本一樣的 ]。
 		$residual = [];
-		$label    = 'wp:' . $name . ' 的 ' . $key;
 		$want     = $known['items'];
 		$items    = array_values( $value );
 		$olds     = is_array( $old ) ? array_values( $old ) : [];
@@ -931,7 +929,7 @@ final class YSModuleBlockRules {
 			$was   = isset( $match['pair'][ $i ] ) && is_array( $olds[ $match['pair'][ $i ] ] ) ? $olds[ $match['pair'][ $i ] ] : [];
 			$shape = self::shape( $item );
 			if ( [] !== $want && ! self::shape_ok( $shape, $want ) ) {
-				$message = $label . '[' . $i . '] 應該是' . self::shape_label( $want ) . '，收到' . self::shape_label( [ $shape => true ] ) . '。';
+				$message = sprintf( /* translators: 1: 位置 2: 應該的格式 3: 收到的格式 */ __( '%1$s 應該是%2$s，收到%3$s。', 'ys-mcp' ), self::where( $name, $key . '[' . $i . ']' ), self::shape_label( $want ), self::shape_label( [ $shape => true ] ) );
 				if ( $whole ) {
 					$legacy[] = $message;
 				} else {
@@ -955,17 +953,17 @@ final class YSModuleBlockRules {
 				if ( null === $sub ) {
 					continue;
 				}
-				$path    = $label . '[' . $i . '].' . $field;
+				$path    = self::where( $name, $key . '[' . $i . '].' . $field );
 				$message = '';
 				if ( isset( $known['props'][ $field ] ) ) {
 					$valid = rest_validate_value_from_schema( $sub, $known['props'][ $field ], $key . '[' . $i . '].' . $field );
 					if ( is_wp_error( $valid ) ) {
-						$message = $path . '：' . $valid->get_error_message();
+						$message = sprintf( /* translators: 1: 位置 2: 原因 */ __( '%1$s：%2$s', 'ys-mcp' ), $path, $valid->get_error_message() );
 					}
 				} else {
 					$shapes = $known['fields'][ $field ];
 					if ( [] !== $shapes && ! self::shape_ok( self::shape( $sub ), $shapes ) ) {
-						$message = $path . ' 應該是' . self::shape_label( $shapes ) . '（照範例、預設值或範本裡的寫法），收到' . self::shape_label( [ self::shape( $sub ) => true ] ) . '。';
+						$message = sprintf( /* translators: 1: 位置 2: 應該的格式 3: 收到的格式 */ __( '%1$s 應該是%2$s（照範例、預設值或範本裡的寫法），收到%3$s。', 'ys-mcp' ), $path, self::shape_label( $shapes ), self::shape_label( [ self::shape( $sub ) => true ] ) );
 					}
 				}
 				if ( '' !== $message ) {
@@ -977,9 +975,14 @@ final class YSModuleBlockRules {
 				}
 			}
 		}
-		$unknown_message = static fn( array $fields ): string => $label . ( '' !== $kind ? '（' . $kind . '）' : '' ) . ' 項目有區塊沒有宣告的欄位：' . implode( '、', array_slice( array_keys( $fields ), 0, 10 ) ) . '。' . self::ITEM_PHRASE
-			. '；認得的欄位：' . ( [] !== $known['fields'] ? implode( '、', array_slice( array_keys( $known['fields'] ), 0, self::LIST_MAX ) ) : '（沒有，項目不是物件）' )
-			. '（依據：' . implode( '、', $known['sources'] ) . '）。請照 module-block-get 與 module-block-example 的寫法，不要自創欄位。';
+		$unknown_message = static fn( array $fields ): string => sprintf(
+			/* translators: 1: 位置 2: 欄位名單 3: 認得的欄位名單 4: 依據的來源 */
+			__( '%1$s 項目有區塊沒有宣告的欄位：%2$s。這個欄位區塊不認得，不會生效；認得的欄位：%3$s（依據：%4$s）。請照 module-block-get 與 module-block-example 的寫法，不要自創欄位。', 'ys-mcp' ),
+			self::where( $name, $key, $kind ),
+			implode( __( '、', 'ys-mcp' ), array_slice( array_keys( $fields ), 0, 10 ) ),
+			[] !== $known['fields'] ? implode( __( '、', 'ys-mcp' ), array_slice( array_keys( $known['fields'] ), 0, self::LIST_MAX ) ) : __( '（沒有，項目不是物件）', 'ys-mcp' ),
+			self::source_list( $known['sources'] )
+		);
 		if ( [] !== $unknown[0] ) {
 			array_unshift( $errors, $unknown_message( $unknown[0] ) );
 		}
@@ -1557,16 +1560,48 @@ final class YSModuleBlockRules {
 	}
 
 	/**
-	 * 形狀的中文說法。
+	 * 1.8.0：訊息開頭的位置：「wp:區塊 的 屬性路徑」，有版型時後面加（kind=…）。
+	 *
+	 * @param string $name 區塊名。
+	 * @param string $path 屬性路徑（例 items[0].title）。
+	 * @param string $kind 「kind=picks」這種標示（沒有版型空字串）。
+	 */
+	private static function where( string $name, string $path, string $kind = '' ): string {
+		$where = sprintf( /* translators: 1: 區塊名 2: 屬性路徑 */ __( 'wp:%1$s 的 %2$s', 'ys-mcp' ), $name, $path );
+		return '' !== $kind ? sprintf( /* translators: 1: 位置 2: 版型 */ __( '%1$s（%2$s）', 'ys-mcp' ), $where, $kind ) : $where;
+	}
+
+	/**
+	 * 1.8.0：定義來源的顯示名稱（spec() 記的是原文，輸出時才換成目前語言）。
+	 *
+	 * @param string[] $sources 來源。
+	 */
+	private static function source_list( array $sources ): string {
+		$labels = [
+			'block.json 的 properties'       => __( 'block.json 的 properties', 'ys-mcp' ),
+			'block.json 的 items.properties' => __( 'block.json 的 items.properties', 'ys-mcp' ),
+			'block.json 的 items'            => __( 'block.json 的 items', 'ys-mcp' ),
+			'block.json 的 default'          => __( 'block.json 的 default', 'ys-mcp' ),
+			'block.json 的 example'          => __( 'block.json 的 example', 'ys-mcp' ),
+			'模組範本檔'                     => __( '模組範本檔', 'ys-mcp' ),
+			'模組的 examples'                => __( '模組的 examples', 'ys-mcp' ),
+			'SKILLS 範例'                    => __( 'SKILLS 範例', 'ys-mcp' ),
+			self::MD_SOURCE                  => __( 'SKILLS 的 .md 標記', 'ys-mcp' ),
+		];
+		return implode( __( '、', 'ys-mcp' ), array_map( static fn( $source ) => $labels[ $source ] ?? $source, $sources ) );
+	}
+
+	/**
+	 * 形狀的說法（1.8.0 起跟著目前語言）。
 	 *
 	 * @param array<string, bool> $shapes 形狀。
 	 */
 	private static function shape_label( array $shapes ): string {
 		$names = [
-			'scalar' => '文字或數字',
-			'list'   => '清單（[…]）',
-			'map'    => '物件（{欄位: 值}）',
-			'empty'  => '空陣列',
+			'scalar' => __( '文字或數字', 'ys-mcp' ),
+			'list'   => __( '清單（[…]）', 'ys-mcp' ),
+			'map'    => __( '物件（{欄位: 值}）', 'ys-mcp' ),
+			'empty'  => __( '空陣列', 'ys-mcp' ),
 		];
 		$out   = [];
 		foreach ( array_keys( $shapes ) as $shape ) {
@@ -1574,7 +1609,7 @@ final class YSModuleBlockRules {
 				$out[] = $names[ $shape ] ?? $shape;
 			}
 		}
-		return implode( '或', $out );
+		return implode( __( '或', 'ys-mcp' ), $out );
 	}
 
 	/**

@@ -69,7 +69,7 @@ final class YSCartProductForm {
 	 * @param string $status 網站上的狀態。
 	 */
 	public static function status_text( string $status ): string {
-		return "狀態是「{$status}」，YS CART 的商品表單沒有這個選項，存檔會變成已發佈（顧客就買得到），所以沒有存。";
+		return sprintf( /* translators: %s: 商品狀態代碼 */ __( '狀態是「%s」，YS CART 的商品表單沒有這個選項，存檔會變成已發佈（顧客就買得到），所以沒有存。', 'ys-mcp' ), $status );
 	}
 
 	/**

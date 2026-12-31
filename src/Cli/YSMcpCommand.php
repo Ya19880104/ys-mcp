@@ -55,7 +55,7 @@ final class YSMcpCommand {
 				$result = YSAgentRepository::create( $data, get_current_user_id() );
 				$this->check( $result );
 				[ $new_id, $key ] = $result;
-				$this->record_agent_op( YSAgentAudit::CREATED, (int) $new_id, '建立' );
+				$this->record_agent_op( YSAgentAudit::CREATED, (int) $new_id, \YangSheep\MCP\Admin\YSAdminUi::pick( __( '建立|稽核', 'ys-mcp' ) ) );
 				if ( isset( $assoc_args['porcelain'] ) ) {
 					\WP_CLI::line( $new_id . "\t" . $key );
 					return;
@@ -91,7 +91,7 @@ final class YSMcpCommand {
 				$after = YSAgentRepository::find( $id );
 				$diff  = $before && $after ? YSAgentAudit::update_diff( $before, $after ) : '';
 				if ( '' !== $diff ) {
-					YSAgentAudit::record( YSAgentAudit::UPDATED, $after, get_current_user_id(), YSAgentAudit::VIA_CLI, '修改設定（' . $diff . '）' );
+					YSAgentAudit::record( YSAgentAudit::UPDATED, $after, get_current_user_id(), YSAgentAudit::VIA_CLI, sprintf( /* translators: %s: 改了哪些欄位 */ __( '修改設定（%s）', 'ys-mcp' ), $diff ) );
 				}
 				if ( $before && $after && (int) $before['user_id'] !== (int) $after['user_id'] ) {
 					\WP_CLI::success( "代理 #{$id} 已改綁使用者：舊金鑰已作廢、OAuth 連線與還沒用掉的核准單已關閉。請執行 wp ys-mcp agent rotate {$id} 產生新金鑰。" );
@@ -109,8 +109,8 @@ final class YSMcpCommand {
 				$this->check( YSAgentRepository::set_status( $id, $status, get_current_user_id() ) );
 				if ( $before && (string) $before['status'] !== $status ) {
 					'enable' === $action
-						? $this->record_agent_op( YSAgentAudit::ENABLED, $id, '啟用' )
-						: $this->record_agent_op( YSAgentAudit::DISABLED, $id, '停用（OAuth 連線撤銷、未用掉的核准單關閉）' );
+						? $this->record_agent_op( YSAgentAudit::ENABLED, $id, \YangSheep\MCP\Admin\YSAdminUi::pick( __( '啟用|稽核', 'ys-mcp' ) ) )
+						: $this->record_agent_op( YSAgentAudit::DISABLED, $id, __( '停用（OAuth 連線撤銷、未用掉的核准單關閉）', 'ys-mcp' ) );
 				}
 				\WP_CLI::success( "代理 #{$id} 已" . ( 'enable' === $action ? '啟用' : '停用' ) . '。' );
 				return;
@@ -119,7 +119,7 @@ final class YSMcpCommand {
 				$this->need_id( $id );
 				$key = YSAgentRepository::rotate_key( $id, get_current_user_id() );
 				$this->check( $key );
-				$this->record_agent_op( YSAgentAudit::KEY_ROTATED, $id, '重新產生金鑰（舊金鑰立刻失效）' );
+				$this->record_agent_op( YSAgentAudit::KEY_ROTATED, $id, __( '重新產生金鑰（舊金鑰立刻失效）', 'ys-mcp' ) );
 				if ( isset( $assoc_args['porcelain'] ) ) {
 					\WP_CLI::line( (string) $key );
 					return;
@@ -132,7 +132,7 @@ final class YSMcpCommand {
 				$this->need_id( $id );
 				$this->check( YSAgentRepository::can_manage_agent( get_current_user_id(), $id ) );
 				$this->check( YSAgentRepository::revoke( $id ) );
-				$this->record_agent_op( YSAgentAudit::REVOKED, $id, '撤銷（金鑰與 OAuth 連線永久失效）' );
+				$this->record_agent_op( YSAgentAudit::REVOKED, $id, __( '撤銷（金鑰與 OAuth 連線永久失效）', 'ys-mcp' ) );
 				\WP_CLI::success( "代理 #{$id} 已撤銷。" );
 				return;
 
@@ -147,7 +147,7 @@ final class YSMcpCommand {
 				}
 				$this->check( $result );
 				if ( $before ) {
-					YSAgentAudit::record( YSAgentAudit::DELETED, $before, get_current_user_id(), YSAgentAudit::VIA_CLI, '刪除（連同授權；稽核紀錄保留）' );
+					YSAgentAudit::record( YSAgentAudit::DELETED, $before, get_current_user_id(), YSAgentAudit::VIA_CLI, __( '刪除（連同授權；稽核紀錄保留）', 'ys-mcp' ) );
 				}
 				\WP_CLI::success( "代理 #{$id} 已刪除（稽核紀錄保留）。" );
 				return;
@@ -595,7 +595,14 @@ final class YSMcpCommand {
 		$now  = $routes ? YSGrantRepository::routes_for_agent( $agent_id ) : YSGrantRepository::for_agent( $agent_id );
 		$diff = YSAgentAudit::grants_diff( $prior, $now, $routes );
 		if ( '' !== $diff ) {
-			$this->record_agent_op( $routes ? YSAgentAudit::ROUTES : YSAgentAudit::GRANTS, $agent_id, ( $routes ? '變更 REST 路由授權（' : '變更工具授權（' ) . $diff . '）' );
+			$this->record_agent_op( $routes ? YSAgentAudit::ROUTES : YSAgentAudit::GRANTS, $agent_id, sprintf(
+				$routes
+					/* translators: %s: 前後差異 */
+					? __( '變更 REST 路由授權（%s）', 'ys-mcp' )
+					/* translators: %s: 前後差異 */
+					: __( '變更工具授權（%s）', 'ys-mcp' ),
+				$diff
+			) );
 		}
 	}
 

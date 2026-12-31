@@ -259,25 +259,55 @@ final class YSFieldAccess {
 	}
 
 	/**
-	 * 受保護鍵的原因（給 AI 看）。
+	 * 受保護的鍵是誰的（protected_reason()、protected_reason_label() 照這個代碼給說明；1.8.0 起拆開）。
+	 *
+	 * @param string $key meta 鍵。
+	 */
+	private static function protected_owner( string $key ): string {
+		$lower = strtolower( $key );
+		if ( 0 === strpos( $lower, 'rank_math_' ) || 0 === strpos( $lower, '_rank_math_' ) ) {
+			return 'rankmath';
+		}
+		if ( 0 === strpos( $lower, '_elementor_' ) ) {
+			return 'elementor';
+		}
+		if ( 0 === strpos( $lower, 'ys_mcp_' ) || 0 === strpos( $lower, '_ys_mcp_' ) ) {
+			return 'ysmcp';
+		}
+		if ( 0 === strpos( $lower, '_wc_' ) || 0 === strpos( $lower, '_woocommerce_' ) || in_array( $lower, [ '_price', '_regular_price', '_sale_price', '_sku', '_stock', '_stock_status', '_manage_stock', 'total_sales' ], true ) ) {
+			return 'woocommerce';
+		}
+		return 'internal';
+	}
+
+	/**
+	 * 受保護鍵的原因（給 AI 看，不翻譯）。
 	 *
 	 * @param string $key meta 鍵。
 	 */
 	public static function protected_reason( string $key ): string {
-		$lower = strtolower( $key );
-		if ( 0 === strpos( $lower, 'rank_math_' ) || 0 === strpos( $lower, '_rank_math_' ) ) {
-			return 'Rank Math 的欄位，請用 rankmath 工具改。';
-		}
-		if ( 0 === strpos( $lower, '_elementor_' ) ) {
-			return 'Elementor 的資料，請用 elementor 工具改。';
-		}
-		if ( 0 === strpos( $lower, 'ys_mcp_' ) || 0 === strpos( $lower, '_ys_mcp_' ) ) {
-			return 'YS MCP 自己的資料，不能用欄位工具改。';
-		}
-		if ( 0 === strpos( $lower, '_wc_' ) || 0 === strpos( $lower, '_woocommerce_' ) || in_array( $lower, [ '_price', '_regular_price', '_sale_price', '_sku', '_stock', '_stock_status', '_manage_stock', 'total_sales' ], true ) ) {
-			return 'WooCommerce 內部欄位，請用 woocommerce 工具改（價格可以由模組宣告的 compute 回傳 props）。';
-		}
-		return 'WordPress 或外掛的內部欄位，不能用欄位工具改。';
+		return [
+			'rankmath'    => 'Rank Math 的欄位，請用 rankmath 工具改。',
+			'elementor'   => 'Elementor 的資料，請用 elementor 工具改。',
+			'ysmcp'       => 'YS MCP 自己的資料，不能用欄位工具改。',
+			'woocommerce' => 'WooCommerce 內部欄位，請用 woocommerce 工具改（價格可以由模組宣告的 compute 回傳 props）。',
+			'internal'    => 'WordPress 或外掛的內部欄位，不能用欄位工具改。',
+		][ self::protected_owner( $key ) ];
+	}
+
+	/**
+	 * 受保護鍵的原因（後台顯示用，照目前語言；1.8.0）。
+	 *
+	 * @param string $key meta 鍵。
+	 */
+	public static function protected_reason_label( string $key ): string {
+		return [
+			'rankmath'    => __( 'Rank Math 的欄位，請用 rankmath 工具改。', 'ys-mcp' ),
+			'elementor'   => __( 'Elementor 的資料，請用 elementor 工具改。', 'ys-mcp' ),
+			'ysmcp'       => __( 'YS MCP 自己的資料，不能用欄位工具改。', 'ys-mcp' ),
+			'woocommerce' => __( 'WooCommerce 內部欄位，請用 woocommerce 工具改（價格可以由模組宣告的 compute 回傳 props）。', 'ys-mcp' ),
+			'internal'    => __( 'WordPress 或外掛的內部欄位，不能用欄位工具改。', 'ys-mcp' ),
+		][ self::protected_owner( $key ) ];
 	}
 
 	/**

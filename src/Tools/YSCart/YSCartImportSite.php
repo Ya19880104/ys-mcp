@@ -114,7 +114,7 @@ final class YSCartImportSite {
 					'sku'     => (string) $row['sku'],
 					'product' => (int) $row['id'],
 					'variant' => 0,
-					'name'    => "商品 #{$row['id']}「{$row['title']}」",
+					'name'    => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 */ __( '商品 #%1$s「%2$s」', 'ys-mcp' ), $row['id'], $row['title'] ),
 				];
 			}
 			$variants = self::rows( 'SELECT id, product_id, sku, label, is_active FROM %t WHERE sku IN (%in) ORDER BY id', 'product_variants', $part );
@@ -125,7 +125,16 @@ final class YSCartImportSite {
 						'sku'     => (string) $row['sku'],
 						'product' => (int) $row['product_id'],
 						'variant' => (int) $row['id'],
-						'name'    => "商品 #{$row['product_id']}「{$titles[ $row['product_id'] ]}」的規格「{$row['label']}」" . ( 1 === (int) $row['is_active'] ? '' : '（已停用）' ),
+						'name'    => sprintf(
+							1 === (int) $row['is_active']
+								/* translators: 1: 商品 ID 2: 商品名稱 3: 規格名稱 */
+								? __( '商品 #%1$s「%2$s」的規格「%3$s」', 'ys-mcp' )
+								/* translators: 1: 商品 ID 2: 商品名稱 3: 規格名稱 */
+								: __( '商品 #%1$s「%2$s」的規格「%3$s」（已停用）', 'ys-mcp' ),
+							$row['product_id'],
+							$titles[ $row['product_id'] ],
+							$row['label']
+						),
 					];
 				}
 			}
@@ -229,7 +238,7 @@ final class YSCartImportSite {
 		}
 		$rows = $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB
 		if ( ! is_array( $rows ) || '' !== (string) $wpdb->last_error ) {
-			throw new YSCartImportProblem( '讀不到 YS CART 的資料（資料庫錯誤），這次沒有比對、沒有寫入。請再試一次。' );
+			throw new YSCartImportProblem( __( '讀不到 YS CART 的資料（資料庫錯誤），這次沒有比對、沒有寫入。請再試一次。', 'ys-mcp' ) );
 		}
 		return $rows;
 	}

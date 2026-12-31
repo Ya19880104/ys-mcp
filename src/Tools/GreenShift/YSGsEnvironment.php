@@ -319,7 +319,7 @@ final class YSGsEnvironment {
 	public static function module_label( array $owner ): string {
 		$slug = (string) ( $owner['module'] ?? '' );
 		$name = (string) ( $owner['module_name'] ?? '' );
-		return '' === $name || $name === $slug ? $slug : $name . '（' . $slug . '）';
+		return '' === $name || $name === $slug ? $slug : sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $name, $slug );
 	}
 
 	/**
@@ -543,7 +543,7 @@ final class YSGsEnvironment {
 					$warnings[] = [
 						'code'    => 'dgc_replaced',
 						'path'    => $path,
-						'message' => '區塊 ' . $path . '：' . $token . ' 的 dynamicGClasses 與站上全域類別不同，已改用站上的定義。',
+						'message' => sprintf( /* translators: 1: 區塊位置 2: 類別 */ __( '區塊 %1$s：%2$s 的 dynamicGClasses 與站上全域類別不同，已改用站上的定義。', 'ys-mcp' ), $path, $token ),
 					];
 				}
 				$entries[] = $globals[ $token ];
@@ -556,7 +556,7 @@ final class YSGsEnvironment {
 				$warnings[] = [
 					'code'    => 'dgc_dropped',
 					'path'    => $path,
-					'message' => '區塊 ' . $path . '：dynamicGClasses 裡的 ' . $value . ' 不是全域類別也沒有 local 定義，已拿掉；local 樣式請用 local_css 送。',
+					'message' => sprintf( /* translators: 1: 區塊位置 2: 類別 */ __( '區塊 %1$s：dynamicGClasses 裡的 %2$s 不是全域類別也沒有 local 定義，已拿掉；local 樣式請用 local_css 送。', 'ys-mcp' ), $path, $value ),
 				];
 			}
 		}

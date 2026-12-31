@@ -574,11 +574,11 @@ $ys_f3_try( '[3] show_pii=true 時，JSON 格子裡的秘密鍵（與 key／valu
 // ═══════════════ 4. 促銷啟用預覽 ═══════════════
 
 $ys_f3_try( '[4] 優惠券啟用預覽：列出折扣類型與值、門檻、上限、期間、使用次數、適用範圍', static function () use ( $ys_f3_text, $ys_f3_say ): bool {
-	$row = [ 'id' => '5', 'code' => 'YSMCPFIX3', 'discount_type' => 'percent', 'discount_value' => '15', 'min_amount' => '1000', 'max_discount' => '300', 'max_uses' => '50', 'used_count' => '3', 'valid_from' => '2026-12-01 00:00:00', 'valid_to' => '2026-12-31 23:59:59', 'is_active' => '0', 'first_purchase_only' => '1' ];
+	$row = [ 'id' => '5', 'code' => 'YSMCPFIX3', 'discount_type' => 'percent', 'discount_value' => '15', 'min_amount' => '1000', 'max_discount' => '300', 'max_uses' => '50', 'used_count' => '3', 'valid_from' => '2026-12-01 00:00:00', 'valid_to' => '2036-12-31 23:59:59', 'is_active' => '0', 'first_purchase_only' => '1' ];
 	$p   = YSCartRecordTools::promotion_preview( 'coupon', $row, true );
 	$t   = $ys_f3_text( $p['rows'] );
 	$ys_f3_say( $t );
-	foreach ( [ '15%', '1,000', '300', '2026-12-01', '2026-12-31', '3', '50', '初次消費' ] as $need ) {
+	foreach ( [ '15%', '1,000', '300', '2026-12-01', '2036-12-31', '3', '50', '初次消費' ] as $need ) {
 		if ( false === strpos( $t, $need ) ) {
 			$ys_f3_say( "少了：{$need}" );
 			return false;
@@ -617,7 +617,7 @@ $ys_f3_try( '[4] danger：100% 折扣、固定金額大於等於門檻或 1,000 
 } );
 
 $ys_f3_try( '[4] 一般活動不加 danger；停用時不加 danger', static function () use ( $ys_f3_text, $ys_f3_say ): bool {
-	$normal = YSCartRecordTools::promotion_preview( 'discount', [ 'id' => '1', 'title' => 'ysmcpfix3 滿千折百', 'type' => 'order_amount', 'discount_method' => 'fixed', 'discount_value' => '100', 'min_amount' => '1000', 'apply_scope' => 'all', 'start_at' => '2026-12-01 00:00:00', 'end_at' => '2026-12-31 23:59:59', 'max_uses' => '0', 'used_count' => '0' ], true );
+	$normal = YSCartRecordTools::promotion_preview( 'discount', [ 'id' => '1', 'title' => 'ysmcpfix3 滿千折百', 'type' => 'order_amount', 'discount_method' => 'fixed', 'discount_value' => '100', 'min_amount' => '1000', 'apply_scope' => 'all', 'start_at' => '2026-12-01 00:00:00', 'end_at' => '2036-12-31 23:59:59', 'max_uses' => '0', 'used_count' => '0' ], true );
 	$off    = YSCartRecordTools::promotion_preview( 'coupon', [ 'id' => '2', 'code' => 'YSMCPFIX3-FREE', 'discount_type' => 'percent', 'discount_value' => '100' ], false );
 	$ys_f3_say( $ys_f3_text( $normal['rows'] ) );
 	return [] === $normal['danger'] && [] === $off['danger'] && false !== strpos( $ys_f3_text( $normal['rows'] ), '全部商品' );

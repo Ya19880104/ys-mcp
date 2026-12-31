@@ -426,7 +426,7 @@ final class YSJetOptionsTools {
 		$warnings = $plan['warnings'];
 		$rows     = YSJetPreview::fields_rows( $entries, false, $warnings );
 		return YSJetPreview::build(
-			sprintf( '修改選項頁「%s」（%s）：%d 個欄位', $plan['name'], $plan['slug'], count( $plan['expected'] ) ),
+			sprintf( /* translators: 1: 選項頁名稱 2: 代稱 3: 幾個欄位 */ __( '修改選項頁「%1$s」（%2$s）：%3$d 個欄位', 'ys-mcp' ), $plan['name'], $plan['slug'], count( $plan['expected'] ) ),
 			$rows,
 			$warnings
 		);

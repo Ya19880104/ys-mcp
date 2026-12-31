@@ -426,17 +426,17 @@ final class YSExtensionTools {
 		[ $file, $data ] = $found;
 		$row     = self::plugin_data( $file, $data, self::plugin_updates() );
 		$rows    = [
-			[ 'label' => '外掛', 'value' => $row['name'] . '（' . $file . '）' ],
-			[ 'label' => '目前', 'value' => ( $row['active'] ? '啟用中' : '未啟用' ) . '，版本 ' . $row['version'] ],
+			[ 'label' => __( '外掛', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 名稱 2: 檔案 */ __( '%1$s（%2$s）', 'ys-mcp' ), $row['name'], $file ) ],
+			[ 'label' => __( '目前', 'ys-mcp' ), 'value' => sprintf( $row['active'] ? /* translators: %s: 版本 */ __( '啟用中，版本 %s', 'ys-mcp' ) : /* translators: %s: 版本 */ __( '未啟用，版本 %s', 'ys-mcp' ), $row['version'] ) ],
 		];
 		$warning = [];
 		if ( null !== $row['update'] ) {
-			$rows[] = [ 'label' => '可更新到', 'value' => (string) $row['update'], 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '可更新到', 'ys-mcp' ), 'value' => (string) $row['update'], 'tone' => 'warning' ];
 		}
 		if ( $row['active'] ) {
-			$warning[] = '停用或更新期間，這個外掛提供的功能（例如表單、金流、物流）會暫時無法使用。';
+			$warning[] = __( '停用或更新期間，這個外掛提供的功能（例如表單、金流、物流）會暫時無法使用。', 'ys-mcp' );
 		} else {
-			$warning[] = '啟用時會執行外掛自己的安裝程式，可能建立資料表或改設定。';
+			$warning[] = __( '啟用時會執行外掛自己的安裝程式，可能建立資料表或改設定。', 'ys-mcp' );
 		}
 		return [
 			'summary'  => $file,
@@ -698,16 +698,16 @@ final class YSExtensionTools {
 		$current = wp_get_theme();
 		$updates = self::theme_updates();
 		$rows    = [
-			[ 'label' => '主題', 'value' => $theme->get( 'Name' ) . '（' . $theme->get_stylesheet() . '，版本 ' . $theme->get( 'Version' ) . '）' ],
-			[ 'label' => '目前使用中', 'value' => $current->get( 'Name' ) . '（' . $current->get_stylesheet() . '）' ],
+			[ 'label' => __( '主題', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 名稱 2: 資料夾 3: 版本 */ __( '%1$s（%2$s，版本 %3$s）', 'ys-mcp' ), $theme->get( 'Name' ), $theme->get_stylesheet(), $theme->get( 'Version' ) ) ],
+			[ 'label' => __( '目前使用中', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 名稱 2: 資料夾 */ __( '%1$s（%2$s）', 'ys-mcp' ), $current->get( 'Name' ), $current->get_stylesheet() ) ],
 		];
 		if ( isset( $updates[ $theme->get_stylesheet() ]['new_version'] ) ) {
-			$rows[] = [ 'label' => '可更新到', 'value' => (string) $updates[ $theme->get_stylesheet() ]['new_version'], 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '可更新到', 'ys-mcp' ), 'value' => (string) $updates[ $theme->get_stylesheet() ]['new_version'], 'tone' => 'warning' ];
 		}
 		return [
 			'summary'  => $theme->get_stylesheet(),
 			'rows'     => $rows,
-			'warnings' => [ '換主題或更新主題會影響整站外觀；主題設定、小工具、選單位置可能要重新設定。' ],
+			'warnings' => [ __( '換主題或更新主題會影響整站外觀；主題設定、小工具、選單位置可能要重新設定。', 'ys-mcp' ) ],
 		];
 	}
 

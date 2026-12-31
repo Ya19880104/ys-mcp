@@ -40,11 +40,11 @@ final class YSWooImportImages {
 			$images = [ $images ];
 		}
 		if ( ! is_array( $images ) ) {
-			$errors[] = "{$label} 要是陣列。";
+			$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s 要是陣列。', 'ys-mcp' ), $label );
 			return [];
 		}
 		if ( count( $images ) > self::MAX_IMAGES ) {
-			$errors[] = "{$label} 最多 " . self::MAX_IMAGES . ' 張。';
+			$errors[] = sprintf( /* translators: 1: 位置 2: 上限 */ __( '%1$s 最多 %2$s 張。', 'ys-mcp' ), $label, self::MAX_IMAGES );
 			return [];
 		}
 		$slots = [];
@@ -55,7 +55,7 @@ final class YSWooImportImages {
 				$img = [ 'url' => $img ];
 			}
 			if ( ! is_array( $img ) ) {
-				$errors[] = "{$where} 要是 { url 或 attachment_id, alt, title }。";
+				$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s 要是 { url 或 attachment_id, alt, title }。', 'ys-mcp' ), $where );
 				continue;
 			}
 			$url = is_string( $img['url'] ?? null ) ? trim( $img['url'] ) : '';
@@ -76,16 +76,16 @@ final class YSWooImportImages {
 				continue;
 			}
 			if ( ( '' === $url ) === ( $aid <= 0 ) ) {
-				$errors[] = "{$where}：url 與 attachment_id 要給一個（只能一個）。";
+				$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s：url 與 attachment_id 要給一個（只能一個）。', 'ys-mcp' ), $where );
 				continue;
 			}
 			if ( $aid > 0 ) {
 				if ( 'attachment' !== get_post_type( $aid ) || ! wp_attachment_is_image( $aid ) ) {
-					$errors[] = "{$where}：媒體 #{$aid} 不存在或不是圖片。";
+					$errors[] = sprintf( /* translators: 1: 位置 2: ID */ __( '%1$s：媒體 #%2$s 不存在或不是圖片。', 'ys-mcp' ), $where, $aid );
 					continue;
 				}
 				if ( ! current_user_can( 'read_post', $aid ) ) {
-					$errors[] = "{$where}：綁定的 WordPress 帳號不能讀取媒體 #{$aid}（私人的媒體不能掛到商品）。";
+					$errors[] = sprintf( /* translators: 1: 位置 2: ID */ __( '%1$s：綁定的 WordPress 帳號不能讀取媒體 #%2$s（私人的媒體不能掛到商品）。', 'ys-mcp' ), $where, $aid );
 					continue;
 				}
 				$key = 'id:' . $aid;
@@ -99,7 +99,7 @@ final class YSWooImportImages {
 			} else {
 				$ok = YSImportImageFetcher::literal_ok( $url );
 				if ( is_wp_error( $ok ) ) {
-					$errors[] = "{$where}：" . $ok->get_error_message();
+					$errors[] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $where, $ok->get_error_message() );
 					continue;
 				}
 				$key   = 'url:' . YSImportImageFetcher::hash( $url );
@@ -199,8 +199,13 @@ final class YSWooImportImages {
 	public static function describe( array $slots ): string {
 		$out = [];
 		foreach ( $slots as $i => $s ) {
-			$out[] = ( 0 === $i ? '主圖 ' : '' ) . ( (int) $s['attachment_id'] > 0 ? '#' . (int) $s['attachment_id'] . ( '' !== (string) $s['url'] ? '（重用 ' . $s['url'] . '）' : '' ) : '下載 ' . $s['url'] );
+			if ( (int) $s['attachment_id'] > 0 ) {
+				$one = '' !== (string) $s['url'] ? sprintf( /* translators: 1: 媒體 ID 2: 網址 */ __( '#%1$s（重用 %2$s）', 'ys-mcp' ), (int) $s['attachment_id'], $s['url'] ) : '#' . (int) $s['attachment_id'];
+			} else {
+				$one = sprintf( /* translators: %s: 網址 */ __( '下載 %s', 'ys-mcp' ), $s['url'] );
+			}
+			$out[] = 0 === $i ? sprintf( /* translators: %s: 圖片 */ __( '主圖 %s', 'ys-mcp' ), $one ) : $one;
 		}
-		return implode( '；', $out );
+		return implode( __( '；', 'ys-mcp' ), $out );
 	}
 }

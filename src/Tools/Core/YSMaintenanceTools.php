@@ -403,13 +403,13 @@ final class YSMaintenanceTools {
 			return $event;
 		}
 		return [
-			'summary'  => '立即執行排程事件 ' . $event['hook'],
+			'summary'  => sprintf( /* translators: %s: 事件名稱 */ __( '立即執行排程事件 %s', 'ys-mcp' ), $event['hook'] ),
 			'rows'     => [
-				[ 'label' => '事件', 'value' => $event['hook'] ],
-				[ 'label' => '原本排在', 'value' => wp_date( 'Y-m-d H:i:s', (int) $event['timestamp'] ) . '（' . ( '' !== $event['schedule'] ? $event['schedule'] : '只跑一次' ) . '）' ],
-				[ 'label' => '參數', 'value' => count( $event['args'] ) . ' 個', 'tone' => 'warning' ],
+				[ 'label' => __( '事件', 'ys-mcp' ), 'value' => $event['hook'] ],
+				[ 'label' => __( '原本排在', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 時間 2: 頻率 */ __( '%1$s（%2$s）', 'ys-mcp' ), wp_date( 'Y-m-d H:i:s', (int) $event['timestamp'] ), '' !== $event['schedule'] ? $event['schedule'] : __( '只跑一次', 'ys-mcp' ) ) ],
+				[ 'label' => __( '參數', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個', 'ys-mcp' ), count( $event['args'] ) ), 'tone' => 'warning' ],
 			],
-			'warnings' => [ '會在這次請求裡多跑一次，原排程不變；事件做的事（寄信、同步、清資料）都會真的發生。' ],
+			'warnings' => [ __( '會在這次請求裡多跑一次，原排程不變；事件做的事（寄信、同步、清資料）都會真的發生。', 'ys-mcp' ) ],
 		];
 	}
 

@@ -960,11 +960,11 @@ final class YSGsReadTools {
 		$refs    = [];
 		$pattern = '/\.' . preg_quote( $class, '/' ) . '(?![A-Za-z0-9_-])/';
 		if ( function_exists( 'wp_get_custom_css' ) && preg_match( $pattern, (string) wp_get_custom_css() ) ) {
-			$refs[] = '外觀 › 自訂 › 附加的 CSS';
+			$refs[] = __( '外觀 › 自訂 › 附加的 CSS', 'ys-mcp' );
 		}
 		$settings = YSGsEnvironment::settings();
 		if ( isset( $settings['custom_css'] ) && is_string( $settings['custom_css'] ) && preg_match( $pattern, $settings['custom_css'] ) ) {
-			$refs[] = 'GreenShift 全域設定的自訂 CSS';
+			$refs[] = __( 'GreenShift 全域設定的自訂 CSS', 'ys-mcp' );
 		}
 		return $refs;
 	}

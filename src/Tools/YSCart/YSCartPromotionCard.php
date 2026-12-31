@@ -10,6 +10,7 @@
 namespace YangSheep\MCP\Tools\YSCart;
 
 use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\I18n\YSI18n;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -37,7 +38,7 @@ final class YSCartPromotionCard {
 	 */
 	public static function update( array $plan, string $head, array $stored ): array {
 		$kind = $plan['kind'];
-		$memo = $plan['memo'];
+		$memo = YSCartPromotionForm::shown( $kind, $plan['memo'] );
 
 		$plan['changes'] = YSCartPromotionValues::plain( $kind, $plan['changes'], $plan['expected'], $memo );
 
@@ -76,7 +77,7 @@ final class YSCartPromotionCard {
 			}
 			$out[] = self::line( YSCartPromotionMap::rank( $kind, $name ), $m['label'], $text );
 			if ( isset( $m['hint'] ) ) {
-				$hint[] = $m['label'] . '：' . $m['hint'];
+				$hint[] = $m['label'] . YSI18n::colon() . $m['hint'];
 			}
 		}
 		foreach ( $rows as $base => $group ) {
@@ -85,14 +86,14 @@ final class YSCartPromotionCard {
 			}
 		}
 		[ $lost, $begun ] = self::switched( $kind, array_diff_key( $plan['changes'], $same ), $old, $now, $memo['fields'] ); // 給了、但跟現在一樣的，也算沒有要改。
-		foreach ( [ '跟著不再用到的欄位' => $lost, '跟著開始用到的欄位' => $begun ] as $title => $all ) {
+		foreach ( [ __( '跟著不再用到的欄位', 'ys-mcp' ) => $lost, __( '跟著開始用到的欄位', 'ys-mcp' ) => $begun ] as $title => $all ) {
 			if ( [] !== $all ) {
 				$out[] = self::line( 5, $title, implode( "\n", $all ), true );
 			}
 		}
 		$rest = array_diff_key( $turn, array_diff_key( $plan['changes'], $same ) ); // 這次給了結束時間的，上面照給的寫過了。
 		if ( [] !== $rest ) {
-			$out[] = self::line( 5, YSCartPromotionWhen::ALSO, YSCartPromotionWhen::turned( $kind, $rest, YSCartPromotionSchedule::saved( $now )[1] ), true );
+			$out[] = self::line( 5, YSCartPromotionWhen::also(), YSCartPromotionWhen::turned( $kind, $rest, YSCartPromotionSchedule::saved( $now )[1] ), true );
 		}
 		$note = YSCartPromotionSchedule::notes( $kind, array_diff_key( $plan['changes'], $same ), $old, $now, $memo['fields'] );
 		$on   = ! empty( $plan['row']['is_active'] );
@@ -102,17 +103,17 @@ final class YSCartPromotionCard {
 			$seen[ YSApprovalPreview::STATE_KEY ]['turns'] = YSCartPromotionSeen::kept( $turn, $on ); // 執行前重讀資料表比（YSCartPromotionSeen::turned()）。
 		}
 		return [
-			'summary'  => self::summary( $head, $out, '（值都和現在一樣）' ),
+			'summary'  => self::summary( $head, $out, __( '（值都和現在一樣）', 'ys-mcp' ) ),
 			'rows'     => array_merge(
 				[
 					[
-						'label' => '對象',
-						'value' => $head . '（' . ( $on ? '啟用中' : '停用中' ) . '）',
+						'label' => __( '對象', 'ys-mcp' ),
+						'value' => sprintf( $on ? /* translators: %s: 哪一筆 */ __( '%s（啟用中）', 'ys-mcp' ) : /* translators: %s: 哪一筆 */ __( '%s（停用中）', 'ys-mcp' ), $head ),
 					],
 				],
 				self::sorted( $out )
 			),
-			'warnings' => array_merge( $then, $on ? [ '這筆目前是啟用中，改完立刻影響顧客結帳金額。' ] : [] ),
+			'warnings' => array_merge( $then, $on ? [ __( '這筆目前是啟用中，改完立刻影響顧客結帳金額。', 'ys-mcp' ) ] : [] ),
 			'notes'    => array_merge( array_keys( $note ), count( $out ) <= self::MAX_HINTS ? $hint : [] ),
 		] + $seen;
 	}
@@ -127,6 +128,7 @@ final class YSCartPromotionCard {
 	 * @return array{summary: string, rows: array<int, array<string, string>>, warnings: string[], notes: string[]}
 	 */
 	public static function create( string $kind, string $label, array $changes, array $memo ): array {
+		$memo    = YSCartPromotionForm::shown( $kind, $memo );
 		$changes = YSCartPromotionValues::plain( $kind, $changes, [], $memo );
 
 		$now  = YSCartPromotionUse::reader( $changes, [], $memo['fields'], $memo['new'] );
@@ -156,25 +158,28 @@ final class YSCartPromotionCard {
 		$rand = (array) ( $rule['random'] ?? [] );
 		$rest = [];
 		foreach ( array_diff_key( $memo['fields'], $used, array_flip( YSCartPromotionMap::UNSEEN ) ) as $name => $m ) {
-			$text = in_array( $name, $rand, true ) ? '由後台自動產生，建立後才知道' : self::preset( $kind, (string) $name, $m, $now, $memo['fields'] );
+			$text = in_array( $name, $rand, true ) ? __( '由後台自動產生，建立後才知道', 'ys-mcp' ) : self::preset( $kind, (string) $name, $m, $now, $memo['fields'] );
 			if ( '' !== $text && ! ( 'checkbox' === $m['kind'] && ! YSCartPromotionText::is_on( $m['value'] ?? null ) ) ) {
-				$rest[ $name ] = $m['label'] . '：' . $text;
+				$rest[ $name ] = $m['label'] . YSI18n::colon() . $text;
 			}
 		}
 		$name  = mb_substr( trim( YSCartForm::scalar( $changes[ $rule['name_field'] ] ?? '' ) ), 0, 40 );
 		$lines = self::sorted( $out );
 		if ( [] !== $rest ) {
 			$lines[] = [
-				'label' => '其他欄位（預先填好的，沒列的是空白或沒勾）',
+				'label' => __( '其他欄位（預先填好的，沒列的是空白或沒勾）', 'ys-mcp' ),
 				'value' => implode( "\n", $rest ),
 				'tone'  => 'normal',
 			];
 		}
+		$head = '' !== $name
+			? sprintf( /* translators: 1: 種類，例如折扣活動 2: 名稱 */ __( '新增%1$s「%2$s」', 'ys-mcp' ), $label, $name )
+			: sprintf( /* translators: %s: 種類，例如折扣活動 */ __( '新增%s', 'ys-mcp' ), $label );
 		return [
-			'summary'  => self::summary( "新增{$label}" . ( '' !== $name ? "「{$name}」" : '' ), $out, '（都用預先填好的值）' ),
+			'summary'  => self::summary( $head, $out, __( '（都用預先填好的值）', 'ys-mcp' ) ),
 			'rows'     => $lines,
 			'warnings' => [],
-			'notes'    => array_merge( [ '建立後是停用的，確認內容後要另外啟用。' ], array_keys( YSCartPromotionSchedule::notes( $kind, $changes, YSCartPromotionUse::reader( [], [], $memo['fields'], [] ), $now, $memo['fields'] ) ) ),
+			'notes'    => array_merge( [ __( '建立後是停用的，確認內容後要另外啟用。', 'ys-mcp' ) ], array_keys( YSCartPromotionSchedule::notes( $kind, $changes, YSCartPromotionUse::reader( [], [], $memo['fields'], [] ), $now, $memo['fields'] ) ) ),
 		] + self::seen( $kind, [], [], $memo['fields'], array_values( array_diff( array_keys( $rest ), $rand ) ) );
 	}
 
@@ -234,7 +239,7 @@ final class YSCartPromotionCard {
 			if ( YSCartPromotionUse::is_blank( $old( $name ) ) || ( null === YSCartPromotionUse::missing( $kind, $name, $now, $fields ) ) === $was ) {
 				continue;
 			}
-			$out[ $was ? 0 : 1 ][ $name ] = $m['label'] . '：' . self::shown( YSCartPromotionText::value( $kind, $name, $m, $old( $name ), $was ? $old : $now ) );
+			$out[ $was ? 0 : 1 ][ $name ] = $m['label'] . YSI18n::colon() . self::shown( YSCartPromotionText::value( $kind, $name, $m, $old( $name ), $was ? $old : $now ) );
 		}
 		$whole = [];
 		foreach ( YSCartPromotionForm::rows( $fields ) as $row => $cells ) {
@@ -277,7 +282,7 @@ final class YSCartPromotionCard {
 			$have[ $cell ] = $now( $name );
 			if ( array_key_exists( $cell, $cells ) ) {
 				$text    = YSCartPromotionText::value( $kind, $name, $m, $cells[ $cell ], $now );
-				$given[] = $m['label'] . '：' . self::shown( $text );
+				$given[] = $m['label'] . YSI18n::colon() . self::shown( $text );
 				continue;
 			}
 			$text = self::preset( $kind, $name, $m, $now, $memo['fields'] );
@@ -286,7 +291,7 @@ final class YSCartPromotionCard {
 			}
 		}
 		$title = YSCartPromotionForm::row_title( $base, $first ? (int) $index : null, YSCartPromotionForm::row_name( $base, $have, $all ) );
-		return self::line( 0, $title, implode( "\n", array_merge( $given, [] === $rest ? [] : [ '其他欄位用預設值：' . implode( '、', $rest ) ] ) ), true );
+		return self::line( 0, $title, implode( "\n", array_merge( $given, [] === $rest ? [] : [ sprintf( /* translators: %s: 每一欄的名稱與值 */ __( '其他欄位用預設值：%s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $rest ) ) ] ) ), true );
 	}
 
 	/**
@@ -352,13 +357,13 @@ final class YSCartPromotionCard {
 	 */
 	private static function summary( string $head, array $lines, string $none ): string {
 		usort( $lines, static fn( array $a, array $b ): int => $a['rank'] <=> $b['rank'] );
-		$tail = '，等 ' . count( $lines ) . ' 項';
-		$text = $head . '：';
+		$tail = sprintf( /* translators: %d: 一共幾項 */ __( '，等 %d 項', 'ys-mcp' ), count( $lines ) );
+		$text = $head . YSI18n::colon();
 		foreach ( $lines as $i => $one ) {
-			$part = str_replace( "\n", '；', $one['label'] . ' ' . $one['value'] );
-			$part = ( 0 === $i ? '' : '、' ) . ( $one['short'] || mb_strlen( $part ) > self::MAX_PART ? $one['label'] : $part );
+			$part = str_replace( "\n", __( '；', 'ys-mcp' ), $one['label'] . ' ' . $one['value'] );
+			$part = ( 0 === $i ? '' : __( '、', 'ys-mcp' ) ) . ( $one['short'] || mb_strlen( $part ) > self::MAX_PART ? $one['label'] : $part );
 			if ( mb_strlen( $text . $part ) > self::MAX_SUMMARY - ( count( $lines ) - 1 === $i ? 0 : mb_strlen( $tail ) ) ) {
-				return 0 === $i ? $text . count( $lines ) . ' 項' : $text . $tail;
+				return 0 === $i ? $text . sprintf( /* translators: %d: 一共幾項 */ __( '%d 項', 'ys-mcp' ), count( $lines ) ) : $text . $tail;
 			}
 			$text .= $part;
 		}
@@ -371,6 +376,6 @@ final class YSCartPromotionCard {
 	 * @param string $text 文字。
 	 */
 	private static function shown( string $text ): string {
-		return '' === trim( $text ) ? '（空白）' : $text;
+		return '' === trim( $text ) ? __( '（空白）', 'ys-mcp' ) : $text;
 	}
 }

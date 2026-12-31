@@ -138,7 +138,7 @@ final class YSWooImportRankMath {
 			return $out;
 		}
 		if ( ! self::active() ) {
-			$out['warnings'][] = 'Rank Math 沒有啟用，rank_math 略過沒有寫。';
+			$out['warnings'][] = __( 'Rank Math 沒有啟用，rank_math 略過沒有寫。', 'ys-mcp' );
 			return $out;
 		}
 		$caps = [];
@@ -155,7 +155,7 @@ final class YSWooImportRankMath {
 		}
 		foreach ( array_keys( $caps ) as $cap ) {
 			if ( ! current_user_can( $cap ) ) {
-				$out['errors'][] = 'rank_math：綁定的 WordPress 帳號沒有 ' . $cap . ' 權限（Rank Math → 角色管理員）。';
+				$out['errors'][] = sprintf( /* translators: %s: 內容 */ __( 'rank_math：綁定的 WordPress 帳號沒有 %s 權限（Rank Math → 角色管理員）。', 'ys-mcp' ), $cap );
 			}
 		}
 		if ( [] !== $out['errors'] ) {
@@ -169,7 +169,7 @@ final class YSWooImportRankMath {
 			}
 			$old                   = $product_id > 0 ? get_post_meta( $product_id, $meta, true ) : '';
 			$out['before'][ $meta ] = self::show( $old );
-			$out['after'][ $meta ]  = null === $v ? '（清除）' : self::show( $v );
+			$out['after'][ $meta ]  = null === $v ? __( '（清除）', 'ys-mcp' ) : self::show( $v );
 			if ( $out['before'][ $meta ] === $out['after'][ $meta ] ) {
 				unset( $out['before'][ $meta ], $out['after'][ $meta ] );
 			}
@@ -177,7 +177,7 @@ final class YSWooImportRankMath {
 		$twitter_own = array_intersect_key( $out['set'], array_flip( [ 'rank_math_twitter_title', 'rank_math_twitter_description', 'rank_math_twitter_image_id' ] ) );
 		$use_fb      = array_key_exists( 'rank_math_twitter_use_facebook', $out['set'] ) ? (string) $out['set']['rank_math_twitter_use_facebook'] : ( $product_id > 0 ? (string) get_post_meta( $product_id, 'rank_math_twitter_use_facebook', true ) : '' );
 		if ( 'off' !== $use_fb && [] !== array_filter( $twitter_own, static fn( $v ): bool => null !== $v && '' !== $v ) ) {
-			$out['warnings'][] = 'rank_math：X 目前沿用 Facebook 的值，twitter_title／twitter_description／twitter_image_id 前台不會用；要用請一起給 twitter_use_facebook: false。';
+			$out['warnings'][] = __( 'rank_math：X 目前沿用 Facebook 的值，twitter_title／twitter_description／twitter_image_id 前台不會用；要用請一起給 twitter_use_facebook: false。', 'ys-mcp' );
 		}
 		return $out;
 	}
@@ -200,12 +200,12 @@ final class YSWooImportRankMath {
 				return [ $meta => null ];
 			}
 			if ( ! is_scalar( $value ) ) {
-				$out['errors'][] = "rank_math.{$key} 要是文字。";
+				$out['errors'][] = sprintf( /* translators: %s: 欄位 */ __( 'rank_math.%s 要是文字。', 'ys-mcp' ), $key );
 				return null;
 			}
 			$text = self::plain( (string) $value );
 			if ( mb_strlen( $text ) > $max ) {
-				$out['errors'][] = "rank_math.{$key} 超過 {$max} 字。";
+				$out['errors'][] = sprintf( /* translators: 1: 欄位 2: 上限 */ __( 'rank_math.%1$s 超過 %2$s 字。', 'ys-mcp' ), $key, $max );
 				return null;
 			}
 			if ( '' === $text ) {
@@ -216,7 +216,7 @@ final class YSWooImportRankMath {
 			}
 			$soft = [ 'title' => 60, 'description' => 160 ][ $key ] ?? 0;
 			if ( $soft > 0 && mb_strlen( $text ) > $soft ) {
-				$out['warnings'][] = "rank_math.{$key} 有 " . mb_strlen( $text ) . " 字，超過建議的 {$soft} 字，搜尋結果可能被截斷。";
+				$out['warnings'][] = sprintf( /* translators: 1: 欄位 2: 內容 3: 內容 */ __( 'rank_math.%1$s 有 %2$s 字，超過建議的 %3$s 字，搜尋結果可能被截斷。', 'ys-mcp' ), $key, mb_strlen( $text ), $soft );
 			}
 			return [ $meta => $text ];
 		}
@@ -231,7 +231,7 @@ final class YSWooImportRankMath {
 			$aid = is_numeric( $value ) ? (int) $value : 0;
 			$url = $aid > 0 && 'attachment' === get_post_type( $aid ) && wp_attachment_is_image( $aid ) ? (string) wp_get_attachment_url( $aid ) : '';
 			if ( '' === $url ) {
-				$out['errors'][] = "rank_math.{$key}：媒體 #{$aid} 不存在或不是圖片。";
+				$out['errors'][] = sprintf( /* translators: 1: 欄位 2: ID */ __( 'rank_math.%1$s：媒體 #%2$s 不存在或不是圖片。', 'ys-mcp' ), $key, $aid );
 				return null;
 			}
 			return [
@@ -254,10 +254,10 @@ final class YSWooImportRankMath {
 				if ( count( $list ) > YSRankMathTools::max_keywords() ) {
 					// 檔案裡是既有的資料（別的匯出檔、別的匯入外掛寫過的）：多幾個關鍵字不擋整列。
 					if ( ! $file || count( $list ) > YSRankMathTools::MAX_KEYWORDS ) {
-						$out['errors'][] = 'rank_math.focus_keywords：' . YSRankMathTools::keywords_text( count( $list ) );
+						$out['errors'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), 'rank_math.focus_keywords', YSRankMathTools::keywords_text( count( $list ) ) );
 						return null;
 					}
-					$out['warnings'][] = 'rank_math.focus_keywords 有 ' . count( $list ) . ' 個，超過這個網站的 Rank Math 編輯畫面能放的 ' . YSRankMathTools::max_keywords() . ' 個；照檔案全部存。';
+					$out['warnings'][] = sprintf( /* translators: 1: 數量 2: 內容 */ __( 'rank_math.focus_keywords 有 %1$s 個，超過這個網站的 Rank Math 編輯畫面能放的 %2$s 個；照檔案全部存。', 'ys-mcp' ), count( $list ), YSRankMathTools::max_keywords() );
 				}
 				if ( null !== self::shortcode_error( $list, 'rank_math.focus_keywords', $out ) ) {
 					return null;
@@ -271,11 +271,11 @@ final class YSWooImportRankMath {
 				}
 				$tid = YSWooImportTerms::find( YSWooImportTerms::CAT, is_numeric( $value ) ? (int) $value : $value );
 				if ( is_wp_error( $tid ) ) {
-					$out['errors'][] = 'rank_math.primary_category：' . $tid->get_error_message();
+					$out['errors'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), 'rank_math.primary_category', $tid->get_error_message() );
 					return null;
 				}
 				if ( ! in_array( $tid, array_map( 'intval', $category_ids ), true ) ) {
-					$out['errors'][] = 'rank_math.primary_category：分類 #' . $tid . ' 不是這個商品的分類（主要分類要是商品分類之一）。';
+					$out['errors'][] = sprintf( /* translators: %s: 內容 */ __( 'rank_math.primary_category：分類 #%s 不是這個商品的分類（主要分類要是商品分類之一）。', 'ys-mcp' ), $tid );
 					return null;
 				}
 				return [ 'rank_math_primary_product_cat' => (string) $tid ];
@@ -285,11 +285,11 @@ final class YSWooImportRankMath {
 				}
 				$robots = YSRankMathTools::normalize_robots( is_array( $value ) ? $value : array_map( 'trim', explode( ',', (string) $value ) ) );
 				if ( is_wp_error( $robots ) ) {
-					$out['errors'][] = 'rank_math.robots：' . $robots->get_error_message();
+					$out['errors'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), 'rank_math.robots', $robots->get_error_message() );
 					return null;
 				}
 				if ( in_array( 'noindex', $robots, true ) ) {
-					$out['warnings'][] = 'rank_math.robots 有 noindex：這個商品會從搜尋引擎消失。';
+					$out['warnings'][] = __( 'rank_math.robots 有 noindex：這個商品會從搜尋引擎消失。', 'ys-mcp' );
 				}
 				return [ 'rank_math_robots' => $robots ];
 			case 'advanced_robots':
@@ -298,7 +298,7 @@ final class YSWooImportRankMath {
 				}
 				$adv = YSRankMathTools::normalize_advanced( $value );
 				if ( is_wp_error( $adv ) ) {
-					$out['errors'][] = 'rank_math.advanced_robots：' . $adv->get_error_message();
+					$out['errors'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), 'rank_math.advanced_robots', $adv->get_error_message() );
 					return null;
 				}
 				return [ 'rank_math_advanced_robots' => [] === $adv ? null : $adv ];
@@ -308,7 +308,7 @@ final class YSWooImportRankMath {
 				}
 				$url = YSRankMathTools::validate_canonical( is_scalar( $value ) ? (string) $value : '' );
 				if ( is_wp_error( $url ) ) {
-					$out['errors'][] = 'rank_math.canonical_url：' . $url->get_error_message();
+					$out['errors'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), 'rank_math.canonical_url', $url->get_error_message() );
 					return null;
 				}
 				return [ 'rank_math_canonical_url' => '' === $url ? null : $url ];
@@ -322,7 +322,7 @@ final class YSWooImportRankMath {
 					return [ 'rank_math_twitter_card_type' => null ];
 				}
 				if ( ! in_array( $value, self::CARD_TYPES, true ) ) {
-					$out['errors'][] = 'rank_math.twitter_card_type 只能是 ' . implode( '、', self::CARD_TYPES ) . '。';
+					$out['errors'][] = sprintf( /* translators: %s: 清單 */ __( 'rank_math.twitter_card_type 只能是 %s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), self::CARD_TYPES ) );
 					return null;
 				}
 				return [ 'rank_math_twitter_card_type' => (string) $value ];
@@ -333,14 +333,14 @@ final class YSWooImportRankMath {
 				$choices = self::rich_snippet_choices();
 				$type    = is_scalar( $value ) ? strtolower( trim( (string) $value ) ) : '';
 				if ( ! in_array( $type, $choices, true ) ) {
-					$out['errors'][] = 'rank_math.rich_snippet 只能是 ' . implode( '、', $choices ) . '（off＝不輸出）。';
+					$out['errors'][] = sprintf( /* translators: %s: 清單 */ __( 'rank_math.rich_snippet 只能是 %s（off＝不輸出）。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $choices ) );
 					return null;
 				}
 				return [ 'rank_math_rich_snippet' => $type ];
 			case 'schema':
 				return self::plan_schemas( $value, $clear, $out );
 		}
-		$out['errors'][] = 'rank_math 不認得 ' . mb_substr( $key, 0, 40 ) . '（可用：' . implode( '、', self::KEYS ) . '）。';
+		$out['errors'][] = sprintf( /* translators: 1: 內容 2: 清單 */ __( 'rank_math 不認得 %1$s（可用：%2$s）。', 'ys-mcp' ), mb_substr( $key, 0, 40 ), implode( __( '、', 'ys-mcp' ), self::KEYS ) );
 		return null;
 	}
 
@@ -374,7 +374,7 @@ final class YSWooImportRankMath {
 			];
 		}
 		if ( ! is_array( $value ) || [] === $value ) {
-			$out['errors'][] = 'rank_math.schema 要是 { 類型: schema 物件 } 或 schema 物件的陣列（null＝刪掉這個商品所有 Rank Math schema）。';
+			$out['errors'][] = __( 'rank_math.schema 要是 { 類型: schema 物件 } 或 schema 物件的陣列（null＝刪掉這個商品所有 Rank Math schema）。', 'ys-mcp' );
 			return null;
 		}
 		if ( array_key_exists( '@type', $value ) ) {
@@ -388,7 +388,7 @@ final class YSWooImportRankMath {
 					return null;
 				}
 				if ( array_key_exists( $r[0], $types ) ) {
-					$out['errors'][] = "rank_math.schema 有兩個 {$r[0]}（同類型只能一個）。";
+					$out['errors'][] = sprintf( /* translators: %s: 內容 */ __( 'rank_math.schema 有兩個 %s（同類型只能一個）。', 'ys-mcp' ), $r[0] );
 					return null;
 				}
 				$types[ $r[0] ] = $r[1];
@@ -397,7 +397,7 @@ final class YSWooImportRankMath {
 			foreach ( $value as $t => $s ) {
 				$type = (string) preg_replace( '/[^a-zA-Z0-9]/', '', (string) $t );
 				if ( '' === $type ) {
-					$out['errors'][] = 'rank_math.schema 的鍵要是 schema 類型（英數，例 WooCommerceProduct）。';
+					$out['errors'][] = __( 'rank_math.schema 的鍵要是 schema 類型（英數，例 WooCommerceProduct）。', 'ys-mcp' );
 					return null;
 				}
 				if ( null === $s || '' === $s ) {
@@ -409,7 +409,7 @@ final class YSWooImportRankMath {
 					return null;
 				}
 				if ( $r[0] !== $type ) {
-					$out['errors'][] = "rank_math.schema.{$type} 的 @type 是 {$r[0]}，跟鍵對不上。";
+					$out['errors'][] = sprintf( /* translators: 1: 類型 2: 內容 */ __( 'rank_math.schema.%1$s 的 @type 是 %2$s，跟鍵對不上。', 'ys-mcp' ), $type, $r[0] );
 					return null;
 				}
 				$types[ $type ] = $r[1];
@@ -433,16 +433,16 @@ final class YSWooImportRankMath {
 	 */
 	private static function schema_value( $value, string $where, array &$out ): ?array {
 		if ( ! is_array( $value ) || [] === $value || self::is_list( $value ) ) {
-			$out['errors'][] = "{$where} 要是 schema 物件（有 @type 與 metadata，Rank Math 匯出的格式）。";
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s 要是 schema 物件（有 @type 與 metadata，Rank Math 匯出的格式）。', 'ys-mcp' ), $where );
 			return null;
 		}
 		if ( ! self::plain_data( $value, 0, 12 ) ) {
-			$out['errors'][] = "{$where} 太深（超過 12 層）或含不支援的值。";
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s 太深（超過 12 層）或含不支援的值。', 'ys-mcp' ), $where );
 			return null;
 		}
 		$json = wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 		if ( ! is_string( $json ) || mb_strlen( $json ) > self::MAX_SCHEMA ) {
-			$out['errors'][] = "{$where} 太大（上限 " . self::MAX_SCHEMA . ' 字）。';
+			$out['errors'][] = sprintf( /* translators: 1: 位置 2: 上限 */ __( '%1$s 太大（上限 %2$s 字）。', 'ys-mcp' ), $where, self::MAX_SCHEMA );
 			return null;
 		}
 		$raw  = $value['@type'] ?? null;
@@ -454,23 +454,23 @@ final class YSWooImportRankMath {
 			}
 		}
 		if ( [] === $list ) {
-			$out['errors'][] = "{$where}.@type 要是 schema 類型的字串或字串陣列（例 WooCommerceProduct）。";
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s.@type 要是 schema 類型的字串或字串陣列（例 WooCommerceProduct）。', 'ys-mcp' ), $where );
 			return null;
 		}
 		if ( ! is_array( $value['metadata'] ?? null ) || ( [] !== $value['metadata'] && self::is_list( $value['metadata'] ) ) ) {
-			$out['errors'][] = "{$where}.metadata 要是物件（Rank Math 的 schema 都有 metadata：title、type、isPrimary…）。";
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s.metadata 要是物件（Rank Math 的 schema 都有 metadata：title、type、isPrimary…）。', 'ys-mcp' ), $where );
 			return null;
 		}
 		$short = $value['metadata']['shortcode'] ?? null;
 		if ( null !== $short && ( ! is_string( $short ) || ! preg_match( '/^[A-Za-z0-9_-]{1,100}$/', $short ) ) ) {
-			$out['errors'][] = "{$where}.metadata.shortcode 只能是英數、底線、連字號（最多 100 字）。";
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s.metadata.shortcode 只能是英數、底線、連字號（最多 100 字）。', 'ys-mcp' ), $where );
 			return null;
 		}
 		$clean = class_exists( '\RankMath\Rest\Sanitize' ) && method_exists( '\RankMath\Rest\Sanitize', 'get' )
 			? \RankMath\Rest\Sanitize::get()->sanitize( 'rank_math_schema', $value )
 			: self::sanitize_deep( $value );
 		if ( ! is_array( $clean ) ) {
-			$out['errors'][] = "{$where} 清理後不是物件。";
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s 清理後不是物件。', 'ys-mcp' ), $where );
 			return null;
 		}
 		if ( is_array( $clean['@type'] ?? null ) ) {
@@ -484,7 +484,7 @@ final class YSWooImportRankMath {
 		}
 		$type  = is_array( $clean['@type'] ) ? (string) ( $clean['@type'][0] ?? '' ) : (string) $clean['@type'];
 		if ( '' === $type ) {
-			$out['errors'][] = "{$where}.@type 清理後是空的。";
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s.@type 清理後是空的。', 'ys-mcp' ), $where );
 			return null;
 		}
 		return [ $type, $clean ];
@@ -532,10 +532,10 @@ final class YSWooImportRankMath {
 		if ( ! empty( $plan['all'] ) ) {
 			foreach ( $existing as $type => $values ) {
 				$out['before'][ self::SCHEMA_PREFIX . $type ] = self::show( $values[0] ?? '' );
-				$out['after'][ self::SCHEMA_PREFIX . $type ]  = '（刪除）';
+				$out['after'][ self::SCHEMA_PREFIX . $type ]  = __( '（刪除）', 'ys-mcp' );
 			}
 			if ( [] !== $existing ) {
-				$out['warnings'][] = 'rank_math.schema：會刪掉這個商品所有 Rank Math 結構化資料（' . implode( '、', array_keys( $existing ) ) . '）。';
+				$out['warnings'][] = sprintf( /* translators: %s: 清單 */ __( 'rank_math.schema：會刪掉這個商品所有 Rank Math 結構化資料（%s）。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_keys( $existing ) ) );
 			}
 			return;
 		}
@@ -544,22 +544,22 @@ final class YSWooImportRankMath {
 		foreach ( (array) ( $plan['types'] ?? [] ) as $type => $schema ) {
 			$type = (string) $type;
 			$out['before'][ self::SCHEMA_PREFIX . $type ] = isset( $existing[ $type ] ) ? self::show( $existing[ $type ][0] ?? '' ) : '';
-			$out['after'][ self::SCHEMA_PREFIX . $type ]  = null === $schema ? '（刪除）' : self::show( $schema );
+			$out['after'][ self::SCHEMA_PREFIX . $type ]  = null === $schema ? __( '（刪除）', 'ys-mcp' ) : self::show( $schema );
 			if ( null === $schema ) {
 				$drop[] = $type;
 			} else {
-				$set[] = $type . ( isset( $existing[ $type ] ) ? '（換掉現有的）' : '（新增）' );
+				$set[] = sprintf( isset( $existing[ $type ] ) ? /* translators: %s: 結構化資料的類型 */ __( '%s（換掉現有的）', 'ys-mcp' ) : /* translators: %s: 內容 */ __( '%s（新增）', 'ys-mcp' ), $type );
 			}
 		}
 		$msg = [];
 		if ( [] !== $set ) {
-			$msg[] = '寫入 ' . implode( '、', $set );
+			$msg[] = sprintf( /* translators: %s: 清單 */ __( '寫入 %s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $set ) );
 		}
 		if ( [] !== $drop ) {
-			$msg[] = '刪掉 ' . implode( '、', $drop );
+			$msg[] = sprintf( /* translators: %s: 清單 */ __( '刪掉 %s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $drop ) );
 		}
 		if ( [] !== $msg ) {
-			$out['warnings'][] = 'rank_math.schema：Rank Math 結構化資料' . implode( '；', $msg ) . '。';
+			$out['warnings'][] = sprintf( /* translators: %s: 清單 */ __( 'rank_math.schema：Rank Math 結構化資料%s。', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), $msg ) );
 		}
 	}
 
@@ -723,7 +723,7 @@ final class YSWooImportRankMath {
 			$skipped[] = $key;
 		}
 		if ( [] !== $skipped ) {
-			$warnings[] = 'Rank Math 自己算或不支援匯入的欄位略過：' . implode( '、', array_slice( $skipped, 0, 10 ) ) . ( count( $skipped ) > 10 ? '…' : '' ) . '。';
+			$warnings[] = sprintf( /* translators: 1: 清單 2: 數量 */ __( 'Rank Math 自己算或不支援匯入的欄位略過：%1$s%2$s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_slice( $skipped, 0, 10 ) ), count( $skipped ) > 10 ? '…' : '' );
 		}
 		return $out;
 	}

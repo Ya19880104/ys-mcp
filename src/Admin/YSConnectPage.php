@@ -28,7 +28,7 @@ final class YSConnectPage {
 	/** 頁面 slug。 */
 	public const PAGE_SLUG = 'ys-mcp-connect';
 
-	/** 選單名稱。 */
+	/** 選單名稱（原文；畫面用 title()）。 */
 	public const TITLE = '連線 AI 助理';
 
 	/** AJAX nonce action。 */
@@ -44,7 +44,7 @@ final class YSConnectPage {
 	/** 每人最多幾個代理（不含已撤銷）。 */
 	public const MAX_AGENTS = 20;
 
-	/** 分頁。 */
+	/** 分頁（原文；畫面用 tab_labels()）。 */
 	public const TABS = [
 		'connections' => '我的連線',
 		'guide'       => '連線說明',
@@ -56,6 +56,7 @@ final class YSConnectPage {
 	 * 建立連線第一步「你要用哪個 AI」的選項：auth＝oauth 的不產生金鑰（ChatGPT、claude.ai 只能用 OAuth 登入本站授權；
 	 * Codex 主推 OAuth，要用金鑰時之後再按「產生金鑰」）；auth＝key 的建立時產生金鑰。name 是名稱欄位的預設值。
 	 * hosted＝true：MCP 請求從用戶端自己的伺服器連過來（不是使用者的電腦），連線的 IP 白名單會擋到，彈窗提醒留空。
+	 * label、hint、name 是原文；畫面用 clients()。
 	 */
 	public const CLIENTS = [
 		'chatgpt'     => [
@@ -101,6 +102,56 @@ final class YSConnectPage {
 	/** 本頁的 hook suffix。 */
 	private static string $hook = '';
 
+	/** 1.8.0：選單與頁面名稱（目前畫面的語言）。 */
+	public static function title(): string {
+		return __( '連線 AI 助理', 'ys-mcp' );
+	}
+
+	/**
+	 * 1.8.0：分頁名稱（鍵與 TABS 相同）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function tab_labels(): array {
+		return [
+			'connections' => __( '我的連線', 'ys-mcp' ),
+			'guide'       => __( '連線說明', 'ys-mcp' ),
+			'approvals'   => __( '我的核准單', 'ys-mcp' ),
+			'activity'    => __( '我的使用紀錄', 'ys-mcp' ),
+		];
+	}
+
+	/**
+	 * 1.8.0：CLIENTS 換成目前畫面的語言（label、hint、name；auth、hosted 照原樣）。
+	 *
+	 * @return array<string, array<string, mixed>>
+	 */
+	public static function clients(): array {
+		$text = [
+			'chatgpt'     => [ 'hint' => __( 'chatgpt.com 網頁版。登入本站授權（OAuth），不用金鑰。', 'ys-mcp' ) ],
+			'claude'      => [
+				'label' => __( 'Claude（claude.ai、Claude Desktop）', 'ys-mcp' ),
+				'hint'  => __( '在 Claude 加自訂連接器，登入本站授權（OAuth），不用金鑰。', 'ys-mcp' ),
+			],
+			'claude-code' => [ 'hint' => __( '電腦終端機裡的 Claude Code。用金鑰，貼一行指令就好。', 'ys-mcp' ) ],
+			'codex'       => [
+				'label' => __( 'Codex（桌面版 App、Codex CLI）', 'ys-mcp' ),
+				'hint'  => __( 'OpenAI Codex。桌面版 App 與 CLI 共用同一個 config.toml，加一次兩邊都能用；登入本站授權（OAuth），也可以改用金鑰。', 'ys-mcp' ),
+			],
+			'cursor'      => [ 'hint' => __( '在 Cursor 的 mcp.json 加上網址與金鑰。', 'ys-mcp' ) ],
+			'other'       => [
+				'label' => __( '其他 MCP 用戶端', 'ys-mcp' ),
+				'hint'  => __( 'VS Code 等支援 HTTP 的 MCP 用戶端，用金鑰。', 'ys-mcp' ),
+				'name'  => __( 'AI 助理', 'ys-mcp' ),
+			],
+		];
+		$out  = [];
+		foreach ( self::CLIENTS as $key => $client ) {
+			$out[ $key ] = array_merge( $client, $text[ $key ] ?? [] );
+		}
+		return $out;
+	}
+
 	/**
 	 * 用戶端要不要金鑰：oauth／key（不認得或沒帶＝key，沿用舊行為）。
 	 *
@@ -138,7 +189,7 @@ final class YSConnectPage {
 	 * @return array<string, string>
 	 */
 	public static function tabs( int $user_id ): array {
-		$tabs = self::TABS;
+		$tabs = self::tab_labels();
 		if ( YSApprovalRoute::uses_console( $user_id ) ) {
 			unset( $tabs['approvals'] );
 		}
@@ -150,7 +201,7 @@ final class YSConnectPage {
 		if ( ! current_user_can( YSAccessPolicy::CAP ) ) {
 			return;
 		}
-		self::$hook = (string) add_menu_page( self::TITLE, self::TITLE, YSAccessPolicy::CAP, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-format-chat', self::POSITION );
+		self::$hook = (string) add_menu_page( self::title(), self::title(), YSAccessPolicy::CAP, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-format-chat', self::POSITION );
 	}
 
 	/**
@@ -189,7 +240,7 @@ final class YSConnectPage {
 		}
 		$pending = YSApprovalRepository::paginate( YSApprovalRepository::STATUS_PENDING, 1, 1, $me )['total'];
 
-		echo YSAdminMenu::page_open( self::TITLE, '用 Claude、ChatGPT、Codex、Cursor 等 AI 連到這個網站，替你處理網站上的工作。這裡管理你自己的連線：AI 只能用你勾選的工具，不會超過網站給你的權限上限與你帳號本身的權限。', self::TITLE ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
+		echo YSAdminMenu::page_open( self::title(), __( '用 Claude、ChatGPT、Codex、Cursor 等 AI 連到這個網站，替你處理網站上的工作。這裡管理你自己的連線：AI 只能用你勾選的工具，不會超過網站給你的權限上限與你帳號本身的權限。', 'ys-mcp' ), self::title() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
 		echo YSAdminMenu::tabs_nav( $tab, $tabs, self::PAGE_SLUG, (int) $pending, 'approvals' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
 
 		$data     = self::data_for( $tab, $me );
@@ -250,7 +301,7 @@ final class YSConnectPage {
 					// 彈窗裡的權限元件：列出全部工具，不能勾的停用並寫原因；建立時預設什麼都沒勾，編輯時由 JS 套上那個連線的授權。
 					'grant_groups' => YSAdminMenu::grant_rows( YSPackRegistry::abilities_by_category(), [], $me, $selectable, $lock, true ),
 					'lock'         => $lock,
-					'clients'      => self::CLIENTS,
+					'clients'      => self::clients(),
 					'guide'        => YSAdminMenu::guide_data(),
 				];
 

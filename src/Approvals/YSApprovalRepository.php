@@ -23,6 +23,7 @@
 
 namespace YangSheep\MCP\Approvals;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Database\YSTableMaker;
 
 defined( 'ABSPATH' ) || exit;
@@ -340,28 +341,33 @@ final class YSApprovalRepository {
 	public static function explain_failure( int $id, int $agent_id, int $user_id, string $ability, string $input_hash ): string {
 		$row = self::find( $id );
 		if ( ! $row || (int) $row['agent_id'] !== $agent_id ) {
-			return "核准單 #{$id} 不存在。";
+			return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 不存在。', 'ys-mcp' ), $id );
 		}
 		if ( (int) $row['user_id'] !== $user_id ) {
-			return "核准單 #{$id} 是代理綁定其他帳號時建立的，不能用；請重新送出申請。";
+			return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 是代理綁定其他帳號時建立的，不能用；請重新送出申請。', 'ys-mcp' ), $id );
 		}
 		if ( (string) $row['ability'] !== $ability ) {
-			return "核准單 #{$id} 是給另一個工具的，不能用在這次呼叫。";
+			return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 是給另一個工具的，不能用在這次呼叫。', 'ys-mcp' ), $id );
 		}
 		if ( ! hash_equals( (string) $row['input_hash'], $input_hash ) ) {
-			return "核准單 #{$id} 核准的參數跟這次送來的不一樣；參數必須和申請時完全相同（_ys_approval_id 以外）。";
+			return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 核准的參數跟這次送來的不一樣；參數必須和申請時完全相同（_ys_approval_id 以外）。', 'ys-mcp' ), $id );
 		}
 		switch ( (string) $row['status'] ) {
 			case self::STATUS_PENDING:
-				return "核准單 #{$id} 還在等管理員核准，這次沒有執行。管理員核准後，用完全相同的參數加上 _ys_approval_id 再送一次。";
+				return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 還在等管理員核准，這次沒有執行。管理員核准後，用完全相同的參數加上 _ys_approval_id 再送一次。', 'ys-mcp' ), $id );
 			case self::STATUS_CONSUMED:
-				return "核准單 #{$id} 已經用過了，一張核准單只能執行一次。需要再做一次請重新送出申請。";
+				return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已經用過了，一張核准單只能執行一次。需要再做一次請重新送出申請。', 'ys-mcp' ), $id );
 			case self::STATUS_REJECTED:
 				// 拒絕鈕寫「AI 重送時會看到」：有寫原因就帶上（reject() 存時已 sanitize_text_field、限 255 字）。
 				$note = trim( (string) ( $row['note'] ?? '' ) );
-				return "核准單 #{$id} 已被管理員拒絕。" . ( '' !== $note ? "拒絕原因：{$note}" : '' );
+				return YSAdminUi::sentences(
+					[
+						sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已被管理員拒絕。', 'ys-mcp' ), $id ),
+						'' !== $note ? sprintf( /* translators: %s: 原因 */ __( '拒絕原因：%s', 'ys-mcp' ), $note ) : '',
+					]
+				);
 		}
-		return "核准單 #{$id} 已過期，請重新送出申請。";
+		return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已過期，請重新送出申請。', 'ys-mcp' ), $id );
 	}
 
 	/**
@@ -433,12 +439,12 @@ final class YSApprovalRepository {
 	 * 代理被刪除或改綁使用者時，還有效的單（待核准、已核准未使用）一律改成拒絕。
 	 *
 	 * @param int    $agent_id 代理 ID。
-	 * @param string $note     備註（顯示在核准頁，AI 重送時也看得到）。
+	 * @param string $note     備註（顯示在核准頁，AI 重送時也看得到）；空字串＝代理已刪除。
 	 * @return int 關閉的張數。
 	 */
-	public static function close_for_agent( int $agent_id, string $note = '代理已刪除' ): int {
+	public static function close_for_agent( int $agent_id, string $note = '' ): int {
 		global $wpdb;
-		return (int) $wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . ' SET status = %s, note = %s, decided_at = %s WHERE agent_id = %d AND status IN (%s, %s)', self::STATUS_REJECTED, mb_substr( $note, 0, 255 ), self::now(), $agent_id, self::STATUS_PENDING, self::STATUS_APPROVED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		return (int) $wpdb->query( $wpdb->prepare( 'UPDATE ' . self::table() . ' SET status = %s, note = %s, decided_at = %s WHERE agent_id = %d AND status IN (%s, %s)', self::STATUS_REJECTED, mb_substr( '' !== $note ? $note : __( '代理已刪除', 'ys-mcp' ), 0, 255 ), self::now(), $agent_id, self::STATUS_PENDING, self::STATUS_APPROVED ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 	}
 
 	/**

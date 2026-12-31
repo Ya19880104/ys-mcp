@@ -1152,22 +1152,22 @@ final class YSJetFields {
 	public static function display( array $field, $value, int $limit = 1000 ): string {
 		$type = (string) ( $field['type'] ?? '' );
 		if ( self::is_empty( $value ) ) {
-			return '（空）';
+			return __( '（空）', 'ys-mcp' );
 		}
 		if ( 'media' === $type || 'gallery' === $type ) {
 			$parts = [];
 			foreach ( self::media_values( $value ) as $one ) {
 				$ref     = self::media_ref( $one );
-				$parts[] = ( $ref['attachment_id'] > 0 ? '#' . $ref['attachment_id'] . ' ' : '' ) . ( '' !== $ref['thumbnail_url'] ? $ref['thumbnail_url'] : '（找不到圖片）' );
+				$parts[] = ( $ref['attachment_id'] > 0 ? '#' . $ref['attachment_id'] . ' ' : '' ) . ( '' !== $ref['thumbnail_url'] ? $ref['thumbnail_url'] : __( '（找不到圖片）', 'ys-mcp' ) );
 			}
-			return self::cut( implode( '、', $parts ), $limit );
+			return self::cut( implode( __( '、', 'ys-mcp' ), $parts ), $limit );
 		}
 		if ( 'repeater' === $type && is_array( $value ) ) {
 			$lines = [];
 			$n     = 0;
 			foreach ( $value as $item ) {
 				++$n;
-				$lines[] = '第 ' . $n . ' 項：' . self::display_item( $field, $item, 300 );
+				$lines[] = sprintf( /* translators: 1: 第幾項 2: 內容 */ __( '第 %1$s 項：%2$s', 'ys-mcp' ), $n, self::display_item( $field, $item, 300 ) );
 			}
 			return self::cut( implode( "\n", $lines ), $limit );
 		}
@@ -1182,7 +1182,7 @@ final class YSJetFields {
 					$on[] = (string) $k;
 				}
 			}
-			return [] === $on ? '（都沒選）' : self::cut( implode( '、', $on ), $limit );
+			return [] === $on ? __( '（都沒選）', 'ys-mcp' ) : self::cut( implode( __( '、', 'ys-mcp' ), $on ), $limit );
 		}
 		if ( is_array( $value ) || is_object( $value ) ) {
 			return self::cut( (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), $limit );
@@ -1202,13 +1202,13 @@ final class YSJetFields {
 	 */
 	public static function display_item( array $field, $item, int $limit = 300 ): string {
 		if ( ! is_array( $item ) ) {
-			return '（空）';
+			return __( '（空）', 'ys-mcp' );
 		}
 		$parts = [];
 		foreach ( self::children( $field ) as $name => $child ) {
-			$parts[] = self::title( $child ) . '：' . self::display( $child, $item[ $name ] ?? null, $limit );
+			$parts[] = sprintf( /* translators: 1: 子欄位標題 2: 值 */ __( '%1$s：%2$s', 'ys-mcp' ), self::title( $child ), self::display( $child, $item[ $name ] ?? null, $limit ) );
 		}
-		return implode( '；', $parts );
+		return implode( __( '；', 'ys-mcp' ), $parts );
 	}
 
 	/**

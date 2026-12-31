@@ -59,12 +59,12 @@ final class YSSkillScanner {
 		clearstatcache();
 		if ( is_link( $dir ) ) {
 			$out['exists']   = true;
-			$out['errors'][] = self::error( 'symlink', $label, '這個 skills 資料夾本身是符號連結，整個不讀。' );
+			$out['errors'][] = self::error( 'symlink', $label, __( '這個 skills 資料夾本身是符號連結，整個不讀。', 'ys-mcp' ) );
 			return $out;
 		}
 		if ( self::has_link_between( (string) ( $root['anchor'] ?? '' ), $dir ) ) {
 			$out['exists']   = true;
-			$out['errors'][] = self::error( 'symlink', $label, '這個 skills 資料夾的上層資料夾有符號連結，整個不讀。' );
+			$out['errors'][] = self::error( 'symlink', $label, __( '這個 skills 資料夾的上層資料夾有符號連結，整個不讀。', 'ys-mcp' ) );
 			return $out;
 		}
 		if ( ! is_dir( $dir ) ) {
@@ -73,7 +73,7 @@ final class YSSkillScanner {
 		$out['exists'] = true;
 		$base          = realpath( $dir );
 		if ( false === $base ) {
-			$out['errors'][] = self::error( 'unreadable', $label, '讀不到這個資料夾。' );
+			$out['errors'][] = self::error( 'unreadable', $label, __( '讀不到這個資料夾。', 'ys-mcp' ) );
 			return $out;
 		}
 		$base = rtrim( str_replace( '\\', '/', $base ), '/' ) . '/';
@@ -82,7 +82,7 @@ final class YSSkillScanner {
 		foreach ( self::entries( $dir, $label, $out['errors'] ) as $item ) {
 			$path = $dir . '/' . $item;
 			if ( is_link( $path ) ) {
-				$out['errors'][] = self::error( 'symlink', $label . '/' . $item, self::label_of( 'symlink' ) . '。' );
+				$out['errors'][] = self::error( 'symlink', $label . '/' . $item, sprintf( /* translators: %s: 說明 */ __( '%s。', 'ys-mcp' ), self::label_of( 'symlink' ) ) );
 				continue;
 			}
 			if ( is_dir( $path ) ) {
@@ -92,9 +92,9 @@ final class YSSkillScanner {
 				foreach ( self::entries( $path, $label . '/' . $item, $out['errors'] ) as $sub ) {
 					$sub_path = $path . '/' . $sub;
 					if ( is_link( $sub_path ) ) {
-						$out['errors'][] = self::error( 'symlink', $label . '/' . $item . '/' . $sub, self::label_of( 'symlink' ) . '。' );
+						$out['errors'][] = self::error( 'symlink', $label . '/' . $item . '/' . $sub, sprintf( /* translators: %s: 說明 */ __( '%s。', 'ys-mcp' ), self::label_of( 'symlink' ) ) );
 					} elseif ( is_dir( $sub_path ) ) {
-						$out['errors'][] = self::error( 'too_deep', $label . '/' . $item . '/' . $sub, self::label_of( 'too_deep' ) . '，這個資料夾不讀。' );
+						$out['errors'][] = self::error( 'too_deep', $label . '/' . $item . '/' . $sub, sprintf( /* translators: %s: 說明 */ __( '%s，這個資料夾不讀。', 'ys-mcp' ), self::label_of( 'too_deep' ) ) );
 					} elseif ( is_file( $sub_path ) ) {
 						$candidates[] = $item . '/' . $sub;
 					}
@@ -114,22 +114,22 @@ final class YSSkillScanner {
 				continue; // WordPress 慣用的「silence is golden」空檔，不算錯。
 			}
 			if ( ! in_array( $ext, self::EXTENSIONS, true ) ) {
-				$out['errors'][] = self::error( 'unsupported_type', $source, self::label_of( 'unsupported_type' ) . '，這個檔不讀。' );
+				$out['errors'][] = self::error( 'unsupported_type', $source, sprintf( /* translators: %s: 說明 */ __( '%s，這個檔不讀。', 'ys-mcp' ), self::label_of( 'unsupported_type' ) ) );
 				continue;
 			}
 			if ( YSComponentRegistry::is_sensitive_doc_name( $rel ) ) {
-				$out['errors'][] = self::error( 'sensitive_name', $source, self::label_of( 'sensitive_name' ) . '。' );
+				$out['errors'][] = self::error( 'sensitive_name', $source, sprintf( /* translators: %s: 說明 */ __( '%s。', 'ys-mcp' ), self::label_of( 'sensitive_name' ) ) );
 				continue;
 			}
 			$abs  = $dir . '/' . $rel;
 			$real = realpath( $abs );
 			if ( false === $real || 0 !== strpos( str_replace( '\\', '/', $real ), $base ) ) {
-				$out['errors'][] = self::error( 'outside_root', $source, self::label_of( 'outside_root' ) . '。' );
+				$out['errors'][] = self::error( 'outside_root', $source, sprintf( /* translators: %s: 說明 */ __( '%s。', 'ys-mcp' ), self::label_of( 'outside_root' ) ) );
 				continue;
 			}
 			$size = (int) @filesize( $real ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- 掃描中被刪的檔案當 0。
 			if ( $size > self::MAX_FILE_BYTES ) {
-				$out['errors'][] = self::error( 'too_large', $source, self::label_of( 'too_large' ) . '（' . size_format( $size ) . '），這個檔不讀。' );
+				$out['errors'][] = self::error( 'too_large', $source, sprintf( /* translators: 1: 說明 2: 檔案大小 */ __( '%1$s（%2$s），這個檔不讀。', 'ys-mcp' ), self::label_of( 'too_large' ), size_format( $size ) ) );
 				continue;
 			}
 			if ( count( $out['files'] ) >= self::MAX_FILES ) {
@@ -137,7 +137,7 @@ final class YSSkillScanner {
 				continue;
 			}
 			if ( $out['bytes'] + $size > self::MAX_FOLDER_BYTES ) {
-				$out['errors'][] = self::error( 'folder_total_exceeded', $source, self::label_of( 'folder_total_exceeded' ) . '，這個檔起不讀。' );
+				$out['errors'][] = self::error( 'folder_total_exceeded', $source, sprintf( /* translators: %s: 說明 */ __( '%s，這個檔起不讀。', 'ys-mcp' ), self::label_of( 'folder_total_exceeded' ) ) );
 				continue;
 			}
 			$out['bytes']  += $size;
@@ -152,7 +152,7 @@ final class YSSkillScanner {
 			$out['errors'][] = self::error(
 				'too_many_files',
 				$label,
-				self::label_of( 'too_many_files' ) . '，有 ' . count( $skipped ) . ' 個檔沒讀（' . implode( '、', array_slice( $skipped, 0, 5 ) ) . ( count( $skipped ) > 5 ? '…' : '' ) . '）。'
+				sprintf( /* translators: 1: 說明 2: 個數 3: 檔案清單 */ __( '%1$s，有 %2$s 個檔沒讀（%3$s）。', 'ys-mcp' ), self::label_of( 'too_many_files' ), count( $skipped ), implode( __( '、', 'ys-mcp' ), array_slice( $skipped, 0, 5 ) ) . ( count( $skipped ) > 5 ? '…' : '' ) )
 			);
 		}
 		return $out;
@@ -384,7 +384,7 @@ final class YSSkillScanner {
 		$items = @scandir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- 讀不到就當空。
 		if ( false === $items ) {
 			if ( '' !== $label ) {
-				$errors[] = self::error( 'unreadable', $label, '讀不到這個資料夾。' );
+				$errors[] = self::error( 'unreadable', $label, __( '讀不到這個資料夾。', 'ys-mcp' ) );
 			}
 			return [];
 		}
@@ -395,7 +395,7 @@ final class YSSkillScanner {
 			}
 			if ( count( $out ) >= self::MAX_ENTRIES ) {
 				if ( '' !== $label ) {
-					$errors[] = self::error( 'too_many_files', $label, '這個資料夾的項目超過 ' . self::MAX_ENTRIES . ' 個，後面的不看。' );
+					$errors[] = self::error( 'too_many_files', $label, sprintf( /* translators: %s: 個數 */ __( '這個資料夾的項目超過 %s 個，後面的不看。', 'ys-mcp' ), self::MAX_ENTRIES ) );
 				}
 				break;
 			}
@@ -419,6 +419,6 @@ final class YSSkillScanner {
 	 * @param string $code 代碼。
 	 */
 	private static function label_of( string $code ): string {
-		return YSSkillParser::ERROR_LABELS[ $code ] ?? $code;
+		return YSSkillParser::error_labels()[ $code ] ?? $code;
 	}
 }

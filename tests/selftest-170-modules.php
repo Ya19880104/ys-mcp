@@ -26,6 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		exit;
 	}
 	define( 'ABSPATH', __DIR__ . '/' );
+	require_once __DIR__ . '/fixtures/i18n-stubs.php';
 	spl_autoload_register(
 		static function ( string $class ): void {
 			$prefix = 'YangSheep\\MCP\\';

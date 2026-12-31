@@ -11,6 +11,7 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Security\YSSecretMasker;
 
 defined( 'ABSPATH' ) || exit;
@@ -695,11 +696,11 @@ final class YSCartFormOps {
 		$parts = [];
 		foreach ( $changes as $name => $value ) {
 			$old    = array_key_exists( $name, $expected ) ? $expected[ $name ] : null;
-			$label  = ( $labels[ $name ] ?? '' ) !== '' ? $labels[ $name ] . "（{$name}）" : (string) $name;
+			$label  = ( $labels[ $name ] ?? '' ) !== '' ? sprintf( /* translators: 1: 欄位名稱 2: 欄位代號 */ __( '%1$s（%2$s）', 'ys-mcp' ), $labels[ $name ], $name ) : (string) $name;
 			$same   = array_key_exists( $name, $expected ) && YSCartForm::same_value( $old, $value );
 			$rows[] = [
 				'label' => $label,
-				'value' => ( array_key_exists( $name, $expected ) ? self::show( $old ) : '（新增）' ) . ' → ' . self::show( $value ),
+				'value' => ( array_key_exists( $name, $expected ) ? self::show( $old ) : __( '（新增）', 'ys-mcp' ) ) . ' → ' . self::show( $value ),
 				'tone'  => $same ? 'normal' : 'warning',
 			];
 			if ( ! $same ) {
@@ -719,16 +720,18 @@ final class YSCartFormOps {
 	 */
 	public static function show( $v ): string {
 		if ( null === $v || '' === $v ) {
-			return '（空）';
+			return __( '（空）', 'ys-mcp' );
 		}
 		if ( is_bool( $v ) ) {
-			return $v ? '勾選' : '不勾';
+			return $v ? YSAdminUi::pick( __( '勾選|狀態', 'ys-mcp' ) ) : __( '不勾', 'ys-mcp' );
 		}
 		if ( is_array( $v ) ) {
-			return [] === $v ? '（無）' : '[' . implode( ', ', array_map( [ YSCartForm::class, 'scalar' ], array_slice( $v, 0, 30 ) ) ) . ( count( $v ) > 30 ? ', …共 ' . count( $v ) . ' 個' : '' ) . ']';
+			$list = implode( ', ', array_map( [ YSCartForm::class, 'scalar' ], array_slice( $v, 0, 30 ) ) );
+			$list = count( $v ) > 30 ? sprintf( /* translators: 1: 前 30 個 2: 總共幾個 */ __( '%1$s, …共 %2$d 個', 'ys-mcp' ), $list, count( $v ) ) : $list;
+			return [] === $v ? __( '（無）', 'ys-mcp' ) : '[' . $list . ']';
 		}
 		$s = YSCartForm::scalar( $v );
-		return mb_strlen( $s ) > 200 ? mb_substr( $s, 0, 200 ) . '…（共 ' . mb_strlen( $s ) . ' 字）' : $s;
+		return mb_strlen( $s ) > 200 ? sprintf( /* translators: 1: 前 200 字 2: 總共幾個字 */ __( '%1$s…（共 %2$d 字）', 'ys-mcp' ), mb_substr( $s, 0, 200 ), mb_strlen( $s ) ) : $s;
 	}
 
 	/**

@@ -39,10 +39,10 @@ final class YSQuickCreate {
 	 */
 	private static function guard( int $actor ) {
 		if ( ! self::enabled() ) {
-			return new \WP_Error( 'ys_mcp_quick_disabled', '快速建立與精靈已關閉（MCP 系統設定 → OAuth 與進階設定）。' );
+			return new \WP_Error( 'ys_mcp_quick_disabled', __( '快速建立與精靈已關閉（MCP 系統設定 → OAuth 與進階設定）。', 'ys-mcp' ) );
 		}
 		if ( $actor <= 0 || ! user_can( $actor, 'manage_options' ) ) {
-			return new \WP_Error( 'ys_mcp_quick_denied', '只有管理員能用快速建立。' );
+			return new \WP_Error( 'ys_mcp_quick_denied', __( '只有管理員能用快速建立。', 'ys-mcp' ) );
 		}
 		return true;
 	}
@@ -81,12 +81,12 @@ final class YSQuickCreate {
 			return $ok;
 		}
 		if ( ! function_exists( 'wp_get_abilities' ) ) {
-			return new \WP_Error( 'ys_mcp_no_abilities', '這個網站沒有 Abilities API，無法授權工具。' );
+			return new \WP_Error( 'ys_mcp_no_abilities', __( '這個網站沒有 Abilities API，無法授權工具。', 'ys-mcp' ) );
 		}
 		$names   = array_map( static fn( \WP_Ability $a ): string => $a->get_name(), array_values( wp_get_abilities() ) );
 		$created = YSAgentRepository::create(
 			[
-				'name'    => '' !== trim( $name ) ? $name : 'AI 助理（最高權限）',
+				'name'    => '' !== trim( $name ) ? $name : __( 'AI 助理（最高權限）', 'ys-mcp' ),
 				'user_id' => $actor,
 			],
 			$actor
@@ -137,7 +137,7 @@ final class YSQuickCreate {
 		}
 		$scope = YSToolScope::normalize_scope( $scope );
 		if ( YSToolScope::is_empty( $scope ) ) {
-			return new \WP_Error( 'ys_mcp_quick_scope', '請至少選一個預設組合或一個工具。' );
+			return new \WP_Error( 'ys_mcp_quick_scope', __( '請至少選一個預設組合或一個工具。', 'ys-mcp' ) );
 		}
 		$usable  = [];
 		$skipped = 0;
@@ -150,11 +150,11 @@ final class YSQuickCreate {
 			}
 		}
 		if ( [] === $usable ) {
-			return new \WP_Error( 'ys_mcp_quick_none', '綁定的帳號在這個範圍內沒有權限用任何工具，沒有建立。' );
+			return new \WP_Error( 'ys_mcp_quick_none', __( '綁定的帳號在這個範圍內沒有權限用任何工具，沒有建立。', 'ys-mcp' ) );
 		}
 		$created = YSAgentRepository::create(
 			[
-				'name'    => '' !== trim( $name ) ? $name : 'AI 助理（' . YSToolScope::summary( $scope ) . '）',
+				'name'    => '' !== trim( $name ) ? $name : sprintf( /* translators: %s: 範圍 */ __( 'AI 助理（%s）', 'ys-mcp' ), YSToolScope::summary( $scope ) ),
 				'user_id' => $target,
 			],
 			$actor
@@ -212,21 +212,22 @@ final class YSQuickCreate {
 			return $ok;
 		}
 		if ( ! user_can( $actor, 'create_users' ) ) {
-			return new \WP_Error( 'ys_mcp_wizard_denied', '你沒有建立帳號的權限（create_users）。' );
+			return new \WP_Error( 'ys_mcp_wizard_denied', __( '你沒有建立帳號的權限（create_users）。', 'ys-mcp' ) );
 		}
 		$scope = YSToolScope::normalize_scope( $scope );
 		if ( YSToolScope::is_empty( $scope ) ) {
-			return new \WP_Error( 'ys_mcp_quick_scope', '請至少選一個預設組合或一個工具。' );
+			return new \WP_Error( 'ys_mcp_quick_scope', __( '請至少選一個預設組合或一個工具。', 'ys-mcp' ) );
 		}
 		$preview = self::wizard_preview( $scope );
 		if ( [] === $preview['usable'] ) {
-			return new \WP_Error( 'ys_mcp_wizard_none', '這個範圍裡的工具都需要專用帳號不給的權限（例如 manage_options），沒有可以用的工具。要用這些工具請改用「指定權限 MCP」綁管理員帳號。' );
+			return new \WP_Error( 'ys_mcp_wizard_none', __( '這個範圍裡的工具都需要專用帳號不給的權限（例如 manage_options），沒有可以用的工具。要用這些工具請改用「指定權限 MCP」綁管理員帳號。', 'ys-mcp' ) );
 		}
 		// 操作者自己沒有的能力不能交給專用帳號（低權限的人不能靠精靈造出比自己大的帳號）。
 		$missing = array_values( array_filter( $preview['caps'], static fn( string $cap ): bool => ! user_can( $actor, $cap ) ) );
 		if ( [] !== $missing ) {
-			$shown = implode( '、', array_slice( $missing, 0, 8 ) ) . ( count( $missing ) > 8 ? ' 等 ' . count( $missing ) . ' 項' : '' );
-			return new \WP_Error( 'ys_mcp_wizard_caps', "這個範圍要給專用帳號的能力裡，有你自己沒有的（{$shown}），不能建立。請縮小範圍，或請權限更高的管理員建立。" );
+			$shown = implode( __( '、', 'ys-mcp' ), array_slice( $missing, 0, 8 ) );
+			$shown = count( $missing ) > 8 ? sprintf( /* translators: 1: 前幾項 2: 總共幾項 */ __( '%1$s 等 %2$s 項', 'ys-mcp' ), $shown, count( $missing ) ) : $shown;
+			return new \WP_Error( 'ys_mcp_wizard_caps', sprintf( /* translators: %s: 能力清單 */ __( '這個範圍要給專用帳號的能力裡，有你自己沒有的（%s），不能建立。請縮小範圍，或請權限更高的管理員建立。', 'ys-mcp' ), $shown ) );
 		}
 		$login   = (string) ( $account['login'] ?? '' );
 		$user_id = YSAssistantAccount::create( $login, (string) ( $account['display_name'] ?? '' ), $preview['caps'] );

@@ -449,27 +449,27 @@ final class YSWooProductTools {
 			return $plan;
 		}
 		$product = $plan['product'];
-		$show    = static fn( string $v ): string => '' === $v ? '（未設定）' : $v;
+		$show    = static fn( string $v ): string => '' === $v ? __( '（未設定）', 'ys-mcp' ) : $v;
 		$rows    = [
-			[ 'label' => '商品', 'value' => '#' . $product->get_id() . '「' . $product->get_name() . '」' . ( '' !== (string) $product->get_sku() ? '（SKU ' . $product->get_sku() . '）' : '' ) ],
-			[ 'label' => '原價', 'value' => $show( $plan['before']['regular_price'] ) . ' → ' . $show( $plan['regular'] ), 'tone' => $plan['before']['regular_price'] === $plan['regular'] ? 'normal' : 'warning' ],
-			[ 'label' => '特價', 'value' => $show( $plan['before']['sale_price'] ) . ' → ' . $show( $plan['sale'] ), 'tone' => $plan['before']['sale_price'] === $plan['sale'] ? 'normal' : 'warning' ],
+			[ 'label' => __( '商品', 'ys-mcp' ), 'value' => '' !== (string) $product->get_sku() ? sprintf( /* translators: 1: ID 2: 名稱 3: SKU */ __( '#%1$s「%2$s」（SKU %3$s）', 'ys-mcp' ), $product->get_id(), $product->get_name(), $product->get_sku() ) : sprintf( /* translators: 1: ID 2: 名稱 */ __( '#%1$s「%2$s」', 'ys-mcp' ), $product->get_id(), $product->get_name() ) ],
+			[ 'label' => __( '原價', 'ys-mcp' ), 'value' => $show( $plan['before']['regular_price'] ) . ' → ' . $show( $plan['regular'] ), 'tone' => $plan['before']['regular_price'] === $plan['regular'] ? 'normal' : 'warning' ],
+			[ 'label' => __( '特價', 'ys-mcp' ), 'value' => $show( $plan['before']['sale_price'] ) . ' → ' . $show( $plan['sale'] ), 'tone' => $plan['before']['sale_price'] === $plan['sale'] ? 'normal' : 'warning' ],
 		];
 		$before_dates = [
 			'sale_from' => YSWooHelper::date_out( $product->get_date_on_sale_from() ),
 			'sale_to'   => YSWooHelper::date_out( $product->get_date_on_sale_to() ),
 		];
-		foreach ( [ 'sale_from' => '特價開始', 'sale_to' => '特價結束' ] as $field => $label ) {
+		foreach ( [ 'sale_from' => __( '特價開始', 'ys-mcp' ), 'sale_to' => __( '特價結束', 'ys-mcp' ) ] as $field => $label ) {
 			if ( array_key_exists( $field, $plan['dates'] ) ) {
 				$rows[] = [ 'label' => $label, 'value' => $show( (string) ( $before_dates[ $field ] ?? '' ) ) . ' → ' . $show( (string) $plan['dates'][ $field ] ) ];
 			}
 		}
 		$warnings = [];
 		if ( '' !== $plan['regular'] && 0 === YSWooHelper::money_cmp( $plan['regular'], '0' ) && '' === $plan['sale'] ) {
-			$warnings[] = '原價是 0、沒有特價：顧客可以免費購買。';
+			$warnings[] = __( '原價是 0、沒有特價：顧客可以免費購買。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '商品 #' . $product->get_id() . '：原價 ' . $show( $plan['before']['regular_price'] ) . ' → ' . $show( $plan['regular'] ) . '；特價 ' . $show( $plan['before']['sale_price'] ) . ' → ' . $show( $plan['sale'] ),
+			'summary'  => sprintf( /* translators: 1: ID 2: 改前原價 3: 改後原價 4: 改前特價 5: 改後特價 */ __( '商品 #%1$s：原價 %2$s → %3$s；特價 %4$s → %5$s', 'ys-mcp' ), $product->get_id(), $show( $plan['before']['regular_price'] ), $show( $plan['regular'] ), $show( $plan['before']['sale_price'] ), $show( $plan['sale'] ) ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];

@@ -30,7 +30,7 @@ final class YSUserCleanup {
 	 * @param int $user_id 使用者 ID。
 	 */
 	public static function on_user_deleted( $user_id ): void {
-		self::handle_current_site( (int) $user_id, '刪除' );
+		self::handle_current_site( (int) $user_id, true );
 	}
 
 	/**
@@ -45,7 +45,7 @@ final class YSUserCleanup {
 			switch_to_blog( (int) $blog_id );
 		}
 		try {
-			self::handle_current_site( (int) $user_id, '移出本站' );
+			self::handle_current_site( (int) $user_id, false );
 		} finally {
 			if ( $switched ) {
 				restore_current_blog();
@@ -57,9 +57,9 @@ final class YSUserCleanup {
 	 * 目前這個站的處理（站上沒有本外掛的資料表就跳過）。
 	 *
 	 * @param int    $user_id 使用者 ID。
-	 * @param string $why     原因（稽核與核准單備註用）。
+	 * @param bool   $deleted true＝帳號刪除；false＝移出本站（稽核與核准單備註用）。
 	 */
-	private static function handle_current_site( int $user_id, string $why ): void {
+	private static function handle_current_site( int $user_id, bool $deleted ): void {
 		global $wpdb;
 		if ( $user_id <= 0 ) {
 			return;
@@ -69,7 +69,7 @@ final class YSUserCleanup {
 		if ( ! YSTableMaker::same_table_name( (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ), $table ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			return;
 		}
-		$ids = YSAgentRepository::disable_for_user( $user_id, '綁定的帳號已' . $why );
+		$ids = YSAgentRepository::disable_for_user( $user_id, $deleted ? __( '綁定的帳號已刪除', 'ys-mcp' ) : __( '綁定的帳號已移出本站', 'ys-mcp' ) );
 		foreach ( $ids as $id ) {
 			YSAuditRepository::record(
 				[
@@ -77,7 +77,9 @@ final class YSUserCleanup {
 					'user_id'    => $user_id,
 					'result'     => YSAuditRepository::RESULT_SUCCESS,
 					'error_code' => 'user_removed',
-					'message'    => "綁定的帳號已{$why}：代理停用、金鑰作廢、OAuth 權杖撤銷、未完成的核准單關閉。",
+					'message'    => $deleted
+						? __( '綁定的帳號已刪除：代理停用、金鑰作廢、OAuth 權杖撤銷、未完成的核准單關閉。', 'ys-mcp' )
+						: __( '綁定的帳號已移出本站：代理停用、金鑰作廢、OAuth 權杖撤銷、未完成的核准單關閉。', 'ys-mcp' ),
 					'ip'         => YSIpMatcher::client_ip(),
 				]
 			);

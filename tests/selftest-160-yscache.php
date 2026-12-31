@@ -51,6 +51,7 @@ if ( $t_alone && 'cli' !== PHP_SAPI ) {
 }
 if ( $t_alone ) { // 不載入 WordPress：只補這裡用得到的幾個函式；警告與 deprecated 都當失敗。
 	define( 'ABSPATH', __DIR__ . '/' );
+	require_once __DIR__ . '/fixtures/i18n-stubs.php';
 	error_reporting( E_ALL );
 	set_error_handler(
 		static function ( int $no, string $msg, string $file, int $line ): bool {

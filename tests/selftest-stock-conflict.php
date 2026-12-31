@@ -39,6 +39,7 @@ if ( defined( 'ABSPATH' ) ) {
 	return;
 }
 define( 'ABSPATH', __DIR__ . '/' );
+require_once __DIR__ . '/fixtures/i18n-stubs.php';
 
 require __DIR__ . '/fixtures/stock-conflict-fakes.php';
 
@@ -956,17 +957,17 @@ $sc_try( '[D17] 例外清單拿掉的那幾句只改了字：每一句所在的�
 			[ 'src/Tools/Core/YSMediaUploader.php', '看不到實際連到的位址，為了安全不從網址下載', 1, $wp_error . "ys_mcp_fetch_unverified', '", "' );" ],
 			[ 'src/Tools/Core/YSMediaUploader.php', '核對不到連到的是不是剛檢查過的公開位址', 1, $wp_error . "ys_mcp_fetch_unverified', '", "' );" ],
 			[ 'guides/core.md', '回 `ys_mcp_fetch_unverified` 時（伺服器不是 cURL 或走代理', 1, '| `media-sideload` | 從公開網址下載 |', '改用 `media-upload`。 |' ],
-			[ 'src/Approvals/YSApprovalRepository.php', '還在等管理員核准，這次沒有執行。', 1, 'return "核准單 #{$id} ', '";', 'case self::STATUS_PENDING:' ],
-			[ 'src/Server/YSToolCaller.php', '核准單寫入資料庫失敗，這次沒有建單', 1, "return self::fail( \$id, \$name, \$arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', '", "' );" ],
+			[ 'src/Approvals/YSApprovalRepository.php', '還在等管理員核准，這次沒有執行。', 1, "return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s ", "', 'ys-mcp' ), \$id );", 'case self::STATUS_PENDING:' ],
+			[ 'src/Server/YSToolCaller.php', '核准單寫入資料庫失敗，這次沒有建單', 1, "return self::fail( \$id, \$name, \$arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', __( '", "', 'ys-mcp' ) );" ],
 			[ 'src/Server/YSToolCaller.php', '沒有這個工具：{$tool_name}。', 1, 'return YSProtocol::error( $id, YSProtocol::INVALID_PARAMS, "', '" );' ],
 			[ 'src/Tools/Content/YSContentTools.php', '一直拿不到鎖請網站管理員檢查資料庫', 1, $wp_error . "ys_mcp_content_lock_failed', '", "' );" ],
 			[ 'src/Tools/Multilingual/YSMultilingualAi.php', '這次沒有開始新的翻譯', 1, $wp_error . "ai_running', '", "' );" ],
-			[ 'src/OAuth/YSAuthorizeEndpoint.php', '授權碼寫入資料庫失敗，這次沒有完成授權', 1, "self::redirect_error( \$p, 'server_error', '", "' );" ],
-			[ 'src/OAuth/YSRegistrationEndpoint.php', '這個來源一小時內已經註冊', 1, "return self::error( 'temporarily_unavailable', '", "', 429 );" ],
-			[ 'src/OAuth/YSRegistrationEndpoint.php', '客戶端資料寫入資料庫失敗，這次沒有註冊', 1, "return self::error( 'server_error', '", "', 500 );" ],
-			[ 'src/OAuth/YSTokenEndpoint.php', '權杖寫入資料庫失敗，這次沒有發出權杖', 1, "return self::error( 'server_error', '", "', 500 );" ],
-			[ 'src/OAuth/YSTokenEndpoint.php', '換發時寫入資料庫失敗，這次沒有發出新的權杖', 4, "return self::error( 'server_error', '", "', 500 );" ],
-			[ 'src/OAuth/YSTokenEndpoint.php', '同一個 refresh token 同時有另一個換發請求', 3, "return self::error( 'temporarily_unavailable', '", "', 503 );" ],
+			[ 'src/OAuth/YSAuthorizeEndpoint.php', '授權碼寫入資料庫失敗，這次沒有完成授權', 1, "self::redirect_error( \$p, 'server_error', __( '", "', 'ys-mcp' ) );" ],
+			[ 'src/OAuth/YSRegistrationEndpoint.php', '這個來源一小時內已經註冊', 1, "return self::error( 'temporarily_unavailable', sprintf( /* translators: %s: 上限 */ __( '", "', 'ys-mcp' ), YSClientRepository::MAX_PER_IP_PER_HOUR ), 429 );" ],
+			[ 'src/OAuth/YSRegistrationEndpoint.php', '客戶端資料寫入資料庫失敗，這次沒有註冊', 1, "return self::error( 'server_error', __( '", "', 'ys-mcp' ), 500 );" ],
+			[ 'src/OAuth/YSTokenEndpoint.php', '權杖寫入資料庫失敗，這次沒有發出權杖', 1, "return self::error( 'server_error', __( '", "', 'ys-mcp' ), 500 );" ],
+			[ 'src/OAuth/YSTokenEndpoint.php', '換發時寫入資料庫失敗，這次沒有發出新的權杖', 4, "return self::error( 'server_error', __( '", "', 'ys-mcp' ), 500 );" ],
+			[ 'src/OAuth/YSTokenEndpoint.php', '同一個 refresh token 同時有另一個換發請求', 3, "return self::error( 'temporarily_unavailable', __( '", "', 'ys-mcp' ), 503 );" ],
 		]
 	);
 	if ( [] !== $bad ) {
@@ -979,8 +980,8 @@ $sc_try( '[D18] 管理頁的遮蔽提醒跟核准頁同一句；取消訂單、�
 	$mask = '核准前先確認被遮蔽的是什麼值（例如問這張單綁定帳號的使用者）；確認不了就不要核准。';
 	$bad  = $sc_pin_lines(
 		[
-			[ 'src/Admin/YSAdminMenu.php', $mask, 1, '$out .= \'<p class="ys-mcp-detail__note">內容有遮蔽：', '</p>\';' ],
-			[ 'templates/admin/approvals.php', $mask, 1, '<p><strong>注意：', '</p>' ],
+			[ 'src/Admin/YSAdminMenu.php', $mask, 1, '$out .= \'<p class="ys-mcp-detail__note">\' . YSAdminUi::html( __( \'內容有遮蔽：', '</p>\';' ],
+			[ 'templates/admin/approvals.php', $mask, 1, '<p><?php echo YSAdminUi::html( sprintf( /* translators: %s: 核准單號 */ __( \'<strong>注意：', '</p>' ],
 			[ 'src/Tools/YSCart/YSCartOrderTools.php', '。請先用 yscart-order-get 重讀：已取消就不用再送；還是待付款再送一次；變成其他狀態就不要再送，把狀態告訴使用者。', 1, "return new \\WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已取消，但讀回訂單狀態是 ' . ", "' );" ],
 			[ 'src/Tools/YSCart/YSCartShippingTools.php', ' 請先用 yscart-custom-shipping-list 讀，比對：已經是要的就不用再送；不是的話用新的 hash 再送一次。', 1, "return new \\WP_Error( 'ys_mcp_yscart_uncertain', 'YS CART 回報已儲存，但讀回自訂物流失敗：' . ", "' );" ],
 		]
@@ -1000,7 +1001,7 @@ $sc_try( '[D15c] 禁用詞掃描真的走過四個資料夾：src、guides、ass
 		'src/Tools/YSCart/YSCartAdmin.php' => 'final class YSCartAdmin',
 		'guides/yscart.md'                 => '**先讀再決定。**',
 		'assets/js/ys-mcp-admin.js'        => 'function showKeyModal(',
-		'templates/admin/approvals.php'    => 'aria-label="核准單狀態"',
+		'templates/admin/approvals.php'    => 'aria-label="<?php esc_attr_e( \'核准單狀態\',',
 	];
 	$found = [];
 	foreach ( $sc_tree_hits( array_values( $want ) ) as $hit ) {

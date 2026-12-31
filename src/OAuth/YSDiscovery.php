@@ -31,7 +31,7 @@ final class YSDiscovery {
 			'authorization_servers'    => [ YSOAuthUrls::issuer() ],
 			'scopes_supported'         => [ YSOAuthUrls::SCOPE ],
 			'bearer_methods_supported' => [ 'header' ],
-			'resource_name'            => wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ) . '（YS MCP）',
+			'resource_name'            => sprintf( /* translators: %s: 網站名稱 */ __( '%s（YS MCP）', 'ys-mcp' ), wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ) ),
 		];
 	}
 
@@ -99,7 +99,7 @@ final class YSDiscovery {
 			self::send( null, 204 );
 		}
 		if ( ! in_array( $method, [ 'GET', 'HEAD' ], true ) ) {
-			self::send( [ 'error' => 'invalid_request', 'error_description' => '只接受 GET。' ], 405 );
+			self::send( [ 'error' => 'invalid_request', 'error_description' => __( '只接受 GET。', 'ys-mcp' ) ], 405 );
 		}
 		self::send( 'prm' === $which ? self::protected_resource_metadata() : self::authorization_server_metadata(), 200 );
 	}

@@ -55,7 +55,7 @@ final class YSWooImportProps {
 	public static function product( array $row, ?\WC_Product $product, string $type, array &$errors, array &$warnings ): array {
 		foreach ( self::NOT_FOR_TYPE[ $type ] ?? [] as $key ) {
 			if ( array_key_exists( $key, $row ) ) {
-				$errors[] = "{$key}：{$type} 類型的商品不收這個欄位" . ( 'variable' === $type && in_array( $key, [ 'regular_price', 'sale_price', 'sale_from', 'sale_to' ], true ) ? '（價格請寫在 variations 的每個變體）' : '' ) . '。';
+				$errors[] = 'variable' === $type && in_array( $key, [ 'regular_price', 'sale_price', 'sale_from', 'sale_to' ], true ) ? sprintf( /* translators: 1: 欄位 2: 類型 */ __( '%1$s：%2$s 類型的商品不收這個欄位（價格請寫在 variations 的每個變體）。', 'ys-mcp' ), $key, $type ) : sprintf( /* translators: 1: 欄位 2: 類型 */ __( '%1$s：%2$s 類型的商品不收這個欄位。', 'ys-mcp' ), $key, $type );
 			}
 		}
 		$props = [];
@@ -63,20 +63,20 @@ final class YSWooImportProps {
 			$name = self::text_field( $row['name'], (string) ( $product ? $product->get_name( 'edit' ) : '' ), 'name', self::MAX_NAME, $errors );
 			if ( null !== $name ) {
 				if ( '' === $name ) {
-					$errors[] = 'name：商品名稱不能空白。';
+					$errors[] = __( 'name：商品名稱不能空白。', 'ys-mcp' );
 				} else {
 					$props['name'] = $name;
 				}
 			}
 		} elseif ( null === $product ) {
-			$errors[] = 'name：新增商品要有名稱。';
+			$errors[] = __( 'name：新增商品要有名稱。', 'ys-mcp' );
 		}
 		if ( array_key_exists( 'slug', $row ) ) {
 			$slug = is_scalar( $row['slug'] ) ? sanitize_title( (string) $row['slug'] ) : '';
 			if ( '' === $slug && '' !== trim( (string) ( is_scalar( $row['slug'] ) ? $row['slug'] : '' ) ) ) {
-				$errors[] = 'slug：代稱清理後是空的。';
+				$errors[] = __( 'slug：代稱清理後是空的。', 'ys-mcp' );
 			} elseif ( mb_strlen( $slug ) > 200 ) {
-				$errors[] = 'slug：代稱太長（最多 200 字）。';
+				$errors[] = __( 'slug：代稱太長（最多 200 字）。', 'ys-mcp' );
 			} else {
 				$props['slug'] = $slug;
 			}
@@ -110,15 +110,15 @@ final class YSWooImportProps {
 		if ( array_key_exists( 'reviews_allowed', $row ) ) {
 			$reviews = self::to_bool( $row['reviews_allowed'] );
 			if ( null === $reviews ) {
-				$errors[] = 'reviews_allowed 要是 true 或 false。';
+				$errors[] = __( 'reviews_allowed 要是 true 或 false。', 'ys-mcp' );
 			}
 		}
 		if ( array_key_exists( 'comment_status', $row ) ) {
 			$cs = is_scalar( $row['comment_status'] ) ? strtolower( trim( (string) $row['comment_status'] ) ) : '';
 			if ( ! in_array( $cs, [ 'open', 'closed' ], true ) ) {
-				$errors[] = 'comment_status 只能是 open 或 closed。';
+				$errors[] = __( 'comment_status 只能是 open 或 closed。', 'ys-mcp' );
 			} elseif ( null !== $reviews && $reviews !== ( 'open' === $cs ) ) {
-				$errors[] = 'reviews_allowed 與 comment_status 互相矛盾（兩個是同一件事，給一個就好）。';
+				$errors[] = __( 'reviews_allowed 與 comment_status 互相矛盾（兩個是同一件事，給一個就好）。', 'ys-mcp' );
 			} else {
 				$reviews = 'open' === $cs;
 			}
@@ -134,7 +134,7 @@ final class YSWooImportProps {
 			$was = $product && is_callable( [ $product, 'get_product_url' ] ) ? (string) $product->get_product_url( 'edit' ) : '';
 			$sc  = '' === $clean ? [] : \YangSheep\MCP\Security\YSShortcodeGuard::check_url( $clean, $was, 'external_url' );
 			if ( '' !== $url && ( true !== $ok || ! preg_match( '#^https?://#i', $url ) || strlen( $url ) > 2000 ) ) {
-				$errors[] = 'external_url 要是 http:// 或 https:// 開頭的網址（最多 2000 字）。';
+				$errors[] = __( 'external_url 要是 http:// 或 https:// 開頭的網址（最多 2000 字）。', 'ys-mcp' );
 			} elseif ( is_wp_error( $sc ) ) {
 				$errors[] = $sc->get_error_message();
 			} else {
@@ -149,7 +149,7 @@ final class YSWooImportProps {
 			}
 		}
 		if ( 'external' === $type && array_key_exists( 'stock_status', $props ) && 'instock' !== $props['stock_status'] ) {
-			$errors[] = 'stock_status：外部商品只能是 instock。';
+			$errors[] = __( 'stock_status：外部商品只能是 instock。', 'ys-mcp' );
 		}
 		self::cross_checks( $props, $product, $type, $errors, $warnings );
 		return $props;
@@ -178,7 +178,7 @@ final class YSWooImportProps {
 		if ( array_key_exists( 'enabled', $v ) ) {
 			$on = self::to_bool( $v['enabled'] );
 			if ( null === $on ) {
-				$e[] = 'enabled 要是 true 或 false。';
+				$e[] = __( 'enabled 要是 true 或 false。', 'ys-mcp' );
 			} else {
 				$props['status'] = $on ? 'publish' : 'private';
 			}
@@ -212,7 +212,7 @@ final class YSWooImportProps {
 			$sku = is_scalar( $row['sku'] ) ? trim( wc_clean( (string) $row['sku'] ) ) : null;
 			$sc = null === $sku ? [] : \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $sku, $product ? $product->get_sku( 'edit' ) : null, 'sku' );
 			if ( null === $sku || mb_strlen( $sku ) > self::MAX_SKU ) {
-				$errors[] = 'sku 要是文字（最多 ' . self::MAX_SKU . ' 字）。';
+				$errors[] = sprintf( /* translators: %s: 上限 */ __( 'sku 要是文字（最多 %s 字）。', 'ys-mcp' ), self::MAX_SKU );
 			} elseif ( is_wp_error( $sc ) ) {
 				$errors[] = $sc->get_error_message(); // 1.4.0 第五次審查 F1：sku 也不收會讀資料的短代碼。
 			} else {
@@ -223,9 +223,9 @@ final class YSWooImportProps {
 		if ( array_key_exists( 'global_unique_id', $row ) ) {
 			$gid = is_scalar( $row['global_unique_id'] ) ? trim( (string) $row['global_unique_id'] ) : null;
 			if ( ! method_exists( '\WC_Product', 'set_global_unique_id' ) ) {
-				$errors[] = 'global_unique_id：這個 WooCommerce 版本沒有 GTIN／UPC／EAN／ISBN 欄位（要 9.2 以上）。';
+				$errors[] = __( 'global_unique_id：這個 WooCommerce 版本沒有 GTIN／UPC／EAN／ISBN 欄位（要 9.2 以上）。', 'ys-mcp' );
 			} elseif ( null === $gid || ( '' !== $gid && ! preg_match( '/^[0-9\-]{1,50}$/', $gid ) ) ) {
-				$errors[] = 'global_unique_id（GTIN、UPC、EAN、ISBN）只能有數字與連字號。';
+				$errors[] = __( 'global_unique_id（GTIN、UPC、EAN、ISBN）只能有數字與連字號。', 'ys-mcp' );
 			} else {
 				$props['global_unique_id'] = $gid;
 			}
@@ -241,7 +241,7 @@ final class YSWooImportProps {
 			}
 			$money = YSWooHelper::decimal( $raw );
 			if ( null === $money ) {
-				$errors[] = "{$field} 要是金額字串（例 \"1200\"、\"99.50\"；不要千分位、負數或小數點後超過 6 位）。";
+				$errors[] = sprintf( /* translators: %s: 欄位 */ __( '%s 要是金額字串（例 "1200"、"99.50"；不要千分位、負數或小數點後超過 6 位）。', 'ys-mcp' ), $field );
 				continue;
 			}
 			$props[ $field ] = $money;
@@ -252,7 +252,7 @@ final class YSWooImportProps {
 			}
 			$date = self::date_value( $row[ $field ], 'sale_to' === $field );
 			if ( null === $date ) {
-				$errors[] = "{$field} 要是 YYYY-MM-DD（或 YYYY-MM-DD HH:MM，網站時區）；空字串＝清除。";
+				$errors[] = sprintf( /* translators: %s: 欄位 */ __( '%s 要是 YYYY-MM-DD（或 YYYY-MM-DD HH:MM，網站時區）；空字串＝清除。', 'ys-mcp' ), $field );
 				continue;
 			}
 			$props[ $prop ] = $date;
@@ -270,7 +270,7 @@ final class YSWooImportProps {
 				$class = '';
 			}
 			if ( null === $class || ! in_array( $class, $known, true ) ) {
-				$errors[] = 'tax_class：站上沒有這個稅率類別（可用：' . implode( '、', array_map( static fn( $c ): string => '' === $c ? '空字串＝標準' : $c, $known ) ) . '）。';
+				$errors[] = sprintf( /* translators: %s: 清單 */ __( 'tax_class：站上沒有這個稅率類別（可用：%s）。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_map( static fn( $c ): string => '' === $c ? __( '空字串＝標準', 'ys-mcp' ) : $c, $known ) ) );
 			} else {
 				$props['tax_class'] = $class;
 			}
@@ -278,7 +278,7 @@ final class YSWooImportProps {
 		if ( array_key_exists( 'manage_stock', $row ) ) {
 			$on = self::to_bool( $row['manage_stock'] );
 			if ( null === $on ) {
-				$errors[] = 'manage_stock 要是 true 或 false。';
+				$errors[] = __( 'manage_stock 要是 true 或 false。', 'ys-mcp' );
 			} else {
 				$props['manage_stock'] = $on;
 			}
@@ -288,14 +288,14 @@ final class YSWooImportProps {
 			if ( ( is_string( $q ) && preg_match( '/^-?\d{1,8}$/', trim( $q ) ) ) || is_int( $q ) ) {
 				$q = (int) $q;
 				if ( abs( $q ) > self::MAX_STOCK ) {
-					$errors[] = 'stock_quantity 超出範圍。';
+					$errors[] = __( 'stock_quantity 超出範圍。', 'ys-mcp' );
 				} else {
 					$props['stock_quantity'] = $q;
 				}
 			} elseif ( '' === $q || null === $q ) {
 				$props['stock_quantity'] = null === $q ? '' : '';
 			} else {
-				$errors[] = 'stock_quantity 要是整數。';
+				$errors[] = __( 'stock_quantity 要是整數。', 'ys-mcp' );
 			}
 		}
 		self::enum( $row, 'stock_status', self::STOCK, $props, $errors );
@@ -307,7 +307,7 @@ final class YSWooImportProps {
 			} elseif ( is_int( $l ) || ( is_string( $l ) && ctype_digit( trim( $l ) ) ) ) {
 				$props['low_stock_amount'] = (int) $l;
 			} else {
-				$errors[] = 'low_stock_amount 要是 0 以上的整數（空字串＝用全站設定）。';
+				$errors[] = __( 'low_stock_amount 要是 0 以上的整數（空字串＝用全站設定）。', 'ys-mcp' );
 			}
 		}
 		if ( array_key_exists( 'weight', $row ) ) {
@@ -315,7 +315,7 @@ final class YSWooImportProps {
 		}
 		if ( array_key_exists( 'dimensions', $row ) ) {
 			if ( ! is_array( $row['dimensions'] ) ) {
-				$errors[] = 'dimensions 要是 { length, width, height }。';
+				$errors[] = __( 'dimensions 要是 { length, width, height }。', 'ys-mcp' );
 			} else {
 				foreach ( [ 'length', 'width', 'height' ] as $d ) {
 					if ( array_key_exists( $d, $row['dimensions'] ) ) {
@@ -328,7 +328,7 @@ final class YSWooImportProps {
 			$v   = $row['shipping_class'];
 			$cid = YSWooImportTerms::shipping_class( is_int( $v ) ? $v : ( is_scalar( $v ) ? (string) $v : '' ) );
 			if ( is_wp_error( $cid ) ) {
-				$errors[] = 'shipping_class：' . $cid->get_error_message();
+				$errors[] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), 'shipping_class', $cid->get_error_message() );
 			} else {
 				$props['shipping_class_id'] = $cid;
 			}
@@ -355,29 +355,34 @@ final class YSWooImportProps {
 		$regular = array_key_exists( 'regular_price', $props ) ? (string) $props['regular_price'] : ( $product ? (string) $product->get_regular_price( 'edit' ) : '' );
 		$sale    = array_key_exists( 'sale_price', $props ) ? (string) $props['sale_price'] : ( $product ? (string) $product->get_sale_price( 'edit' ) : '' );
 		if ( '' !== $sale && '' !== $regular && YSWooHelper::money_cmp( $sale, $regular ) >= 0 ) {
-			$errors[] = "sale_price（{$sale}）要低於 regular_price（{$regular}）。";
+			$errors[] = sprintf( /* translators: 1: 金額 2: 金額 */ __( 'sale_price（%1$s）要低於 regular_price（%2$s）。', 'ys-mcp' ), $sale, $regular );
 		}
 		if ( '' !== $sale && '' === $regular && ( array_key_exists( 'sale_price', $props ) || array_key_exists( 'regular_price', $props ) ) && in_array( $type, [ 'simple', 'external', 'variation' ], true ) ) {
-			$errors[] = 'sale_price 要搭配 regular_price（沒有原價時不能只有特價）。';
+			$errors[] = self::sale_alone();
 		}
 		$from = array_key_exists( 'date_on_sale_from', $props ) ? (string) $props['date_on_sale_from'] : '';
 		$to   = array_key_exists( 'date_on_sale_to', $props ) ? (string) $props['date_on_sale_to'] : '';
 		if ( '' !== $from && '' !== $to && $from > $to ) {
-			$errors[] = 'sale_from 不能晚於 sale_to。';
+			$errors[] = __( 'sale_from 不能晚於 sale_to。', 'ys-mcp' );
 		}
 		if ( '' !== $to && $to < current_time( 'mysql' ) ) {
-			$warnings[] = 'sale_to（' . $to . '）已經過了：WooCommerce 存檔時會清掉特價與特價期間。';
+			$warnings[] = sprintf( /* translators: %s: 日期時間 */ __( 'sale_to（%s）已經過了：WooCommerce 存檔時會清掉特價與特價期間。', 'ys-mcp' ), $to );
 		}
 		$manage = array_key_exists( 'manage_stock', $props ) ? (bool) $props['manage_stock'] : ( $product ? true === $product->get_manage_stock( 'edit' ) : false );
 		if ( array_key_exists( 'stock_quantity', $props ) && '' !== $props['stock_quantity'] && ! $manage ) {
-			$errors[] = 'stock_quantity：要一起給 manage_stock: true（沒有管理庫存時數量不會生效）。';
+			$errors[] = __( 'stock_quantity：要一起給 manage_stock: true（沒有管理庫存時數量不會生效）。', 'ys-mcp' );
 		}
 		if ( array_key_exists( 'stock_status', $props ) && $manage && 'variable' !== $type ) {
-			$warnings[] = 'stock_status：有管理庫存時庫存狀態由數量決定，這個值可能被覆蓋。';
+			$warnings[] = __( 'stock_status：有管理庫存時庫存狀態由數量決定，這個值可能被覆蓋。', 'ys-mcp' );
 		}
 		if ( 'variable' === $type && array_key_exists( 'stock_status', $props ) && ! $manage ) {
-			$warnings[] = 'stock_status：可變商品的庫存狀態由變體決定，父商品的值會被覆蓋。';
+			$warnings[] = __( 'stock_status：可變商品的庫存狀態由變體決定，父商品的值會被覆蓋。', 'ys-mcp' );
 		}
+	}
+
+	/** 只有特價、沒有原價的訊息（YSWooImportFields::validate_props 用同一句認出來拿掉）。 */
+	public static function sale_alone(): string {
+		return __( 'sale_price 要搭配 regular_price（沒有原價時不能只有特價）。', 'ys-mcp' );
 	}
 
 	/**
@@ -424,12 +429,12 @@ final class YSWooImportProps {
 			$value = '';
 		}
 		if ( ! is_scalar( $value ) ) {
-			$errors[] = "{$field} 要是文字（HTML）。";
+			$errors[] = sprintf( /* translators: %s: 欄位 */ __( '%s 要是文字（HTML）。', 'ys-mcp' ), $field );
 			return null;
 		}
 		$html = (string) $value;
 		if ( mb_strlen( $html ) > $max ) {
-			$errors[] = "{$field} 太長（上限 {$max} 字）。";
+			$errors[] = sprintf( /* translators: 1: 欄位 2: 上限 */ __( '%1$s 太長（上限 %2$s 字）。', 'ys-mcp' ), $field, $max );
 			return null;
 		}
 		if ( '' === $html ) {
@@ -437,7 +442,7 @@ final class YSWooImportProps {
 		}
 		$bad = YSWooHelper::html_violation( $html ) ?? YSWooHelper::html_violation( (string) wp_unslash( $html ) );
 		if ( null !== $bad && ! self::only_legacy( $html, $old, $field ) ) {
-			$errors[] = "{$field} {$bad}。";
+			$errors[] = sprintf( /* translators: 1: 欄位 2: 原因 */ __( '%1$s %2$s。', 'ys-mcp' ), $field, $bad );
 			return null;
 		}
 		$blocks = YSBlockTools::check_content(
@@ -462,7 +467,7 @@ final class YSWooImportProps {
 		if ( ! current_user_can( 'unfiltered_html' ) ) {
 			$clean = wp_kses_post( $html );
 			if ( $clean !== $html ) {
-				$warnings[] = "{$field} 有部分 HTML 被 WordPress 過濾掉（綁定帳號沒有 unfiltered_html）。";
+				$warnings[] = sprintf( /* translators: %s: 欄位 */ __( '%s 有部分 HTML 被 WordPress 過濾掉（綁定帳號沒有 unfiltered_html）。', 'ys-mcp' ), $field );
 				$again      = YSHtmlGuard::check_stored( $clean, $old, $field );
 				if ( is_wp_error( $again ) ) {
 					$errors[] = wp_strip_all_tags( $again->get_error_message() );
@@ -498,7 +503,7 @@ final class YSWooImportProps {
 	 */
 	public static function text_field( $value, string $old, string $field, int $max, array &$errors ): ?string {
 		if ( ! is_scalar( $value ) ) {
-			$errors[] = "{$field} 要是文字。";
+			$errors[] = sprintf( /* translators: %s: 欄位 */ __( '%s 要是文字。', 'ys-mcp' ), $field );
 			return null;
 		}
 		$raw    = (string) $value;
@@ -509,7 +514,7 @@ final class YSWooImportProps {
 		}
 		$text = sanitize_text_field( $raw );
 		if ( mb_strlen( $text ) > $max ) {
-			$errors[] = "{$field} 最多 {$max} 字。";
+			$errors[] = sprintf( /* translators: 1: 欄位 2: 上限 */ __( '%1$s 最多 %2$s 字。', 'ys-mcp' ), $field, $max );
 			return null;
 		}
 		return $text;
@@ -585,7 +590,7 @@ final class YSWooImportProps {
 		}
 		$v = is_scalar( $row[ $key ] ) ? strtolower( trim( (string) $row[ $key ] ) ) : '';
 		if ( ! in_array( $v, $allow, true ) ) {
-			$errors[] = "{$key} 只能是 " . implode( '、', $allow ) . '。';
+			$errors[] = sprintf( /* translators: 1: 欄位 2: 清單 */ __( '%1$s 只能是 %2$s。', 'ys-mcp' ), $key, implode( __( '、', 'ys-mcp' ), $allow ) );
 			return;
 		}
 		$props[ $key ] = $v;
@@ -606,7 +611,7 @@ final class YSWooImportProps {
 		}
 		$b = self::to_bool( $row[ $key ] );
 		if ( null === $b ) {
-			$errors[] = "{$key} 要是 true 或 false。";
+			$errors[] = sprintf( /* translators: %s: 欄位 */ __( '%s 要是 true 或 false。', 'ys-mcp' ), $key );
 			return;
 		}
 		$props[ $prop ] = $b;
@@ -629,7 +634,7 @@ final class YSWooImportProps {
 			$v = (int) $v;
 		}
 		if ( ! is_int( $v ) || $v < $min || $v > $max ) {
-			$errors[] = "{$key} 要是 {$min}～{$max} 的整數。";
+			$errors[] = sprintf( /* translators: 1: 欄位 2: 內容 3: 上限 */ __( '%1$s 要是 %2$s～%3$s 的整數。', 'ys-mcp' ), $key, $min, $max );
 			return;
 		}
 		$props[ $prop ] = $v;
@@ -651,7 +656,7 @@ final class YSWooImportProps {
 		}
 		$d = YSWooHelper::decimal( $value );
 		if ( null === $d ) {
-			$errors[] = "{$label} 要是數字字串（例 \"1.5\"）；空字串＝清除。";
+			$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s 要是數字字串（例 "1.5"）；空字串＝清除。', 'ys-mcp' ), $label );
 			return;
 		}
 		$props[ $prop ] = $d;

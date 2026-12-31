@@ -46,6 +46,18 @@ final class YSConsoleAccess {
 		self::MANAGE => '管理',
 	];
 
+	/**
+	 * 1.8.0：等級的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function level_labels(): array {
+		return [
+			self::VIEW   => __( '檢視', 'ys-mcp' ),
+			self::MANAGE => __( '管理', 'ys-mcp' ),
+		];
+	}
+
 	/** 設定鍵（ys_mcp_settings）。 */
 	public const SETTING = 'console_access';
 
@@ -271,7 +283,7 @@ final class YSConsoleAccess {
 	 */
 	public static function sources( int $user_id ): array {
 		if ( self::is_site_admin( $user_id ) ) {
-			return [ '網站管理員（manage_options）：一律是管理' ];
+			return [ __( '網站管理員（manage_options）：一律是管理', 'ys-mcp' ) ];
 		}
 		$user = get_userdata( $user_id );
 		if ( ! $user ) {
@@ -283,11 +295,11 @@ final class YSConsoleAccess {
 		foreach ( [ self::MANAGE, self::VIEW ] as $level ) {
 			foreach ( (array) $user->roles as $role ) {
 				if ( in_array( (string) $role, $config[ $level ]['roles'], true ) ) {
-					$out[] = '角色「' . translate_user_role( (string) ( $names[ $role ] ?? $role ) ) . '」：' . self::LEVEL_LABELS[ $level ];
+					$out[] = sprintf( /* translators: 1: 角色 2: 檢視或管理 */ __( '角色「%1$s」：%2$s', 'ys-mcp' ), translate_user_role( (string) ( $names[ $role ] ?? $role ) ), self::level_labels()[ $level ] );
 				}
 			}
 			if ( in_array( $user_id, $config[ $level ]['users'], true ) ) {
-				$out[] = '指定使用者：' . self::LEVEL_LABELS[ $level ];
+				$out[] = sprintf( /* translators: %s: 檢視或管理 */ __( '指定使用者：%s', 'ys-mcp' ), self::level_labels()[ $level ] );
 			}
 		}
 		return $out;
@@ -355,16 +367,16 @@ final class YSConsoleAccess {
 	 */
 	private static function check_target( int $actor, int $target, bool $allow_missing ) {
 		if ( ! self::can_manage( $actor ) ) {
-			return self::deny( '你的主控台權限是「檢視」，只能看，不能操作。' );
+			return self::deny( __( '你的主控台權限是「檢視」，只能看，不能操作。', 'ys-mcp' ) );
 		}
 		if ( self::is_site_admin( $actor ) ) {
 			return YSAgentRepository::can_manage( $actor, $target );
 		}
 		if ( self::missing( $target ) ) {
-			return $allow_missing ? true : self::deny( '綁定的帳號已經不在了，請網站管理員處理。' );
+			return $allow_missing ? true : self::deny( __( '綁定的帳號已經不在了，請網站管理員處理。', 'ys-mcp' ) );
 		}
 		if ( ! self::covers( $actor, $target ) ) {
-			return self::deny( '綁定的帳號有你沒有的權限，這筆要由網站管理員處理。' );
+			return self::deny( __( '綁定的帳號有你沒有的權限，這筆要由網站管理員處理。', 'ys-mcp' ) );
 		}
 		return true;
 	}
@@ -379,7 +391,7 @@ final class YSConsoleAccess {
 	 */
 	public static function check_status( int $actor, array $agent, string $status ) {
 		if ( ! in_array( $status, [ YSAgentRepository::STATUS_ACTIVE, YSAgentRepository::STATUS_DISABLED ], true ) ) {
-			return new \WP_Error( 'ys_mcp_bad_status', '狀態不正確。' );
+			return new \WP_Error( 'ys_mcp_bad_status', __( '狀態不正確。', 'ys-mcp' ) );
 		}
 		$can = self::check_target( $actor, (int) $agent['user_id'], YSAgentRepository::STATUS_DISABLED === $status );
 		if ( true !== $can || self::is_site_admin( $actor ) ) {
@@ -388,7 +400,7 @@ final class YSConsoleAccess {
 		if ( YSAgentRepository::STATUS_ACTIVE === $status && YSAgentRepository::STATUS_DISABLED === (string) $agent['status'] ) {
 			$by = (int) ( $agent['disabled_by'] ?? 0 );
 			if ( $by <= 0 || ! get_userdata( $by ) || self::is_site_admin( $by ) || ! self::covers( $actor, $by ) ) {
-				return self::deny( '這個連線是網站管理員（或 WP-CLI、系統）停用的，只有網站管理員能重新啟用。' );
+				return self::deny( __( '這個連線是網站管理員（或 WP-CLI、系統）停用的，只有網站管理員能重新啟用。', 'ys-mcp' ) );
 			}
 		}
 		return true;
@@ -416,7 +428,7 @@ final class YSConsoleAccess {
 		$owner   = (int) ( $approval['user_id'] ?? 0 );
 		$ability = (string) ( $approval['ability'] ?? '' );
 		if ( ! self::can_manage( $actor ) ) {
-			return self::deny( '你的主控台權限是「檢視」，只能看，不能核准。' );
+			return self::deny( __( '你的主控台權限是「檢視」，只能看，不能核准。', 'ys-mcp' ) );
 		}
 		if ( self::is_site_admin( $actor ) ) {
 			return YSAgentRepository::can_manage( $actor, $owner );
@@ -424,17 +436,17 @@ final class YSConsoleAccess {
 		// 1.2.0：工具在「永遠要核准」清單，或這張單依輸入算破壞性（例：Elementor 刪元素、改頁首）：只有網站管理員能核准。
 		$admin_only = YSApprovalRules::admin_only_why( $approval );
 		if ( '' !== $admin_only ) {
-			return self::deny( $admin_only . '，一律由網站管理員核准。' );
+			return self::deny( sprintf( /* translators: %s: 原因 */ __( '%s，一律由網站管理員核准。', 'ys-mcp' ), $admin_only ) );
 		}
 		if ( $owner === $actor ) {
 			return YSApprovalRules::can_self_approve_ability( $actor, $ability )
 				? true
-				: self::deny( '你的角色設定為「只有管理員能核准」，自己的單要請網站管理員核准。' );
+				: self::deny( __( '你的角色設定為「只有管理員能核准」，自己的單要請網站管理員核准。', 'ys-mcp' ) );
 		}
 		// 核准規則優先：綁定帳號的角色設定為「只有管理員能核准」時，主控台管理者不能代替管理員核准
 		//（否則同權限的兩人可以互相核准，核准規則形同無效）。
 		if ( ! YSApprovalRules::can_self_approve_ability( $owner, $ability ) ) {
-			return self::deny( '綁定帳號的角色設定為「只有管理員能核准」，要由網站管理員核准。' );
+			return self::deny( __( '綁定帳號的角色設定為「只有管理員能核准」，要由網站管理員核准。', 'ys-mcp' ) );
 		}
 		return self::check_target( $actor, $owner, false );
 	}

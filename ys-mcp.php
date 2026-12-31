@@ -3,7 +3,7 @@
  * Plugin Name: YS MCP
  * Plugin URI:  https://yangsheep.com.tw
  * Description: 站內 MCP 伺服器 — 讓 Claude、ChatGPT、Codex、Cursor 等 AI 客戶端透過代理金鑰或 OAuth 操作網站；預設什麼都不開，逐一授權工具、破壞性操作進核准佇列、每次呼叫寫稽核紀錄。
- * Version:     1.7.2
+ * Version:     1.8.0
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 /* ──────────────────────────────────────────────
  * 常數定義
  * ────────────────────────────────────────────── */
-define( 'YS_MCP_VERSION', '1.7.2' );
+define( 'YS_MCP_VERSION', '1.8.0' );
 define( 'YS_MCP_PLUGIN_FILE', __FILE__ );
 define( 'YS_MCP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_MCP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -55,6 +55,11 @@ spl_autoload_register( function ( $class ) {
 		require_once $file;
 	}
 } );
+
+/* ──────────────────────────────────────────────
+ * 語言（1.8.0）：繁體中文、英文、日文
+ * ────────────────────────────────────────────── */
+\YangSheep\MCP\I18n\YSI18n::boot();
 
 /* ──────────────────────────────────────────────
  * 啟用／停用

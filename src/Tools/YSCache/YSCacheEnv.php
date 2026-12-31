@@ -11,6 +11,7 @@
 namespace YangSheep\MCP\Tools\YSCache;
 
 use YangSheep\MCP\Database\YSQueryErrors;
+use YangSheep\MCP\I18n\YSI18n;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -149,11 +150,16 @@ final class YSCacheEnv {
 	/**
 	 * YS CACHE 畫面上的說法：先用它自己的翻譯，沒有才用我們的。
 	 *
+	 * 1.8.0：中文以外的網站，YS CACHE 沒有那個語言的翻譯時畫面上就是英文原文，跟著用原文。
+	 *
 	 * @param array{0: string, 1: string} $term [ 英文原文, 中文 ]；原文是空字串＝畫面上就是這樣寫。
 	 */
 	public static function term( array $term ): string {
 		$text = '' === $term[0] ? '' : (string) translate( $term[0], 'ys-cache' ); // phpcs:ignore WordPress.WP.I18n -- 讀 YS CACHE 自己的翻譯。
-		return '' === $text || $text === $term[0] ? $term[1] : $text;
+		if ( '' === $text ) {
+			return YSCacheTexts::of( $term[1] );
+		}
+		return $text === $term[0] && 'zh' === YSI18n::current() ? $term[1] : $text;
 	}
 
 	/**

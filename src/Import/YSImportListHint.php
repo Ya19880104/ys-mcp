@@ -65,7 +65,18 @@ final class YSImportListHint {
 		foreach ( $this->seen as $column => $s ) {
 			arsort( $s['marks'] );
 			$mark  = (string) array_key_first( $s['marks'] );
-			$out[] = "「{$column}」有 {$s['count']} 格看起來放了好幾項（例如「{$s['example']}」），但不是用「{$this->sep}」分開，整格會當成一項。是好幾項的話，把 list_separator 設成" . ( "\n" === $mark ? '換行' : "「{$mark}」" ) . '；本來就是一項不用改。';
+			$out[] = sprintf(
+				"\n" === $mark
+					/* translators: 1: 欄名 2: 數量 3: 例子 4: 分隔字 */
+					? __( '「%1$s」有 %2$s 格看起來放了好幾項（例如「%3$s」），但不是用「%4$s」分開，整格會當成一項。是好幾項的話，把 list_separator 設成換行；本來就是一項不用改。', 'ys-mcp' )
+					/* translators: 1: 欄名 2: 數量 3: 例子 4: 分隔字 5: 看起來用的分隔字 */
+					: __( '「%1$s」有 %2$s 格看起來放了好幾項（例如「%3$s」），但不是用「%4$s」分開，整格會當成一項。是好幾項的話，把 list_separator 設成「%5$s」；本來就是一項不用改。', 'ys-mcp' ),
+				$column,
+				$s['count'],
+				$s['example'],
+				$this->sep,
+				$mark
+			);
 		}
 		return array_slice( $out, 0, 10 );
 	}

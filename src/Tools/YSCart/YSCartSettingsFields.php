@@ -190,7 +190,7 @@ final class YSCartSettingsFields {
 			$hit = $index( $name );
 			foreach ( null === $hit ? [] : [ 'name', 'title', 'label', $called[ $hit[2] ] ?? '' ] as $field ) {
 				$own  = $hit[1] . "[{$field}]";
-				$text = isset( $meta[ $own ] ) && $name !== $own && is_string( $meta[ $own ]['value'] ) && '' !== $meta[ $own ]['value'] ? trim( self::text( $meta[ $own ], $meta[ $own ]['value'] ) ) : '';
+				$text = isset( $meta[ $own ] ) && $name !== $own && is_string( $meta[ $own ]['value'] ) && '' !== $meta[ $own ]['value'] ? trim( self::text( $meta[ $own ], $meta[ $own ]['value'], true ) ) : '';
 				if ( '' !== $text ) {
 					return mb_substr( $text, 0, 30 );
 				}
@@ -236,7 +236,7 @@ final class YSCartSettingsFields {
 					continue;
 				}
 				$out[ $hit[0] ] ??= '';
-				$text             = self::text( $m, $m['value'] );
+				$text             = self::text( $m, $m['value'], true );
 				if ( ! $m['secret'] && ! $m['credential'] && '' !== $text ) {
 					$out[ $hit[0] ] .= ( '' !== $out[ $hit[0] ] ? '、' : '' ) . ( ( self::find( $new, (string) $name ) ?? $m )['label'] ) . '：' . $text;
 				}
@@ -266,14 +266,19 @@ final class YSCartSettingsFields {
 	 *
 	 * @param array<string, mixed> $m     meta() 或 YSCartFormMemo 的一筆。
 	 * @param mixed                $value 值。
+	 * @param bool                 $plain 1.8.0：true＝一律用中文原文（記下來、之後要拿來比對的）。
 	 */
-	public static function text( array $m, $value ): string {
+	public static function text( array $m, $value, bool $plain = false ): string {
 		if ( 'checkbox' === ( $m['kind'] ?? '' ) ) {
-			return true === YSCartFieldLimits::on_off( $value ) ? '開' : '關';
+			$on = true === YSCartFieldLimits::on_off( $value );
+			if ( $plain ) {
+				return $on ? '開' : '關';
+			}
+			return $on ? __( '開', 'ys-mcp' ) : __( '關', 'ys-mcp' );
 		}
 		$names = (array) ( $m['names'] ?? [] );
 		$one   = static fn( $v ): string => (string) ( $names[ YSCartForm::scalar( $v ) ] ?? YSCartForm::scalar( $v ) );
-		return is_array( $value ) ? implode( '、', array_map( $one, $value ) ) : ( null === $value ? '' : $one( $value ) );
+		return is_array( $value ) ? implode( $plain ? '、' : __( '、', 'ys-mcp' ), array_map( $one, $value ) ) : ( null === $value ? '' : $one( $value ) );
 	}
 
 	/**

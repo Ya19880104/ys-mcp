@@ -38,7 +38,7 @@ final class YSConsolePage {
 	/** 頁面 slug。 */
 	public const PAGE_SLUG = 'ys-mcp-console';
 
-	/** 選單與頁面名稱。 */
+	/** 選單與頁面名稱（原文；畫面用 title()）。 */
 	public const TITLE = 'MCP 主控台';
 
 	/** AJAX nonce action。 */
@@ -51,7 +51,7 @@ final class YSConsolePage {
 	/** 選單位置（1.4.5 起 2.02）：控制台（2）、「連線 AI 助理」（2.01）之後，別的外掛常用的 2.1、2.2 之前。 */
 	public const POSITION = '2.02';
 
-	/** 分頁。 */
+	/** 分頁（原文；畫面用 tab_labels()）。 */
 	public const TABS = [
 		'overview'    => '總覽',
 		'connections' => '全部連線',
@@ -60,7 +60,7 @@ final class YSConsolePage {
 		'approvals'   => '核准單',
 	];
 
-	/** 連線的狀態篩選。 */
+	/** 連線的狀態篩選（原文；畫面用 status_filters()）。 */
 	public const STATUS_FILTERS = [
 		''         => '全部',
 		'active'   => '啟用中',
@@ -70,7 +70,7 @@ final class YSConsolePage {
 		'revoked'  => '已撤銷',
 	];
 
-	/** 連線的排序。 */
+	/** 連線的排序（原文；畫面用 sort_labels()）。 */
 	public const SORTS = [
 		'created'   => '建立時間',
 		'name'      => '名稱',
@@ -93,11 +93,66 @@ final class YSConsolePage {
 	/** 本頁的 hook suffix。 */
 	private static string $hook = '';
 
+	/** 1.8.0：選單與頁面名稱（目前畫面的語言）。 */
+	public static function title(): string {
+		return __( 'MCP 主控台', 'ys-mcp' );
+	}
+
+	/**
+	 * 1.8.0：分頁名稱（鍵與 TABS 相同）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function tab_labels(): array {
+		return [
+			'overview'    => __( '總覽', 'ys-mcp' ),
+			'connections' => __( '全部連線', 'ys-mcp' ),
+			'accounts'    => YSAdminUi::pick( __( '帳號|主控台分頁', 'ys-mcp' ) ),
+			'logs'        => __( '使用紀錄', 'ys-mcp' ),
+			'approvals'   => __( '核准單', 'ys-mcp' ),
+		];
+	}
+
+	/**
+	 * 1.8.0：狀態篩選的名稱（鍵與 STATUS_FILTERS 相同）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function status_filters(): array {
+		return [
+			''         => __( '全部', 'ys-mcp' ),
+			'active'   => __( '啟用中', 'ys-mcp' ),
+			'expiring' => __( '快到期（7 天內）', 'ys-mcp' ),
+			'expired'  => __( '已到期', 'ys-mcp' ),
+			'disabled' => YSAdminUi::pick( __( '停用|狀態', 'ys-mcp' ) ),
+			'revoked'  => __( '已撤銷', 'ys-mcp' ),
+		];
+	}
+
+	/**
+	 * 1.8.0：排序的名稱（鍵與 SORTS 相同）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function sort_labels(): array {
+		return [
+			'created'   => __( '建立時間', 'ys-mcp' ),
+			'name'      => __( '名稱', 'ys-mcp' ),
+			'user'      => __( '綁定帳號', 'ys-mcp' ),
+			'status'    => __( '狀態', 'ys-mcp' ),
+			'expires'   => __( '到期日', 'ys-mcp' ),
+			'last_used' => __( '最後使用', 'ys-mcp' ),
+			'grants'    => __( '工具數', 'ys-mcp' ),
+		];
+	}
+
 	/** 主檔呼叫：動態能力、刪帳號或移出本站時清設定；後台再掛選單、樣式、AJAX、CSV。 */
 	public static function boot(): void {
 		add_filter( 'user_has_cap', [ YSConsoleAccess::class, 'filter_user_has_cap' ], 10, 4 );
 		add_action( 'deleted_user', [ YSConsoleAccess::class, 'forget_user' ], 20, 1 );
 		add_action( 'remove_user_from_blog', [ YSConsoleAccess::class, 'on_user_removed_from_blog' ], 20, 2 );
+		// 1.8.0：「AI 助理」角色名稱在 WordPress 自己的畫面也照目前的語言顯示（角色表存的仍是中文）。
+		add_filter( 'gettext_with_context_default', [ \YangSheep\MCP\Agents\YSAssistantAccount::class, 'translate_role' ], 10, 3 );
 		if ( ! is_admin() ) {
 			return;
 		}
@@ -119,11 +174,11 @@ final class YSConsolePage {
 			return;
 		}
 		$pending = YSApprovalRepository::count_pending();
-		$label   = self::TITLE;
+		$label   = esc_html( self::title() );
 		if ( $pending > 0 ) {
 			$label .= ' <span class="awaiting-mod count-' . (int) $pending . '"><span class="pending-count">' . esc_html( number_format_i18n( $pending ) ) . '</span></span>';
 		}
-		self::$hook = (string) add_menu_page( self::TITLE, $label, YSConsoleAccess::CAP_VIEW, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-visibility', self::POSITION );
+		self::$hook = (string) add_menu_page( self::title(), $label, YSConsoleAccess::CAP_VIEW, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-visibility', self::POSITION );
 	}
 
 	/**
@@ -154,12 +209,12 @@ final class YSConsolePage {
 		}
 		$level = YSConsoleAccess::level( $me );
 
-		echo YSAdminMenu::page_open( self::TITLE, '全站的 MCP 連線、綁定的帳號、使用紀錄與核准單。誰能開這一頁，由網站管理員在「MCP 系統設定 → 主控台存取」指定。', 'YS MCP' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
+		echo YSAdminMenu::page_open( self::title(), __( '全站的 MCP 連線、綁定的帳號、使用紀錄與核准單。誰能開這一頁，由網站管理員在「MCP 系統設定 → 主控台存取」指定。', 'ys-mcp' ), 'YS MCP' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
 		echo self::tabs_nav( $tab ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 已 escape
 		if ( YSConsoleAccess::VIEW === $level ) {
-			echo '<div class="ys-admin-note ys-admin-note--info"><p>你的主控台權限：<strong>檢視</strong>。可以看全部連線、帳號、使用紀錄與核准單，不能停用、撤銷連線或核准單。</p></div>';
+			echo '<div class="ys-admin-note ys-admin-note--info"><p>' . YSAdminUi::html( __( '你的主控台權限：<strong>檢視</strong>。可以看全部連線、帳號、使用紀錄與核准單，不能停用、撤銷連線或核准單。', 'ys-mcp' ) ) . '</p></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- html() 只留行內標籤
 		} elseif ( ! YSConsoleAccess::is_site_admin( $me ) ) {
-			echo '<div class="ys-admin-note ys-admin-note--info"><p>你的主控台權限：<strong>管理</strong>。可以停用、啟用、撤銷別人的連線，核准或拒絕核准單；綁定帳號權限比你高的，以及「永遠要核准」的工具，要由網站管理員處理。刪除連線、重新產生金鑰、改授權只有網站管理員能在「MCP 系統設定」做。</p></div>';
+			echo '<div class="ys-admin-note ys-admin-note--info"><p>' . YSAdminUi::html( __( '你的主控台權限：<strong>管理</strong>。可以停用、啟用、撤銷別人的連線，核准或拒絕核准單；綁定帳號權限比你高的，以及「永遠要核准」的工具，要由網站管理員處理。刪除連線、重新產生金鑰、改授權只有網站管理員能在「MCP 系統設定」做。', 'ys-mcp' ) ) . '</p></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- html() 只留行內標籤
 		}
 
 		$data     = self::data_for( $tab, $me, $query );
@@ -182,8 +237,8 @@ final class YSConsolePage {
 	 */
 	public static function tabs_nav( string $active ): string {
 		$pending = YSApprovalRepository::count_pending();
-		$out     = '<nav class="ysca-tabs ysca-tabs--navigation ys-mcp-tabs" aria-label="' . esc_attr( 'MCP 主控台分頁' ) . '">';
-		foreach ( self::TABS as $key => $label ) {
+		$out     = '<nav class="ysca-tabs ysca-tabs--navigation ys-mcp-tabs" aria-label="' . esc_attr__( 'MCP 主控台分頁', 'ys-mcp' ) . '">';
+		foreach ( self::tab_labels() as $key => $label ) {
 			$on    = $active === $key;
 			$badge = 'approvals' === $key && $pending > 0 ? ' <span class="ysca-badge ysca-badge--warning">' . esc_html( (string) $pending ) . '</span>' : '';
 			$out  .= '<a href="' . esc_url( self::url( $key ) ) . '" class="ysca-tab' . ( $on ? ' is-active' : '' ) . '"' . ( $on ? ' aria-current="page"' : '' ) . '>' . esc_html( $label ) . $badge . '</a>';
@@ -515,7 +570,7 @@ final class YSConsolePage {
 			return [];
 		}
 		if ( is_multisite() && is_super_admin( $user_id ) ) {
-			return [ '超級管理員：全部工具' ];
+			return [ __( '超級管理員：全部工具', 'ys-mcp' ) ];
 		}
 		$user = get_userdata( $user_id );
 		if ( ! $user ) {
@@ -526,11 +581,11 @@ final class YSConsolePage {
 		$out    = [];
 		foreach ( (array) $user->roles as $role ) {
 			if ( isset( $policy['roles'][ (string) $role ] ) ) {
-				$out[] = '角色「' . ( $names[ $role ] ?? $role ) . '」：' . YSToolScope::summary( $policy['roles'][ (string) $role ] );
+				$out[] = sprintf( /* translators: 1: 角色名稱 2: 工具範圍 */ __( '角色「%1$s」：%2$s', 'ys-mcp' ), $names[ $role ] ?? $role, YSToolScope::summary( $policy['roles'][ (string) $role ] ) );
 			}
 		}
 		if ( isset( $policy['users'][ $user_id ] ) ) {
-			$out[] = '個人設定：' . YSToolScope::summary( $policy['users'][ $user_id ] );
+			$out[] = sprintf( /* translators: %s: 工具範圍 */ __( '個人設定：%s', 'ys-mcp' ), YSToolScope::summary( $policy['users'][ $user_id ] ) );
 		}
 		return $out;
 	}
@@ -564,7 +619,7 @@ final class YSConsolePage {
 		foreach ( $conns as $conn ) {
 			$client  = $named[ (string) $conn['client_id'] ] ?? null;
 			$oauth[] = [
-				'client'       => $client && '' !== (string) $client['client_name'] ? (string) $client['client_name'] : '未命名客戶端',
+				'client'       => $client && '' !== (string) $client['client_name'] ? (string) $client['client_name'] : __( '未命名客戶端', 'ys-mcp' ),
 				'connected_at' => $conn['connected_at'],
 				'last_used_at' => $conn['last_used_at'],
 				'last_used_ip' => (string) $conn['last_used_ip'],
@@ -587,7 +642,7 @@ final class YSConsolePage {
 			'user_label'    => YSAdminMenu::user_label( $uid ),
 			'user_missing'  => YSAgentRepository::bound_user_missing( $agent ),
 			'creator_label' => (int) $agent['created_by'] > 0 ? YSAdminMenu::user_label( (int) $agent['created_by'] ) : 'WP-CLI',
-			'disabled_by'   => YSAgentRepository::STATUS_DISABLED === (string) $agent['status'] ? ( $disabled_by > 0 ? YSAdminMenu::user_label( $disabled_by ) : '系統、WP-CLI 或舊版' ) : '',
+			'disabled_by'   => YSAgentRepository::STATUS_DISABLED === (string) $agent['status'] ? ( $disabled_by > 0 ? YSAdminMenu::user_label( $disabled_by ) : __( '系統、WP-CLI 或舊版', 'ys-mcp' ) ) : '',
 			'ips'           => array_values( array_filter( array_map( 'trim', preg_split( '/[\r\n]+/', (string) $agent['ip_allowlist'] ) ?: [] ) ) ),
 			'allowed'       => YSAccessPolicy::user_allowed( $uid ),
 			'ceiling'       => null === $ceiling ? '' : YSToolScope::summary( $ceiling ),
@@ -797,7 +852,21 @@ final class YSConsolePage {
 		}
 		$agents = YSAdminMenu::agent_names();
 		$logins = [];
-		$lines  = [ implode( ',', array_map( [ self::class, 'csv_cell' ], [ '時間', 'IP', '耗時 ms', '連線 ID', '連線名稱', '帳號', '工具', '結果', '錯誤代碼', '核准單', '說明' ] ) ) ];
+		$labels = YSAuditRepository::result_labels();
+		$heads  = [
+			__( '時間', 'ys-mcp' ),
+			'IP',
+			__( '耗時 ms', 'ys-mcp' ),
+			__( '連線 ID', 'ys-mcp' ),
+			__( '連線名稱', 'ys-mcp' ),
+			__( '帳號', 'ys-mcp' ),
+			__( '工具', 'ys-mcp' ),
+			__( '結果', 'ys-mcp' ),
+			__( '錯誤代碼', 'ys-mcp' ),
+			__( '核准單', 'ys-mcp' ),
+			__( '說明', 'ys-mcp' ),
+		];
+		$lines  = [ implode( ',', array_map( [ self::class, 'csv_cell' ], $heads ) ) ];
 		$batch  = 500;
 		for ( $page = 1; ( $page - 1 ) * $batch < self::CSV_MAX; $page++ ) {
 			$rows = YSAuditRepository::paginate( $filters, $page, $batch )['rows'];
@@ -820,7 +889,7 @@ final class YSConsolePage {
 							$agents[ $aid ] ?? '',
 							$logins[ $uid ],
 							'' !== (string) $row['ability'] ? YSAbilityPolicy::tool_name( (string) $row['ability'] ) : '',
-							YSAuditRepository::RESULTS[ (string) $row['result'] ] ?? (string) $row['result'],
+							$labels[ (string) $row['result'] ] ?? (string) $row['result'],
 							(string) $row['error_code'],
 							(int) $row['approval_id'] > 0 ? '#' . (int) $row['approval_id'] : '',
 							(string) $row['message'],

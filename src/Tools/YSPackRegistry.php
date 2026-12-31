@@ -19,6 +19,8 @@ use YangSheep\MCP\Tools\WooCommerce\YSWooCommercePack;
 use YangSheep\MCP\Tools\YSCart\YSCartPack;
 use YangSheep\MCP\Tools\YSMenu\YSMenuPack;
 
+use YangSheep\MCP\I18n\YSI18n;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSPackRegistry {
@@ -109,16 +111,16 @@ final class YSPackRegistry {
 			wp_register_ability_category(
 				$pack->category(),
 				[
-					'label'       => 'YS MCP：' . $pack->label(),
-					'description' => '' !== $pack->description() ? $pack->description() : 'YS MCP 工具包：' . $pack->label(),
+					'label'       => 'YS MCP' . YSI18n::colon() . YSI18n::label( $pack->label() ),
+					'description' => '' !== $pack->description() ? YSI18n::describe( $pack->description() ) : 'YS MCP' . YSI18n::colon() . YSI18n::label( $pack->label() ),
 				]
 			);
 			foreach ( self::sub_categories( $pack ) as $slug => $label ) {
 				wp_register_ability_category(
 					$slug,
 					[
-						'label'       => 'YS MCP：' . $label,
-						'description' => 'YS MCP 工具包：' . $pack->label() . '／' . $label,
+						'label'       => 'YS MCP' . YSI18n::colon() . YSI18n::label( $label ),
+						'description' => 'YS MCP' . YSI18n::colon() . YSI18n::label( $pack->label() ) . ' / ' . YSI18n::label( $label ),
 					]
 				);
 			}
@@ -157,8 +159,8 @@ final class YSPackRegistry {
 					$risk = YSAbilityPolicy::RISK_DESTRUCTIVE;
 				}
 				$args = [
-					'label'               => (string) $def['label'],
-					'description'         => (string) $def['description'],
+					'label'               => YSI18n::label( (string) $def['label'] ),
+					'description'         => YSI18n::describe( (string) $def['description'] ),
 					'category'            => isset( $def['category'] ) && isset( $subs[ (string) $def['category'] ] ) ? (string) $def['category'] : $pack->category(),
 					'execute_callback'    => $def['execute'],
 					'permission_callback' => $def['permission'],
@@ -184,7 +186,7 @@ final class YSPackRegistry {
 					],
 				];
 				if ( ! empty( $def['input_schema'] ) ) {
-					$args['input_schema'] = $def['input_schema'];
+					$args['input_schema'] = is_array( $def['input_schema'] ) ? YSI18n::schema( $def['input_schema'] ) : $def['input_schema'];
 				}
 				$args['meta'] += self::optional_meta( $def );
 				$ability       = wp_register_ability( $name, $args );
@@ -213,7 +215,7 @@ final class YSPackRegistry {
 	public static function optional_meta( array $def ): array {
 		$out = [];
 		if ( isset( $def['risk_reason'] ) && is_string( $def['risk_reason'] ) && '' !== trim( $def['risk_reason'] ) ) {
-			$out['ys_risk_reason'] = trim( $def['risk_reason'] );
+			$out['ys_risk_reason'] = YSI18n::label( trim( $def['risk_reason'] ) );
 		}
 		foreach ( [ 'validate' => 'ys_validate', 'preview' => 'ys_preview', 'policy' => 'ys_dynamic_policy', 'approval_when' => 'ys_approval_when', 'risk_when' => 'ys_risk_when', 'preview_when' => 'ys_preview_when' ] as $key => $meta ) {
 			if ( isset( $def[ $key ] ) && is_callable( $def[ $key ] ) ) {
@@ -392,7 +394,7 @@ final class YSPackRegistry {
 	public static function category_label( string $category ): string {
 		foreach ( self::OFFICIAL_GROUPS as $group ) {
 			if ( $group[0] === $category ) {
-				return $group[1];
+				return sprintf( __( '%s 官方能力', 'ys-mcp' ), str_replace( ' 官方能力', '', $group[1] ) );
 			}
 		}
 		if ( 0 === strpos( $category, self::MODULE_GROUP_PREFIX ) ) {
@@ -404,7 +406,8 @@ final class YSPackRegistry {
 				$info = null;
 			}
 			$name = is_array( $info ) ? \YangSheep\MCP\Tools\Modules\YSModuleDetector::display_name( $info ) : '';
-			return '自建模組：' . ( '' !== $name ? $name . '（' . $slug . '）' : $slug );
+			/* translators: %s: 模組名稱 */
+			return sprintf( __( '自建模組：%s', 'ys-mcp' ), '' !== $name ? sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $name, $slug ) : $slug );
 		}
 		$object = function_exists( 'wp_get_ability_category' ) ? wp_get_ability_category( $category ) : null;
 		return $object ? (string) $object->get_label() : $category;

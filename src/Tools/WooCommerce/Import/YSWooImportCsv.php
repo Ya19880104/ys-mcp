@@ -535,7 +535,7 @@ final class YSWooImportCsv {
 			$items[] = self::item( $rec['line'], $kind, $row, $ref, $own, $error );
 		}
 		if ( $downloads ) {
-			$warnings[] = '可下載檔案（Download …）欄不支援匯入，略過。';
+			$warnings[] = __( '可下載檔案（Download …）欄不支援匯入，略過。', 'ys-mcp' );
 		}
 		return $items;
 	}
@@ -735,7 +735,7 @@ final class YSWooImportCsv {
 			$items[] = self::item( $rec['line'], $kind, $row, $ref, $own, $error );
 		}
 		if ( $downloads ) {
-			$warnings[] = '可下載檔案（downloadable_files、download_limit、download_expiry）欄不支援匯入，略過。';
+			$warnings[] = __( '可下載檔案（downloadable_files、download_limit、download_expiry）欄不支援匯入，略過。', 'ys-mcp' );
 		}
 		return $items;
 	}
@@ -925,10 +925,10 @@ final class YSWooImportCsv {
 			return new \WP_Error( 'ys_mcp_import_empty', '檔案只有表頭，沒有資料列。' );
 		}
 		if ( $sales['zero'] > 0 ) {
-			$warnings[] = "特價是 0 的 {$sales['zero']} 列當成沒有特價，不會以 0 元販售。";
+			$warnings[] = sprintf( /* translators: %s: 數量 */ __( '特價是 0 的 %s 列當成沒有特價，不會以 0 元販售。', 'ys-mcp' ), $sales['zero'] );
 		}
 		if ( $sales['same'] > 0 ) {
-			$warnings[] = "特價跟原價一樣的 {$sales['same']} 列當成沒有特價。";
+			$warnings[] = sprintf( /* translators: %s: 數量 */ __( '特價跟原價一樣的 %s 列當成沒有特價。', 'ys-mcp' ), $sales['same'] );
 		}
 		$warnings = array_merge( $warnings, $hint->notes() );
 		return $items;
@@ -1008,7 +1008,7 @@ final class YSWooImportCsv {
 					'line'   => $it['line'],
 					'vlines' => [],
 					'row'    => [],
-					'error'  => '' === $ref ? '這是變體列，但沒有父商品（Parent／parent_sku／post_parent）。' : '變體的父商品「' . mb_substr( $ref, 0, 80 ) . '」不在這個檔案裡，站上也找不到。',
+					'error'  => '' === $ref ? __( '這是變體列，但沒有父商品（Parent／parent_sku／post_parent）。', 'ys-mcp' ) : sprintf( /* translators: %s: 內容 */ __( '變體的父商品「%s」不在這個檔案裡，站上也找不到。', 'ys-mcp' ), mb_substr( $ref, 0, 80 ) ),
 				];
 				continue;
 			}
@@ -1024,7 +1024,7 @@ final class YSWooImportCsv {
 				unset( $v['id'] );
 			}
 			if ( '' !== $it['error'] ) {
-				$out[ $pos ]['error'] = trim( $out[ $pos ]['error'] . ' 第 ' . $it['line'] . ' 行（變體）：' . $it['error'] );
+				$out[ $pos ]['error'] = trim( sprintf( /* translators: 1: 內容 2: 列號 3: 內容 */ __( '%1$s 第 %2$s 行（變體）：%3$s', 'ys-mcp' ), $out[ $pos ]['error'], $it['line'], $it['error'] ) );
 			}
 			$out[ $pos ]['row']['variations'][] = $v;
 			$out[ $pos ]['vlines'][]            = $it['line'];
@@ -1043,7 +1043,7 @@ final class YSWooImportCsv {
 	private static function parent_row( int $pid, string $match_by, bool $shop ) {
 		$product = wc_get_product( $pid );
 		if ( ! $product instanceof \WC_Product || ! $product->is_type( 'variable' ) ) {
-			return new \WP_Error( 'ys_mcp_import_parent', $shop ? YSWooImportStoreSheet::not_variable( $pid ) : "變體的父商品 #{$pid} 不是可變商品。" );
+			return new \WP_Error( 'ys_mcp_import_parent', $shop ? YSWooImportStoreSheet::not_variable( $pid ) : sprintf( /* translators: %s: ID */ __( '變體的父商品 #%s 不是可變商品。', 'ys-mcp' ), $pid ) );
 		}
 		switch ( $match_by ) {
 			case 'id':
@@ -1058,7 +1058,7 @@ final class YSWooImportCsv {
 				$v = (string) $product->get_meta( YSWooImportPlanner::META_IMPORT_KEY, true, 'edit' );
 		}
 		if ( '' === $v ) {
-			return new \WP_Error( 'ys_mcp_import_parent', "變體的父商品 #{$pid} 沒有 {$match_by}，對不到；請改用 match_by=id 或把父商品那一列放進檔案。" );
+			return new \WP_Error( 'ys_mcp_import_parent', sprintf( /* translators: 1: ID 2: 內容 */ __( '變體的父商品 #%1$s 沒有 %2$s，對不到；請改用 match_by=id 或把父商品那一列放進檔案。', 'ys-mcp' ), $pid, $match_by ) );
 		}
 		return [ $match_by => $v ];
 	}
@@ -1121,7 +1121,7 @@ final class YSWooImportCsv {
 	 */
 	private static function cell( string $v, string &$error, string $key = '', bool $null = false ): string {
 		if ( strlen( $v ) > self::MAX_CELL ) {
-			$error = '有儲存格超過 ' . self::MAX_CELL . ' 位元組。';
+			$error = sprintf( /* translators: %s: 上限 */ __( '有儲存格超過 %s 位元組。', 'ys-mcp' ), self::MAX_CELL );
 			return '';
 		}
 		if ( strlen( $v ) >= 2 && "'" === $v[0] && in_array( $v[1], [ '=', '+', '-', '@', "\t", "\r" ], true ) ) {
@@ -1272,11 +1272,11 @@ final class YSWooImportCsv {
 			}
 		}
 		if ( [] !== $pending ) {
-			$warnings[] = 'meta 欄位在新商品看不到對應的欄位，逐列照這個商品（與預計的分類、類型）再對一次，還是對不上的略過：' . implode( '、', array_slice( $pending, 0, 30 ) ) . ( count( $pending ) > 30 ? '…' : '' ) . '。';
+			$warnings[] = sprintf( /* translators: 1: 清單 2: 數量 */ __( 'meta 欄位在新商品看不到對應的欄位，逐列照這個商品（與預計的分類、類型）再對一次，還是對不上的略過：%1$s%2$s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_slice( $pending, 0, 30 ) ), count( $pending ) > 30 ? '…' : '' );
 		}
 		if ( [] !== $skipped ) {
 			$columns['ignored'] = array_merge( $columns['ignored'], array_map( static fn( string $n ): string => 'meta:' . $n, $skipped ) );
-			$warnings[]         = 'meta 欄位不是欄位層認得的欄位，略過：' . implode( '、', array_slice( $skipped, 0, 30 ) ) . ( count( $skipped ) > 30 ? '…' : '' ) . '（要匯入請網站管理員到「MCP 系統設定 → 自訂欄位」開放，或註冊成 show_in_rest 的 meta、在模組、ACF、JetEngine 宣告；用 fields-schema 查）。';
+			$warnings[]         = sprintf( /* translators: 1: 清單 2: 數量 */ __( 'meta 欄位不是欄位層認得的欄位，略過：%1$s%2$s（要匯入請網站管理員到「MCP 系統設定 → 自訂欄位」開放，或註冊成 show_in_rest 的 meta、在模組、ACF、JetEngine 宣告；用 fields-schema 查）。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_slice( $skipped, 0, 30 ) ), count( $skipped ) > 30 ? '…' : '' );
 		}
 		return [
 			'targets' => $out,

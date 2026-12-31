@@ -595,9 +595,9 @@ final class YSElementorRules {
 			[ $kind, $value ] = explode( ':', $fp, 2 );
 			$code     = 'color' === $kind ? 'literal_color_rejected' : ( 'font' === $kind ? 'literal_font_rejected' : 'dynamic_tag_rejected' );
 			$message  = 'color' === $kind
-				? '寫死的顏色 ' . $value . '（設定 ' . $where['key'] . '）。顏色請用 Kit 全站色：用 element-set-style 的 colors，或在設定的 __globals__ 寫 globals/colors?id=…（kit-get 查 ID）。'
+				? sprintf( /* translators: 1: 色碼 2: 設定 */ __( '寫死的顏色 %1$s（設定 %2$s）。顏色請用 Kit 全站色：用 element-set-style 的 colors，或在設定的 __globals__ 寫 globals/colors?id=…（kit-get 查 ID）。', 'ys-mcp' ), $value, $where['key'] )
 				: ( 'font' === $kind
-					? '寫死的字型 ' . $value . '（設定 ' . $where['key'] . '）。字型請用 Kit 全站字型（element-set-style 的 typography）。'
+					? sprintf( /* translators: 1: 字型 2: 設定 */ __( '寫死的字型 %1$s（設定 %2$s）。字型請用 Kit 全站字型（element-set-style 的 typography）。', 'ys-mcp' ), $value, $where['key'] )
 					: '不能直接寫新的 __dynamic__（原始標籤字串）。要綁動態標籤請在元素上用 dynamic：{ "控制項": { "tag": 標籤名稱, "settings": { … } } }（element-set-content 的 dynamic 參數，或 insert／page-write 元素物件裡的 dynamic 鍵），由伺服器檢查後組成；可用的標籤用 elementor-dynamic-tags-list 查。' );
 			$errors[] = [
 				'id'      => $where['id'],

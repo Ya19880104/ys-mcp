@@ -20,21 +20,15 @@ final class YSCartRuleForm {
 	/** 用數字比較的條件（YSRestrictionEngine::NUMERIC_CONDITION_TYPES）。 */
 	private const NUMERIC = [ 'order_amount', 'cart_weight', 'cart_dimension' ];
 
-	/** 比較方式 => 核准單上怎麼說。 */
-	private const OPERATORS = [
-		'>=' => '大於或等於',
-		'<=' => '小於或等於',
-		'>'  => '大於',
-		'<'  => '小於',
-		'==' => '等於',
-	];
+	/** 比較方式（核准單上怎麼說，看 when()）。 */
+	private const OPERATORS = [ '>=', '<=', '>', '<', '==' ];
 
-	/** 規則種類 => 對象是付款還是運送、是不能用還是只能用。 */
+	/** 規則種類 => 對象是付款還是運送（核准單上怎麼說，看 effect()）。 */
 	private const TYPES = [
-		'block_shipping'   => [ '運送方式', '不能用' ],
-		'require_shipping' => [ '運送方式', '只能用' ],
-		'block_payment'    => [ '付款方式', '不能用' ],
-		'require_payment'  => [ '付款方式', '只能用' ],
+		'block_shipping'   => '運送方式',
+		'require_shipping' => '運送方式',
+		'block_payment'    => '付款方式',
+		'require_payment'  => '付款方式',
 	];
 
 	/* ───────────── 讀 ───────────── */
@@ -84,7 +78,7 @@ final class YSCartRuleForm {
 			. YSCartAppForms::pick( $at( 'rule_type' ), '規則類型', (array) ( $data['ruleTypeLabels'] ?? [] ), '' !== $text( 'rule_type' ) ? $text( 'rule_type' ) : 'block_shipping' )
 			. '<div class="ysca-field" role="group" aria-label="目標物流或金流">' . $boxes . '</div>'
 			. YSCartAppForms::pick( $at( 'condition_type' ), '條件', (array) ( $data['condTypeLabels'] ?? [] ), '' !== $text( 'condition_type' ) ? $text( 'condition_type' ) : 'product' )
-			. YSCartAppForms::pick( $at( 'condition_operator' ), '比較方式', [ '' => '（不用比較）' ] + array_combine( array_keys( self::OPERATORS ), array_keys( self::OPERATORS ) ), $text( 'condition_operator' ), '條件是訂單金額、重量、尺寸時才用。' )
+			. YSCartAppForms::pick( $at( 'condition_operator' ), '比較方式', [ '' => '（不用比較）' ] + array_combine( self::OPERATORS, self::OPERATORS ), $text( 'condition_operator' ), '條件是訂單金額、重量、尺寸時才用。' )
 			. YSCartAppForms::text( $at( 'condition_value' ), '比較的數字', $text( 'condition_value' ), [ 'type' => 'number', 'min' => '0', 'step' => 'any' ], '條件是訂單金額、重量（公斤）、尺寸（公分）時才用。' )
 			. YSCartAppForms::text( $at( 'condition_values' ), '條件值', implode( ', ', array_map( [ YSCartForm::class, 'scalar' ], (array) ( $rule['condition_values'] ?? [] ) ) ), [ 'data-ys-mcp-list' => true ], '好幾個用逗號分開。指定商品：商品 ID（yscart-products-list 查）；指定分類：分類 ID（yscart-categories-list 查）；指定國家：兩碼國碼，例如 TW、JP；指定溫層：' . implode( '、', $layers ) . '。條件是訂單金額、重量、尺寸時留空。' );
 	}
@@ -213,7 +207,7 @@ final class YSCartRuleForm {
 		if ( [] === $rule['target_ids'] ) {
 			return '至少要選一個付款或運送方式（target_ids）。';
 		}
-		$want  = self::TYPES[ $rule['rule_type'] ][0] ?? '';
+		$want  = self::TYPES[ $rule['rule_type'] ] ?? '';
 		$wrong = array_filter( $rule['target_ids'], static fn( string $id ): bool => '' !== $want && ( $rule['of'][ $id ] ?? $want ) !== $want );
 		if ( [] !== $wrong ) {
 			return "的類型是限制{$want}，這幾個不是{$want}：" . implode( '、', array_map( static fn( string $id ): string => (string) ( $rule['targets'][ $id ] ?? $id ), $wrong ) ) . '。';
@@ -223,7 +217,7 @@ final class YSCartRuleForm {
 			if ( [] !== $values ) {
 				return '用數字比較，條件值（condition_values）要清空。';
 			}
-			return ! isset( self::OPERATORS[ $rule['condition_operator'] ] ) || ! is_numeric( $rule['condition_value'] ) ? '要有比較方式（condition_operator）和比較的數字（condition_value）。' : null;
+			return ! in_array( $rule['condition_operator'], self::OPERATORS, true ) || ! is_numeric( $rule['condition_value'] ) ? '要有比較方式（condition_operator）和比較的數字（condition_value）。' : null;
 		}
 		if ( [] === $values ) {
 			return '要有條件值（condition_values），例如商品 ID、分類 ID、國碼或溫層代號。';
@@ -299,10 +293,27 @@ final class YSCartRuleForm {
 		$out = [];
 		foreach ( array_keys( YSCartAppForms::by_row( $plan['changes'], 'rules' ) ) as $i ) {
 			$rule = self::state( (string) $i, $plan['changes'], $plan['memo'] );
-			[ $kind, $verb ] = self::TYPES[ $rule['rule_type'] ] ?? [ '方式', '限制' ];
-			$out[]           = '「' . $rule['name'] . '」' . ( $rule['enabled'] ? '：' : '（改完是停用的，啟用後才有作用）：' ) . self::when( $rule ) . '，' . $kind . $verb . '「' . implode( '」「', array_map( static fn( string $id ): string => (string) ( $rule['targets'][ $id ] ?? $id ), $rule['target_ids'] ) ) . '」。';
+			$list = implode( __( '」「', 'ys-mcp' ), array_map( static fn( string $id ): string => (string) ( $rule['targets'][ $id ] ?? $id ), $rule['target_ids'] ) );
+			$text = $rule['enabled'] ? /* translators: 1: 規則名稱 2: 什麼情況 3: 會怎樣 */ __( '「%1$s」：%2$s，%3$s。', 'ys-mcp' ) : /* translators: 1: 規則名稱 2: 什麼情況 3: 會怎樣 */ __( '「%1$s」（改完是停用的，啟用後才有作用）：%2$s，%3$s。', 'ys-mcp' );
+			$out[] = sprintf( $text, $rule['name'], self::when( $rule ), self::effect( $rule['rule_type'], $list ) );
 		}
 		return $out;
+	}
+
+	/**
+	 * 規則會怎樣，寫成一句話（1.8.0；每一種 TYPES 一句）。
+	 *
+	 * @param string $type 規則種類。
+	 * @param string $list 付款或運送方式的名稱，用「」「」隔開。
+	 */
+	private static function effect( string $type, string $list ): string {
+		$text = [
+			'block_shipping'   => /* translators: %s: 運送方式 */ __( '運送方式不能用「%s」', 'ys-mcp' ),
+			'require_shipping' => /* translators: %s: 運送方式 */ __( '運送方式只能用「%s」', 'ys-mcp' ),
+			'block_payment'    => /* translators: %s: 付款方式 */ __( '付款方式不能用「%s」', 'ys-mcp' ),
+			'require_payment'  => /* translators: %s: 付款方式 */ __( '付款方式只能用「%s」', 'ys-mcp' ),
+		];
+		return sprintf( $text[ $type ] ?? /* translators: %s: 付款或運送方式 */ __( '方式限制「%s」', 'ys-mcp' ), $list );
 	}
 
 	/**
@@ -314,15 +325,22 @@ final class YSCartRuleForm {
 		$list = self::shown( $rule['condition_type'], self::split( $rule['condition_values'] ) );
 		switch ( $rule['condition_type'] ) {
 			case 'product':
-				return "購物車裡有{$list}時";
+				return sprintf( /* translators: %s: 商品 */ __( '購物車裡有%s時', 'ys-mcp' ), $list );
 			case 'category':
-				return "購物車裡有「{$list}」分類的商品時";
+				return sprintf( /* translators: %s: 分類 */ __( '購物車裡有「%s」分類的商品時', 'ys-mcp' ), $list );
 			case 'temperature_layer':
-				return "購物車裡有溫層 {$list} 的商品時";
+				return sprintf( /* translators: %s: 溫層 */ __( '購物車裡有溫層 %s 的商品時', 'ys-mcp' ), $list );
 			case 'country':
-				return "國家是 {$list} 時";
+				return sprintf( /* translators: %s: 國碼 */ __( '國家是 %s 時', 'ys-mcp' ), $list );
 		}
-		return ( $rule['types'][ $rule['condition_type'] ] ?? $rule['condition_type'] ) . ( self::OPERATORS[ $rule['condition_operator'] ] ?? '' ) . " {$rule['condition_value']} 時";
+		$text = [ // 每一種 OPERATORS 一句。
+			'>=' => /* translators: 1: 條件（訂單金額…） 2: 數字 */ __( '%1$s大於或等於 %2$s 時', 'ys-mcp' ),
+			'<=' => /* translators: 1: 條件（訂單金額…） 2: 數字 */ __( '%1$s小於或等於 %2$s 時', 'ys-mcp' ),
+			'>'  => /* translators: 1: 條件（訂單金額…） 2: 數字 */ __( '%1$s大於 %2$s 時', 'ys-mcp' ),
+			'<'  => /* translators: 1: 條件（訂單金額…） 2: 數字 */ __( '%1$s小於 %2$s 時', 'ys-mcp' ),
+			'==' => /* translators: 1: 條件（訂單金額…） 2: 數字 */ __( '%1$s等於 %2$s 時', 'ys-mcp' ),
+		];
+		return sprintf( $text[ $rule['condition_operator'] ] ?? /* translators: 1: 條件（訂單金額…） 2: 數字 */ __( '%1$s %2$s 時', 'ys-mcp' ), $rule['types'][ $rule['condition_type'] ] ?? $rule['condition_type'], $rule['condition_value'] );
 	}
 
 	/**
@@ -333,7 +351,7 @@ final class YSCartRuleForm {
 	 */
 	private static function shown( string $type, array $ids ): string {
 		$names = in_array( $type, [ 'product', 'category' ], true ) ? (array) YSCartIdNames::of( $type, $ids ) : [];
-		return implode( '、', array_map( static fn( string $id ): string => isset( $names[ $id ] ) ? $names[ $id ] . '（#' . $id . '）' : $id, $ids ) );
+		return implode( __( '、', 'ys-mcp' ), array_map( static fn( string $id ): string => isset( $names[ $id ] ) ? sprintf( /* translators: 1: 名稱 2: 編號 */ __( '%1$s（%2$s）', 'ys-mcp' ), $names[ $id ], '#' . $id ) : $id, $ids ) );
 	}
 
 	/**

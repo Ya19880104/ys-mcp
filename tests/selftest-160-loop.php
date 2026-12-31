@@ -20,6 +20,7 @@ if ( defined( 'ABSPATH' ) ) {
 	return;
 }
 define( 'ABSPATH', __DIR__ . '/' );
+require_once __DIR__ . '/fixtures/i18n-stubs.php';
 require __DIR__ . '/fixtures/import-loop-fakes.php';
 $lp_src = getenv( 'YS_SRC' ) ?: dirname( __DIR__ ) . '/src';
 spl_autoload_register(

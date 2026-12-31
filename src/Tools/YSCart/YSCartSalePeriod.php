@@ -47,14 +47,24 @@ final class YSCartSalePeriod {
 	public static function reversed( array $set, array $now = [] ): string {
 		$days = [];
 		$sent = false;
-		foreach ( self::FIELDS as $key => [ $label ] ) {
+		foreach ( array_keys( self::FIELDS ) as $key ) {
 			$mine = array_key_exists( $key, $set );
 			$day  = substr( YSCartForm::scalar( $mine ? $set[ $key ] : $now[ $key ] ?? '' ), 0, 10 );
 			if ( YSCartEnv::valid_date( $day ) ) {
 				$sent   = $sent || $mine;
-				$days[] = [ $day, ( $mine ? '' : '網站上原本的' ) . "{$label} {$day}" ];
+				$days[] = [ $day, $mine ];
 			}
 		}
-		return $sent && 2 === count( $days ) && $days[0][0] > $days[1][0] ? "{$days[0][1]} 比{$days[1][1]} 晚，特價不會生效" : '';
+		if ( ! $sent || 2 !== count( $days ) || $days[0][0] <= $days[1][0] ) {
+			return '';
+		}
+		if ( ! $days[0][1] ) {
+			$text = /* translators: 1: 開始日期 2: 結束日期 */ __( '網站上原本的特價開始 %1$s 比特價結束 %2$s 晚，特價不會生效', 'ys-mcp' );
+		} elseif ( ! $days[1][1] ) {
+			$text = /* translators: 1: 開始日期 2: 結束日期 */ __( '特價開始 %1$s 比網站上原本的特價結束 %2$s 晚，特價不會生效', 'ys-mcp' );
+		} else {
+			$text = /* translators: 1: 開始日期 2: 結束日期 */ __( '特價開始 %1$s 比特價結束 %2$s 晚，特價不會生效', 'ys-mcp' );
+		}
+		return sprintf( $text, $days[0][0], $days[1][0] );
 	}
 }

@@ -7,6 +7,8 @@
 
 namespace YangSheep\MCP\Security;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSErrorSanitizer {
@@ -21,8 +23,10 @@ final class YSErrorSanitizer {
 	 * 清理一段錯誤訊息。
 	 *
 	 * @param string $message 原始訊息。
+	 * @param int|null $max     最長幾個字元；不給＝中文 500，英文、日文放寬（1.8.0）。
 	 */
-	public static function clean( string $message ): string {
+	public static function clean( string $message, ?int $max = null ): string {
+		$max ??= YSApprovalPreview::room( self::MAX_LENGTH );
 		// 1.4.0：短代碼錯誤教 AI 照字面寫 &#x5B;（十進位 &#91; 不算），方括號的數字實體照原文回，不換回 [ ]，
 		// 不然 AI 照提示重送又會被擋。其他實體照舊先換回再清。
 		$keep    = [];
@@ -70,8 +74,8 @@ final class YSErrorSanitizer {
 		if ( '' === $message ) {
 			$message = '工具執行失敗。';
 		}
-		if ( function_exists( 'mb_substr' ) && mb_strlen( $message ) > self::MAX_LENGTH ) {
-			$message = mb_substr( $message, 0, self::MAX_LENGTH ) . '…';
+		if ( function_exists( 'mb_substr' ) && mb_strlen( $message ) > $max ) {
+			$message = mb_substr( $message, 0, $max ) . '…';
 		}
 		return $message;
 	}

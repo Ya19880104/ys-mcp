@@ -10,6 +10,7 @@
 
 namespace YangSheep\MCP\Tools\YSCache;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Security\YSSecretMasker;
 use YangSheep\MCP\Tools\YSCart\YSCartFieldLimits;
 use YangSheep\MCP\Tools\YSCart\YSCartForm;
@@ -131,7 +132,8 @@ final class YSCacheInput {
 	 * @param int      $max   最多列幾行。
 	 */
 	public static function quoted( array $lines, int $max = 5 ): string {
-		return '「' . implode( '」「', array_slice( $lines, 0, $max ) ) . '」' . ( count( $lines ) > $max ? '等 ' . count( $lines ) . ' 行' : '' );
+		$first = YSAdminUi::sentences( array_map( static fn( string $line ): string => sprintf( /* translators: %s: 一行內容 */ __( '「%s」', 'ys-mcp' ), $line ), array_slice( $lines, 0, $max ) ) );
+		return count( $lines ) > $max ? sprintf( /* translators: 1: 前幾行 2: 一共幾行 */ __( '%1$s等 %2$d 行', 'ys-mcp' ), $first, count( $lines ) ) : $first;
 	}
 
 	/**

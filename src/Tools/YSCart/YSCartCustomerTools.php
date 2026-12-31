@@ -224,12 +224,12 @@ final class YSCartCustomerTools {
 		}
 		$now = $plan['current'];
 		return [
-			'summary'  => '改會員 #' . $plan['customer_id'] . ' 的生日',
+			'summary'  => sprintf( /* translators: %s: 會員 ID */ __( '改會員 #%s 的生日', 'ys-mcp' ), $plan['customer_id'] ),
 			'rows'     => [
-				[ 'label' => '生日', 'value' => ( null === $now || '' === $now ? '（未設定）' : substr( (string) $now, 0, 10 ) ) . ' → ' . ( '' === $plan['birthday'] ? '（清除）' : $plan['birthday'] ), 'tone' => 'warning' ],
-				[ 'label' => '原因', 'value' => $plan['reason'] ],
+				[ 'label' => __( '生日', 'ys-mcp' ), 'value' => ( null === $now || '' === $now ? __( '（未設定）', 'ys-mcp' ) : substr( (string) $now, 0, 10 ) ) . ' → ' . ( '' === $plan['birthday'] ? __( '（清除）', 'ys-mcp' ) : $plan['birthday'] ), 'tone' => 'warning' ],
+				[ 'label' => __( '原因', 'ys-mcp' ), 'value' => $plan['reason'] ],
 			],
-			'warnings' => [ '生日會連動生日購物金與生日禮；YS CART 依自己的規則決定這次改動會不會發放（MCP 不另外發放或扣回）。' ],
+			'warnings' => [ __( '生日會連動生日購物金與生日禮；YS CART 依自己的規則決定這次改動會不會發放（MCP 不另外發放或扣回）。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -316,16 +316,16 @@ final class YSCartCustomerTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
-		$from = null !== $plan['current'] ? '「' . (string) ( $plan['current']['name'] ?? '' ) . '」' : '（沒有等級）';
+		$from = null !== $plan['current'] ? sprintf( __( '「%s」', 'ys-mcp' ), (string) ( $plan['current']['name'] ?? '' ) ) : __( '（沒有等級）', 'ys-mcp' );
 		return [
-			'summary'  => '會員 #' . $plan['customer_id'] . ' 的等級：' . $from . ' → 「' . (string) $plan['tier']['name'] . '」',
+			'summary'  => sprintf( /* translators: 1: 會員 ID 2: 原本的等級 3: 新的等級 */ __( '會員 #%1$s 的等級：%2$s → 「%3$s」', 'ys-mcp' ), $plan['customer_id'], $from, (string) $plan['tier']['name'] ),
 			'rows'     => [
-				[ 'label' => '會員', 'value' => '#' . $plan['customer_id'] . ' ' . YSCartEnv::mask_name( $plan['customer']->display_name ?? $plan['customer']->name ?? '' ) ],
-				[ 'label' => '等級', 'value' => $from . ' → 「' . (string) $plan['tier']['name'] . '」（全站折扣 ' . (string) ( $plan['tier']['default_discount_percent'] ?? '0' ) . '%、生日購物金 ' . (string) ( $plan['tier']['birthday_credit'] ?? '0' ) . '）', 'tone' => 'warning' ],
-				[ 'label' => '期限', 'value' => (string) ( $plan['params']['expiry_mode'] ?? 'tier_default' ) . ( isset( $plan['params']['expires_at'] ) ? ' ' . $plan['params']['expires_at'] : '' ) ],
-				[ 'label' => '原因', 'value' => (string) ( $plan['params']['reason'] ?? '（YS CART 預設原因）' ) ],
+				[ 'label' => __( '會員', 'ys-mcp' ), 'value' => '#' . $plan['customer_id'] . ' ' . YSCartEnv::mask_name( $plan['customer']->display_name ?? $plan['customer']->name ?? '' ) ],
+				[ 'label' => __( '等級', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 原本的等級 2: 新的等級 3: 折扣百分比 4: 生日購物金 */ __( '%1$s → 「%2$s」（全站折扣 %3$s%%、生日購物金 %4$s）', 'ys-mcp' ), $from, (string) $plan['tier']['name'], (string) ( $plan['tier']['default_discount_percent'] ?? '0' ), (string) ( $plan['tier']['birthday_credit'] ?? '0' ) ), 'tone' => 'warning' ],
+				[ 'label' => __( '期限', 'ys-mcp' ), 'value' => (string) ( $plan['params']['expiry_mode'] ?? 'tier_default' ) . ( isset( $plan['params']['expires_at'] ) ? ' ' . $plan['params']['expires_at'] : '' ) ],
+				[ 'label' => __( '原因', 'ys-mcp' ), 'value' => (string) ( $plan['params']['reason'] ?? __( '（YS CART 預設原因）', 'ys-mcp' ) ) ],
 			],
-			'warnings' => [ '等級會連動會員的折扣與購物金權益；YS CART 可能寄等級變更通知。' ],
+			'warnings' => [ __( '等級會連動會員的折扣與購物金權益；YS CART 可能寄等級變更通知。', 'ys-mcp' ) ],
 		];
 	}
 

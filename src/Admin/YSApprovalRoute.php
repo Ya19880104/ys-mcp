@@ -5,7 +5,8 @@
  * - MCP 系統設定不再有「核准佇列」分頁；舊網址（?page=ys-mcp&tab=approvals）轉到主控台的核准單分頁。
  * - 連線 AI 助理的「我的核准單」只給開不了主控台核准的人（YSConsoleAccess::can_manage 不成立）：
  *   網站管理員與主控台「管理」級的人沒有這個分頁，舊網址轉到主控台。
- * - place()：AI 回的訊息、頁面說明寫「去哪裡核准」用同一個判斷。lead()（1.7.0）：依核准規則不能自己核准的人，頁面說明寫由網站管理員核准。
+ * - place()：AI 回的訊息、頁面說明寫「去哪裡核准」用同一個判斷。sentence()（1.8.0，原本的 lead()）：依核准規則不能自己核准的人，
+ *   頁面說明寫由網站管理員核准；整句一起給，翻譯才有正確的語序。
  *
  * @package YangSheep\MCP\Admin
  */
@@ -19,10 +20,10 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSApprovalRoute {
 
-	/** 主控台核准單分頁的說法。 */
+	/** 主控台核准單分頁的說法（原文；畫面用 place()）。 */
 	public const CONSOLE_PLACE = '「MCP 主控台 → 核准單」';
 
-	/** 我的核准單的說法。 */
+	/** 我的核准單的說法（原文；畫面用 place()）。 */
 	public const MINE_PLACE = '「連線 AI 助理 → 我的核准單」';
 
 	/**
@@ -40,7 +41,7 @@ final class YSApprovalRoute {
 	 * @param int $user_id 使用者 ID。
 	 */
 	public static function place( int $user_id ): string {
-		return self::uses_console( $user_id ) ? self::CONSOLE_PLACE : self::MINE_PLACE;
+		return self::uses_console( $user_id ) ? __( '「MCP 主控台 → 核准單」', 'ys-mcp' ) : __( '「連線 AI 助理 → 我的核准單」', 'ys-mcp' );
 	}
 
 	/**
@@ -54,12 +55,36 @@ final class YSApprovalRoute {
 	}
 
 	/**
-	 * 頁面說明接在「先送核准單，」後面的字（1.7.0）：能自己核准的寫去哪裡，不能的寫列在哪裡、由誰核准。後面接「核准後…」「看內容再決定」。
+	 * 頁面說明裡講「要核准」怎麼走的整句（1.8.0；1.7.0 起能自己核准的寫去哪裡，不能的寫列在哪裡、由誰核准）。
 	 *
-	 * @param int $user_id 使用者 ID。
+	 * @param int    $user_id 使用者 ID。
+	 * @param string $where   guide（連線說明）、modal（建立連線的彈窗）、detail（單一連線頁）。
 	 */
-	public static function lead( int $user_id ): string {
-		return self::decides_own( $user_id ) ? '到' . self::place( $user_id ) : '列在' . self::place( $user_id ) . '，由網站管理員';
+	public static function sentence( int $user_id, string $where ): string {
+		$own = self::decides_own( $user_id );
+		switch ( $where ) {
+			case 'guide':
+				$text = $own
+					/* translators: %s: 核准的地方（含引號） */
+					? __( '標「要核准」的工具，AI 會先送核准單，到%s看內容再決定；核准後 AI 重送才會執行。', 'ys-mcp' )
+					/* translators: %s: 核准單列在哪裡（含引號） */
+					: __( '標「要核准」的工具，AI 會先送核准單，列在%s，由網站管理員看內容再決定；核准後 AI 重送才會執行。', 'ys-mcp' );
+				break;
+			case 'modal':
+				$text = $own
+					/* translators: %s: 核准的地方（含引號） */
+					? __( '「要核准」＝先送核准單，到%s核准後才執行。', 'ys-mcp' )
+					/* translators: %s: 核准單列在哪裡（含引號） */
+					: __( '「要核准」＝先送核准單，列在%s，由網站管理員核准後才執行。', 'ys-mcp' );
+				break;
+			default:
+				$text = $own
+					/* translators: %s: 核准的地方（含引號） */
+					? __( '「要核准」＝先建核准單，到%s核准後 AI 重送才執行。', 'ys-mcp' )
+					/* translators: %s: 核准單列在哪裡（含引號） */
+					: __( '「要核准」＝先建核准單，列在%s，由網站管理員核准後 AI 重送才執行。', 'ys-mcp' );
+		}
+		return sprintf( $text, self::place( $user_id ) );
 	}
 
 	/**

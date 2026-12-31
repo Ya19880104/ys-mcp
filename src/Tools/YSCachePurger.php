@@ -47,8 +47,10 @@ final class YSCachePurger {
 	/** YS CACHE 的類別。 */
 	private const YS_CACHE = '\YangSheep\Cache\YSCache';
 
-	/** 網站關掉「自動清除」時的說明（1.4.9；結果的 message 與稽核）。 */
-	private const AUTO_OFF = '網站關掉了 YS CACHE 的「自動清除」，改完內容不清快取；要馬上更新請用 cache-purge 清';
+	/** 網站關掉「自動清除」時的說明（1.4.9；結果的 message 與稽核；1.8.0 起跟著目前語言）。 */
+	private static function auto_off(): string {
+		return __( '網站關掉了 YS CACHE 的「自動清除」，改完內容不清快取；要馬上更新請用 cache-purge 清', 'ys-mcp' );
+	}
 
 	/** @var int[] 改到的文章。 */
 	private static array $posts = [];
@@ -197,6 +199,27 @@ final class YSCachePurger {
 		'upgrader_process_complete' => '更新外掛或佈景主題',
 	];
 
+	/**
+	 * SITE_HOOKS 的說明（1.8.0，跟著目前語言）。分類項目的三個 hook 在 on_site_hook() 另外寫出分類法。
+	 *
+	 * @return array<string, string>
+	 */
+	private static function site_hook_labels(): array {
+		return [
+			'wp_update_nav_menu'        => __( '選單', 'ys-mcp' ),
+			'wp_update_nav_menu_item'   => __( '選單', 'ys-mcp' ),
+			'wp_delete_nav_menu'        => __( '選單', 'ys-mcp' ),
+			'created_term'              => __( '分類項目', 'ys-mcp' ),
+			'edited_term'               => __( '分類項目', 'ys-mcp' ),
+			'delete_term'               => __( '分類項目', 'ys-mcp' ),
+			'switch_theme'              => __( '佈景主題', 'ys-mcp' ),
+			'customize_save_after'      => __( '外觀自訂', 'ys-mcp' ),
+			'activated_plugin'          => __( '啟用外掛', 'ys-mcp' ),
+			'deactivated_plugin'        => __( '停用外掛', 'ys-mcp' ),
+			'upgrader_process_complete' => __( '更新外掛或佈景主題', 'ys-mcp' ),
+		];
+	}
+
 	/** 留言變更的 hook（→ on_comment）。 */
 	private const COMMENT_HOOKS = [ 'wp_set_comment_status', 'comment_post', 'deleted_comment' ];
 
@@ -278,7 +301,7 @@ final class YSCachePurger {
 			self::$changed_options += self::$other_options;
 		}
 		if ( ! $succeeded && str_ends_with( $error, '_uncertain' ) && ( null === $unsure || true !== $unsure() ) ) {
-			self::on_site_wide( '結果待確認的寫入' );
+			self::on_site_wide( __( '結果待確認的寫入', 'ys-mcp' ) );
 		}
 		if ( self::$site_wide || [] !== self::$changed_options || [] !== self::$posts || [] !== self::$before ) {
 			self::$last = self::report( array_values( array_unique( self::$posts ) ), self::$site_wide || [] !== self::$changed_options, self::$before );
@@ -318,8 +341,8 @@ final class YSCachePurger {
 	 */
 	public static function held(): string {
 		foreach ( (array) ( self::$last['results'] ?? [] ) as $row ) {
-			if ( self::AUTO_OFF === ( $row['message'] ?? '' ) ) {
-				return self::AUTO_OFF;
+			if ( self::auto_off() === ( $row['message'] ?? '' ) ) {
+				return self::auto_off();
 			}
 		}
 		return '';
@@ -592,11 +615,12 @@ final class YSCachePurger {
 	 * @param mixed ...$args hook 的參數（分類項目的三個 hook 第三個是分類法）。
 	 */
 	public static function on_site_hook( ...$args ): void {
-		$hook = (string) current_action();
-		$why  = self::SITE_HOOKS[ $hook ] ?? '';
+		$hook   = (string) current_action();
+		$labels = self::site_hook_labels();
+		$why    = $labels[ $hook ] ?? '';
 		if ( in_array( $hook, [ 'created_term', 'edited_term', 'delete_term' ], true ) && is_string( $args[2] ?? null ) ) {
 			// 選單也是一種分類項目（nav_menu）。
-			$why = 'nav_menu' === $args[2] ? self::SITE_HOOKS['wp_update_nav_menu'] : $why . ' ' . $args[2];
+			$why = 'nav_menu' === $args[2] ? $labels['wp_update_nav_menu'] : sprintf( /* translators: %s: 分類法代稱 */ __( '分類項目 %s', 'ys-mcp' ), $args[2] );
 		}
 		self::on_site_wide( $why );
 	}
@@ -617,12 +641,13 @@ final class YSCachePurger {
 		$options = array_map( $short, $options );
 		if ( [] !== $options ) {
 			$total = count( $options );
-			array_unshift( $causes, '設定 ' . implode( '、', array_slice( $options, 0, 3 ) ) . ( $total > 3 ? ' 等 ' . $total . ' 個' : '' ) );
+			$names = implode( __( '、', 'ys-mcp' ), array_slice( $options, 0, 3 ) );
+			array_unshift( $causes, $total > 3 ? sprintf( /* translators: 1: 設定名稱 2: 總數 */ __( '設定 %1$s 等 %2$s 個', 'ys-mcp' ), $names, $total ) : sprintf( /* translators: %s: 設定名稱 */ __( '設定 %s', 'ys-mcp' ), $names ) );
 		}
 		if ( '' !== self::$layout ) {
-			$causes[] = '共用版面 ' . self::$layout;
+			$causes[] = sprintf( /* translators: %s: 文章類型 */ __( '共用版面 %s', 'ys-mcp' ), self::$layout );
 		}
-		return '有全站性的變更（' . ( [] !== $causes ? implode( '；', array_slice( $causes, 0, 4 ) ) : '設定、選單、分類、主題或版面' ) . '）';
+		return sprintf( /* translators: %s: 改了什麼 */ __( '有全站性的變更（%s）', 'ys-mcp' ), [] !== $causes ? implode( __( '；', 'ys-mcp' ), array_slice( $causes, 0, 4 ) ) : __( '設定、選單、分類、主題或版面', 'ys-mcp' ) );
 	}
 
 	/**
@@ -631,7 +656,7 @@ final class YSCachePurger {
 	 * @param string $type 文章類型。
 	 */
 	private static function layout_reason( string $type ): string {
-		return '改到每一頁都有的共用版面（' . $type . '）';
+		return sprintf( /* translators: %s: 文章類型 */ __( '改到每一頁都有的共用版面（%s）', 'ys-mcp' ), $type );
 	}
 
 	/**
@@ -674,7 +699,7 @@ final class YSCachePurger {
 		}
 		if ( ! $site_wide && count( $post_ids ) > self::PAGE_LIMIT ) {
 			$site_wide = true;
-			$reason    = '改到 ' . count( $post_ids ) . ' 篇，超過 ' . self::PAGE_LIMIT . ' 篇改清整站';
+			$reason    = sprintf( /* translators: 1: 篇數 2: 上限 */ __( '改到 %1$s 篇，超過 %2$s 篇改清整站', 'ys-mcp' ), count( $post_ids ), self::PAGE_LIMIT );
 		}
 		if ( ! $site_wide ) {
 			$urls = $extra_urls;
@@ -688,7 +713,7 @@ final class YSCachePurger {
 			$urls = self::with_languages( $urls, $post_ids );
 			if ( count( $urls ) > self::URL_LIMIT ) {
 				$site_wide = true;
-				$reason    = count( $urls ) . ' 個網址，超過 ' . self::URL_LIMIT . ' 個改清整站';
+				$reason    = sprintf( /* translators: 1: 網址數 2: 上限 */ __( '%1$s 個網址，超過 %2$s 個改清整站', 'ys-mcp' ), count( $urls ), self::URL_LIMIT );
 				$urls      = [];
 			}
 		}
@@ -951,7 +976,7 @@ final class YSCachePurger {
 					'cache'   => 'YS CACHE',
 					'layer'   => 'YS CACHE',
 					'status'  => 'skipped',
-					'message' => self::AUTO_OFF,
+					'message' => self::auto_off(),
 				];
 			} elseif ( class_exists( self::YS_CACHE ) && method_exists( self::YS_CACHE, 'purge' ) ) {
 				$ys = 'site' === $scope ? self::ys_cache_site() : self::ys_cache_pages( $urls );
@@ -963,7 +988,7 @@ final class YSCachePurger {
 				}
 				$results = array_merge( $results, $ys['results'] );
 				if ( [] !== $ys['results'] ) {
-					$caches[] = 'YS CACHE' . self::scope_label( $scope, count( $urls ), $ys['fallback'] );
+					$caches[] = self::scope_label( 'YS CACHE', $scope, count( $urls ), $ys['fallback'] );
 				}
 			}
 
@@ -971,7 +996,7 @@ final class YSCachePurger {
 			foreach ( self::third_party( $scope, $urls, $post_ids ) as $row ) {
 				$results[] = $row;
 				if ( 'ok' === $row['status'] ) {
-					$caches[] = $row['cache'] . ( 'site' === $scope ? '（整站）' : '（單頁）' );
+					$caches[] = sprintf( 'site' === $scope ? /* translators: %s: 快取名稱 */ __( '%s（整站）', 'ys-mcp' ) : /* translators: %s: 快取名稱 */ __( '%s（單頁）', 'ys-mcp' ), $row['cache'] );
 				}
 			}
 
@@ -1033,7 +1058,7 @@ final class YSCachePurger {
 			foreach ( $rows as $row ) {
 				// YS CACHE 本機那層以外的錯誤（例如 YS CLOUD「只能整站清除」）：這一層沒辦法逐頁清。
 				if ( 'error' === $row['status'] && 'YS CACHE' !== $row['layer'] && '' === $site_only ) {
-					$site_only = '「' . $row['layer'] . '」只能整站清除，改清整站';
+					$site_only = sprintf( /* translators: %s: 哪一層快取 */ __( '「%s」只能整站清除，改清整站', 'ys-mcp' ), $row['layer'] );
 				}
 			}
 			$results = array_merge( $results, $rows );
@@ -1288,16 +1313,17 @@ final class YSCachePurger {
 	}
 
 	/**
-	 * 稽核訊息用的範圍說明。
+	 * 稽核訊息用的快取名稱與範圍。
 	 *
+	 * @param string $cache    快取名稱（1.8.0）。
 	 * @param string $scope    page 或 site。
 	 * @param int    $urls     網址數。
 	 * @param bool   $fallback YS CACHE 舊版退回本機整站。
 	 */
-	private static function scope_label( string $scope, int $urls, bool $fallback ): string {
+	private static function scope_label( string $cache, string $scope, int $urls, bool $fallback ): string {
 		if ( $fallback ) {
-			return '（本機整站）';
+			return sprintf( /* translators: %s: 快取名稱 */ __( '%s（本機整站）', 'ys-mcp' ), $cache );
 		}
-		return 'site' === $scope ? '（整站）' : '（單頁 ' . $urls . ' 個網址）';
+		return 'site' === $scope ? sprintf( /* translators: %s: 快取名稱 */ __( '%s（整站）', 'ys-mcp' ), $cache ) : sprintf( /* translators: 1: 快取名稱 2: 網址數 */ __( '%1$s（單頁 %2$s 個網址）', 'ys-mcp' ), $cache, $urls );
 	}
 }

@@ -59,21 +59,31 @@ final class YSCartImportSkus {
 			$site = $this->owners[ self::key( $want['sku'] ) ] ?? [];
 			$full = self::half( $want['sku'] ) !== $want['sku'];
 			$same = array_values( array_filter( $site, static fn( array $o ): bool => mb_strtolower( $o['sku'] ) === mb_strtolower( $want['sku'] ) && ! self::own( $o, $want, $id ) ) );
-			$text = $want['name'] . "「{$want['sku']}」";
+			$text = $want['text'];
 			if ( [] !== $same ) {
-				$who = implode( '、', array_slice( array_column( $same, 'name' ), 0, 3 ) );
+				$who = implode( __( '、', 'ys-mcp' ), array_slice( array_column( $same, 'name' ), 0, 3 ) );
 				if ( ! $want['new'] ) {
-					$got['notes'][]           = "{$text}跟{$who}的貨號一樣；之後用貨號匯入會對到好幾件。";
+					$got['notes'][]           = sprintf( /* translators: 1: 哪個貨號 2: 網站上用同一個貨號的 */ __( '%1$s跟%2$s的貨號一樣；之後用貨號匯入會對到好幾件。', 'ys-mcp' ), $text, $who );
 					$got['marks']['same_sku'] = true;
 				} elseif ( '' !== $want['variant'] || 0 === $same[0]['variant'] ) {
-					$got['errors'][] = "{$text}已經是{$who}的貨號" . ( '' !== $want['variant'] ? '，請換一個。' : '。要改那件商品請填它的 ID（或用 match_by: sku）；要新增請換一個貨號。' );
+					$got['errors'][] = sprintf(
+						'' !== $want['variant']
+							/* translators: 1: 哪個貨號 2: 網站上用同一個貨號的 */
+							? __( '%1$s已經是%2$s的貨號，請換一個。', 'ys-mcp' )
+							/* translators: 1: 哪個貨號 2: 網站上用同一個貨號的 */
+							: __( '%1$s已經是%2$s的貨號。要改那件商品請填它的 ID（或用 match_by: sku）；要新增請換一個貨號。', 'ys-mcp' ),
+						$text,
+						$who
+					);
 				} else {
-					$got['errors'][] = "{$text}是{$who}的貨號，不是新商品。要改那個規格，" . ( $custom
-						? "請加一欄「父商品」對到 parent，這一列填 id:{$same[0]['product']}（貨號那一欄就會當成規格的貨號；也可以把它對到 variant_sku）。"
-						: "請在「ID」填 {$same[0]['product']}、「規格ID」填 {$same[0]['variant']}。" ) . '要新增商品請換一個貨號。';
+					$got['errors'][] = $custom
+						/* translators: 1: 哪個貨號 2: 網站上用同一個貨號的 3: 商品 ID；parent、variant_sku 是欄位代號 */
+						? sprintf( __( '%1$s是%2$s的貨號，不是新商品。要改那個規格，請加一欄「父商品」對到 parent，這一列填 id:%3$s（貨號那一欄就會當成規格的貨號；也可以把它對到 variant_sku）。要新增商品請換一個貨號。', 'ys-mcp' ), $text, $who, $same[0]['product'] )
+						/* translators: 1: 哪個貨號 2: 網站上用同一個貨號的 3: 商品 ID 4: 規格 ID */
+						: sprintf( __( '%1$s是%2$s的貨號，不是新商品。要改那個規格，請在「ID」填 %3$s、「規格ID」填 %4$s。要新增商品請換一個貨號。', 'ys-mcp' ), $text, $who, $same[0]['product'], $same[0]['variant'] );
 				}
 			} elseif ( $full && [] !== $site ) {
-				$got['errors'][] = "{$text}是全形字，網站上的寫法是「{$site[0]['sku']}」（{$site[0]['name']}）。請改成網站上的寫法再填一次。";
+				$got['errors'][] = sprintf( /* translators: 1: 哪個貨號 2: 網站上的貨號 3: 哪一件 */ __( '%1$s是全形字，網站上的寫法是「%2$s」（%3$s）。請改成網站上的寫法再填一次。', 'ys-mcp' ), $text, $site[0]['sku'], $site[0]['name'] );
 			}
 			$got = $this->claim( $got, $want, $id > 0 ? "#{$id}" : "l{$line}", $line );
 		}
@@ -101,7 +111,7 @@ final class YSCartImportSkus {
 		foreach ( self::wanted( $item['row'], $sku ) as $want ) {
 			foreach ( $want['new'] ? ( $self->owners[ self::key( $want['sku'] ) ] ?? [] ) : [] as $owner ) {
 				if ( ! self::own( $owner, $want, $id ) ) {
-					return "核准之後，{$want['name']}「{$want['sku']}」被{$owner['name']}用掉了，沒有寫入。如果那就是同一件商品（例如同一份檔案已經匯入過），不用再匯入；不是的話請換一個貨號，再把這一件重新匯入。";
+					return sprintf( /* translators: 1: 哪個貨號 2: 被誰用掉 */ __( '核准之後，%1$s被%2$s用掉了，沒有寫入。如果那就是同一件商品（例如同一份檔案已經匯入過），不用再匯入；不是的話請換一個貨號，再把這一件重新匯入。', 'ys-mcp' ), $want['text'], $owner['name'] );
 				}
 			}
 		}
@@ -128,11 +138,19 @@ final class YSCartImportSkus {
 			$this->claimed[ $key ][2] = $used[2] || '' !== $want['variant'];
 			return $got;
 		}
-		$where = $used[0] === $item ? '同一件商品有兩個規格' : "跟第 {$used[1]} 行";
 		if ( $want['new'] ) {
-			$got['errors'][] = "{$want['name']}「{$want['sku']}」{$where}用一樣的貨號，請改成不同的。";
+			$got['errors'][] = $used[0] === $item
+				/* translators: %s: 哪個貨號 */
+				? sprintf( __( '%s同一件商品有兩個規格用一樣的貨號，請改成不同的。', 'ys-mcp' ), $want['text'] )
+				/* translators: 1: 哪個貨號 2: 行號 */
+				: sprintf( __( '%1$s跟第 %2$s 行用一樣的貨號，請改成不同的。', 'ys-mcp' ), $want['text'], $used[1] );
 		} else {
-			$got['notes'][]           = "{$want['name']}「{$want['sku']}」{$where}用一樣的貨號；之後用貨號匯入會對到好幾件。";
+			$got['notes'][] = $used[0] === $item
+				/* translators: %s: 哪個貨號 */
+				? sprintf( __( '%s同一件商品有兩個規格用一樣的貨號；之後用貨號匯入會對到好幾件。', 'ys-mcp' ), $want['text'] )
+				/* translators: 1: 哪個貨號 2: 行號 */
+				: sprintf( __( '%1$s跟第 %2$s 行用一樣的貨號；之後用貨號匯入會對到好幾件。', 'ys-mcp' ), $want['text'], $used[1] );
+
 			$got['marks']['same_sku'] = true;
 		}
 		return $got;
@@ -143,26 +161,27 @@ final class YSCartImportSkus {
 	 *
 	 * @param array<string, mixed> $row yscart-products-import 的列。
 	 * @param string               $sku 新增的商品要用的貨號（不合格的 row 是空的，還是要看它的貨號是誰的）；更新的是空字串。
-	 * @return array<int, array{sku: string, name: string, new: bool, variant: string}> variant：空字串＝商品自己的；其他＝哪一個規格（新的是 new）。
+	 * @return array<int, array{sku: string, text: string, new: bool, variant: string}> text：說明用的稱呼（目前畫面的語言）；variant：空字串＝商品自己的；其他＝哪一個規格（新的是 new）。
 	 */
 	private static function wanted( array $row, string $sku ): array {
 		$out = [];
-		$add = static function ( $value, string $name, bool $new, string $variant ) use ( &$out ): void {
+		$add = static function ( $value, string $text, bool $new, string $variant ) use ( &$out ): void {
 			if ( '' !== (string) $value ) {
 				$out[] = [
 					'sku'     => (string) $value,
-					'name'    => $name,
+					'text'    => $text,
 					'new'     => $new,
 					'variant' => $variant,
 				];
 			}
 		};
-		$add( '' !== $sku ? $sku : ( $row['sku'] ?? '' ), '' !== $sku ? '貨號' : '貨號改成', '' !== $sku, '' );
+		$own = (string) ( '' !== $sku ? $sku : ( $row['sku'] ?? '' ) );
+		$add( $own, sprintf( /* translators: %s: 貨號 */ '' !== $sku ? __( '貨號「%s」', 'ys-mcp' ) : __( '貨號改成「%s」', 'ys-mcp' ), $own ), '' !== $sku, '' );
 		foreach ( array_merge( (array) ( $row['variants'] ?? [] ), (array) ( $row['variant_changes']['add'] ?? [] ) ) as $v ) {
-			$add( $v['sku'] ?? '', '規格「' . implode( ' / ', $v['attributes'] ) . '」的貨號', true, 'new' );
+			$add( $v['sku'] ?? '', sprintf( /* translators: 1: 規格名稱 2: 貨號 */ __( '規格「%1$s」的貨號「%2$s」', 'ys-mcp' ), implode( ' / ', $v['attributes'] ), (string) ( $v['sku'] ?? '' ) ), true, 'new' );
 		}
 		foreach ( (array) ( $row['variant_changes']['update'] ?? [] ) as $v ) {
-			$add( $v['sku'] ?? '', "規格 #{$v['variant_id']} 的貨號改成", false, (string) $v['variant_id'] );
+			$add( $v['sku'] ?? '', sprintf( /* translators: 1: 規格 ID 2: 新的貨號 */ __( '規格 #%1$s 的貨號改成「%2$s」', 'ys-mcp' ), $v['variant_id'], (string) ( $v['sku'] ?? '' ) ), false, (string) $v['variant_id'] );
 		}
 		return $out;
 	}

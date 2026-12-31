@@ -22,6 +22,8 @@
 
 namespace YangSheep\MCP\Tools\RankMath;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCachePurger;
 use YangSheep\MCP\Tools\YSPermission;
@@ -464,15 +466,17 @@ final class YSRankMathSettingsTools {
 		$plan = self::plan( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => 'Rank Math 全站設定（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( 'Rank Math 全站設定（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
-				'warnings' => [ mb_substr( $plan->get_error_message(), 0, 500 ) ],
+				'warnings' => [ mb_substr( $plan->get_error_message(), 0, YSApprovalPreview::room( YSApprovalPreview::MAX_WARNING ) ) ],
 			];
 		}
-		$rows = [
+		// 分組說明中文截在 60 字；英文、日文比較長，整句列出（1.8.0）。
+		$label = 'zh' === YSI18n::current() ? mb_substr( $plan['label'], 0, 60 ) : $plan['label'];
+		$rows  = [
 			[
-				'label' => '分組',
-				'value' => $plan['group'] . '（' . mb_substr( $plan['label'], 0, 60 ) . '）',
+				'label' => __( '分組', 'ys-mcp' ),
+				'value' => sprintf( /* translators: 1: 分組代稱 2: 分組說明 */ __( '%1$s（%2$s）', 'ys-mcp' ), $plan['group'], $label ),
 			],
 		];
 		foreach ( $plan['changes'] as $key => $change ) {
@@ -489,9 +493,9 @@ final class YSRankMathSettingsTools {
 			$rows[] = $row;
 		}
 		return [
-			'summary'  => mb_substr( '修改 Rank Math 全站設定「' . $plan['group'] . '」：' . count( $plan['changes'] ) . ' 個鍵（' . implode( '、', array_slice( array_keys( $plan['changes'] ), 0, 6 ) ) . ( count( $plan['changes'] ) > 6 ? '…' : '' ) . '）', 0, 200 ),
+			'summary'  => mb_substr( sprintf( /* translators: 1: 分組代稱 2: 幾個鍵 3: 鍵的清單 */ __( '修改 Rank Math 全站設定「%1$s」：%2$s 個鍵（%3$s）', 'ys-mcp' ), $plan['group'], count( $plan['changes'] ), implode( __( '、', 'ys-mcp' ), array_slice( array_keys( $plan['changes'] ), 0, 6 ) ) . ( count( $plan['changes'] ) > 6 ? '…' : '' ) ), 0, YSApprovalPreview::room( YSApprovalPreview::MAX_SUMMARY ) ),
 			'rows'     => $rows,
-			'warnings' => array_map( static fn( string $w ): string => mb_substr( $w, 0, 500 ), array_slice( $plan['warn'], 0, 20 ) ),
+			'warnings' => array_map( static fn( string $w ): string => mb_substr( $w, 0, YSApprovalPreview::room( YSApprovalPreview::MAX_WARNING ) ), array_slice( $plan['warn'], 0, 20 ) ),
 		];
 	}
 
@@ -541,7 +545,7 @@ final class YSRankMathSettingsTools {
 			\RankMath\Sitemap\Cache::invalidate_storage();
 			$sitemap = true;
 		}
-		YSCachePurger::on_site_wide( 'Rank Math 設定' );
+		YSCachePurger::on_site_wide( __( 'Rank Math 設定', 'ys-mcp' ) );
 		$before = [];
 		$now    = [];
 		$all    = YSRankMathSettingsSchema::keys( $plan['group'] );
@@ -726,11 +730,11 @@ final class YSRankMathSettingsTools {
 					return $bad( '不能是空的。' );
 				}
 				if ( trim( $clean ) !== trim( $value ) && 'text' === $kind ) {
-					$warn[] = 'cleaned：' . $key . ' 照 Rank Math 的規則整理過（HTML 標籤拿掉、換行與多個空白變一個空白、%xx 編碼拿掉），存的是：' . mb_substr( $clean, 0, 200 );
+					$warn[] = sprintf( /* translators: 1: 鍵 2: 整理後的值 */ __( 'cleaned：%1$s 照 Rank Math 的規則整理過（HTML 標籤拿掉、換行與多個空白變一個空白、%%xx 編碼拿掉），存的是：%2$s', 'ys-mcp' ), $key, mb_substr( $clean, 0, 200 ) );
 				}
 				$soft = (int) ( $def['soft'] ?? 0 );
 				if ( $soft > 0 && mb_strlen( $clean ) > $soft ) {
-					$warn[] = 'too_long：' . $key . ' 有 ' . mb_strlen( $clean ) . ' 字，超過建議的 ' . $soft . ' 字（中文約一半），搜尋結果可能被截斷。';
+					$warn[] = sprintf( /* translators: 1: 鍵 2: 現在幾字 3: 建議幾字 */ __( 'too_long：%1$s 有 %2$s 字，超過建議的 %3$s 字（中文約一半），搜尋結果可能被截斷。', 'ys-mcp' ), $key, mb_strlen( $clean ), $soft );
 				}
 				return [ $key => $clean ];
 
@@ -793,7 +797,7 @@ final class YSRankMathSettingsTools {
 					return $bad( '網址有 Rank Math 存檔會拿掉的字元（例如 %20 這類編碼或空白），請改用沒有編碼的網址（中文可以直接寫）。' );
 				}
 				if ( empty( $def['own_site'] ) && ! self::is_own_host( $value ) && 'url' === $key ) {
-					$warn[] = 'offsite：url 指向別的網站（' . (string) wp_parse_url( $value, PHP_URL_HOST ) . '）；知識圖譜的網址通常是本站首頁。';
+					$warn[] = sprintf( /* translators: %s: 主機 */ __( 'offsite：url 指向別的網站（%s）；知識圖譜的網址通常是本站首頁。', 'ys-mcp' ), (string) wp_parse_url( $value, PHP_URL_HOST ) );
 				}
 				return [ $key => $clean ];
 
@@ -839,7 +843,7 @@ final class YSRankMathSettingsTools {
 					return $bad( '要在 ' . $min . '～' . $max . ' 之間。' );
 				}
 				if ( 'items_per_page' === $key && $value > 1000 ) {
-					$warn[] = 'large_sitemap：每個網站地圖檔 ' . $value . ' 筆，太多可能讓網站地圖產生變慢或逾時（Rank Math 預設 200）。';
+					$warn[] = sprintf( /* translators: %s: 幾筆 */ __( 'large_sitemap：每個網站地圖檔 %s 筆，太多可能讓網站地圖產生變慢或逾時（Rank Math 預設 200）。', 'ys-mcp' ), $value );
 				}
 				return [ $key => (string) YSRankMathSettingsSchema::rm_sanitize( $key, $def, (string) $value ) ];
 
@@ -999,7 +1003,7 @@ final class YSRankMathSettingsTools {
 		foreach ( $value as $item ) {
 			$item = is_string( $item ) ? strtolower( trim( $item ) ) : '';
 			if ( 'follow' === $item ) {
-				$warn[] = 'follow：' . $key . ' 的 follow 是預設，Rank Math 不存這個值，已略過。';
+				$warn[] = sprintf( /* translators: %s: 鍵 */ __( 'follow：%s 的 follow 是預設，Rank Math 不存這個值，已略過。', 'ys-mcp' ), $key );
 				continue;
 			}
 			if ( ! in_array( $item, YSRankMathSettingsSchema::ROBOTS, true ) ) {
@@ -1280,7 +1284,7 @@ final class YSRankMathSettingsTools {
 			$field = strtolower( $m[1] );
 			$val   = trim( $m[2] );
 			if ( ! in_array( $field, self::ROBOTS_TXT_FIELDS, true ) ) {
-				$warn[] = 'robots_unknown_field：第 ' . $n . ' 行的「' . mb_substr( $m[1], 0, 40 ) . '」不是常見的 robots.txt 欄位，搜尋引擎可能會忽略。';
+				$warn[] = sprintf( /* translators: 1: 第幾行 2: 欄位 */ __( 'robots_unknown_field：第 %1$s 行的「%2$s」不是常見的 robots.txt 欄位，搜尋引擎可能會忽略。', 'ys-mcp' ), $n, mb_substr( $m[1], 0, 40 ) );
 			}
 			switch ( $field ) {
 				case 'user-agent':
@@ -1290,10 +1294,10 @@ final class YSRankMathSettingsTools {
 				case 'allow':
 				case 'disallow':
 					if ( ! $seen_agent ) {
-						$warn[] = 'robots_no_agent：第 ' . $n . ' 行的 ' . $m[1] . ' 前面沒有 User-agent，搜尋引擎會忽略。';
+						$warn[] = sprintf( /* translators: 1: 第幾行 2: 指令 */ __( 'robots_no_agent：第 %1$s 行的 %2$s 前面沒有 User-agent，搜尋引擎會忽略。', 'ys-mcp' ), $n, $m[1] );
 					}
 					if ( '' !== $val && '/' !== $val[0] && '*' !== $val[0] ) {
-						$warn[] = 'robots_path：第 ' . $n . ' 行的路徑通常要以 / 開頭。';
+						$warn[] = sprintf( /* translators: %s: 第幾行 */ __( 'robots_path：第 %s 行的路徑通常要以 / 開頭。', 'ys-mcp' ), $n );
 					}
 					if ( 'disallow' === $field && '*' === $agent && self::blocks_everything( $val ) ) {
 						$block_all = true;
@@ -1313,7 +1317,7 @@ final class YSRankMathSettingsTools {
 			}
 		}
 		if ( $block_all ) {
-			$warn[] = 'block_all：User-agent: * 加上 Disallow: /（或 /*、*）會擋掉所有搜尋引擎爬整個網站，網站會從搜尋結果消失。';
+			$warn[] = __( 'block_all：User-agent: * 加上 Disallow: /（或 /*、*）會擋掉所有搜尋引擎爬整個網站，網站會從搜尋結果消失。', 'ys-mcp' );
 		}
 		return [
 			'errors'   => $errors,
@@ -1344,7 +1348,7 @@ final class YSRankMathSettingsTools {
 	 */
 	private static function tone( string $key, array $def, $after, array &$warn ): string {
 		if ( 'robots' === $def['kind'] && is_array( $after ) && in_array( 'noindex', $after, true ) ) {
-			$warn[] = 'noindex：' . $key . ' 設成 noindex，套用的頁面會從搜尋引擎消失，要恢復得等重新收錄。';
+			$warn[] = sprintf( /* translators: %s: 鍵 */ __( 'noindex：%s 設成 noindex，套用的頁面會從搜尋引擎消失，要恢復得等重新收錄。', 'ys-mcp' ), $key );
 			return 'danger';
 		}
 		if ( 'robots_txt' === $def['kind'] && is_string( $after ) && preg_match( '/^\s*disallow\s*:\s*(?:\/\*?|\*)\s*(?:#.*)?$/mi', $after ) ) {
@@ -1352,15 +1356,15 @@ final class YSRankMathSettingsTools {
 			return 'danger';
 		}
 		if ( in_array( $key, self::flush_fields(), true ) ) {
-			$warn[] = 'url_change：' . $key . ' 會改變網址或連結屬性，Rank Math 會重建網址規則；舊網址的收錄與外部連結可能受影響。';
+			$warn[] = sprintf( /* translators: %s: 鍵 */ __( 'url_change：%s 會改變網址或連結屬性，Rank Math 會重建網址規則；舊網址的收錄與外部連結可能受影響。', 'ys-mcp' ), $key );
 			return 'warning';
 		}
 		if ( in_array( $key, [ 'disable_author_archives', 'disable_date_archives' ], true ) && true === $after ) {
-			$warn[] = 'archive_off：' . $key . ' 開啟後這類彙整頁會轉到首頁。';
+			$warn[] = sprintf( /* translators: %s: 鍵 */ __( 'archive_off：%s 開啟後這類彙整頁會轉到首頁。', 'ys-mcp' ), $key );
 			return 'warning';
 		}
 		if ( preg_match( '/^(pt|tax)_.+_sitemap$/', $key ) && false === $after ) {
-			$warn[] = 'sitemap_off：' . $key . ' 關掉後這類內容不會出現在網站地圖。';
+			$warn[] = sprintf( /* translators: %s: 鍵 */ __( 'sitemap_off：%s 關掉後這類內容不會出現在網站地圖。', 'ys-mcp' ), $key );
 			return 'warning';
 		}
 		if ( in_array( $key, [ 'exclude_posts', 'exclude_terms', 'exclude_roles', 'exclude_users' ], true ) ) {
@@ -1381,13 +1385,13 @@ final class YSRankMathSettingsTools {
 	 */
 	private static function plan_notes( string $group, array $changes, array &$warn ): void {
 		if ( 'homepage' === $group && 'page' === get_option( 'show_on_front' ) ) {
-			$warn[] = 'static_front_page：首頁是靜態頁面，這組設定不會出現在前台首頁（改那一頁自己的 SEO：rankmath-post-seo-update）。';
+			$warn[] = __( 'static_front_page：首頁是靜態頁面，這組設定不會出現在前台首頁（改那一頁自己的 SEO：rankmath-post-seo-update）。', 'ys-mcp' );
 		}
 		if ( isset( $changes['breadcrumbs'] ) && true === $changes['breadcrumbs']['after'] ) {
-			$warn[] = 'breadcrumbs_theme：佈景主題要放 rank_math_the_breadcrumbs() 或 [rank_math_breadcrumb] 短碼，麵包屑才會顯示。';
+			$warn[] = __( 'breadcrumbs_theme：佈景主題要放 rank_math_the_breadcrumbs() 或 [rank_math_breadcrumb] 短碼，麵包屑才會顯示。', 'ys-mcp' );
 		}
 		if ( isset( $changes['headless_support'] ) ) {
-			$warn[] = 'headless：無頭模式會開放 Rank Math 的 getHead REST 端點給前端取 head。';
+			$warn[] = __( 'headless：無頭模式會開放 Rank Math 的 getHead REST 端點給前端取 head。', 'ys-mcp' );
 		}
 	}
 
@@ -1398,19 +1402,19 @@ final class YSRankMathSettingsTools {
 	 */
 	private static function show( $value ): string {
 		if ( null === $value ) {
-			return '（沒設，用 Rank Math 預設）';
+			return __( '（沒設，用 Rank Math 預設）', 'ys-mcp' );
 		}
 		if ( true === $value ) {
-			return '開';
+			return __( '開', 'ys-mcp' );
 		}
 		if ( false === $value ) {
-			return '關';
+			return __( '關', 'ys-mcp' );
 		}
 		if ( is_array( $value ) ) {
-			return [] === $value ? '（空）' : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+			return [] === $value ? __( '（空）', 'ys-mcp' ) : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 		}
 		$value = (string) $value;
-		return '' === $value ? '（空）' : mb_substr( $value, 0, 1500 );
+		return '' === $value ? __( '（空）', 'ys-mcp' ) : mb_substr( $value, 0, 1500 );
 	}
 
 	/* ───────────── 寫入 ───────────── */

@@ -17,6 +17,7 @@ namespace YangSheep\MCP\Tools\Modules;
 
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Database\YSCacheStore;
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSComponents\YSComponentRegistry;
 
@@ -388,11 +389,20 @@ final class YSModuleRegistry {
 					$ns[] = $n . '/*';
 				}
 			}
-			$parts[] = '「' . $name . '」' . ( [] !== $ns ? '（區塊 ' . implode( '、', $ns ) . '）' : '' );
+			$parts[] = [] !== $ns
+				? sprintf( YSI18n::ai( '「%1$s」（區塊 %2$s）' ), $name, implode( YSI18n::ai( '、' ), $ns ) )
+				: sprintf( YSI18n::ai( '「%s」' ), $name );
 		}
 		$more = count( $modules ) - count( $parts );
-		return '這個網站有自建模組：' . implode( '、', $parts ) . ( $more > 0 ? '；另有 ' . $more . ' 個（用 ys-mcp__module-list 看全部）' : '' ) . '。'
-			. '寫內容時優先用這些元件，先用 module-profile／module-block-example 看範例（工具 ys-mcp__module-profile、ys-mcp__module-block-example），照站上的寫法組區塊。';
+		$list = implode( YSI18n::ai( '、' ), $parts );
+		return YSI18n::ai_sentences(
+			[
+				$more > 0
+					? sprintf( YSI18n::ai( '這個網站有自建模組：%1$s；另有 %2$s 個（用 ys-mcp__module-list 看全部）。' ), $list, $more )
+					: sprintf( YSI18n::ai( '這個網站有自建模組：%s。' ), $list ),
+				YSI18n::ai( '寫內容時優先用這些元件，先用 module-profile／module-block-example 看範例（工具 ys-mcp__module-profile、ys-mcp__module-block-example），照站上的寫法組區塊。' ),
+			]
+		);
 	}
 
 	/**
@@ -405,8 +415,12 @@ final class YSModuleRegistry {
 		if ( $count <= 0 ) {
 			return '';
 		}
-		return '這個網站有 ' . $count . ' 個自建模組（網站自己的元件），但這條連線沒有授權「自建模組」那組工具，看不到元件的寫法。'
-			. '要照網站元件組頁，請網站管理員到後台「我的連線」編輯這條連線，勾「自建模組」那組（列出、側寫、區塊範例都是唯讀）。';
+		return YSI18n::ai_sentences(
+			[
+				sprintf( YSI18n::ai( '這個網站有 %s 個自建模組（網站自己的元件），但這條連線沒有授權「自建模組」那組工具，看不到元件的寫法。' ), $count ),
+				YSI18n::ai( '要照網站元件組頁，請網站管理員到後台「我的連線」編輯這條連線，勾「自建模組」那組（列出、側寫、區塊範例都是唯讀）。' ),
+			]
+		);
 	}
 
 	/**

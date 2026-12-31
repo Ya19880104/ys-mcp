@@ -33,6 +33,7 @@ if ( 'cli' !== PHP_SAPI ) {
 	exit;
 }
 define( 'ABSPATH', __DIR__ . '/' );
+require_once __DIR__ . '/fixtures/i18n-stubs.php';
 if ( in_array( '--real-runner', $argv, true ) ) {
 	define( 'YS_YSCART_REAL_RUNNER', true );
 }

@@ -106,7 +106,7 @@ final class YSRankMathIndexNowTools {
 		$plan = self::plan( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => '送出即時索引（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( '送出即時索引（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
@@ -116,20 +116,20 @@ final class YSRankMathIndexNowTools {
 			if ( $i >= 59 ) {
 				$rows[] = [
 					'label' => '…',
-					'value' => '另外 ' . ( count( $plan['urls'] ) - 59 ) . ' 個網址',
+					'value' => sprintf( /* translators: %s: 幾個 */ __( '另外 %s 個網址', 'ys-mcp' ), count( $plan['urls'] ) - 59 ),
 				];
 				break;
 			}
 			$rows[] = [
-				'label' => '網址 ' . ( $i + 1 ),
+				'label' => sprintf( /* translators: %s: 第幾個 */ __( '網址 %s', 'ys-mcp' ), $i + 1 ),
 				'value' => $url,
 				'tone'  => isset( $plan['noindex'][ $url ] ) ? 'warning' : 'normal',
 			];
 		}
 		return [
-			'summary'  => '用 Rank Math 的 IndexNow 送出 ' . count( $plan['urls'] ) . ' 個網址給搜尋引擎',
+			'summary'  => sprintf( /* translators: %s: 幾個 */ __( '用 Rank Math 的 IndexNow 送出 %s 個網址給搜尋引擎', 'ys-mcp' ), count( $plan['urls'] ) ),
 			'rows'     => $rows,
-			'warnings' => array_merge( [ '送出後無法撤回；同一批網址短時間內重複送，搜尋引擎可能回 429（太頻繁）。' ], $plan['warn'] ),
+			'warnings' => array_merge( [ __( '送出後無法撤回；同一批網址短時間內重複送，搜尋引擎可能回 429（太頻繁）。', 'ys-mcp' ) ], $plan['warn'] ),
 		];
 	}
 
@@ -208,7 +208,15 @@ final class YSRankMathIndexNowTools {
 			}
 		}
 		if ( [] !== $noindex ) {
-			$warn[] = 'noindex：' . implode( '、', array_slice( array_keys( $noindex ), 0, 10 ) ) . ( count( $noindex ) > 10 ? ' 等 ' . count( $noindex ) . ' 個' : '' ) . ' 在 Rank Math 設成不讓搜尋引擎收錄，送了也不會被收。';
+			$warn[] = sprintf(
+				count( $noindex ) > 10
+					/* translators: 1: 網址清單 2: 幾個 */
+					? __( 'noindex：%1$s 等 %2$s 個 在 Rank Math 設成不讓搜尋引擎收錄，送了也不會被收。', 'ys-mcp' )
+					/* translators: %1$s: 網址清單 */
+					: __( 'noindex：%1$s 在 Rank Math 設成不讓搜尋引擎收錄，送了也不會被收。', 'ys-mcp' ),
+				implode( __( '、', 'ys-mcp' ), array_slice( array_keys( $noindex ), 0, 10 ) ),
+				count( $noindex )
+			);
 		}
 		return [
 			'urls'    => $urls,

@@ -38,6 +38,7 @@
 
 namespace YangSheep\MCP\Server;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Agents\YSGrantRepository;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Approvals\YSApprovalRepository;
@@ -45,6 +46,7 @@ use YangSheep\MCP\Approvals\YSPreBackup;
 use YangSheep\MCP\Audit\YSAuditRepository;
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Database\YSSettings;
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Policy\YSAccessPolicy;
 use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Security\YSCanonicalJson;
@@ -135,7 +137,7 @@ final class YSToolCaller {
 		$input = YSToolCatalog::build_input( $ability, $arguments );
 		$input = $ability->normalize_input( $input );
 		if ( is_wp_error( $input ) ) {
-			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, $input->get_error_code(), '輸入無法處理：' . $input->get_error_message() );
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, $input->get_error_code(), sprintf( /* translators: %s: 錯誤訊息 */ __( '輸入無法處理：%s', 'ys-mcp' ), $input->get_error_message() ) );
 		}
 		$valid = $ability->validate_input( $input );
 		if ( is_wp_error( $valid ) ) {
@@ -162,12 +164,12 @@ final class YSToolCaller {
 		try {
 			$allowed = $ability->check_permissions( $input );
 		} catch ( \Throwable $e ) {
-			$allowed = new \WP_Error( 'permission_check_failed', '權限檢查失敗。' );
+			$allowed = new \WP_Error( 'permission_check_failed', __( '權限檢查失敗。', 'ys-mcp' ) );
 		}
 		if ( true !== $allowed ) {
 			$message = is_wp_error( $allowed ) && '' !== $allowed->get_error_message()
 				? $allowed->get_error_message()
-				: '綁定的 WordPress 帳號沒有執行這個動作的權限。';
+				: __( '綁定的 WordPress 帳號沒有執行這個動作的權限。', 'ys-mcp' );
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'forbidden', $message );
 		}
 		// 1.2.0：Elementor 官方帶 post_id 的寫入，它的 permission_callback 只看 edit_posts、逐篇的檢查在執行裡面；
@@ -242,7 +244,7 @@ final class YSToolCaller {
 			$mode = YSAbilityPolicy::MODE_APPROVAL;
 			$risk = YSAbilityPolicy::RISK_DESTRUCTIVE;
 			if ( '' === $escalation ) {
-				$escalation = self::COND_ERROR_REASON;
+				$escalation = __( '工具出錯，看不出這次會改到什麼', 'ys-mcp' ); // COND_ERROR_REASON
 			}
 		} elseif ( self::COND_APPROVAL === $cond ) {
 			$mode = YSAbilityPolicy::MODE_APPROVAL;
@@ -283,10 +285,10 @@ final class YSToolCaller {
 			);
 			if ( YSApprovalRules::OUTCOME_DIRECT === $outcome ) {
 				$mode      = YSAbilityPolicy::MODE_AUTO;
-				$rule_note = YSApprovalRules::NONE_NOTE;
+				$rule_note = YSApprovalRules::none_note();
 			} elseif ( YSApprovalRules::OUTCOME_BACKUP === $outcome ) {
 				$by_rule   = true;
-				$rule_note = YSApprovalRules::NONE_NOTE;
+				$rule_note = YSApprovalRules::none_note();
 			}
 		}
 
@@ -322,7 +324,7 @@ final class YSToolCaller {
 			);
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $name . ' 拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() . ' @ ' . basename( $e->getFile() ) . ':' . $e->getLine() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			$result = new \WP_Error( 'tool_exception', '工具執行時發生未預期的錯誤。' );
+			$result = new \WP_Error( 'tool_exception', __( '工具執行時發生未預期的錯誤。', 'ys-mcp' ) );
 		} finally {
 			self::$executing_approval = 0;
 		}
@@ -339,25 +341,27 @@ final class YSToolCaller {
 		$unsure     = static fn(): bool => YSCartPageCache::unsure( $ability->get_name(), $input );
 		$purged     = $writes ? YSCachePurger::end( ! is_wp_error( $result ), is_wp_error( $result ) ? (string) $result->get_error_code() : '', $unsure ) : [];
 		$purge_why  = [] !== $purged ? (string) ( YSCachePurger::last()['reason'] ?? '' ) : '';
-		$purge_note = [] !== $purged ? '已清快取：' . implode( '、', $purged ) . ( '' !== $purge_why ? '；原因：' . $purge_why : '' ) : '';
+		$purge_note = [] !== $purged ? ( '' !== $purge_why
+			? sprintf( /* translators: 1: 清了哪些 2: 原因 */ __( '已清快取：%1$s；原因：%2$s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $purged ), $purge_why )
+			: sprintf( /* translators: %s: 清了哪些 */ __( '已清快取：%s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $purged ) ) ) : '';
 		if ( '' === $purge_note && $writes && '' !== YSCachePurger::held() ) {
-			$purge_note = '沒有清快取：' . YSCachePurger::held(); // 1.4.9：網站關掉「自動清除」。
+			$purge_note = sprintf( /* translators: %s: 原因 */ __( '沒有清快取：%s', 'ys-mcp' ), YSCachePurger::held() ); // 1.4.9：網站關掉「自動清除」。
 		}
 
 		// 1.1.0：執行前備份的說明（工作 ID）寫進稽核。
 		$backup_note       = $approval_id > 0 ? self::$backup_note : '';
 		self::$backup_note = '';
 		// 1.4.0：依核准規則直接執行（或系統代為核准）的，稽核訊息開頭標出來。
-		$rule_prefix = '' !== $rule_note ? $rule_note . '；' : '';
+		$rule_prefix = '' !== $rule_note ? $rule_note . __( '；', 'ys-mcp' ) : '';
 
 		if ( is_wp_error( $result ) ) {
 			$message = YSErrorSanitizer::clean( $result->get_error_message() );
-			$note    = '' !== $purge_note ? '（' . $purge_note . '）' : '';
+			$note    = '' !== $purge_note ? sprintf( /* translators: %s: 補充說明 */ __( '（%s）', 'ys-mcp' ), $purge_note ) : '';
 			YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 				'result'      => YSAuditRepository::RESULT_ERROR,
 				'error_code'  => (string) $result->get_error_code(),
 				// 稽核訊息最多 500 字：錯誤訊息太長時截短，留位置寫清了哪些快取。
-				'message'     => mb_substr( $rule_prefix . ( '' !== $backup_note ? $message . '（' . $backup_note . '）' : $message ), 0, max( 0, 500 - mb_strlen( $note ) ) ) . $note,
+				'message'     => mb_substr( $rule_prefix . ( '' !== $backup_note ? sprintf( /* translators: 1: 說明 2: 補充 */ __( '%1$s（%2$s）', 'ys-mcp' ), $message, $backup_note ) : $message ), 0, max( 0, 500 - mb_strlen( $note ) ) ) . $note,
 				'duration_ms' => $duration,
 				'approval_id' => $approval_id,
 			] );
@@ -370,10 +374,10 @@ final class YSToolCaller {
 		}
 		// 1.2.0：部分失敗（status=partial_error：有些已經存了）照舊算成功，稽核註明。
 		if ( 'partial_error' === ( self::as_array( $result )['status'] ?? null ) && self::status_error_applies( $name ) ) {
-			$success = '工具回報部分失敗（status: partial_error，其餘已套用）' . ( '' !== $success ? '；' . $success : '' );
+			$success = __( '工具回報部分失敗（status: partial_error，其餘已套用）', 'ys-mcp' ) . ( '' !== $success ? __( '；', 'ys-mcp' ) . $success : '' );
 		}
 		if ( '' !== $rule_note ) {
-			$success = $rule_note . ( '' !== $success ? '；' . $success : '' );
+			$success = $rule_note . ( '' !== $success ? __( '；', 'ys-mcp' ) . $success : '' );
 		}
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 			'result'      => YSAuditRepository::RESULT_SUCCESS,
@@ -431,7 +435,7 @@ final class YSToolCaller {
 			$raw = $run['result'];
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的授權判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			return new \WP_Error( 'policy_failed', '這個工具的授權判斷失敗，已拒絕。' );
+			return new \WP_Error( 'policy_failed', __( '這個工具的授權判斷失敗，已拒絕。', 'ys-mcp' ) );
 		}
 		return YSAbilityPolicy::normalize_policy( $raw );
 	}
@@ -458,8 +462,13 @@ final class YSToolCaller {
 		// 1.4.0 第四次審查 C：系統依「不用核准」代為核准的單（核准者記成綁定帳號本人）不能拿來執行升級成破壞性的呼叫，
 		// 不管綁定帳號是不是網站管理員：升級的呼叫一定要有網站管理員親自核准。
 		if ( YSApprovalPreview::by_rule( $row ) ) {
-			return "核准單 #{$approval_id} 是系統依核准規則「不用核准」代為核准的，但這次要網站管理員親自核准（原因：{$escalation}），所以沒有執行、核准單也沒有消耗。"
-				. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。';
+			return sprintf(
+				/* translators: 1: 核准單號 2: 原因 3: 參數名稱 */
+				__( '核准單 #%1$s 是系統依核准規則「不用核准」代為核准的，但這次要網站管理員親自核准（原因：%2$s），所以沒有執行、核准單也沒有消耗。請不帶 %3$s 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。', 'ys-mcp' ),
+				$approval_id,
+				$escalation,
+				YSToolCatalog::APPROVAL_ARG
+			);
 		}
 		if ( YSApprovalRules::admin_only_row( $row ) ) {
 			return '';
@@ -468,8 +477,13 @@ final class YSToolCaller {
 		if ( $by > 0 && user_can( $by, 'manage_options' ) ) {
 			return '';
 		}
-		return "核准單 #{$approval_id} 開的時候不是只限網站管理員核准的單，但這次要網站管理員核准（原因：{$escalation}），所以沒有執行、核准單也沒有消耗。"
-			. '請不帶 ' . YSToolCatalog::APPROVAL_ARG . ' 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。';
+		return sprintf(
+			/* translators: 1: 核准單號 2: 原因 3: 參數名稱 */
+			__( '核准單 #%1$s 開的時候不是只限網站管理員核准的單，但這次要網站管理員核准（原因：%2$s），所以沒有執行、核准單也沒有消耗。請不帶 %3$s 用同樣的參數再呼叫一次開新的核准單，請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准。', 'ys-mcp' ),
+			$approval_id,
+			$escalation,
+			YSToolCatalog::APPROVAL_ARG
+		);
 	}
 
 	/**
@@ -507,7 +521,7 @@ final class YSToolCaller {
 			$raw = $run['result'];
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $name . ' 的風險判斷拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			return [ 'risk' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'reason' => '沒辦法判斷這次會影響什麼' ];
+			return [ 'risk' => YSAbilityPolicy::RISK_DESTRUCTIVE, 'reason' => __( '沒辦法判斷這次會影響什麼', 'ys-mcp' ) ];
 		}
 		if ( YSAbilityPolicy::RISK_DESTRUCTIVE !== YSAbilityPolicy::strictest_risk( [ $raw ] ) ) {
 			return [ 'risk' => YSAbilityPolicy::stricter_risk( $risk, $raw ), 'reason' => '' ];
@@ -515,7 +529,7 @@ final class YSToolCaller {
 		$reason = YSElementorOfficial::is_official( $name ) && is_array( $input ) ? YSElementorOfficial::destructive_reason( $name, $input ) : $ability->get_meta_item( 'ys_risk_reason', '' );
 		return [
 			'risk'   => YSAbilityPolicy::RISK_DESTRUCTIVE,
-			'reason' => is_string( $reason ) && '' !== trim( $reason ) ? trim( $reason ) : YSApprovalPreview::ESCALATED,
+			'reason' => is_string( $reason ) && '' !== trim( $reason ) ? trim( $reason ) : YSApprovalPreview::escalated(),
 		];
 	}
 
@@ -574,14 +588,23 @@ final class YSToolCaller {
 			}
 			$details[] = $item;
 			if ( count( $lines ) < 5 ) {
-				$lines[] = ( isset( $item['index'] ) ? '第 ' . ( (int) $item['index'] + 1 ) . ' 項' : '一項' )
-					. ( isset( $item['action'] ) ? '（' . $item['action'] . '）' : '' )
-					. '：' . ( isset( $item['code'] ) ? '[' . $item['code'] . '] ' : '' ) . (string) ( $item['message'] ?? '' );
+				$which = isset( $item['index'] ) ? sprintf( /* translators: %s: 第幾項 */ __( '第 %s 項', 'ys-mcp' ), (int) $item['index'] + 1 ) : __( '一項', 'ys-mcp' );
+				if ( isset( $item['action'] ) ) {
+					$which = sprintf( /* translators: 1: 第幾項 2: 做什麼 */ __( '%1$s（%2$s）', 'ys-mcp' ), $which, $item['action'] );
+				}
+				$lines[] = $which . YSI18n::colon() . ( isset( $item['code'] ) ? '[' . $item['code'] . '] ' : '' ) . (string) ( $item['message'] ?? '' );
 			}
 		}
-		$message = '工具回報這次的操作失敗（status: error），沒有成功套用任何變更。'
-			. ( [] !== $lines ? implode( '；', $lines ) . ( count( $details ) > count( $lines ) ? '；還有 ' . ( count( $details ) - count( $lines ) ) . ' 項' : '' ) . '。' : '' )
-			. '請照錯誤修正參數後再試；不要當成已經成功。';
+		if ( count( $details ) > count( $lines ) ) {
+			$lines[] = sprintf( /* translators: %s: 還有幾項 */ __( '還有 %s 項', 'ys-mcp' ), count( $details ) - count( $lines ) );
+		}
+		$message = YSAdminUi::sentences(
+			[
+				__( '工具回報這次的操作失敗（status: error），沒有成功套用任何變更。', 'ys-mcp' ),
+				[] !== $lines ? sprintf( /* translators: %s: 失敗的項目 */ __( '%s。', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), $lines ) ) : '',
+				__( '請照錯誤修正參數後再試；不要當成已經成功。', 'ys-mcp' ),
+			]
+		);
 		return new \WP_Error( 'tool_reported_error', $message, [ 'details' => array_slice( $details, 0, 20 ) ] );
 	}
 
@@ -683,7 +706,7 @@ final class YSToolCaller {
 		}
 		$raw_id = $arguments[ YSToolCatalog::APPROVAL_ARG ] ?? null;
 		// 1.4.0：依核准規則「不用核准」走系統代為核准的這一路，開單失敗、備份還在跑或失敗的稽核也標出來。
-		$rule_prefix = $by_rule ? YSApprovalRules::NONE_NOTE . '；' : '';
+		$rule_prefix = $by_rule ? YSApprovalRules::none_note() . __( '；', 'ys-mcp' ) : '';
 
 		if ( $by_rule && ( null === $raw_id || '' === $raw_id ) ) {
 			$ticket = self::rule_ticket( $ability, $risk, $input, $hash, $agent_id, $user_id );
@@ -731,7 +754,7 @@ final class YSToolCaller {
 			}
 			$why = $approval_id > 0
 				? YSApprovalRepository::explain_failure( $approval_id, $agent_id, $user_id, $name, $hash )
-				: YSToolCatalog::APPROVAL_ARG . ' 必須是核准單號（正整數）。';
+				: sprintf( /* translators: %s: 參數名稱 */ __( '%s 必須是核准單號（正整數）。', 'ys-mcp' ), YSToolCatalog::APPROVAL_ARG );
 			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_invalid', $why, $approval_id, null, $rule_prefix );
 		}
 
@@ -747,8 +770,8 @@ final class YSToolCaller {
 		if ( $open ) {
 			$open_id = (int) $open['id'];
 			$text    = YSApprovalRepository::STATUS_APPROVED === $open['status']
-				? "核准單 #{$open_id} 已經核准了。請用完全相同的參數再呼叫一次，並加上 " . YSToolCatalog::APPROVAL_ARG . ": {$open_id}。"
-				: "同樣的請求已經有核准單 #{$open_id} 在等管理員核准（" . self::local_time( (string) $open['expires_at'] ) . ' 前有效）。核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$open_id}。";
+				? sprintf( /* translators: 1: 核准單號 2: 參數名稱 */ __( '核准單 #%1$s 已經核准了。請用完全相同的參數再呼叫一次，並加上 %2$s: %1$s。', 'ys-mcp' ), $open_id, YSToolCatalog::APPROVAL_ARG )
+				: sprintf( /* translators: 1: 核准單號 2: 有效到什麼時候 3: 參數名稱 */ __( '同樣的請求已經有核准單 #%1$s 在等管理員核准（%2$s 前有效）。核准後用完全相同的參數再呼叫一次，並加上 %3$s: %1$s。', 'ys-mcp' ), $open_id, self::local_time( (string) $open['expires_at'] ), YSToolCatalog::APPROVAL_ARG );
 			YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 				'result'      => YSAuditRepository::RESULT_PENDING,
 				'error_code'  => 'approval_open',
@@ -759,13 +782,13 @@ final class YSToolCaller {
 		}
 
 		if ( YSApprovalRepository::count_pending_for_agent( $agent_id ) >= YSApprovalRepository::MAX_PENDING_PER_AGENT ) {
-			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_queue_full', '這個代理待核准的單太多了（上限 ' . YSApprovalRepository::MAX_PENDING_PER_AGENT . ' 張），請管理員先到「MCP 主控台 → 核准單」處理。' );
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_DENIED, 'approval_queue_full', sprintf( /* translators: %s: 上限幾張 */ __( '這個代理待核准的單太多了（上限 %s 張），請管理員先到「MCP 主控台 → 核准單」處理。', 'ys-mcp' ), YSApprovalRepository::MAX_PENDING_PER_AGENT ) );
 		}
 
 		// 核准頁要看得到完整內容（遮蔽過秘密、不截斷；請求本身已限制 1 MB）。
 		$preview = self::approval_preview( $input );
 		if ( '' === $preview['text'] ) {
-			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_preview_failed', '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有建立核准單。' );
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_preview_failed', __( '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有建立核准單。', 'ys-mcp' ) );
 		}
 		// 人看得懂的預覽（工具包提供；只准讀，失敗也照樣開單）。1.1.0：破壞性操作加一列資料庫備份的說明。
 		$plan   = YSPreBackup::plan( $ability, $risk );
@@ -790,20 +813,24 @@ final class YSToolCaller {
 			$ttl
 		);
 		if ( $new_id <= 0 ) {
-			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', '核准單寫入資料庫失敗，這次沒有建單、也沒有執行。再送一次同樣的呼叫會重新建立核准單。' );
+			return self::fail( $id, $name, $arguments, YSAuditRepository::RESULT_ERROR, 'approval_create_failed', __( '核准單寫入資料庫失敗，這次沒有建單、也沒有執行。再送一次同樣的呼叫會重新建立核准單。', 'ys-mcp' ) );
 		}
 		$row  = YSApprovalRepository::find( $new_id );
-		$text = "這個操作需要核准，已送出核准單 #{$new_id}（" . self::local_time( (string) ( $row['expires_at'] ?? '' ) ) . ' 前有效）。'
-			. ( '' !== $escalation ? '原因：' . $escalation . '。' : '' )
-			. ( '' === $escalation && YSApprovalRules::can_self_approve_ability( (int) $user_id, (string) $name )
-				? '請告訴使用者：到 WordPress 後台' . \YangSheep\MCP\Admin\YSApprovalRoute::place( (int) $user_id ) . '核准。'
-				: '這張單只有網站管理員能核准，請告訴使用者：請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准（不是網站管理員的人在「我的核准單」只能拒絕）。' )
-			. '核准後用完全相同的參數再呼叫一次，並加上 ' . YSToolCatalog::APPROVAL_ARG . ": {$new_id}。"
-			. ( $plan['required'] ? '核准後網站會先用 UpdraftPlus 備份資料庫，備份完成才執行；重送時備份還在跑會回 approval_backup_running，稍等再用同樣參數重送。' : '' );
+		$text = YSAdminUi::sentences(
+			[
+				sprintf( /* translators: 1: 核准單號 2: 有效到什麼時候 */ __( '這個操作需要核准，已送出核准單 #%1$s（%2$s 前有效）。', 'ys-mcp' ), $new_id, self::local_time( (string) ( $row['expires_at'] ?? '' ) ) ),
+				'' !== $escalation ? sprintf( /* translators: %s: 原因 */ __( '原因：%s。', 'ys-mcp' ), $escalation ) : '',
+				'' === $escalation && YSApprovalRules::can_self_approve_ability( (int) $user_id, (string) $name )
+					? sprintf( /* translators: %s: 核准的地方（含引號） */ __( '請告訴使用者：到 WordPress 後台%s核准。', 'ys-mcp' ), \YangSheep\MCP\Admin\YSApprovalRoute::place( (int) $user_id ) )
+					: __( '這張單只有網站管理員能核准，請告訴使用者：請網站管理員到 WordPress 後台「MCP 主控台 → 核准單」核准（不是網站管理員的人在「我的核准單」只能拒絕）。', 'ys-mcp' ),
+				sprintf( /* translators: 1: 參數名稱 2: 核准單號 */ __( '核准後用完全相同的參數再呼叫一次，並加上 %1$s: %2$s。', 'ys-mcp' ), YSToolCatalog::APPROVAL_ARG, $new_id ),
+				$plan['required'] ? __( '核准後網站會先用 UpdraftPlus 備份資料庫，備份完成才執行；重送時備份還在跑會回 approval_backup_running，稍等再用同樣參數重送。', 'ys-mcp' ) : '',
+			]
+		);
 		YSAuditRepository::record( self::audit_base( $name, $arguments ) + [
 			'result'      => YSAuditRepository::RESULT_PENDING,
 			'error_code'  => 'approval_required',
-			'message'     => "已建立核准單 #{$new_id}",
+			'message'     => sprintf( /* translators: %s: 核准單號 */ __( '已建立核准單 #%s', 'ys-mcp' ), $new_id ),
 			'approval_id' => $new_id,
 		] );
 		return YSProtocol::result( $id, YSProtocol::tool_error( $text, 'approval_required', [], [ 'approval_id' => $new_id ] ) );
@@ -836,21 +863,21 @@ final class YSToolCaller {
 			// 記號寫不進去就不核准（代核單在記號寫進去之前絕不核准，也就不會執行）；核准失敗就把記號拿掉（之後由人親自核准的照一般單處理）。
 			if ( YSApprovalRepository::BACKUP_REQUIRED === (string) ( $open['backup_state'] ?? '' ) ) {
 				if ( ! YSApprovalRepository::mark_by_rule( $open_id ) ) {
-					return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但核准單 #{$open_id} 標不上「系統依核准規則代為核准」（記號寫不進資料庫），沒有核准、也沒有執行。再送一次同樣的呼叫會再標一次；一直標不上請網站管理員檢查資料庫，或到核准頁親自核准這張單。" );
+					return new \WP_Error( 'approval_create_failed', self::mark_failed( $open_id ) );
 				}
 				if ( YSApprovalRepository::approve( $open_id, $user_id, $ttl ) ) {
 					return $open_id;
 				}
 				YSApprovalRepository::unmark_by_rule( $open_id );
-				return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但系統代為核准核准單 #{$open_id} 時寫不進資料庫，沒有執行，這張單還在等核准。再送一次同樣的呼叫會再核准一次；一直失敗請網站管理員檢查資料庫，或到核准頁親自核准這張單。" );
+				return new \WP_Error( 'approval_create_failed', self::approve_failed( $open_id ) );
 			}
 		}
 		if ( YSApprovalRepository::count_pending_for_agent( $agent_id ) >= YSApprovalRepository::MAX_PENDING_PER_AGENT ) {
-			return new \WP_Error( 'approval_queue_full', '這個代理待核准的單太多了（上限 ' . YSApprovalRepository::MAX_PENDING_PER_AGENT . ' 張），請先處理核准單。' );
+			return new \WP_Error( 'approval_queue_full', sprintf( /* translators: %s: 上限幾張 */ __( '這個代理待核准的單太多了（上限 %s 張），請先處理核准單。', 'ys-mcp' ), YSApprovalRepository::MAX_PENDING_PER_AGENT ) );
 		}
 		$preview = self::approval_preview( $input );
 		if ( '' === $preview['text'] ) {
-			return new \WP_Error( 'approval_preview_failed', '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有先備份、也沒有執行。' );
+			return new \WP_Error( 'approval_preview_failed', __( '無法產生核准單的內容預覽（輸入裡可能有無法轉成 JSON 的資料），沒有先備份、也沒有執行。', 'ys-mcp' ) );
 		}
 		$human  = YSApprovalPreview::build( $ability, $input, YSPreBackup::NOTE_BY_RULE );
 		if ( isset( $human['stop'] ) ) {
@@ -872,18 +899,38 @@ final class YSToolCaller {
 			$ttl
 		);
 		if ( $new_id <= 0 ) {
-			return new \WP_Error( 'approval_create_failed', '要先備份資料庫，但建立核准單時寫不進資料庫，沒有建單、也沒有執行。再送一次同樣的呼叫會重新建立核准單。' );
+			return new \WP_Error( 'approval_create_failed', __( '要先備份資料庫，但建立核准單時寫不進資料庫，沒有建單、也沒有執行。再送一次同樣的呼叫會重新建立核准單。', 'ys-mcp' ) );
 		}
 		// 讀回確認記號在才核准（代核單在記號寫進去之前絕不核准）；核准失敗就把記號拿掉，單留著待核准（由人親自核准的照一般單處理）。
 		$created = YSApprovalRepository::find( $new_id );
 		if ( ! is_array( $created ) || ! YSApprovalPreview::by_rule( $created ) ) {
-			return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但核准單 #{$new_id} 標不上「系統依核准規則代為核准」（記號寫不進資料庫），沒有核准、也沒有執行。再送一次同樣的呼叫會再標一次；一直標不上請網站管理員檢查資料庫，或到核准頁親自核准這張單。" );
+			return new \WP_Error( 'approval_create_failed', self::mark_failed( $new_id ) );
 		}
 		if ( ! YSApprovalRepository::approve( $new_id, $user_id, $ttl ) ) {
 			YSApprovalRepository::unmark_by_rule( $new_id );
-			return new \WP_Error( 'approval_create_failed', "要先備份資料庫，但系統代為核准核准單 #{$new_id} 時寫不進資料庫，沒有執行，這張單還在等核准。再送一次同樣的呼叫會再核准一次；一直失敗請網站管理員檢查資料庫，或到核准頁親自核准這張單。" );
+			return new \WP_Error( 'approval_create_failed', self::approve_failed( $new_id ) );
 		}
 		return $new_id;
+	}
+
+	/**
+	 * 代核單的記號寫不進資料庫時回給 AI 的訊息。
+	 *
+	 * @param int $approval_id 核准單號。
+	 */
+	private static function mark_failed( int $approval_id ): string {
+		/* translators: %s: 核准單號 */
+		return sprintf( __( '要先備份資料庫，但核准單 #%s 標不上「系統依核准規則代為核准」（記號寫不進資料庫），沒有核准、也沒有執行。再送一次同樣的呼叫會再標一次；一直標不上請網站管理員檢查資料庫，或到核准頁親自核准這張單。', 'ys-mcp' ), $approval_id );
+	}
+
+	/**
+	 * 系統代為核准寫不進資料庫時回給 AI 的訊息。
+	 *
+	 * @param int $approval_id 核准單號。
+	 */
+	private static function approve_failed( int $approval_id ): string {
+		/* translators: %s: 核准單號 */
+		return sprintf( __( '要先備份資料庫，但系統代為核准核准單 #%s 時寫不進資料庫，沒有執行，這張單還在等核准。再送一次同樣的呼叫會再核准一次；一直失敗請網站管理員檢查資料庫，或到核准頁親自核准這張單。', 'ys-mcp' ), $approval_id );
 	}
 
 	/**
@@ -903,8 +950,8 @@ final class YSToolCaller {
 		if ( YSApprovalRepository::STATUS_APPROVED !== (string) $row['status'] || YSApprovalRules::skips_approval( $user_id ) ) {
 			return '';
 		}
-		YSApprovalRepository::reject( $approval_id, 0, '核准規則已經不是「不用核准」，系統代為核准的單失效' );
-		return "核准單 #{$approval_id} 是依核准規則「不用核准」由系統代為核准的；這個帳號的核准規則已經改了，這張單失效、沒有執行。請用同樣的參數重新呼叫（照現在的規則處理，需要核准時會開新的核准單）。";
+		YSApprovalRepository::reject( $approval_id, 0, __( '核准規則已經不是「不用核准」，系統代為核准的單失效', 'ys-mcp' ) );
+		return sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 是依核准規則「不用核准」由系統代為核准的；這個帳號的核准規則已經改了，這張單失效、沒有執行。請用同樣的參數重新呼叫（照現在的規則處理，需要核准時會開新的核准單）。', 'ys-mcp' ), $approval_id );
 	}
 
 	/**
@@ -952,7 +999,7 @@ final class YSToolCaller {
 		}
 		return new \WP_Error(
 			'masked_customer_content',
-			'這個工具的內容會寄給顧客或讓顧客看到，但輸入裡有會被遮蔽的部分（像密碼、金鑰、權杖的欄位，看起來是序列化資料卻解不開的字串，或遮蔽字串本身），管理員核准時看不到，所以不收、沒有建立核准單。請改成純文字、不要放秘密再送。'
+			__( '這個工具的內容會寄給顧客或讓顧客看到，但輸入裡有會被遮蔽的部分（像密碼、金鑰、權杖的欄位，看起來是序列化資料卻解不開的字串，或遮蔽字串本身），管理員核准時看不到，所以不收、沒有建立核准單。請改成純文字、不要放秘密再送。', 'ys-mcp' )
 		);
 	}
 
@@ -972,8 +1019,8 @@ final class YSToolCaller {
 		return new \WP_Error(
 			'forbidden',
 			'' !== $cap
-				? "綁定的 WordPress 帳號沒有使用這個工具需要的權限（{$cap}）。"
-				: '綁定的 WordPress 帳號沒有使用這個工具的權限。'
+				? sprintf( /* translators: %s: 權限代碼 */ __( '綁定的 WordPress 帳號沒有使用這個工具需要的權限（%s）。', 'ys-mcp' ), $cap )
+				: __( '綁定的 WordPress 帳號沒有使用這個工具的權限。', 'ys-mcp' )
 		);
 	}
 
@@ -1007,15 +1054,15 @@ final class YSToolCaller {
 			$result = $run['result'];
 		} catch ( \Throwable $e ) {
 			error_log( 'YS MCP：工具 ' . $ability->get_name() . ' 的核准前驗證拋出例外 ' . get_class( $e ) . '：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			return new \WP_Error( 'validation_exception', '檢查輸入時發生未預期的錯誤，沒有執行。' );
+			return new \WP_Error( 'validation_exception', __( '檢查輸入時發生未預期的錯誤，沒有執行。', 'ys-mcp' ) );
 		}
 		if ( true === $result ) {
 			return true;
 		}
 		if ( is_wp_error( $result ) ) {
-			return '' !== $result->get_error_message() ? $result : new \WP_Error( $result->get_error_code(), '輸入沒有通過檢查。' );
+			return '' !== $result->get_error_message() ? $result : new \WP_Error( $result->get_error_code(), __( '輸入沒有通過檢查。', 'ys-mcp' ) );
 		}
-		return new \WP_Error( 'invalid_input', '輸入沒有通過檢查。' );
+		return new \WP_Error( 'invalid_input', __( '輸入沒有通過檢查。', 'ys-mcp' ) );
 	}
 
 	/**
@@ -1039,7 +1086,7 @@ final class YSToolCaller {
 
 	/** 輸入太深時給 AI 的訊息。 */
 	private static function too_deep_message(): string {
-		return '輸入的巢狀層數超過 ' . YSCanonicalJson::MAX_DEPTH . ' 層，無法安全比對核准內容，已拒絕（沒有建立核准單）。請把參數攤平或拆成幾次呼叫。';
+		return sprintf( /* translators: %s: 幾層 */ __( '輸入的巢狀層數超過 %s 層，無法安全比對核准內容，已拒絕（沒有建立核准單）。請把參數攤平或拆成幾次呼叫。', 'ys-mcp' ), YSCanonicalJson::MAX_DEPTH );
 	}
 
 	/**
@@ -1058,29 +1105,29 @@ final class YSToolCaller {
 			if ( YSAbilityPolicy::is_blocked( $guess ) ) {
 				$message = YSAbilityPolicy::is_mcp_private( $guess )
 					// 0.4.0-beta.1：提供者宣告不給 MCP 用（meta.mcp.public=false），照宣告不列、不能授權；已存的授權也叫不到。
-					? "工具 {$tool_name} 的提供者宣告不開放給 MCP 使用（meta.mcp.public=false），YS MCP 照宣告不列出、也不能授權。請改用 tools/list 列出的工具。"
-					: "工具 {$tool_name} 已被 YS MCP 封鎖，不能使用、也不能授權（例如 mcp-adapter/ 開頭的工具能代為執行任何 ability，會繞過 YS MCP 逐工具的授權與核准）。請改用 tools/list 列出的工具。";
+					? sprintf( /* translators: %s: 工具名稱 */ __( '工具 %s 的提供者宣告不開放給 MCP 使用（meta.mcp.public=false），YS MCP 照宣告不列出、也不能授權。請改用 tools/list 列出的工具。', 'ys-mcp' ), $tool_name )
+					: sprintf( /* translators: %s: 工具名稱 */ __( '工具 %s 已被 YS MCP 封鎖，不能使用、也不能授權（例如 mcp-adapter/ 開頭的工具能代為執行任何 ability，會繞過 YS MCP 逐工具的授權與核准）。請改用 tools/list 列出的工具。', 'ys-mcp' ), $tool_name );
 				return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, 'not_granted', $message );
 			}
 			// 有授權、但被存取政策拿掉（0.2.0-beta.2）：帳號不在政策，或工具超出權限上限。代理與授權都還在，政策放寬就恢復。
 			if ( isset( YSRequestContext::raw_grants()[ $guess ] ) ) {
 				$code = YSAccessPolicy::deny_code( YSRequestContext::user_id(), $guess );
 				if ( YSAccessPolicy::DENY_USER === $code ) {
-					$message = "這個連線（代理「" . YSRequestContext::agent_name() . "」）綁定的 WordPress 帳號目前不在 MCP 存取政策裡，暫時不能用任何工具。請告訴使用者：網站管理員可以在 WordPress 後台「YS 工具箱 → MCP 系統設定 → 存取政策」允許這個帳號或他的角色。";
+					$message = sprintf( /* translators: %s: 代理名稱 */ __( '這個連線（代理「%s」）綁定的 WordPress 帳號目前不在 MCP 存取政策裡，暫時不能用任何工具。請告訴使用者：網站管理員可以在 WordPress 後台「YS 工具箱 → MCP 系統設定 → 存取政策」允許這個帳號或他的角色。', 'ys-mcp' ), YSRequestContext::agent_name() );
 					return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, $code, $message );
 				}
 				if ( YSAccessPolicy::DENY_TOOL === $code ) {
-					$message = "工具 {$tool_name} 超出這個連線綁定帳號的權限上限，已拒絕。請告訴使用者：網站管理員可以在 WordPress 後台「YS 工具箱 → MCP 系統設定 → 存取政策」調整這個帳號或角色的權限上限。";
+					$message = sprintf( /* translators: %s: 工具名稱 */ __( '工具 %s 超出這個連線綁定帳號的權限上限，已拒絕。請告訴使用者：網站管理員可以在 WordPress 後台「YS 工具箱 → MCP 系統設定 → 存取政策」調整這個帳號或角色的權限上限。', 'ys-mcp' ), $tool_name );
 					return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, $code, $message );
 				}
 			}
-			$message = "這個連線（代理「" . YSRequestContext::agent_name() . "」）沒有被授權使用工具 {$tool_name}。請告訴使用者：可以在 WordPress 後台「連線 AI 助理 → 我的連線」（或管理員在「YS 工具箱 → MCP 系統設定 → 全站連線」）替這個代理勾選授權。";
+			$message = sprintf( /* translators: 1: 代理名稱 2: 工具名稱 */ __( '這個連線（代理「%1$s」）沒有被授權使用工具 %2$s。請告訴使用者：可以在 WordPress 後台「連線 AI 助理 → 我的連線」（或管理員在「YS 工具箱 → MCP 系統設定 → 全站連線」）替這個代理勾選授權。', 'ys-mcp' ), YSRequestContext::agent_name(), $tool_name );
 			return self::fail( $id, $guess, $arguments, YSAuditRepository::RESULT_DENIED, 'not_granted', $message );
 		}
 		YSAuditRepository::record( self::audit_base( mb_substr( $tool_name, 0, 191 ), $arguments ) + [
 			'result'     => YSAuditRepository::RESULT_DENIED,
 			'error_code' => 'unknown_tool',
-			'message'    => '工具不存在',
+			'message'    => __( '工具不存在', 'ys-mcp' ),
 		] );
 		return YSProtocol::error( $id, YSProtocol::INVALID_PARAMS, "沒有這個工具：{$tool_name}。請先用 tools/list 取得這個連線可以用的工具。" );
 	}

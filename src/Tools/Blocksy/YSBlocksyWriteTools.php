@@ -603,10 +603,10 @@ final class YSBlocksyWriteTools {
 			foreach ( self::describe_theme( $found['data'] ) as $entry ) {
 				$lines = [];
 				foreach ( array_slice( (array) $entry['changes'], 0, 12 ) as $change ) {
-					$lines[] = ( '' === $change['path'] ? '（整個值）' : $change['path'] ) . '：' . self::show( $change['old'] ) . ' → ' . self::show( $change['new'] );
+					$lines[] = sprintf( /* translators: 1: 設定裡的路徑 2: 前 → 後 */ __( '%1$s：%2$s', 'ys-mcp' ), '' === $change['path'] ? __( '（整個值）', 'ys-mcp' ) : $change['path'], self::show( $change['old'] ) . ' → ' . self::show( $change['new'] ) );
 				}
 				if ( count( (array) $entry['changes'] ) > 12 ) {
-					$lines[] = '…共 ' . count( (array) $entry['changes'] ) . ' 處';
+					$lines[] = sprintf( /* translators: %s: 幾處 */ __( '…共 %s 處', 'ys-mcp' ), count( (array) $entry['changes'] ) );
 				}
 				$rows[] = [
 					'label' => (string) $entry['setting'],
@@ -618,9 +618,15 @@ final class YSBlocksyWriteTools {
 			foreach ( YSWidgetTools::describe_entries( $found['data'] ) as $entry ) {
 				$value = self::show( $entry['old'] ) . "\n→ " . self::show( $entry['new'] );
 				// 畫面上的內容會截斷：附上完整長度與 sha256，可以跟 blocksy-changeset-get 回的全文核對。
-				foreach ( [ 'new' => '新內容', 'old' => '舊內容' ] as $side => $label ) {
+				$sums = [
+					/* translators: 1: 字數 2: 雜湊 */
+					'new' => __( '新內容共 %1$s 字，sha256 %2$s', 'ys-mcp' ),
+					/* translators: 1: 字數 2: 雜湊 */
+					'old' => __( '舊內容共 %1$s 字，sha256 %2$s', 'ys-mcp' ),
+				];
+				foreach ( $sums as $side => $format ) {
 					if ( is_string( $entry[ $side ] ?? null ) ) {
-						$value .= "\n" . $label . '共 ' . mb_strlen( $entry[ $side ] ) . ' 字，sha256 ' . hash( 'sha256', $entry[ $side ] );
+						$value .= "\n" . sprintf( $format, mb_strlen( $entry[ $side ] ), hash( 'sha256', $entry[ $side ] ) );
 					}
 				}
 				$rows[] = [
@@ -633,22 +639,22 @@ final class YSBlocksyWriteTools {
 		$people = YSChangesetStore::people( $found['post'], $found['meta'] );
 		$age    = YSChangesetStore::age( $found['post'] );
 		$rows[] = [
-			'label' => '建立者',
+			'label' => __( '建立者', 'ys-mcp' ),
 			'value' => YSChangesetStore::person_text( $people['created_by'] )
-				. ( $people['created_by'] === $people['updated_by'] ? '' : "\n最後更新：" . YSChangesetStore::person_text( $people['updated_by'] ) )
-				. "\n建立於 " . $age['created_at'] . '（已放 ' . $age['age_days'] . ' 天，' . $age['expires_at'] . ' 自動丟棄）',
+				. ( $people['created_by'] === $people['updated_by'] ? '' : "\n" . sprintf( /* translators: %s: 代理與帳號 */ __( '最後更新：%s', 'ys-mcp' ), YSChangesetStore::person_text( $people['updated_by'] ) ) )
+				. "\n" . sprintf( /* translators: 1: 建立時間 2: 幾天 3: 丟棄時間 */ __( '建立於 %1$s（已放 %2$s 天，%3$s 自動丟棄）', 'ys-mcp' ), $age['created_at'], $age['age_days'], $age['expires_at'] ),
 			'tone'  => 'normal',
 		];
 		$urls   = YSChangesetStore::preview_urls( $uuid );
 		$rows[] = [
-			'label' => '預覽網址',
+			'label' => __( '預覽網址', 'ys-mcp' ),
 			'value' => $urls['front_preview_url'],
 			'tone'  => 'normal',
 		];
 		return [
-			'summary'  => '發布自訂器草稿：' . ( YSChangesetStore::KIND_THEME === $kind ? '主題設定 ' : '小工具 ' ) . count( $found['data'] ) . ' 項（全站立即生效）',
+			'summary'  => sprintf( YSChangesetStore::KIND_THEME === $kind ? /* translators: %s: 幾項 */ __( '發布自訂器草稿：主題設定 %s 項（全站立即生效）', 'ys-mcp' ) : /* translators: %s: 幾項 */ __( '發布自訂器草稿：小工具 %s 項（全站立即生效）', 'ys-mcp' ), count( $found['data'] ) ),
 			'rows'     => $rows,
-			'warnings' => [ '發布後全站立即生效。發布前會把整份主題設定' . ( YSChangesetStore::KIND_THEME === $kind ? '' : '與小工具' ) . '存成快照，可以用 blocksy-restore 還原。' ],
+			'warnings' => [ YSChangesetStore::KIND_THEME === $kind ? __( '發布後全站立即生效。發布前會把整份主題設定存成快照，可以用 blocksy-restore 還原。', 'ys-mcp' ) : __( '發布後全站立即生效。發布前會把整份主題設定與小工具存成快照，可以用 blocksy-restore 還原。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -946,34 +952,34 @@ final class YSBlocksyWriteTools {
 		$full   = 'full' === $ctx['mode'];
 		$rows   = [
 			[
-				'label' => '快照',
-				'value' => '#' . $id . '（' . (string) ( $loaded['row']['created_at'] ?? '' ) . ' UTC，' . $loaded['label'] . '）',
+				'label' => __( '快照', 'ys-mcp' ),
+				'value' => sprintf( /* translators: 1: 快照編號 2: 時間 3: 快照的說明 */ __( '#%1$s（%2$s UTC，%3$s）', 'ys-mcp' ), $id, (string) ( $loaded['row']['created_at'] ?? '' ), self::snapshot_label( $loaded['label'] ) ),
 				'tone'  => 'normal',
 			],
 			[
-				'label' => '還原方式',
-				'value' => $full ? '整份換回快照（full=true）：快照之後的所有改動都會被蓋掉' : '只換回那次發布改到的鍵；之後被別人改的其他鍵保留',
+				'label' => __( '還原方式', 'ys-mcp' ),
+				'value' => $full ? __( '整份換回快照（full=true）：快照之後的所有改動都會被蓋掉', 'ys-mcp' ) : __( '只換回那次發布改到的鍵；之後被別人改的其他鍵保留', 'ys-mcp' ),
 				'tone'  => 'warning',
 			],
 		];
 		if ( $full ) {
 			$rows[] = [
-				'label' => '會整份換回的選項',
-				'value' => implode( '、', $ctx['names'] ),
+				'label' => __( '會整份換回的選項', 'ys-mcp' ),
+				'value' => implode( __( '、', 'ys-mcp' ), $ctx['names'] ),
 				'tone'  => 'warning',
 			];
 		} else {
 			$labels = YSAppearanceState::labels( $ctx['keys'] );
 			$rows[] = [
-				'label' => '會換回的鍵',
-				'value' => [] === $labels ? '（沒有）' : implode( '、', array_slice( $labels, 0, 40 ) ) . ( count( $labels ) > 40 ? '…共 ' . count( $labels ) . ' 個' : '' ),
+				'label' => __( '會換回的鍵', 'ys-mcp' ),
+				'value' => [] === $labels ? __( '（沒有）', 'ys-mcp' ) : implode( __( '、', 'ys-mcp' ), array_slice( $labels, 0, 40 ) ) . ( count( $labels ) > 40 ? sprintf( /* translators: %s: 幾個 */ __( '…共 %s 個', 'ys-mcp' ), count( $labels ) ) : '' ),
 				'tone'  => 'warning',
 			];
 		}
 		if ( ! is_array( $loaded['after'] ) ) {
 			$rows[] = [
-				'label' => '分不出別人的改動',
-				'value' => '這份快照沒有記下發布後的狀態，分不出快照之後哪些鍵被別人改過；整份換回會一起蓋掉。',
+				'label' => __( '分不出別人的改動', 'ys-mcp' ),
+				'value' => __( '這份快照沒有記下發布後的狀態，分不出快照之後哪些鍵被別人改過；整份換回會一起蓋掉。', 'ys-mcp' ),
 				'tone'  => 'danger',
 			];
 		}
@@ -986,7 +992,7 @@ final class YSBlocksyWriteTools {
 				}
 				$rows[] = [
 					'label' => YSAppearanceState::key_label( (string) $name, (string) $key ),
-					'value' => '發布之後被別人改過：' . ( $full || isset( $restoring[ $key ] ) ? '會換回快照的值，這個修改會被蓋掉' : '保留現在的值（不還原）' ),
+					'value' => $full || isset( $restoring[ $key ] ) ? __( '發布之後被別人改過：會換回快照的值，這個修改會被蓋掉', 'ys-mcp' ) : __( '發布之後被別人改過：保留現在的值（不還原）', 'ys-mcp' ),
 					'tone'  => 'danger',
 				];
 			}
@@ -994,19 +1000,26 @@ final class YSBlocksyWriteTools {
 		$total = count( YSAppearanceState::labels( $ctx['drift'] ) );
 		if ( $total > 30 ) {
 			$rows[] = [
-				'label' => '其他被改過的鍵',
-				'value' => '還有 ' . ( $total - 30 ) . ' 個（見 blocksy-changeset-get 的 backups[].changed_since）',
+				'label' => __( '其他被改過的鍵', 'ys-mcp' ),
+				'value' => sprintf( /* translators: %s: 幾個 */ __( '還有 %s 個（見 blocksy-changeset-get 的 backups[].changed_since）', 'ys-mcp' ), $total - 30 ),
 				'tone'  => 'danger',
 			];
 		}
+		if ( count( $loaded['options'] ) > 1 ) {
+			/* translators: %s: 快照編號 */
+			$summary = $full ? __( '從快照 #%s 還原主題設定與小工具（整份換回，全站立即生效）', 'ys-mcp' ) : /* translators: %s: 快照編號 */ __( '從快照 #%s 還原主題設定與小工具（只換回改到的鍵，全站立即生效）', 'ys-mcp' );
+		} else {
+			/* translators: %s: 快照編號 */
+			$summary = $full ? __( '從快照 #%s 還原主題設定（整份換回，全站立即生效）', 'ys-mcp' ) : /* translators: %s: 快照編號 */ __( '從快照 #%s 還原主題設定（只換回改到的鍵，全站立即生效）', 'ys-mcp' );
+		}
 		return [
-			'summary'  => '從快照 #' . $id . ' 還原主題設定' . ( count( $loaded['options'] ) > 1 ? '與小工具' : '' ) . ( $full ? '（整份換回，' : '（只換回改到的鍵，' ) . '全站立即生效）',
+			'summary'  => sprintf( $summary, $id ),
 			'rows'     => $rows,
 			'warnings' => array_merge(
 				[
 					$full
-						? '這些選項會整份換回快照的內容，快照之後的其他改動（包括紅色列）也會被蓋掉；還原前會再存一份目前的快照。'
-						: '只換回那次發布改到的鍵；紅色列是發布之後被別人改過的鍵。還原前會再存一份目前的快照。',
+						? __( '這些選項會整份換回快照的內容，快照之後的其他改動（包括紅色列）也會被蓋掉；還原前會再存一份目前的快照。', 'ys-mcp' )
+						: __( '只換回那次發布改到的鍵；紅色列是發布之後被別人改過的鍵。還原前會再存一份目前的快照。', 'ys-mcp' ),
 				],
 				$ctx['warnings']
 			),
@@ -1141,7 +1154,22 @@ final class YSBlocksyWriteTools {
 				$old[ $name ][ $key ] = $now[ $key ] ?? null;
 			}
 		}
-		return [] === $new ? [] : \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $new, $old, '快照' );
+		return [] === $new ? [] : \YangSheep\MCP\Security\YSShortcodeGuard::check_value( $new, $old, __( '快照', 'ys-mcp' ) );
+	}
+
+	/**
+	 * 快照的說明照目前語言顯示（1.8.0）：資料庫一律存中文原文（publish()、restore() 寫的兩種句型），認不得的原樣。
+	 *
+	 * @param string $label 存的說明。
+	 */
+	private static function snapshot_label( string $label ): string {
+		if ( 1 === preg_match( '/^發布草稿 (\S+)$/u', $label, $m ) ) {
+			return sprintf( /* translators: %s: 草稿的 uuid */ __( '發布草稿 %s', 'ys-mcp' ), $m[1] );
+		}
+		if ( 1 === preg_match( '/^還原快照 #(\d+) 之前$/u', $label, $m ) ) {
+			return sprintf( /* translators: %s: 快照編號 */ __( '還原快照 #%s 之前', 'ys-mcp' ), $m[1] );
+		}
+		return $label;
 	}
 
 	/* ───────────── blocksy-post-options-update ───────────── */
@@ -1346,7 +1374,7 @@ final class YSBlocksyWriteTools {
 	 */
 	private static function show( $value ): string {
 		if ( null === $value ) {
-			return '（沒有）';
+			return __( '（沒有）', 'ys-mcp' );
 		}
 		if ( is_string( $value ) ) {
 			return '"' . ( mb_strlen( $value ) > 200 ? mb_substr( $value, 0, 200 ) . '…' : $value ) . '"';

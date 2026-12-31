@@ -10,6 +10,8 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\I18n\YSI18n;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSCartSettingsCard {
@@ -58,6 +60,7 @@ final class YSCartSettingsCard {
 				$added[ $hit[0] ][ substr( $name, strlen( $hit[0] ) ) ] = $value;
 				continue;
 			}
+			$m = YSCartSettingsTexts::field( $sec['key'], $name, $m );
 			if ( in_array( $name, (array) ( $rule['images'] ?? [] ), true ) ) {
 				$m = self::with_images( $m, [ $plan['expected'][ $name ] ?? null, $value ] );
 			}
@@ -69,40 +72,51 @@ final class YSCartSettingsCard {
 			];
 			$labels[] = $m['label'];
 			if ( isset( $m['hint'] ) ) {
-				$hints[] = $m['label'] . '：' . $m['hint'];
+				$hints[] = $m['label'] . YSI18n::colon() . $m['hint'];
 			}
 		}
 		$kinds = YSCartSettingsMap::row_names( $sec['key'] );
 		foreach ( $added as $prefix => $cells ) {
 			$base     = (string) preg_replace( '/\[[^\[\]]+\]$/', '', $prefix );
+			$label    = sprintf( /* translators: %s: 哪一種列（自取地點…） */ __( '新增%s', 'ys-mcp' ), isset( $kinds[ $base ] ) ? YSCartSettingsTexts::of( $kinds[ $base ] ) : __( '一列', 'ys-mcp' ) );
 			$rows[]   = [
-				'label' => '新增' . ( $kinds[ $base ] ?? '一列' ),
-				'value' => self::new_row( $base, $cells, $memo['new'], static fn( string $cell, $value ): array => YSCartAppForms::names( $sec['key'], $prefix . $cell, [ $value ], $plan ) ),
+				'label' => $label,
+				'value' => self::new_row( $sec['key'], $base, $cells, $memo['new'], static fn( string $cell, $value ): array => YSCartAppForms::names( $sec['key'], $prefix . $cell, [ $value ], $plan ) ),
 				'tone'  => 'warning',
 			];
-			$labels[] = '新增' . ( $kinds[ $base ] ?? '一列' );
+			$labels[] = $label;
 		}
 		foreach ( $plan['remove'] as $one ) {
 			$base     = (string) preg_replace( '/\[[^\[\]]+\]$/', '', $one['row'] );
+			$label    = sprintf( /* translators: %s: 哪一種列（自取地點…） */ __( '刪掉%s', 'ys-mcp' ), isset( $kinds[ $base ] ) ? YSCartSettingsTexts::of( $kinds[ $base ] ) : __( '一列', 'ys-mcp' ) );
 			$rows[]   = [
-				'label' => '刪掉' . ( $kinds[ $base ] ?? '一列' ),
+				'label' => $label,
 				'value' => $one['content'],
 				'tone'  => 'danger',
 			];
-			$labels[] = '刪掉' . ( $kinds[ $base ] ?? '一列' );
+			$labels[] = $label;
 		}
-		$rest = $blank ? self::defaults( $memo['fields'], $plan['changes'] ) : '';
+		$rest = $blank ? self::defaults( $sec['key'], $memo['fields'], $plan['changes'] ) : '';
 		if ( '' !== $rest ) {
 			$rows[] = [
-				'label' => '其他欄位（預先填好的）',
+				'label' => __( '其他欄位（預先填好的）', 'ys-mcp' ),
 				'value' => $rest,
 				'tone'  => 'normal',
 			];
 		}
 		$labels = array_values( array_unique( $labels ) );
-		$which  = $blank || '' === $sec['item'] ? '' : '（' . ( '' !== $memo['title'] ? $memo['title'] : $sec['item'] ) . '）';
+		$page   = YSCartSettingsTexts::section( $sec['label'] );
+		$list   = implode( __( '、', 'ys-mcp' ), array_slice( $labels, 0, 6 ) );
+		$list   = count( $labels ) > 6 ? sprintf( /* translators: 1: 前幾項 2: 總共幾項 */ __( '%1$s 等 %2$d 項', 'ys-mcp' ), $list, count( $labels ) ) : $list;
+		if ( $blank ) {
+			$summary = sprintf( /* translators: 1: 設定區塊 2: 改了哪幾項 */ __( '新增一筆「%1$s」：%2$s', 'ys-mcp' ), $page, $list );
+		} elseif ( '' === $sec['item'] ) {
+			$summary = sprintf( /* translators: 1: 設定區塊 2: 改了哪幾項 */ __( '修改「%1$s」：%2$s', 'ys-mcp' ), $page, $list );
+		} else {
+			$summary = sprintf( /* translators: 1: 設定區塊 2: 哪一筆 3: 改了哪幾項 */ __( '修改「%1$s」（%2$s）：%3$s', 'ys-mcp' ), $page, '' !== $memo['title'] ? $memo['title'] : $sec['item'], $list );
+		}
 		return [
-			'summary'  => ( $blank ? '新增一筆「' : '修改「' ) . $sec['label'] . '」' . $which . '：' . implode( '、', array_slice( $labels, 0, 6 ) ) . ( count( $labels ) > 6 ? ' 等 ' . count( $labels ) . ' 項' : '' ),
+			'summary'  => $summary,
 			'rows'     => $rows,
 			'warnings' => self::warnings( $plan ),
 			'notes'    => array_merge( YSCartAppForms::notes( $plan ), count( $labels ) <= self::MAX_HINTS ? array_values( array_unique( $hints ) ) : [] ),
@@ -122,14 +136,14 @@ final class YSCartSettingsCard {
 		if ( isset( $rule['enable'] ) && array_key_exists( $rule['enable'], $plan['changes'] ) ) {
 			$out = YSCartProviderTools::page_warnings( $sec['page'], true === YSCartFieldLimits::on_off( $plan['changes'][ $rule['enable'] ] ) );
 		} elseif ( isset( $rule['closes'] ) && false === ( $plan['memo']['fields'][ $rule['enable'] ]['value'] ?? null ) ) {
-			$out = array_merge( [ '「' . $plan['memo']['fields'][ $rule['enable'] ]['label'] . '」現在是關的，所以儲存後，這一家會整個關掉，設定頁也會收起來。' ], YSCartProviderTools::page_warnings( $sec['page'], false ) );
+			$out = array_merge( [ sprintf( /* translators: %s: 開關的名稱 */ __( '「%s」現在是關的，所以儲存後，這一家會整個關掉，設定頁也會收起來。', 'ys-mcp' ), $plan['memo']['fields'][ $rule['enable'] ]['label'] ) ], YSCartProviderTools::page_warnings( $sec['page'], false ) );
 		}
 		$out = array_merge( $out, YSCartSettingsImpact::lines( $sec['key'], $plan['changes'], $plan['expected'], $plan['memo']['fields'], 'new' === $sec['item'] ), YSCartProviderTools::method_warnings( self::closed( $plan ) ) );
 		if ( 'email_template' === $sec['key'] ) {
 			$out = array_merge( $out, YSCartEmailTools::content_warnings( $plan['changes'], $plan['expected'], YSCartEmailTools::variables( $sec['item'] ) ) );
 		}
 		if ( isset( $rule['unreviewed'] ) ) {
-			$out[] = '這一頁是附加外掛或新版 YS CART 加的，YS MCP 不知道改了會怎樣，請先看過後台的說明再核准。';
+			$out[] = __( '這一頁是附加外掛或新版 YS CART 加的，YS MCP 不知道改了會怎樣，請先看過後台的說明再核准。', 'ys-mcp' );
 		}
 		return $out;
 	}
@@ -163,7 +177,7 @@ final class YSCartSettingsCard {
 	 */
 	private static function with_images( array $m, array $ids ): array {
 		foreach ( $ids as $id ) {
-			$m['names'][ YSCartForm::scalar( $id ) ] = (int) $id > 0 ? '圖片 #' . (int) $id . '（' . wp_basename( (string) get_attached_file( (int) $id ) ) . '）' : '沒有圖片';
+			$m['names'][ YSCartForm::scalar( $id ) ] = (int) $id > 0 ? sprintf( /* translators: 1: 圖片編號 2: 檔名 */ __( '圖片 #%1$d（%2$s）', 'ys-mcp' ), (int) $id, wp_basename( (string) get_attached_file( (int) $id ) ) ) : __( '沒有圖片', 'ys-mcp' );
 		}
 		return $m;
 	}
@@ -183,19 +197,19 @@ final class YSCartSettingsCard {
 			$less = array_values( array_diff( $old, $new ) );
 			$out  = [];
 			if ( [] !== $more ) {
-				$out[] = '多出：' . YSCartSettingsFields::text( $m, $more );
+				$out[] = sprintf( /* translators: %s: 多勾了哪幾個 */ __( '多出：%s', 'ys-mcp' ), YSCartSettingsFields::text( $m, $more ) );
 			}
 			if ( [] !== $less ) {
-				$out[] = '少掉：' . YSCartSettingsFields::text( $m, $less );
+				$out[] = sprintf( /* translators: %s: 少勾了哪幾個 */ __( '少掉：%s', 'ys-mcp' ), YSCartSettingsFields::text( $m, $less ) );
 			}
-			return implode( "\n", $out ) . ( [] === $new ? "\n改完一個都沒有。" : '' );
+			return implode( "\n", $out ) . ( [] === $new ? "\n" . __( '改完一個都沒有。', 'ys-mcp' ) : '' );
 		}
 		if ( 'order' === $m['kind'] ) {
 			$moved = self::moved( array_map( 'strval', (array) $old ), array_map( 'strval', (array) $new ) );
 			if ( [] !== $moved && count( $moved ) <= self::MAX_MOVED ) {
-				return implode( "\n", array_map( static fn( string $id ): string => ( $m['names'][ $id ] ?? $id ) . '：第 ' . ( $moved[ $id ][0] + 1 ) . ' 個 → 第 ' . ( $moved[ $id ][1] + 1 ) . ' 個', array_map( 'strval', array_keys( $moved ) ) ) );
+				return implode( "\n", array_map( static fn( string $id ): string => sprintf( /* translators: 1: 名稱 2: 原來第幾個 3: 現在第幾個 */ __( '%1$s：第 %2$d 個 → 第 %3$d 個', 'ys-mcp' ), $m['names'][ $id ] ?? $id, $moved[ $id ][0] + 1, $moved[ $id ][1] + 1 ), array_map( 'strval', array_keys( $moved ) ) ) );
 			}
-			return '新的順序：' . YSCartSettingsFields::text( $m, $new );
+			return sprintf( /* translators: %s: 名稱，照新的順序 */ __( '新的順序：%s', 'ys-mcp' ), YSCartSettingsFields::text( $m, $new ) );
 		}
 		$old = YSCartSettingsFields::text( $m, $old );
 		$new = YSCartSettingsFields::text( $m, $new );
@@ -203,7 +217,7 @@ final class YSCartSettingsCard {
 			return self::shown( $old ) . ' → ' . self::shown( $new );
 		}
 		[ $old, $new ] = self::different( $old, $new );
-		return '原來：' . self::shown( $old ) . "\n改成：" . self::shown( $new );
+		return sprintf( /* translators: %s: 原來的內容 */ __( '原來：%s', 'ys-mcp' ), self::shown( $old ) ) . "\n" . sprintf( /* translators: %s: 新的內容 */ __( '改成：%s', 'ys-mcp' ), self::shown( $new ) );
 	}
 
 	/**
@@ -259,7 +273,7 @@ final class YSCartSettingsCard {
 		$keep = max( 0, $tail - self::AROUND );
 		$cut  = static function ( array $chars ) use ( $from, $keep ): string {
 			$part = array_slice( $chars, $from, count( $chars ) - $keep - $from );
-			return ( $from > 0 ? '…' : '' ) . implode( '', array_slice( $part, 0, self::MAX_PART ) ) . ( count( $part ) > self::MAX_PART ? '…（這一段共 ' . count( $part ) . ' 個字）' : ( $keep > 0 ? '…' : '' ) );
+			return ( $from > 0 ? '…' : '' ) . implode( '', array_slice( $part, 0, self::MAX_PART ) ) . ( count( $part ) > self::MAX_PART ? sprintf( /* translators: %d: 字數 */ __( '…（這一段共 %d 個字）', 'ys-mcp' ), count( $part ) ) : ( $keep > 0 ? '…' : '' ) );
 		};
 		return [ $cut( $a ), $cut( $b ) ];
 	}
@@ -267,11 +281,12 @@ final class YSCartSettingsCard {
 	/**
 	 * 新的一列長怎樣（純函式）：後台樣板上的每個欄位，沒有給值的用預先填好的值。
 	 *
+	 * @param string                              $key   區塊代碼。
 	 * @param string                              $base  這種列的前綴（不含編號）。
 	 * @param array<string, mixed>                $cells 給的值（編號後面那一段 => 值）。
 	 * @param array<string, array<string, mixed>> $new   新增一列時的欄位（YSCartFormMemo 的 new）。
 	 */
-	private static function new_row( string $base, array $cells, array $new, callable $names ): string {
+	private static function new_row( string $key, string $base, array $cells, array $new, callable $names ): string {
 		$out  = [];
 		$rest = [];
 		foreach ( $new as $m ) {
@@ -280,21 +295,23 @@ final class YSCartSettingsCard {
 			}
 			$given      = array_key_exists( $hit[1], $cells );
 			$value      = $given ? $cells[ $hit[1] ] : ( $m['value'] ?? null );
+			$m          = YSCartSettingsTexts::field( $key, (string) $m['name'], $m );
 			$m['names'] = $names( $hit[1], $value ) + (array) ( $m['names'] ?? [] );
 			$text       = YSCartSettingsFields::text( $m, $value );
 			unset( $cells[ $hit[1] ] );
 			if ( $given ) {
-				$out[] = $m['label'] . '：' . ( '' !== $text ? $text : '（空白）' );
+				$out[] = $m['label'] . YSI18n::colon() . ( '' !== $text ? $text : __( '（空白）', 'ys-mcp' ) );
 			} elseif ( '' !== $text && ( '' !== $value || 1 !== preg_match( '/^(請選|不帶|未選|沒有|無$|[-—－]+$)/u', $text ) ) ) { // 還沒選的下拉不用寫。
 				$rest[] = $m['label'] . ' ' . $text;
 			}
 		}
 		foreach ( $cells as $cell => $value ) {
 			$m     = YSCartSettingsFields::find( $new, $base . '[new1]' . $cell );
-			$out[] = ( $m['label'] ?? $cell ) . '：' . YSCartSettingsFields::text( $m ?? [], $value );
+			$m     = null !== $m ? YSCartSettingsTexts::field( $key, $base . '[new1]' . $cell, $m ) : [ 'label' => $cell ];
+			$out[] = $m['label'] . YSI18n::colon() . YSCartSettingsFields::text( $m, $value );
 		}
 		if ( [] !== $rest ) {
-			$out[] = '其他照預設：' . implode( '、', $rest );
+			$out[] = sprintf( /* translators: %s: 其他欄位與預設值 */ __( '其他照預設：%s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $rest ) );
 		}
 		return implode( "\n", $out );
 	}
@@ -302,15 +319,17 @@ final class YSCartSettingsCard {
 	/**
 	 * 新增一筆時，沒有給值的欄位會存成什麼（純函式）。
 	 *
+	 * @param string                              $key     區塊代碼。
 	 * @param array<string, array<string, mixed>> $fields  欄位說明（空白表單）。
 	 * @param array<string, mixed>                $changes 給的值。
 	 */
-	private static function defaults( array $fields, array $changes ): string {
+	private static function defaults( string $key, array $fields, array $changes ): string {
 		$out = [];
-		foreach ( array_diff_key( $fields, $changes ) as $m ) {
+		foreach ( array_diff_key( $fields, $changes ) as $name => $m ) {
+			$m    = YSCartSettingsTexts::field( $key, (string) $name, $m );
 			$text = isset( $m['value'] ) && 'order' !== $m['kind'] ? YSCartSettingsFields::text( $m, $m['value'] ) : '';
 			if ( '' !== $text ) {
-				$out[] = $m['label'] . '：' . $text;
+				$out[] = $m['label'] . YSI18n::colon() . $text;
 			}
 		}
 		return implode( "\n", $out );
@@ -322,6 +341,6 @@ final class YSCartSettingsCard {
 	 * @param string $text 文字。
 	 */
 	private static function shown( string $text ): string {
-		return '' === trim( $text ) ? '（空白）' : $text;
+		return '' === trim( $text ) ? __( '（空白）', 'ys-mcp' ) : $text;
 	}
 }

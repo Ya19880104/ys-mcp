@@ -17,6 +17,8 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Admin\YSAdminUi;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSWooImportTerms {
@@ -39,21 +41,21 @@ final class YSWooImportTerms {
 	private static bool $hooked = false;
 
 	/**
-	 * 分類法的中文名稱（訊息用）。
+	 * 分類法的名稱（訊息用；接在句子裡，英文小寫）。
 	 *
 	 * @param string $taxonomy 分類法。
 	 */
 	public static function label( string $taxonomy ): string {
 		$map = [
-			self::CAT      => '分類',
-			self::TAG      => '標籤',
-			self::BRAND    => '品牌',
-			self::SHIPPING => '運送類別',
+			self::CAT      => YSAdminUi::pick( __( '分類|句子裡', 'ys-mcp' ) ),
+			self::TAG      => YSAdminUi::pick( __( '標籤|句子裡', 'ys-mcp' ) ),
+			self::BRAND    => YSAdminUi::pick( __( '品牌|句子裡', 'ys-mcp' ) ),
+			self::SHIPPING => YSAdminUi::pick( __( '運送類別|句子裡', 'ys-mcp' ) ),
 		];
 		if ( isset( $map[ $taxonomy ] ) ) {
 			return $map[ $taxonomy ];
 		}
-		return 0 === strpos( $taxonomy, 'pa_' ) ? '屬性 ' . $taxonomy . ' 的選項' : $taxonomy;
+		return 0 === strpos( $taxonomy, 'pa_' ) ? sprintf( /* translators: %s: 屬性的分類法 */ __( '屬性 %s 的選項', 'ys-mcp' ), $taxonomy ) : $taxonomy;
 	}
 
 	/**
@@ -263,7 +265,7 @@ final class YSWooImportTerms {
 			'errors' => [],
 		];
 		if ( ! taxonomy_exists( $taxonomy ) ) {
-			$out['errors'][] = "站上沒有{$label}分類法（{$taxonomy}）。";
+			$out['errors'][] = sprintf( /* translators: 1: 位置 2: 內容 */ __( '站上沒有%1$s分類法（%2$s）。', 'ys-mcp' ), $label, $taxonomy );
 			return $out;
 		}
 		foreach ( $values as $value ) {
@@ -338,26 +340,26 @@ final class YSWooImportTerms {
 			if ( isset( $index['terms'][ $id ] ) ) {
 				return $id;
 			}
-			return new \WP_Error( 'bad_value', "找不到{$label} id {$id}。" );
+			return new \WP_Error( 'bad_value', sprintf( /* translators: 1: 位置 2: ID */ __( '找不到%1$s id %2$s。', 'ys-mcp' ), $label, $id ) );
 		}
 		if ( ! is_string( $value ) ) {
-			return new \WP_Error( 'bad_value', "{$label}要是 id 或名稱。" );
+			return new \WP_Error( 'bad_value', sprintf( /* translators: %s: 位置 */ __( '%s要是 id 或名稱。', 'ys-mcp' ), $label ) );
 		}
 		$segments = self::segments( $value );
 		if ( [] === $segments ) {
-			return new \WP_Error( 'bad_value', "{$label}是空的。" );
+			return new \WP_Error( 'bad_value', sprintf( /* translators: %s: 位置 */ __( '%s是空的。', 'ys-mcp' ), $label ) );
 		}
 		if ( count( $segments ) > self::MAX_DEPTH ) {
-			return new \WP_Error( 'bad_value', "{$label}路徑太深（最多 " . self::MAX_DEPTH . ' 層）。' );
+			return new \WP_Error( 'bad_value', sprintf( /* translators: 1: 位置 2: 上限 */ __( '%1$s路徑太深（最多 %2$s 層）。', 'ys-mcp' ), $label, self::MAX_DEPTH ) );
 		}
 		foreach ( $segments as $seg ) {
 			if ( mb_strlen( $seg ) > self::MAX_NAME ) {
-				return new \WP_Error( 'bad_value', "{$label}名稱「" . mb_substr( $seg, 0, 30 ) . '…」超過 ' . self::MAX_NAME . ' 字。' );
+				return new \WP_Error( 'bad_value', sprintf( /* translators: 1: 位置 2: 內容 3: 上限 */ __( '%1$s名稱「%2$s…」超過 %3$s 字。', 'ys-mcp' ), $label, mb_substr( $seg, 0, 30 ), self::MAX_NAME ) );
 			}
 		}
 		$hierarchical = is_taxonomy_hierarchical( $taxonomy );
 		if ( ! $hierarchical && count( $segments ) > 1 ) {
-			return new \WP_Error( 'bad_value', "{$label}沒有階層，不能用「>」路徑：{$value}。" );
+			return new \WP_Error( 'bad_value', sprintf( /* translators: 1: 位置 2: 內容 */ __( '%1$s沒有階層，不能用「>」路徑：%2$s。', 'ys-mcp' ), $label, $value ) );
 		}
 		$norms = array_map( [ self::class, 'norm' ], $segments );
 		$last  = (string) end( $norms );
@@ -376,23 +378,23 @@ final class YSWooImportTerms {
 			return $hits[0];
 		}
 		if ( count( $hits ) > 1 ) {
-			$candidates = array_map( fn( int $id ): string => self::path( $taxonomy, $id ) . "（id {$id}）", array_slice( $hits, 0, 10 ) );
-			return new \WP_Error( 'ambiguous', "{$label}「{$value}」對到 " . count( $hits ) . ' 個，請寫完整的「父 > 子」路徑或改用 id：' . implode( '；', $candidates ) );
+			$candidates = array_map( fn( int $id ): string => sprintf( /* translators: 1: 內容 2: ID */ __( '%1$s（id %2$s）', 'ys-mcp' ), self::path( $taxonomy, $id ), $id ), array_slice( $hits, 0, 10 ) );
+			return new \WP_Error( 'ambiguous', sprintf( /* translators: 1: 位置 2: 內容 3: 數量 4: 清單 */ __( '%1$s「%2$s」對到 %3$s 個，請寫完整的「父 > 子」路徑或改用 id：%4$s', 'ys-mcp' ), $label, $value, count( $hits ), implode( __( '；', 'ys-mcp' ), $candidates ) ) );
 		}
-		$candidates = array_map( fn( int $id ): string => self::path( $taxonomy, $id ) . "（id {$id}）", array_slice( $same, 0, 10 ) );
-		$kind       = '同名但路徑不同的有';
+		$candidates = array_map( fn( int $id ): string => sprintf( /* translators: 1: 內容 2: ID */ __( '%1$s（id %2$s）', 'ys-mcp' ), self::path( $taxonomy, $id ), $id ), array_slice( $same, 0, 10 ) );
+		$kind       = __( '同名但路徑不同的有', 'ys-mcp' );
 		if ( [] === $candidates ) {
-			$kind = '名稱相近的有';
+			$kind = __( '名稱相近的有', 'ys-mcp' );
 			foreach ( $index['terms'] as $id => $t ) {
 				if ( '' !== $last && false !== mb_strpos( $t['norm'], $last ) ) {
-					$candidates[] = self::path( $taxonomy, $id ) . "（id {$id}）";
+					$candidates[] = sprintf( /* translators: 1: 內容 2: ID */ __( '%1$s（id %2$s）', 'ys-mcp' ), self::path( $taxonomy, $id ), $id );
 					if ( count( $candidates ) >= 10 ) {
 						break;
 					}
 				}
 			}
 		}
-		return new \WP_Error( 'not_found', "找不到{$label}「{$value}」（要自動建立請帶 create_missing_terms: true）。" . ( [] !== $candidates ? $kind . '：' . implode( '；', $candidates ) : '' ) );
+		return new \WP_Error( 'not_found', [] !== $candidates ? sprintf( /* translators: 1: 位置 2: 內容 3: 內容 4: 清單 */ __( '找不到%1$s「%2$s」（要自動建立請帶 create_missing_terms: true）。%3$s：%4$s', 'ys-mcp' ), $label, $value, $kind, implode( __( '；', 'ys-mcp' ), $candidates ) ) : sprintf( /* translators: 1: 位置 2: 內容 */ __( '找不到%1$s「%2$s」（要自動建立請帶 create_missing_terms: true）。', 'ys-mcp' ), $label, $value ) );
 	}
 
 	/**
@@ -415,13 +417,13 @@ final class YSWooImportTerms {
 				break;
 			}
 			if ( count( $kids ) > 1 ) {
-				return new \WP_Error( 'ambiguous', "{$label}「" . implode( ' > ', array_slice( $segments, 0, $i + 1 ) ) . '」有不只一個，請改用 id。' );
+				return new \WP_Error( 'ambiguous', sprintf( /* translators: 1: 位置 2: 清單 */ __( '%1$s「%2$s」有不只一個，請改用 id。', 'ys-mcp' ), $label, implode( ' > ', array_slice( $segments, 0, $i + 1 ) ) ) );
 			}
 			$parent = $kids[0];
 		}
 		$missing = array_slice( $segments, $i );
 		if ( [] === $missing ) {
-			return new \WP_Error( 'ambiguous', "{$label}「{$value}」已經存在，但比對不到唯一的一個，請改用 id。" );
+			return new \WP_Error( 'ambiguous', sprintf( /* translators: 1: 位置 2: 內容 */ __( '%1$s「%2$s」已經存在，但比對不到唯一的一個，請改用 id。', 'ys-mcp' ), $label, $value ) );
 		}
 		return [
 			'parent'      => $parent,
@@ -526,7 +528,7 @@ final class YSWooImportTerms {
 		}
 		$index = self::index( self::SHIPPING );
 		if ( is_int( $value ) ) {
-			return isset( $index['terms'][ $value ] ) ? $value : new \WP_Error( 'bad_value', "找不到運送類別 id {$value}。" );
+			return isset( $index['terms'][ $value ] ) ? $value : new \WP_Error( 'bad_value', sprintf( /* translators: %s: 內容 */ __( '找不到運送類別 id %s。', 'ys-mcp' ), $value ) );
 		}
 		$value = trim( (string) $value );
 		if ( isset( $index['by_slug'][ $value ] ) ) {
@@ -536,7 +538,7 @@ final class YSWooImportTerms {
 		if ( 1 === count( $hits ) ) {
 			return $hits[0];
 		}
-		return new \WP_Error( 'bad_value', "找不到運送類別「{$value}」（不會自動建立，請先到 WooCommerce → 設定 → 運送 → 類別新增）。" );
+		return new \WP_Error( 'bad_value', sprintf( /* translators: %s: 內容 */ __( '找不到運送類別「%s」（不會自動建立，請先到 WooCommerce → 設定 → 運送 → 類別新增）。', 'ys-mcp' ), $value ) );
 	}
 
 	/**

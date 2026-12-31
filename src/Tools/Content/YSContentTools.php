@@ -361,13 +361,13 @@ final class YSContentTools {
 		}
 		$rows   = [];
 		$rows[] = [
-			'label' => '對象',
+			'label' => __( '對象', 'ys-mcp' ),
 			'value' => self::post_line( $post ),
 			'tone'  => 'normal',
 		];
 		$rows[] = [
-			'label' => '內容模型',
-			'value' => $model['label'] . '（' . $model['slug'] . '，meta ' . $model['meta_key'] . '，' . $model['format'] . '）',
+			'label' => __( '內容模型', 'ys-mcp' ),
+			'value' => sprintf( /* translators: 1: 模型名稱 2: 代稱 3: meta 鍵 4: 格式 */ __( '%1$s（%2$s，meta %3$s，%4$s）', 'ys-mcp' ), $model['label'], $model['slug'], $model['meta_key'], $model['format'] ),
 			'tone'  => 'normal',
 		];
 		$counts = [];
@@ -378,21 +378,21 @@ final class YSContentTools {
 			$rows[]                   = self::op_row( $n + 1, $entry, $model, $types, $after );
 		}
 		$rows[] = [
-			'label' => '區塊數',
+			'label' => __( '區塊數', 'ys-mcp' ),
 			'value' => count( $plan['loaded']['items'] ) . ' → ' . count( $plan['clean'] ),
 			'tone'  => count( $plan['clean'] ) < count( $plan['loaded']['items'] ) ? 'warning' : 'normal',
 		];
 		$warnings = [];
 		if ( ! in_array( $post->post_status, self::DRAFT_STATUSES, true ) ) {
-			$warnings[] = '這篇是「' . YSPostTools::status_label( $post->post_status ) . '」，核准後前台立即生效（寫前會存備份，可用 content-restore 還原）。';
+			$warnings[] = sprintf( /* translators: %s: 文章狀態 */ __( '這篇是「%s」，核准後前台立即生效（寫前會存備份，可用 content-restore 還原）。', 'ys-mcp' ), YSPostTools::status_label( $post->post_status ) );
 		}
 		if ( $plan['unchanged'] ) {
-			$warnings[] = '套用並清理之後跟目前的內容一樣，核准後不會寫入。';
+			$warnings[] = __( '套用並清理之後跟目前的內容一樣，核准後不會寫入。', 'ys-mcp' );
 		}
 		foreach ( $plan['warnings'] as $warning ) {
 			$warnings[] = $warning;
 		}
-		$words = [ 'update' => '更新', 'insert' => '新增', 'move' => '移動', 'delete' => '刪除' ];
+		$words = [ 'update' => __( '更新', 'ys-mcp' ), 'insert' => __( '新增', 'ys-mcp' ), 'move' => __( '移動', 'ys-mcp' ), 'delete' => __( '刪除', 'ys-mcp' ) ];
 		$parts = [];
 		foreach ( $words as $kind => $word ) {
 			if ( isset( $counts[ $kind ] ) ) {
@@ -400,7 +400,7 @@ final class YSContentTools {
 			}
 		}
 		return [
-			'summary'  => '改「' . self::title( $post ) . '」（#' . (int) $post->ID . '）的' . $model['label'] . '區塊：' . implode( '、', $parts ),
+			'summary'  => sprintf( /* translators: 1: 標題 2: 編號 3: 模型名稱 4: 各種操作的數量 */ __( '改「%1$s」（#%2$s）的%3$s區塊：%4$s', 'ys-mcp' ), self::title( $post ), (int) $post->ID, $model['label'], implode( __( '、', 'ys-mcp' ), $parts ) ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];
@@ -524,51 +524,57 @@ final class YSContentTools {
 		$user   = get_userdata( (int) $backup['user_id'] );
 		$list   = static function ( array $items ) use ( $model, $types ): string {
 			if ( [] === $items ) {
-				return '（沒有區塊）';
+				return __( '（沒有區塊）', 'ys-mcp' );
 			}
 			$names = [];
 			foreach ( $items as $i => $item ) {
 				$type    = YSContentOps::type_of( $model, $item );
-				$names[] = ( $i + 1 ) . '. ' . ( $types[ $type ]['label'] ?? $type ) . '：' . YSContentOps::text_preview( $model, $item, 40 );
+				$names[] = sprintf( /* translators: 1: 編號與區塊名稱 2: 內容 */ __( '%1$s：%2$s', 'ys-mcp' ), ( $i + 1 ) . '. ' . ( $types[ $type ]['label'] ?? $type ), YSContentOps::text_preview( $model, $item, 40 ) );
 			}
-			return implode( "\n", array_slice( $names, 0, 40 ) ) . ( count( $names ) > 40 ? "\n…（共 " . count( $names ) . ' 塊）' : '' );
+			return implode( "\n", array_slice( $names, 0, 40 ) ) . ( count( $names ) > 40 ? "\n" . sprintf( /* translators: %s: 數量 */ __( '…（共 %s 塊）', 'ys-mcp' ), count( $names ) ) : '' );
 		};
 		$rows     = [
 			[
-				'label' => '對象',
+				'label' => __( '對象', 'ys-mcp' ),
 				'value' => self::post_line( $post ),
 				'tone'  => 'normal',
 			],
 			[
-				'label' => '還原成',
-				'value' => '備份 #' . (int) $backup['id'] . '（' . get_date_from_gmt( (string) $backup['created_at'], 'Y-m-d H:i:s' ) . '，' . ( $user instanceof \WP_User ? $user->display_name : '—' ) . '，' . (string) $backup['ability'] . ' 寫入前存的）' . ( $plan['had'] ? '' : '：當時還沒有內容，還原＝刪掉這個 meta' ),
+				'label' => __( '還原成', 'ys-mcp' ),
+				'value' => sprintf(
+					$plan['had'] ? /* translators: 1: 備份編號 2: 時間 3: 使用者 4: 工具名稱 */ __( '備份 #%1$s（%2$s，%3$s，%4$s 寫入前存的）', 'ys-mcp' ) : /* translators: 1: 備份編號 2: 時間 3: 使用者 4: 工具名稱 */ __( '備份 #%1$s（%2$s，%3$s，%4$s 寫入前存的）：當時還沒有內容，還原＝刪掉這個 meta', 'ys-mcp' ),
+					(int) $backup['id'],
+					get_date_from_gmt( (string) $backup['created_at'], 'Y-m-d H:i:s' ),
+					$user instanceof \WP_User ? $user->display_name : '—',
+					(string) $backup['ability']
+				),
 				'tone'  => 'warning',
 			],
 			[
-				'label' => '區塊數',
+				'label' => __( '區塊數', 'ys-mcp' ),
 				'value' => count( $plan['loaded']['items'] ) . ' → ' . count( $plan['items'] ),
 				'tone'  => 'normal',
 			],
 			[
-				'label' => '目前',
+				'label' => __( '目前', 'ys-mcp' ),
 				'value' => $list( $plan['loaded']['items'] ),
 				'tone'  => 'normal',
 			],
 			[
-				'label' => '還原後',
+				'label' => __( '還原後', 'ys-mcp' ),
 				'value' => $list( $plan['items'] ),
 				'tone'  => 'normal',
 			],
 		];
-		$warnings = array_merge( [ '還原前會先把目前的內容另存一份備份，之後可以再還原回來。' ], $plan['warnings'] );
+		$warnings = array_merge( [ __( '還原前會先把目前的內容另存一份備份，之後可以再還原回來。', 'ys-mcp' ) ], $plan['warnings'] );
 		if ( ! in_array( $post->post_status, self::DRAFT_STATUSES, true ) ) {
-			$warnings[] = '這篇是「' . YSPostTools::status_label( $post->post_status ) . '」，核准後前台立即生效。';
+			$warnings[] = sprintf( /* translators: %s: 文章狀態 */ __( '這篇是「%s」，核准後前台立即生效。', 'ys-mcp' ), YSPostTools::status_label( $post->post_status ) );
 		}
 		if ( $plan['same'] ) {
-			$warnings[] = '這份備份跟目前的內容一樣，核准後不會寫入。';
+			$warnings[] = __( '這份備份跟目前的內容一樣，核准後不會寫入。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '把「' . self::title( $post ) . '」（#' . (int) $post->ID . '）的' . $model['label'] . '區塊還原成備份 #' . (int) $backup['id'],
+			'summary'  => sprintf( /* translators: 1: 標題 2: 編號 3: 模型名稱 4: 備份編號 */ __( '把「%1$s」（#%2$s）的%3$s區塊還原成備份 #%4$s', 'ys-mcp' ), self::title( $post ), (int) $post->ID, $model['label'], (int) $backup['id'] ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];
@@ -1092,14 +1098,14 @@ final class YSContentTools {
 			$paths = [];
 			self::diff_paths( $entry['item'], $clean[ $i ] ?? null, '', $paths, 0 );
 			$type  = YSContentOps::type_of( $model, $entry['item'] );
-			$label = '第 ' . ( $i + 1 ) . ' 塊（' . ( $types[ $type ]['label'] ?? $type ) . '）';
+			$label = sprintf( /* translators: 1: 第幾塊 2: 區塊名稱 */ __( '第 %1$s 塊（%2$s）', 'ys-mcp' ), $i + 1, ( $types[ $type ]['label'] ?? $type ) );
 			if ( $entry['touched'] ) {
 				foreach ( $paths as $diff ) {
 					if ( count( $warnings ) >= self::MAX_WARNINGS ) {
 						++$more;
 						continue;
 					}
-					$warnings[] = $label . '的 ' . $diff['path'] . ' 被清理改掉：' . YSContentOps::fmt( $diff['before'], 80 ) . ' → ' . ( $diff['removed'] ? '（拿掉）' : YSContentOps::fmt( $diff['after'], 80 ) );
+					$warnings[] = sprintf( /* translators: 1: 第幾塊 2: 欄位 3: 清理前 4: 清理後 */ __( '%1$s的 %2$s 被清理改掉：%3$s → %4$s', 'ys-mcp' ), $label, $diff['path'], YSContentOps::fmt( $diff['before'], 80 ), $diff['removed'] ? __( '（拿掉）', 'ys-mcp' ) : YSContentOps::fmt( $diff['after'], 80 ) );
 				}
 				continue;
 			}
@@ -1107,11 +1113,11 @@ final class YSContentTools {
 				++$more;
 				continue;
 			}
-			$names      = array_map( static fn( array $d ): string => $d['path'] . ( $d['removed'] ? '（拿掉）' : '' ), array_slice( $paths, 0, 6 ) );
-			$warnings[] = $label . '沒有要改，但模型的清理會連帶改到：' . implode( '、', $names ) . ( count( $paths ) > 6 ? ' 等 ' . count( $paths ) . ' 處' : '' ) . '（在後台存檔也會這樣）。';
+			$names      = array_map( static fn( array $d ): string => $d['removed'] ? sprintf( /* translators: %s: 欄位 */ __( '%s（拿掉）', 'ys-mcp' ), $d['path'] ) : $d['path'], array_slice( $paths, 0, 6 ) );
+			$warnings[] = sprintf( /* translators: 1: 第幾塊 2: 欄位名單 */ __( '%1$s沒有要改，但模型的清理會連帶改到：%2$s（在後台存檔也會這樣）。', 'ys-mcp' ), $label, count( $paths ) > 6 ? sprintf( /* translators: 1: 欄位名單 2: 總數 */ __( '%1$s 等 %2$s 處', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $names ), count( $paths ) ) : implode( __( '、', 'ys-mcp' ), $names ) );
 		}
 		if ( $more > 0 ) {
-			$warnings[] = '另外還有 ' . $more . ' 處被清理改到，沒有逐一列出。';
+			$warnings[] = sprintf( /* translators: %s: 數量 */ __( '另外還有 %s 處被清理改到，沒有逐一列出。', 'ys-mcp' ), $more );
 		}
 		return $warnings;
 	}
@@ -1146,7 +1152,7 @@ final class YSContentTools {
 			}
 			return;
 		}
-		$out[] = [ 'path' => '' === $prefix ? '（整塊）' : $prefix, 'before' => $a, 'after' => $b, 'removed' => false ];
+		$out[] = [ 'path' => '' === $prefix ? __( '（整塊）', 'ys-mcp' ) : $prefix, 'before' => $a, 'after' => $b, 'removed' => false ];
 	}
 
 	/* ───────────── 共用 ───────────── */
@@ -1281,41 +1287,46 @@ final class YSContentTools {
 					$before_map = 'data' === $part ? YSContentOps::data_of( $model, $entry['before'] ) : YSContentOps::style_of( $model, $entry['before'] );
 					$after_map  = null === $after ? null : ( 'data' === $part ? YSContentOps::data_of( $model, $after ) : YSContentOps::style_of( $model, $after ) );
 					foreach ( $entry[ $part ] as $key ) {
-						$lines[] = $part . '.' . $key . '：' . YSContentOps::fmt( $before_map[ $key ] ?? null, self::PREVIEW_CHARS )
-							. ' → ' . ( null === $after_map ? '（後面的操作刪掉了這塊）' : ( array_key_exists( $key, $after_map ) ? YSContentOps::fmt( $after_map[ $key ], self::PREVIEW_CHARS ) : '（拿掉）' ) );
+						$lines[] = sprintf(
+							/* translators: 1: 欄位 2: 值前後 */
+							__( '%1$s：%2$s', 'ys-mcp' ),
+							$part . '.' . $key,
+							YSContentOps::fmt( $before_map[ $key ] ?? null, self::PREVIEW_CHARS )
+								. ' → ' . ( null === $after_map ? __( '（後面的操作刪掉了這塊）', 'ys-mcp' ) : ( array_key_exists( $key, $after_map ) ? YSContentOps::fmt( $after_map[ $key ], self::PREVIEW_CHARS ) : __( '（拿掉）', 'ys-mcp' ) ) )
+						);
 					}
 				}
 				return [
-					'label' => $no . '. 更新 ' . $name . '（' . $entry['uid'] . '）',
+					'label' => sprintf( /* translators: 1: 第幾個操作 2: 區塊名稱 3: uid */ __( '%1$s. 更新 %2$s（%3$s）', 'ys-mcp' ), $no, $name, $entry['uid'] ),
 					'value' => implode( "\n", $lines ),
 					'tone'  => 'normal',
 				];
 			case 'insert':
-				$lines = [ '放在第 ' . ( (int) $entry['position'] + 1 ) . ' 塊（以這個操作當下的順序計）；沒給的欄位用預設值' ];
+				$lines = [ sprintf( /* translators: %s: 第幾塊 */ __( '放在第 %s 塊（以這個操作當下的順序計）；沒給的欄位用預設值', 'ys-mcp' ), (int) $entry['position'] + 1 ) ];
 				$data  = null === $after ? [] : YSContentOps::data_of( $model, $after );
 				$style = null === $after ? [] : YSContentOps::style_of( $model, $after );
 				foreach ( $entry['data'] as $key ) {
-					$lines[] = 'data.' . $key . '：' . YSContentOps::fmt( $data[ $key ] ?? null, self::PREVIEW_CHARS );
+					$lines[] = sprintf( /* translators: 1: 欄位 2: 值 */ __( '%1$s：%2$s', 'ys-mcp' ), 'data.' . $key, YSContentOps::fmt( $data[ $key ] ?? null, self::PREVIEW_CHARS ) );
 				}
 				foreach ( $entry['style'] as $key ) {
-					$lines[] = 'style.' . $key . '：' . YSContentOps::fmt( $style[ $key ] ?? null, self::PREVIEW_CHARS );
+					$lines[] = sprintf( /* translators: 1: 欄位 2: 值 */ __( '%1$s：%2$s', 'ys-mcp' ), 'style.' . $key, YSContentOps::fmt( $style[ $key ] ?? null, self::PREVIEW_CHARS ) );
 				}
 				return [
-					'label' => $no . '. 新增 ' . $name,
+					'label' => sprintf( /* translators: 1: 第幾個操作 2: 區塊名稱 */ __( '%1$s. 新增 %2$s', 'ys-mcp' ), $no, $name ),
 					'value' => implode( "\n", $lines ),
 					'tone'  => 'normal',
 				];
 			case 'move':
 				return [
-					'label' => $no . '. 移動 ' . $name . '（' . $entry['uid'] . '）',
-					'value' => '第 ' . ( (int) $entry['from'] + 1 ) . ' 塊 → 第 ' . ( (int) $entry['to'] + 1 ) . ' 塊（以這個操作當下的順序計）',
+					'label' => sprintf( /* translators: 1: 第幾個操作 2: 區塊名稱 3: uid */ __( '%1$s. 移動 %2$s（%3$s）', 'ys-mcp' ), $no, $name, $entry['uid'] ),
+					'value' => sprintf( /* translators: 1: 原本第幾塊 2: 之後第幾塊 */ __( '第 %1$s 塊 → 第 %2$s 塊（以這個操作當下的順序計）', 'ys-mcp' ), (int) $entry['from'] + 1, (int) $entry['to'] + 1 ),
 					'tone'  => 'normal',
 				];
 			default:
 				return [
-					'label' => $no . '. 刪除 ' . $name . '（' . $entry['uid'] . '）',
-					'value' => '第 ' . ( (int) $entry['from'] + 1 ) . ' 塊（以這個操作當下的順序計）。內容：' . YSContentOps::text_preview( $model, $entry['before'], 300 )
-						. "\n資料：" . YSContentOps::fmt( YSContentOps::data_of( $model, $entry['before'] ), 400 ),
+					'label' => sprintf( /* translators: 1: 第幾個操作 2: 區塊名稱 3: uid */ __( '%1$s. 刪除 %2$s（%3$s）', 'ys-mcp' ), $no, $name, $entry['uid'] ),
+					'value' => sprintf( /* translators: 1: 第幾塊 2: 內容 */ __( '第 %1$s 塊（以這個操作當下的順序計）。內容：%2$s', 'ys-mcp' ), (int) $entry['from'] + 1, YSContentOps::text_preview( $model, $entry['before'], 300 ) )
+						. "\n" . sprintf( /* translators: %s: 資料 */ __( '資料：%s', 'ys-mcp' ), YSContentOps::fmt( YSContentOps::data_of( $model, $entry['before'] ), 400 ) ),
 					'tone'  => 'danger',
 				];
 		}
@@ -1402,7 +1413,7 @@ final class YSContentTools {
 	 */
 	private static function post_line( \WP_Post $post ): string {
 		$type = get_post_type_object( $post->post_type );
-		return '「' . self::title( $post ) . '」#' . (int) $post->ID . '（' . ( $type instanceof \WP_Post_Type ? $type->labels->singular_name : $post->post_type ) . '，' . YSPostTools::status_label( $post->post_status ) . '）';
+		return sprintf( /* translators: 1: 標題 2: 編號 3: 類型 4: 狀態 */ __( '「%1$s」#%2$s（%3$s，%4$s）', 'ys-mcp' ), self::title( $post ), (int) $post->ID, $type instanceof \WP_Post_Type ? $type->labels->singular_name : $post->post_type, YSPostTools::status_label( $post->post_status ) );
 	}
 
 	/**
@@ -1412,7 +1423,7 @@ final class YSContentTools {
 	 */
 	private static function title( \WP_Post $post ): string {
 		$title = trim( wp_strip_all_tags( (string) $post->post_title ) );
-		return '' === $title ? '（無標題）' : mb_substr( $title, 0, 80 );
+		return '' === $title ? __( '（無標題）', 'ys-mcp' ) : mb_substr( $title, 0, 80 );
 	}
 
 	/**

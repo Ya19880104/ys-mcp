@@ -125,7 +125,7 @@ applies_to:
 
 - 傳統主題的側欄、頁尾欄位叫小工具區域（sidebar、widget area），裡面放小工具（widget）。WordPress 5.8 起小工具區域也用區塊編輯（有的網站用外掛改回舊版小工具）。
 - 區塊主題沒有小工具：同樣的東西放在範本元件裡（例如 `footer`）。
-- YS MCP 沒有專屬的小工具工具；要改請用 `rest-request`（`/wp/v2/sidebars`、`/wp/v2/widgets`，要路由授權）。先讀，寫入前跟使用者確認。
+- 用 `widgets-list` 讀、`widgets-changeset-draft` 建草稿；`rest-request` 的 `/wp/v2/sidebars`、`/wp/v2/widgets` 只能讀。先讀，發布前跟使用者確認。
 
 ## slug 與固定網址（permalink）
 

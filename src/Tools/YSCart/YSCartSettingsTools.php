@@ -344,7 +344,7 @@ final class YSCartSettingsTools {
 			return $done;
 		}
 		YSCartFormOps::log( 'YS MCP 修改設定「' . $sec['key'] . '」', [ 'section' => $sec['key'], 'tab' => $sec['tab'], 'item' => $sec['item'], 'fields' => array_values( array_diff( array_map( 'strval', array_keys( $result['changes'] ) ), $done['kept'] ) ) ] );
-		YSCartPageCache::site( '設定' );
+		YSCartPageCache::site( __( '設定|清快取', 'ys-mcp' ) );
 		return array_filter(
 			[
 				'section'  => $sec['key'],

@@ -448,17 +448,17 @@ final class YSMediaWriteTools {
 		$data  = self::media_data( $post->ID );
 		$usage = self::usage( $post->ID );
 		$rows  = [
-			[ 'label' => '永久刪除', 'value' => '#' . $post->ID . ' ' . $data['filename'] . '（' . $data['mime_type'] . '，' . size_format( (int) $data['filesize'] ) . '，' . count( $data['sizes'] ) . ' 個縮圖尺寸）', 'tone' => 'danger' ],
-			[ 'label' => '網址', 'value' => $data['url'] ],
-			[ 'label' => '當精選圖片的內容', 'value' => self::usage_text( $usage['featured'] ), 'tone' => [] !== $usage['featured'] ? 'warning' : 'normal' ],
-			[ 'label' => '內文用到的內容', 'value' => self::usage_text( $usage['content'] ), 'tone' => [] !== $usage['content'] ? 'warning' : 'normal' ],
+			[ 'label' => __( '永久刪除', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 檔名 3: 格式 4: 大小 5: 數量 */ __( '#%1$s %2$s（%3$s，%4$s，%5$s 個縮圖尺寸）', 'ys-mcp' ), $post->ID, $data['filename'], $data['mime_type'], size_format( (int) $data['filesize'] ), count( $data['sizes'] ) ), 'tone' => 'danger' ],
+			[ 'label' => __( '網址', 'ys-mcp' ), 'value' => $data['url'] ],
+			[ 'label' => __( '當精選圖片的內容', 'ys-mcp' ), 'value' => self::usage_text( $usage['featured'] ), 'tone' => [] !== $usage['featured'] ? 'warning' : 'normal' ],
+			[ 'label' => __( '內文用到的內容', 'ys-mcp' ), 'value' => self::usage_text( $usage['content'] ), 'tone' => [] !== $usage['content'] ? 'warning' : 'normal' ],
 		];
-		$warn  = [ '永久刪除無法復原，檔案與所有縮圖都會從伺服器刪掉。' ];
+		$warn  = [ __( '永久刪除無法復原，檔案與所有縮圖都會從伺服器刪掉。', 'ys-mcp' ) ];
 		if ( [] !== $usage['featured'] || [] !== $usage['content'] ) {
-			$warn[] = '還有內容在用這個檔案，刪除後會變成破圖。';
+			$warn[] = __( '還有內容在用這個檔案，刪除後會變成破圖。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '永久刪除媒體 #' . $post->ID . ' ' . mb_substr( (string) $data['filename'], 0, 80 ),
+			'summary'  => sprintf( /* translators: 1: 編號 2: 檔名 */ __( '永久刪除媒體 #%1$s %2$s', 'ys-mcp' ), $post->ID, mb_substr( (string) $data['filename'], 0, 80 ) ),
 			'rows'     => $rows,
 			'warnings' => $warn,
 		];
@@ -510,7 +510,7 @@ final class YSMediaWriteTools {
 		$map      = static fn( $rows ) => array_map(
 			static fn( $r ) => [
 				'id'     => (int) $r['ID'],
-				'title'  => YSPostTools::is_restricted_type( (string) $r['post_type'] ) ? '（不公開的內容）' : (string) $r['post_title'],
+				'title'  => YSPostTools::is_restricted_type( (string) $r['post_type'] ) ? __( '（不公開的內容）', 'ys-mcp' ) : (string) $r['post_title'],
 				'type'   => (string) $r['post_type'],
 				'status' => (string) $r['post_status'],
 			],
@@ -529,12 +529,12 @@ final class YSMediaWriteTools {
 	 */
 	private static function usage_text( array $rows ): string {
 		if ( [] === $rows ) {
-			return '（無）';
+			return __( '（無）', 'ys-mcp' );
 		}
 		$out = [];
 		foreach ( $rows as $row ) {
-			$out[] = '#' . $row['id'] . '「' . mb_substr( (string) $row['title'], 0, 40 ) . '」（' . $row['type'] . '）';
+			$out[] = sprintf( /* translators: 1: 編號 2: 標題 3: 類型 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), $row['id'], mb_substr( (string) $row['title'], 0, 40 ), $row['type'] );
 		}
-		return count( $rows ) . ' 篇' . ( count( $rows ) >= 20 ? '以上' : '' ) . '：' . implode( '、', $out );
+		return sprintf( count( $rows ) >= 20 ? /* translators: 1: 篇數 2: 名單 */ __( '%1$s 篇以上：%2$s', 'ys-mcp' ) : /* translators: 1: 篇數 2: 名單 */ __( '%1$s 篇：%2$s', 'ys-mcp' ), count( $rows ), implode( __( '、', 'ys-mcp' ), $out ) );
 	}
 }

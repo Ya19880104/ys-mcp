@@ -187,24 +187,26 @@ final class YSWooHelper {
 	 */
 	public static function html_violation( string $html ): ?string {
 		if ( 1 === preg_match( '/<\s*(script|style)\b/i', $html ) ) {
-			return '不能含 <script> 或 <style>';
+			return __( '不能含 <script> 或 <style>', 'ys-mcp' );
 		}
 		if ( 1 === preg_match( '/<[^>]*\son[a-z]+\s*=/i', $html ) ) {
-			return '不能含 on 開頭的事件屬性（例如 onclick、onerror）';
+			return __( '不能含 on 開頭的事件屬性（例如 onclick、onerror）', 'ys-mcp' );
 		}
 		if ( 1 === preg_match( '/j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i', $html ) ) {
-			return '不能含 javascript: 網址';
+			return __( '不能含 javascript: 網址', 'ys-mcp' );
 		}
 		if ( 1 === preg_match( '/[\x{E000}-\x{F8FF}]/u', $html ) ) {
-			return '不能含 Unicode 私用區字元';
+			return __( '不能含 Unicode 私用區字元', 'ys-mcp' );
 		}
 		if ( YSSecretMasker::holds_mask( $html ) ) {
-			return '不能寫回遮蔽字串';
+			return __( '不能寫回遮蔽字串', 'ys-mcp' );
 		}
 		// 0.3.0-beta.9：照 HTML 規格再掃一次（YSHtmlGuard：實體編碼的 javascript:、iframe、object、base、外站表單…）。
 		$found = \YangSheep\MCP\Security\YSHtmlGuard::scan_document( $html );
 		if ( [] !== $found ) {
-			return '有' . \YangSheep\MCP\Security\YSHtmlGuard::unsafe_label( $found ) . '（' . (string) $found[0]['what'] . ( count( $found ) > 1 ? '…共 ' . count( $found ) . ' 處' : '' ) . '）';
+			$label = \YangSheep\MCP\Security\YSHtmlGuard::unsafe_label( $found );
+			$what  = (string) $found[0]['what'];
+			return count( $found ) > 1 ? sprintf( /* translators: 1: 種類 2: 內容 3: 數量 */ __( '有%1$s（%2$s…共 %3$s 處）', 'ys-mcp' ), $label, $what, count( $found ) ) : sprintf( /* translators: 1: 種類 2: 內容 */ __( '有%1$s（%2$s）', 'ys-mcp' ), $label, $what );
 		}
 		return null;
 	}
@@ -231,15 +233,15 @@ final class YSWooHelper {
 	 */
 	public static function check_modified( string $expected, $actual ) {
 		if ( '' === $expected ) {
-			return new \WP_Error( 'ys_mcp_missing_lock', '缺少 expected_modified：請先用讀取工具取得 date_modified，原樣帶回來。' );
+			return new \WP_Error( 'ys_mcp_missing_lock', __( '缺少 expected_modified：請先用讀取工具取得 date_modified，原樣帶回來。', 'ys-mcp' ) );
 		}
 		$ts = strtotime( $expected );
 		if ( false === $ts ) {
-			return new \WP_Error( 'ys_mcp_bad_lock', 'expected_modified 不是日期：請原樣帶回讀取工具給的 date_modified。' );
+			return new \WP_Error( 'ys_mcp_bad_lock', __( 'expected_modified 不是日期：請原樣帶回讀取工具給的 date_modified。', 'ys-mcp' ) );
 		}
 		$now = $actual instanceof \WC_DateTime ? $actual->getTimestamp() : 0;
 		if ( abs( $now - $ts ) > 1 ) {
-			return new \WP_Error( 'content_changed', '資料在你讀取之後被改過了（目前修改時間 ' . ( self::date_out( $actual ) ?? '無' ) . '）。請重新讀取，確認最新內容後再改。' );
+			return new \WP_Error( 'content_changed', sprintf( /* translators: %s: 日期時間 */ __( '資料在你讀取之後被改過了（目前修改時間 %s）。請重新讀取，確認最新內容後再改。', 'ys-mcp' ), self::date_out( $actual ) ?? __( '無', 'ys-mcp' ) ) );
 		}
 		return true;
 	}

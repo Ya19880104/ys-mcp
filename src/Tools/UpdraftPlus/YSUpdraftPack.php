@@ -12,6 +12,7 @@
 
 namespace YangSheep\MCP\Tools\UpdraftPlus;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSAbstractPack;
 
@@ -118,11 +119,11 @@ final class YSUpdraftPack extends YSAbstractPack {
 		$remote  = YSUpdraftEnv::configured_storage();
 		$nocloud = ! empty( $input['nocloud'] );
 		return [
-			'summary' => '用 UpdraftPlus 備份一次資料庫' . ( $nocloud ? '（只存本機）' : '' ),
+			'summary' => $nocloud ? __( '用 UpdraftPlus 備份一次資料庫（只存本機）', 'ys-mcp' ) : __( '用 UpdraftPlus 備份一次資料庫', 'ys-mcp' ),
 			'rows'    => [
-				[ 'label' => '內容', 'value' => '只有資料庫（不含檔案）' ],
-				[ 'label' => '存到', 'value' => $nocloud || [] === $remote ? '只存本機' : '本機＋' . implode( '、', $remote ) ],
-				[ 'label' => '標籤', 'value' => 'YS MCP' . ( isset( $input['label'] ) && '' !== (string) $input['label'] ? '：' . (string) $input['label'] : '' ) ],
+				[ 'label' => __( '內容', 'ys-mcp' ), 'value' => __( '只有資料庫（不含檔案）', 'ys-mcp' ) ],
+				[ 'label' => __( '存到', 'ys-mcp' ), 'value' => $nocloud || [] === $remote ? __( '只存本機', 'ys-mcp' ) : sprintf( /* translators: %s: 遠端儲存的名稱 */ __( '本機＋%s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $remote ) ) ],
+				[ 'label' => YSAdminUi::pick( __( '標籤|備份', 'ys-mcp' ) ), 'value' => 'YS MCP' . ( isset( $input['label'] ) && '' !== (string) $input['label'] ? '：' . (string) $input['label'] : '' ) ],
 			],
 			'warnings' => [],
 		];

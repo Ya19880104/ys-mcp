@@ -66,34 +66,34 @@ final class YSPostImportMedia {
 	public static function static_url_error( string $url ): string {
 		$url = trim( $url );
 		if ( strlen( $url ) > 2048 ) {
-			return '網址太長。';
+			return __( '網址太長。', 'ys-mcp' );
 		}
 		$parts = wp_parse_url( $url );
 		if ( ! is_array( $parts ) || empty( $parts['host'] ) || empty( $parts['scheme'] ) ) {
-			return '不是完整的網址（要有 https:// 與主機）。';
+			return __( '不是完整的網址（要有 https:// 與主機）。', 'ys-mcp' );
 		}
 		$scheme = strtolower( (string) $parts['scheme'] );
 		if ( ! in_array( $scheme, [ 'http', 'https' ], true ) ) {
-			return '只能從 http 或 https 下載。';
+			return __( '只能從 http 或 https 下載。', 'ys-mcp' );
 		}
 		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
-			return '網址不能帶帳號密碼。';
+			return __( '網址不能帶帳號密碼。', 'ys-mcp' );
 		}
 		$port = isset( $parts['port'] ) ? (int) $parts['port'] : ( 'https' === $scheme ? 443 : 80 );
 		if ( ! in_array( $port, YSMediaUploader::ALLOWED_PORTS, true ) ) {
-			return '只能從標準網頁埠（80、443）下載。';
+			return __( '只能從標準網頁埠（80、443）下載。', 'ys-mcp' );
 		}
 		$host = strtolower( trim( (string) $parts['host'], '[]' ) );
 		if ( self::is_own_host( $host ) ) {
 			return '';
 		}
 		if ( in_array( $host, YSMediaUploader::BLOCKED_HOSTS, true ) ) {
-			return '只收公開網路上的網址（內部網路與雲端 metadata 位址一律拒絕）。';
+			return __( '只收公開網路上的網址（內部網路與雲端 metadata 位址一律拒絕）。', 'ys-mcp' );
 		}
 		if ( filter_var( $host, FILTER_VALIDATE_IP ) ) {
-			return YSMediaUploader::is_blocked_ip( $host ) ? '只收公開網路上的網址（內部網路與保留位址一律拒絕）。' : '';
+			return YSMediaUploader::is_blocked_ip( $host ) ? __( '只收公開網路上的網址（內部網路與保留位址一律拒絕）。', 'ys-mcp' ) : '';
 		}
-		return YSMediaUploader::is_plausible_public_hostname( $host ) ? '' : '只收公開網路上的網址（「' . mb_substr( $host, 0, 60 ) . '」不像公開網域）。';
+		return YSMediaUploader::is_plausible_public_hostname( $host ) ? '' : sprintf( /* translators: %s: 主機 */ __( '只收公開網路上的網址（「%s」不像公開網域）。', 'ys-mcp' ), mb_substr( $host, 0, 60 ) );
 	}
 
 	/**

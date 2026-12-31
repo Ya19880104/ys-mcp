@@ -51,8 +51,8 @@ final class YSOAuthAudit {
 		$message = (string) ( $context['message'] ?? '' );
 		$client  = isset( $context['client'] ) && is_array( $context['client'] ) ? $context['client'] : null;
 		if ( $client ) {
-			$name    = '' !== (string) $client['client_name'] ? (string) $client['client_name'] : '未命名客戶端';
-			$message = trim( $message . '（客戶端：' . mb_substr( $name, 0, 60 ) . '，' . (string) $client['client_id'] . '）' );
+			$name    = '' !== (string) $client['client_name'] ? (string) $client['client_name'] : __( '未命名客戶端', 'ys-mcp' );
+			$message = trim( sprintf( /* translators: 1: 說明 2: 客戶端名稱 3: client_id */ __( '%1$s（客戶端：%2$s，%3$s）', 'ys-mcp' ), $message, mb_substr( $name, 0, 60 ), (string) $client['client_id'] ) );
 		}
 		YSAuditRepository::record(
 			[

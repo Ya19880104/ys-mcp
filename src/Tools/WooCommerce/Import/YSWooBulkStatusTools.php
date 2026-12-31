@@ -14,6 +14,7 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSPermission;
 use YangSheep\MCP\Tools\WooCommerce\YSWooPermission;
@@ -26,7 +27,7 @@ final class YSWooBulkStatusTools {
 
 	public const STATUSES = [ 'publish', 'draft', 'pending', 'private', 'trash' ];
 
-	/** 狀態的中文。 */
+	/** 狀態的中文（給 AI 的訊息用；核准單用 status_label()）。 */
 	private const LABELS = [
 		'publish' => '上架',
 		'draft'   => '草稿',
@@ -35,6 +36,23 @@ final class YSWooBulkStatusTools {
 		'trash'   => '垃圾桶',
 		'future'  => '排程',
 	];
+
+	/**
+	 * 核准單上的狀態名稱；不認得的原樣回（1.8.0）。
+	 *
+	 * @param string $status 狀態代碼。
+	 */
+	private static function status_label( string $status ): string {
+		return match ( $status ) {
+			'publish' => YSAdminUi::pick( __( '上架|狀態', 'ys-mcp' ) ),
+			'draft'   => __( '草稿', 'ys-mcp' ),
+			'pending' => __( '待審', 'ys-mcp' ),
+			'private' => __( '私人', 'ys-mcp' ),
+			'trash'   => __( '垃圾桶', 'ys-mcp' ),
+			'future'  => __( '排程', 'ys-mcp' ),
+			default   => $status,
+		};
+	}
 
 	/**
 	 * 工具定義。
@@ -175,28 +193,28 @@ final class YSWooBulkStatusTools {
 		$rows    = [];
 		foreach ( array_slice( $changes, 0, 55 ) as $it ) {
 			$rows[] = [
-				'label' => mb_substr( '#' . $it['id'] . '「' . $it['name'] . '」' . ( '' !== $it['sku'] ? ' ' . $it['sku'] : '' ), 0, 80 ),
-				'value' => ( self::LABELS[ $it['before'] ] ?? $it['before'] ) . ' → ' . self::LABELS[ $status ],
+				'label' => mb_substr( sprintf( /* translators: 1: ID 2: 名稱 3: 內容 */ __( '#%1$s「%2$s」%3$s', 'ys-mcp' ), $it['id'], $it['name'], '' !== $it['sku'] ? ' ' . $it['sku'] : '' ), 0, 80 ),
+				'value' => self::status_label( $it['before'] ) . ' → ' . self::status_label( $status ),
 				'tone'  => in_array( $status, [ 'publish', 'trash' ], true ) || 'publish' === $it['before'] ? 'warning' : 'normal',
 			];
 		}
 		if ( count( $changes ) > 55 ) {
-			$rows[] = [ 'label' => '其他', 'value' => '還有 ' . ( count( $changes ) - 55 ) . ' 個商品沒有列出。' ];
+			$rows[] = [ 'label' => __( '其他', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '還有 %s 個商品沒有列出。', 'ys-mcp' ), count( $changes ) - 55 ) ];
 		}
 		$warnings = [];
 		$same     = count( $plan['items'] ) - count( $changes );
 		if ( $same > 0 ) {
-			$warnings[] = "{$same} 個商品已經是「" . self::LABELS[ $status ] . '」，略過。';
+			$warnings[] = sprintf( /* translators: 1: 數量 2: 狀態 */ __( '%1$s 個商品已經是「%2$s」，略過。', 'ys-mcp' ), $same, self::status_label( $status ) );
 		}
 		if ( 'trash' === $status ) {
-			$warnings[] = '移到垃圾桶的商品前台看不到、不能購買；可以在後台還原。';
+			$warnings[] = __( '移到垃圾桶的商品前台看不到、不能購買；可以在後台還原。', 'ys-mcp' );
 		}
 		$down = count( array_filter( $changes, static fn( array $it ): bool => 'publish' === $it['before'] ) );
 		if ( $down > 0 && 'publish' !== $status ) {
-			$warnings[] = "{$down} 個上架中的商品會下架。";
+			$warnings[] = sprintf( /* translators: %s: 數量 */ __( '%s 個上架中的商品會下架。', 'ys-mcp' ), $down );
 		}
 		return [
-			'summary'  => count( $changes ) . ' 個商品改成「' . self::LABELS[ $status ] . '」。',
+			'summary'  => sprintf( /* translators: 1: 數量 2: 狀態 */ __( '%1$s 個商品改成「%2$s」。', 'ys-mcp' ), count( $changes ), self::status_label( $status ) ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];

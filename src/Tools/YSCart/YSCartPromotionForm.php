@@ -32,9 +32,9 @@ final class YSCartPromotionForm {
 		}
 		foreach ( self::rows( $out['meta'] ) as $row => $cells ) {
 			[ $base, $index ] = explode( '[', rtrim( (string) $row, ']' ) );
-			$title            = self::row_title( $base, (int) $index, self::row_name( $base, array_column( $cells, 'value', 'cell' ), array_column( $cells, null, 'cell' ) ) );
+			$title            = self::row_title( $base, (int) $index, self::row_name( $base, array_column( $cells, 'value', 'cell' ), array_column( $cells, null, 'cell' ), true ), true );
 			foreach ( $cells as $name => $m ) {
-				$out['meta'][ $name ]['label'] = $title . '的' . self::cell_label( $form, (string) $name );
+				$out['meta'][ $name ]['label'] = $title . '的' . self::cell_label( $form, (string) $name ); // 記中文原文；核准單上的由 shown() 換語言。
 			}
 		}
 		$sample = $form->sample();
@@ -42,6 +42,45 @@ final class YSCartPromotionForm {
 			$out['new'][ $re ] = [ 'label' => self::cell_label( $sample, $m['name'] ) ] + self::tidy( $rule, $m['name'], $m );
 		}
 		return $out;
+	}
+
+	/**
+	 * 核准單上的欄位名稱（1.8.0）：parts() 記的是中文原文，我們自己取的名稱（第 1 條規則「滿 $500」的…）換成目前畫面的語言；後台表單上讀來的照原樣。
+	 *
+	 * @param string               $kind 種類。
+	 * @param array<string, mixed> $memo { fields, new }。
+	 * @return array<string, mixed>
+	 */
+	public static function shown( string $kind, array $memo ): array {
+		foreach ( array_keys( array_intersect_key( $memo['fields'], (array) ( YSCartPromotionMap::rule( $kind )['titles'] ?? [] ) ) ) as $name ) {
+			$memo['fields'][ $name ]['label'] = YSCartPromotionTexts::of( (string) $memo['fields'][ $name ]['label'] );
+		}
+		foreach ( self::rows( $memo['fields'] ) as $row => $cells ) {
+			[ $base, $index ] = explode( '[', rtrim( (string) $row, ']' ) );
+			$values           = array_column( $cells, 'value', 'cell' );
+			$about            = array_column( $cells, null, 'cell' );
+			$plain            = self::row_title( $base, (int) $index, self::row_name( $base, $values, $about, true ), true ) . '的';
+			$title            = self::row_title( $base, (int) $index, self::row_name( $base, $values, $about ) );
+			foreach ( $cells as $name => $m ) {
+				if ( 0 === strpos( (string) $m['label'], $plain ) ) {
+					$memo['fields'][ $name ]['label'] = sprintf( /* translators: 1: 哪一列 2: 欄位名稱 */ __( '%1$s的%2$s', 'ys-mcp' ), $title, self::shown_cell( (string) $name, substr( (string) $m['label'], strlen( $plain ) ) ) );
+				}
+			}
+		}
+		foreach ( (array) $memo['new'] as $re => $m ) {
+			$memo['new'][ $re ]['label'] = self::shown_cell( (string) $m['name'], (string) $m['label'] );
+		}
+		return $memo;
+	}
+
+	/**
+	 * 列裡那一格在核准單上的名稱：我們自己取的才換語言。
+	 *
+	 * @param string $name  欄位名。
+	 * @param string $label 名稱。
+	 */
+	private static function shown_cell( string $name, string $label ): string {
+		return '' !== YSCartPromotionMap::cell_title( $name ) ? YSCartPromotionTexts::of( $label ) : $label;
 	}
 
 	/**
@@ -66,10 +105,12 @@ final class YSCartPromotionForm {
 	 * @param string   $base  列的前綴。
 	 * @param int|null $index 第幾列（從 0 起）；null＝新的一列。
 	 * @param string   $name  這一列的名稱。
+	 * @param bool     $plain 1.8.0：true＝一律用中文原文（記下來、之後要拿來比對的）。
 	 */
-	public static function row_title( string $base, ?int $index, string $name ): string {
-		[ $one, $new ] = YSCartPromotionMap::ROWS[ $base ];
-		return ( null === $index ? $new : sprintf( $one, $index + 1 ) ) . ( '' !== $name ? "「{$name}」" : '' );
+	public static function row_title( string $base, ?int $index, string $name, bool $plain = false ): string {
+		[ $one, $new ] = ( $plain ? YSCartPromotionMap::ROWS : YSCartPromotionMap::row_labels() )[ $base ];
+		$title         = null === $index ? $new : sprintf( $one, $index + 1 );
+		return '' === $name ? $title : sprintf( $plain ? '%1$s「%2$s」' : /* translators: 1: 第幾列 2: 那一列的名稱 */ __( '%1$s「%2$s」', 'ys-mcp' ), $title, $name );
 	}
 
 	/**
@@ -78,27 +119,37 @@ final class YSCartPromotionForm {
 	 * @param string                              $base   列的前綴。
 	 * @param array<string, mixed>                $values 那一列的值（[threshold_amount] => 1000）。
 	 * @param array<string, array<string, mixed>> $cells  那一列的欄位說明。
+	 * @param bool                                $plain  1.8.0：true＝一律用中文原文（記下來、之後要拿來比對的）。
 	 */
-	public static function row_name( string $base, array $values, array $cells ): string {
+	public static function row_name( string $base, array $values, array $cells, bool $plain = false ): string {
+		$say  = $plain ? [ '滿 %s', '滿 %s 件', '買 %1$s 送 %2$s', '第 %s 件', '%1$s（%2$s）', '、' ] : [
+			/* translators: %s: 金額 */ __( '滿 %s', 'ys-mcp' ),
+			/* translators: %s: 幾件 */ __( '滿 %s 件', 'ys-mcp' ),
+			/* translators: 1: 買幾件 2: 送幾件 */ __( '買 %1$s 送 %2$s', 'ys-mcp' ),
+			/* translators: %s: 第幾件 */ __( '第 %s 件', 'ys-mcp' ),
+			/* translators: 1: 商品 2: 規格 */ __( '%1$s（%2$s）', 'ys-mcp' ),
+			__( '、', 'ys-mcp' ),
+		];
 		$get  = static fn( string $cell ): string => YSCartForm::scalar( is_array( $values[ $cell ] ?? null ) ? '' : ( $values[ $cell ] ?? '' ) );
 		$name = '';
 		if ( 'rules' === $base ) {
-			$name = (float) $get( '[threshold_amount]' ) > 0 ? '滿 ' . YSCartPromotionText::money( $get( '[threshold_amount]' ) ) : ( (int) $get( '[threshold_qty]' ) > 0 ? '滿 ' . $get( '[threshold_qty]' ) . ' 件' : '' );
+			$name = (float) $get( '[threshold_amount]' ) > 0 ? sprintf( $say[0], YSCartPromotionText::money( $get( '[threshold_amount]' ) ) ) : ( (int) $get( '[threshold_qty]' ) > 0 ? sprintf( $say[1], $get( '[threshold_qty]' ) ) : '' );
 		} elseif ( 'bxgy_rules' === $base ) {
-			$name = (int) $get( '[threshold_qty]' ) > 0 && (int) $get( '[gift_qty]' ) > 0 ? '買 ' . $get( '[threshold_qty]' ) . ' 送 ' . $get( '[gift_qty]' ) : '';
+			$name = (int) $get( '[threshold_qty]' ) > 0 && (int) $get( '[gift_qty]' ) > 0 ? sprintf( $say[2], $get( '[threshold_qty]' ), $get( '[gift_qty]' ) ) : '';
 		} elseif ( 'nth_tiers' === $base ) {
-			$name = (int) $get( '[nth]' ) > 0 ? '第 ' . $get( '[nth]' ) . ' 件' : '';
+			$name = (int) $get( '[nth]' ) > 0 ? sprintf( $say[3], $get( '[nth]' ) ) : '';
 		} elseif ( 'cross_groups' === $base ) {
 			$all = [];
 			foreach ( [ '[category_ids][]', '[product_ids][]' ] as $cell ) {
-				$all = array_merge( $all, [] === (array) ( $values[ $cell ] ?? [] ) ? [] : [ YSCartSettingsFields::text( $cells[ $cell ] ?? [], (array) $values[ $cell ] ) ] );
+				$all = array_merge( $all, [] === (array) ( $values[ $cell ] ?? [] ) ? [] : [ YSCartSettingsFields::text( $cells[ $cell ] ?? [], (array) $values[ $cell ], $plain ) ] );
 			}
-			$name = implode( '、', $all );
+			$name = implode( $say[5], $all );
 		} elseif ( 'addon_items' === $base && (int) $get( '[product_id]' ) > 0 ) {
 			$id   = $get( '[product_id]' );
 			$size = $get( '[variant_id]' );
 			$size = (int) $size > 0 ? (string) ( YSCartIdNames::of( 'variant', [ $size ] )[ $size ] ?? '' ) : '';
-			$name = (string) ( YSCartIdNames::of( 'product', [ $id ] )[ $id ] ?? '#' . $id ) . ( '' !== $size ? "（{$size}）" : '' );
+			$name = (string) ( YSCartIdNames::of( 'product', [ $id ] )[ $id ] ?? '#' . $id );
+			$name = '' !== $size ? sprintf( $say[4], $name, $size ) : $name;
 		}
 		return mb_strlen( $name ) > self::MAX_NAME ? mb_substr( $name, 0, self::MAX_NAME ) . '…' : $name;
 	}

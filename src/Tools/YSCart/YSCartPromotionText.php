@@ -9,6 +9,8 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Admin\YSAdminUi;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSCartPromotionText {
@@ -32,6 +34,23 @@ final class YSCartPromotionText {
 	private const MONEY = [ 'money', 'set_price', 'unit_price' ];
 
 	/**
+	 * WORDS 換成目前畫面的語言（1.8.0）。
+	 *
+	 * @return array<string, string>
+	 */
+	private static function words(): array {
+		return [
+			'set_price'  => /* translators: %s: 金額 */ __( '組合售價 %s', 'ys-mcp' ),
+			'unit_price' => YSAdminUi::pick( /* translators: %s: 金額 */ __( '售價 %s|單獨一行', 'ys-mcp' ) ),
+			'times'      => /* translators: %s: 幾倍 */ __( '%s 倍', 'ys-mcp' ),
+			'days'       => /* translators: %s: 幾天 */ __( '%s 天', 'ys-mcp' ),
+			'months'     => /* translators: %s: 幾個月 */ __( '%s 個月', 'ys-mcp' ),
+			'years'      => /* translators: %s: 幾年 */ __( '%s 年', 'ys-mcp' ),
+			'day'        => /* translators: %s: 每月幾號 */ __( '%s 號', 'ys-mcp' ),
+		] + self::WORDS;
+	}
+
+	/**
 	 * 一個值。空的回空字串。
 	 *
 	 * @param string               $kind  種類。
@@ -42,7 +61,7 @@ final class YSCartPromotionText {
 	 */
 	public static function value( string $kind, string $name, array $m, $value, callable $now ): string {
 		if ( 'checkbox' === ( $m['kind'] ?? '' ) ) {
-			return self::is_on( $value ) ? '開' : '關';
+			return self::is_on( $value ) ? __( '開', 'ys-mcp' ) : __( '關', 'ys-mcp' );
 		}
 		$how = YSCartPromotionMap::format( $kind, $name, $now );
 		if ( YSCartIdNames::has( $how ) ) {
@@ -51,7 +70,7 @@ final class YSCartPromotionText {
 		}
 		$text = YSCartSettingsFields::text( $m, $value );
 		if ( '' !== $how && is_numeric( $text ) ) {
-			return sprintf( self::WORDS[ $how ], in_array( $how, self::MONEY, true ) ? self::money( $text ) : self::number( $text ) );
+			return sprintf( self::words()[ $how ], in_array( $how, self::MONEY, true ) ? self::money( $text ) : self::number( $text ) );
 		}
 		return in_array( $m['input'] ?? '', [ 'date', 'datetime-local' ], true ) ? self::time( $text ) : $text;
 	}
@@ -85,7 +104,17 @@ final class YSCartPromotionText {
 			return YSCartSettingsCard::change( [ 'kind' => 'text' ], $from, $to );
 		}
 		// 寫出來一樣、值卻不同（兩個選項同名）：把代號也寫出來，不能當成沒有變。
-		return 'checkbox' === ( $m['kind'] ?? '' ) || [] === (array) ( $m['names'] ?? [] ) || YSCartForm::same_value( $old, $new ) ? '' : "{$from}（" . YSCartForm::scalar( $old ) . "） → {$to}（" . YSCartForm::scalar( $new ) . '）';
+		return 'checkbox' === ( $m['kind'] ?? '' ) || [] === (array) ( $m['names'] ?? [] ) || YSCartForm::same_value( $old, $new ) ? '' : self::with_code( $from, $old ) . ' → ' . self::with_code( $to, $new );
+	}
+
+	/**
+	 * 選項名稱後面加代號。
+	 *
+	 * @param string $text  名稱。
+	 * @param mixed  $value 代號。
+	 */
+	private static function with_code( string $text, $value ): string {
+		return sprintf( /* translators: 1: 選項的名稱 2: 代號 */ __( '%1$s（%2$s）', 'ys-mcp' ), $text, YSCartForm::scalar( $value ) );
 	}
 
 	/**
@@ -150,7 +179,11 @@ final class YSCartPromotionText {
 				continue;
 			}
 			$label      = (string) ( $known[ $id ] ?? ( $found[ $id ] ?? '' ) );
-			$out[ $id ] = '' !== $label ? $label . '（#' . $id . '）' : '#' . $id . ( null === $found || isset( $found[ $id ] ) ? '' : '（找不到這一筆）' );
+			if ( '' !== $label ) {
+				$out[ $id ] = self::with_code( $label, '#' . $id );
+				continue;
+			}
+			$out[ $id ] = null === $found || isset( $found[ $id ] ) ? '#' . $id : sprintf( /* translators: %s: 編號 */ __( '#%s（找不到這一筆）', 'ys-mcp' ), $id );
 		}
 		return $out;
 	}

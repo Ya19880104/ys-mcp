@@ -232,8 +232,8 @@ final class YSCartImportSheet {
 			$row['options'] = array_filter( $row['attribute'], static fn( string $v ): bool => '' !== $v );
 			$row['is_var']  = '' !== $row['parent'] || '' !== (string) ( $row['variant']['variant_id'] ?? '' ) || '' !== (string) ( $row['variant']['sku'] ?? '' ) || ( ! $has_parent && [] !== $row['options'] );
 			unset( $row['product']['parent'], $row['product']['product_id'], $row['attribute'] );
-			$hint->look( '分類', (string) ( $p['category_ids'] ?? '' ) );
-			$hint->look( '圖庫', (string) ( $p['gallery'] ?? '' ) );
+			$hint->look( YSCartImportColumns::product_name( 'category_ids' ), (string) ( $p['category_ids'] ?? '' ) );
+			$hint->look( YSCartImportColumns::product_name( 'gallery' ), (string) ( $p['gallery'] ?? '' ) );
 			foreach ( $row['is_var'] ? [] : $row['options'] as $name => $list ) {
 				$hint->look( (string) $name, $list, true );
 			}
@@ -282,7 +282,7 @@ final class YSCartImportSheet {
 			$key = $row['is_var'] && '' !== $row['title'] ? 't' . $row['title'] : 'l' . $row['line'];
 		}
 		if ( 'sku' === $match_by && '' !== $row['id'] ) {
-			$this->warnings[] = 'match_by 是 sku，用貨號對商品，檔案裡的商品 ID 沒有用到。';
+			$this->warnings[] = __( 'match_by 是 sku，用貨號對商品，檔案裡的商品 ID 沒有用到。', 'ys-mcp' );
 		}
 		$this->open( $key, $row['line'], $match_by, $row['id'], $own ? '' : $row['sku'] );
 		if ( '' !== $sku ) {
@@ -290,7 +290,7 @@ final class YSCartImportSheet {
 		}
 		if ( ! $row['is_var'] ) {
 			if ( '' !== (string) ( $row['variant']['cost_price'] ?? '' ) ) {
-				$this->warnings[] = '沒有規格的商品，成本要到後台改，檔案裡的成本沒有匯入。';
+				$this->warnings[] = __( '沒有規格的商品，成本要到後台改，檔案裡的成本沒有匯入。', 'ys-mcp' );
 			}
 			$this->product( $key, $row['product'], $row['line'] );
 			foreach ( $row['options'] as $name => $list ) {
@@ -299,7 +299,7 @@ final class YSCartImportSheet {
 			return;
 		}
 		if ( $own ) {
-			$this->items[ $key ]['errors']['own'] = "「{$row['title']}」有好幾列、每一列的貨號都不同，看起來是同一件商品的不同規格。請加一欄「父商品」，每一列都填這件商品自己的貨號，再把那一欄對到 parent。";
+			$this->items[ $key ]['errors']['own'] = sprintf( /* translators: %s: 商品名稱；parent 是欄位代號 */ __( '「%s」有好幾列、每一列的貨號都不同，看起來是同一件商品的不同規格。請加一欄「父商品」，每一列都填這件商品自己的貨號，再把那一欄對到 parent。', 'ys-mcp' ), $row['title'] );
 		}
 		$mine = array_intersect_key( $row['product'], array_flip( YSCartImportColumns::ROW_OF_VARIANT ) );
 		$this->product( $key, array_diff_key( $row['product'], $mine, $own ? [ 'sku' => 1 ] : [] ), $row['line'] );
@@ -361,7 +361,7 @@ final class YSCartImportSheet {
 			'sku'  => $sku,
 		] + self::ITEM;
 		if ( 'id' === $by && '' !== $id && ( null === $n || $n <= 0 ) ) {
-			$this->items[ $key ]['errors']['id'] = "商品 ID「{$id}」看不懂，要是數字。要新增商品請把 ID 留空白。";
+			$this->items[ $key ]['errors']['id'] = sprintf( /* translators: %s: 那一格的內容 */ __( '商品 ID「%s」看不懂，要是數字。要新增商品請把 ID 留空白。', 'ys-mcp' ), $id );
 		}
 	}
 
@@ -403,7 +403,7 @@ final class YSCartImportSheet {
 		$n    = '' === $id ? 0 : YSImportCell::int( $id );
 		unset( $cells['variant_id'] );
 		if ( null === $n || $n < 0 ) {
-			$item['errors'][] = "第 {$line} 行：規格 ID「{$id}」看不懂，要是數字。";
+			$item['errors'][] = sprintf( /* translators: 1: 行號 2: 那一格的內容 */ __( '第 %1$s 行：規格 ID「%2$s」看不懂，要是數字。', 'ys-mcp' ), $line, $id );
 		}
 		$item['variants'][] = [
 			'line'  => $line,

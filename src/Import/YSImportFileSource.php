@@ -50,7 +50,7 @@ final class YSImportFileSource {
 	 * @param int                  $rows  幾列。
 	 */
 	public static function rows_label( array $about, int $rows ): string {
-		return isset( $about['sheet'] ) ? "Excel {$rows} 列，工作表「{$about['sheet']}」、第 {$about['header_row']} 列是欄名" : "CSV {$rows} 列";
+		return isset( $about['sheet'] ) ? sprintf( /* translators: 1: 列數 2: 工作表名稱 3: 列號 */ __( 'Excel %1$s 列，工作表「%2$s」、第 %3$s 列是欄名', 'ys-mcp' ), $rows, $about['sheet'], $about['header_row'] ) : sprintf( /* translators: %s: 列數 */ __( 'CSV %s 列', 'ys-mcp' ), $rows );
 	}
 
 	/**
@@ -62,8 +62,8 @@ final class YSImportFileSource {
 		$id = (int) ( $input['attachment_id'] ?? 0 );
 		if ( $id > 0 ) {
 			$name = basename( (string) get_attached_file( $id ) );
-			return ( '' === $name ? '' : "「{$name}」（" ) . "媒體庫 #{$id}" . ( '' === $name ? '' : '）' );
+			return '' === $name ? sprintf( /* translators: %s: ID */ __( '媒體庫 #%s', 'ys-mcp' ), $id ) : sprintf( /* translators: 1: 檔名 2: ID */ __( '「%1$s」（媒體庫 #%2$s）', 'ys-mcp' ), $name, $id );
 		}
-		return '網址 ' . mb_substr( (string) preg_replace( '/[?#].*$/', '', (string) ( $input['url'] ?? '' ) ), 0, 160 );
+		return sprintf( /* translators: %s: 網址 */ __( '網址 %s', 'ys-mcp' ), mb_substr( (string) preg_replace( '/[?#].*$/', '', (string) ( $input['url'] ?? '' ) ), 0, 160 ) );
 	}
 }

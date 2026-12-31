@@ -16,6 +16,7 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Import\YSImportFileJob;
 use YangSheep\MCP\Import\YSImportFileLoop;
@@ -174,33 +175,38 @@ final class YSWooImportFileTools {
 		}
 		$m    = $a['match'];
 		$bad  = self::invalid( $a );
-		$head = $a['loaded']['total'] > self::PREVIEW_ROWS ? '先檢查的 ' . self::PREVIEW_ROWS . ' 個裡' : '';
+		$part = $a['loaded']['total'] > self::PREVIEW_ROWS;
 		$todo = $m['counts']['create'] + $m['counts']['update'];
-		if ( 0 === $todo || ( '' === $head && $todo === $bad ) ) {
+		if ( 0 === $todo || ( ! $part && $todo === $bad ) ) {
 			$why = YSWooImportTools::error_text( $a['plan']['rows'] );
 			return new \WP_Error( 'ys_mcp_import_nothing', "檔案裡沒有要寫的，沒有開核准單：略過 {$m['counts']['skip']} 個、對不到或重複 {$m['counts']['error']} 個、不合格 {$bad} 個。{$why}", [ YSApprovalPreview::NO_TICKET => true ] );
 		}
 		$rows = [
-			[ 'label' => '檔案', 'value' => self::source_label( $input ) . '：' . $a['loaded']['total'] . ' 個商品（' . self::rows_label( $a['loaded'] ) . '）' ],
-			[ 'label' => '比對結果（整個檔案）', 'value' => "建立 {$m['counts']['create']}、更新 {$m['counts']['update']}、略過 {$m['counts']['skip']}、對不到或重複 {$m['counts']['error']}", 'tone' => $m['counts']['error'] > 0 ? 'warning' : 'normal' ],
-			[ 'label' => '會上架或改到已上架的商品', 'value' => (string) $m['live'], 'tone' => $m['live'] > 0 ? 'warning' : 'normal' ],
+			[ 'label' => YSAdminUi::pick( __( '檔案|匯入', 'ys-mcp' ) ), 'value' => sprintf( /* translators: 1: 檔名 2: 數量 3: 列數 */ __( '%1$s：%2$s 個商品（%3$s）', 'ys-mcp' ), self::source_label( $input ), $a['loaded']['total'], self::rows_label( $a['loaded'] ) ) ],
+			[ 'label' => __( '比對結果（整個檔案）', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 數量 2: 數量 3: 數量 4: 數量 */ __( '建立 %1$s、更新 %2$s、略過 %3$s、對不到或重複 %4$s', 'ys-mcp' ), $m['counts']['create'], $m['counts']['update'], $m['counts']['skip'], $m['counts']['error'] ), 'tone' => $m['counts']['error'] > 0 ? 'warning' : 'normal' ],
+			[ 'label' => __( '會上架或改到已上架的商品', 'ys-mcp' ), 'value' => (string) $m['live'], 'tone' => $m['live'] > 0 ? 'warning' : 'normal' ],
 		];
 		if ( $bad > 0 ) {
-			$rows[] = [ 'label' => '不合格（不會寫）', 'value' => "{$head}有 {$bad} 個，原因在下面那幾列。", 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '不合格（不會寫）', 'ys-mcp' ), 'value' => $part ? sprintf( /* translators: 1: 檢查的數量 2: 不合格的數量 */ __( '先檢查的 %1$s 個裡有 %2$s 個，原因在下面那幾列。', 'ys-mcp' ), self::PREVIEW_ROWS, $bad ) : sprintf( /* translators: %s: 數量 */ __( '有 %s 個，原因在下面那幾列。', 'ys-mcp' ), $bad ), 'tone' => 'warning' ];
 		}
 		$rows = array_merge( $rows, YSWooImportTools::price_rule_row( $input ) );
 		foreach ( array_slice( $a['plan']['rows'], 0, 40 ) as $p ) {
 			$rows[] = YSWooImportTools::approval_row( $p );
 		}
 		if ( $a['loaded']['total'] > self::PREVIEW_ROWS ) {
-			$rows[] = [ 'label' => '其餘的列', 'value' => '其餘 ' . ( $a['loaded']['total'] - self::PREVIEW_ROWS ) . ' 個商品在背景執行時逐列檢查；不合格的略過，做完後可以請 AI 列出來。' ];
+			$rows[] = [ 'label' => __( '其餘的列', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '其餘 %s 個商品在背景執行時逐列檢查；不合格的略過，做完後可以請 AI 列出來。', 'ys-mcp' ), $a['loaded']['total'] - self::PREVIEW_ROWS ) ];
 		}
-		$warnings = array_merge( $a['loaded']['notes'] ?? [], array_slice( $a['loaded']['warnings'], 0, 10 ) );
+		$summary = [ sprintf( /* translators: 1: 檔案格式 2: 總數 3: 數量 4: 數量 5: 數量 */ __( '從 %1$s 匯入 %2$s 個商品：建立 %3$s、更新 %4$s、略過 %5$s', 'ys-mcp' ), isset( $a['loaded']['sheet'] ) ? 'Excel' : 'CSV', $a['loaded']['total'], $m['counts']['create'], $m['counts']['update'], $m['counts']['skip'] ) ];
+		if ( $bad > 0 ) {
+			$summary[] = $part ? sprintf( /* translators: 1: 檢查的數量 2: 不合格的數量 */ __( '先檢查的 %1$s 個裡有 %2$s 個不合格，不會寫', 'ys-mcp' ), self::PREVIEW_ROWS, $bad ) : sprintf( /* translators: %s: 數量 */ __( '有 %s 個不合格，不會寫', 'ys-mcp' ), $bad );
+		}
+		$summary[] = sprintf( /* translators: %s: 數量 */ __( '其中 %s 個會上架或改到已上架的商品。背景執行。', 'ys-mcp' ), $m['live'] );
+		$warnings  = array_merge( $a['loaded']['notes'] ?? [], array_slice( $a['loaded']['warnings'], 0, 10 ) );
 		if ( [] !== $a['loaded']['columns']['ignored'] ) {
-			$warnings[] = '不認得、會略過的欄：' . implode( '、', array_slice( $a['loaded']['columns']['ignored'], 0, 20 ) ) . '。';
+			$warnings[] = sprintf( /* translators: %s: 清單 */ __( '不認得、會略過的欄：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_slice( $a['loaded']['columns']['ignored'], 0, 20 ) ) );
 		}
 		return [
-			'summary'  => '從 ' . ( isset( $a['loaded']['sheet'] ) ? 'Excel' : 'CSV' ) . ' 匯入 ' . $a['loaded']['total'] . " 個商品：建立 {$m['counts']['create']}、更新 {$m['counts']['update']}、略過 {$m['counts']['skip']}" . ( $bad > 0 ? "；{$head}有 {$bad} 個不合格，不會寫" : '' ) . "；其中 {$m['live']} 個會上架或改到已上架的商品。背景執行。",
+			'summary'  => implode( __( '；', 'ys-mcp' ), $summary ),
 			'rows'     => array_slice( $rows, 0, 60 ),
 			'warnings' => array_slice( $warnings, 0, 20 ),
 			// 伺服器端紀錄（不顯示）：整個檔案每列的比對指紋，背景逐列執行時再比（YSWooImportApproval）。
@@ -238,16 +244,12 @@ final class YSWooImportFileTools {
 		$skus  = [];
 		$rows  = [];
 		$dups  = YSWooImportPlanner::match_only( array_column( $loaded['items'], 'row' ), $opts );
+		$lines = array_column( $loaded['items'], 'line' );
 		foreach ( $loaded['items'] as $i => $it ) {
 			$error = (string) $it['error'];
-			$dup   = (string) ( $dups['errors'][ $i ] ?? '' );
-			if ( '' === $error && ( false !== strpos( $dup, '跟第 ' ) || false !== strpos( $dup, '出現不只一次' ) ) ) {
+			if ( '' === $error && isset( $dups['dup'][ $i ] ) ) {
 				// 整個檔案裡重複的比對值或 SKU（每列在背景各自規劃，這裡先標出來）：列索引換成檔案行號。
-				$error = (string) preg_replace_callback(
-					'/跟第 (\d+) 列/u',
-					static fn( array $m ): string => '跟第 ' . (int) ( $loaded['items'][ (int) $m[1] - 1 ]['line'] ?? 0 ) . ' 行',
-					$dup
-				);
+				$error = YSWooImportPlanner::dup_text( $dups['dup'][ $i ], $lines );
 			}
 			$item = [
 				'line'   => (int) $it['line'],
@@ -351,8 +353,8 @@ final class YSWooImportFileTools {
 	 */
 	private static function rows_label( array $loaded ): string {
 		return isset( $loaded['sheet'] )
-			? "Excel {$loaded['csv_rows']} 列，工作表「{$loaded['sheet']}」、第 {$loaded['header_row']} 列是欄名"
-			: "CSV {$loaded['csv_rows']} 列";
+			? sprintf( /* translators: 1: 列號 2: 內容 3: 列號 */ __( 'Excel %1$s 列，工作表「%2$s」、第 %3$s 列是欄名', 'ys-mcp' ), $loaded['csv_rows'], $loaded['sheet'], $loaded['header_row'] )
+			: sprintf( /* translators: %s: 列號 */ __( 'CSV %s 列', 'ys-mcp' ), $loaded['csv_rows'] );
 	}
 
 	/**
@@ -454,10 +456,10 @@ final class YSWooImportFileTools {
 	 */
 	private static function source_label( array $input ): string {
 		if ( (int) ( $input['attachment_id'] ?? 0 ) > 0 ) {
-			return '附件 #' . (int) $input['attachment_id'];
+			return sprintf( /* translators: %s: ID */ __( '附件 #%s', 'ys-mcp' ), (int) $input['attachment_id'] );
 		}
 		$url = (string) ( $input['url'] ?? '' );
-		return '網址 ' . mb_substr( (string) preg_replace( '/[?#].*$/', '', $url ), 0, 120 );
+		return sprintf( /* translators: %s: 內容 */ __( '網址 %s', 'ys-mcp' ), mb_substr( (string) preg_replace( '/[?#].*$/', '', $url ), 0, 120 ) );
 	}
 
 	/**

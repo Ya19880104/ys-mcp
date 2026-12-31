@@ -231,7 +231,7 @@ final class YSCacheFields {
 	 */
 	private static function layer_title( array $layer ): string {
 		$name = YSCacheCatalog::FIELDS[ YSCacheCatalog::LAYER . 'provider' ]['names'][ $layer['provider'] ?? '' ][1] ?? (string) ( $layer['provider'] ?? '' );
-		return $name . ( '' !== (string) ( $layer['hostname'] ?? '' ) ? '，' . $layer['hostname'] : '' );
+		return $name . ( '' !== (string) ( $layer['hostname'] ?? '' ) ? __( '，', 'ys-mcp' ) . $layer['hostname'] : '' );
 	}
 
 	/**
@@ -254,15 +254,15 @@ final class YSCacheFields {
 			'keep'  => self::keeps( $name ),
 		] + array_intersect_key( $def, array_flip( [ 'why', 'unit', 'step' ] ) );
 		if ( isset( $one['part'] ) ) {
-			$m['label'] = $label . '：' . $one['part'];
+			$m['label'] = sprintf( /* translators: 1: 名稱 2: 哪一類頁面 */ __( '%1$s：%2$s', 'ys-mcp' ), $label, $one['part'] );
 		} elseif ( isset( $def['under'] ) ) {
-			$m['label'] = YSCacheEnv::term( YSCacheCatalog::TABS[ $def['tab'] ] ) . '：' . $label;
+			$m['label'] = sprintf( /* translators: 1: 後台分頁 2: 名稱 */ __( '%1$s：%2$s', 'ys-mcp' ), YSCacheEnv::term( YSCacheCatalog::TABS[ $def['tab'] ] ), $label );
 		}
 		if ( isset( $one['layer'] ) ) {
 			$layer      = $one['layer'];
 			$key        = 'global_key' === self::auth_type( $layer ) ? 'cloudflare-global' : (string) ( $layer['provider'] ?? '' );
 			$label      = isset( $def['secret'], YSCacheCatalog::KEY_LABELS[ $key ] ) ? YSCacheEnv::term( YSCacheCatalog::KEY_LABELS[ $key ] ) : $label;
-			$m['label'] = 'CDN 第 ' . $one['at'] . ' 層（' . self::layer_title( $layer ) . '）：' . $label;
+			$m['label'] = sprintf( /* translators: 1: 第幾層 2: 哪一家、哪個網域 3: 名稱 */ __( 'CDN 第 %1$d 層（%2$s）：%3$s', 'ys-mcp' ), $one['at'], self::layer_title( $layer ), $label );
 		}
 		if ( isset( $one['config'] ) ) {
 			return [
@@ -403,7 +403,7 @@ final class YSCacheFields {
 		}
 		$hours   = intdiv( $seconds, 3600 );
 		$minutes = intdiv( $seconds % 3600, 60 );
-		return trim( ( $hours > 0 ? $hours . ' 小時' : '' ) . ( $minutes > 0 ? ' ' . $minutes . ' 分鐘' : '' ) );
+		return trim( ( $hours > 0 ? sprintf( /* translators: %d: 幾小時 */ __( '%d 小時', 'ys-mcp' ), $hours ) : '' ) . ' ' . ( $minutes > 0 ? sprintf( /* translators: %d: 幾分鐘 */ __( '%d 分鐘', 'ys-mcp' ), $minutes ) : '' ) );
 	}
 
 	/**

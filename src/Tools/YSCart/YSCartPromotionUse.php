@@ -13,6 +13,8 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Admin\YSAdminUi;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSCartPromotionUse {
@@ -172,10 +174,10 @@ final class YSCartPromotionUse {
 		$read  = self::reader( [], [], $fields, [] );
 		$none  = static fn( string ...$names ): bool => [] === array_filter( array_map( static fn( string $name ): array => (array) $read( "apply_{$name}_ids[]" ), $names ) );
 		$needs = [
-			'products'   => [ '商品', [ 'product', 'variant' ] ],
-			'categories' => [ '分類', [ 'category' ] ],
-			'brands'     => [ '品牌', [ 'brand' ] ],
-			'mixed'      => [ '商品或分類', [ 'product', 'variant', 'category', 'brand' ] ],
+			'products'   => [ YSAdminUi::pick( __( '商品|沒有選的', 'ys-mcp' ) ), [ 'product', 'variant' ] ],
+			'categories' => [ YSAdminUi::pick( __( '分類|沒有選的', 'ys-mcp' ) ), [ 'category' ] ],
+			'brands'     => [ YSAdminUi::pick( __( '品牌|沒有選的', 'ys-mcp' ) ), [ 'brand' ] ],
+			'mixed'      => [ YSAdminUi::pick( __( '商品或分類|沒有選的', 'ys-mcp' ) ), [ 'product', 'variant', 'category', 'brand' ] ],
 		][ YSCartForm::scalar( $read( 'apply_scope' ) ) ] ?? null;
 		return null !== $needs && 'cross_category' !== $read( 'type' ) && $none( ...$needs[1] ) ? $needs[0] : '';
 	}

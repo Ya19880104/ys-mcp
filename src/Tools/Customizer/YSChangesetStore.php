@@ -309,9 +309,9 @@ final class YSChangesetStore {
 	 * @param array{agent_id: int, agent: string, user_id: int, user: string} $person people() 的 created_by。
 	 */
 	public static function person_text( array $person ): string {
-		$agent = $person['agent_id'] > 0 ? '代理「' . ( '' !== $person['agent'] ? $person['agent'] : '（已刪除）' ) . '」#' . $person['agent_id'] : '不是代理建的';
-		$user  = $person['user_id'] > 0 ? '帳號 ' . ( '' !== $person['user'] ? $person['user'] : '（已刪除）' ) . ' #' . $person['user_id'] : '沒有帳號';
-		return $agent . '，' . $user;
+		$agent = $person['agent_id'] > 0 ? sprintf( /* translators: 1: 代理名稱 2: 代理 ID */ __( '代理「%1$s」#%2$s', 'ys-mcp' ), '' !== $person['agent'] ? $person['agent'] : __( '（已刪除）', 'ys-mcp' ), $person['agent_id'] ) : __( '不是代理建的', 'ys-mcp' );
+		$user  = $person['user_id'] > 0 ? sprintf( /* translators: 1: 帳號名稱 2: 帳號 ID */ __( '帳號 %1$s #%2$s', 'ys-mcp' ), '' !== $person['user'] ? $person['user'] : __( '（已刪除）', 'ys-mcp' ), $person['user_id'] ) : __( '沒有帳號', 'ys-mcp' );
+		return $agent . __( '，', 'ys-mcp' ) . $user;
 	}
 
 	/**

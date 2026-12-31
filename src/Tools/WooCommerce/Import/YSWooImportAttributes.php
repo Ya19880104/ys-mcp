@@ -33,7 +33,7 @@ final class YSWooImportAttributes {
 	 */
 	public static function plan( array $attrs, bool $create, array &$errors, array &$creates ): array {
 		if ( count( $attrs ) > self::MAX_ATTRIBUTES ) {
-			$errors[] = 'attributes 最多 ' . self::MAX_ATTRIBUTES . ' 個。';
+			$errors[] = sprintf( /* translators: %s: 上限 */ __( 'attributes 最多 %s 個。', 'ys-mcp' ), self::MAX_ATTRIBUTES );
 			return [];
 		}
 		$list = [];
@@ -41,7 +41,7 @@ final class YSWooImportAttributes {
 		foreach ( array_values( $attrs ) as $i => $a ) {
 			$label = "attributes[{$i}]";
 			if ( ! is_array( $a ) || ! is_string( $a['name'] ?? null ) || '' === trim( (string) $a['name'] ) ) {
-				$errors[] = "{$label}：要有 name。";
+				$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s：要有 name。', 'ys-mcp' ), $label );
 				continue;
 			}
 			$name    = trim( wp_strip_all_tags( (string) $a['name'] ) );
@@ -60,21 +60,21 @@ final class YSWooImportAttributes {
 				continue;
 			}
 			if ( null === $options || [] === $options || count( $options ) > self::MAX_OPTIONS ) {
-				$errors[] = "{$label}（{$name}）：options 要是 1～" . self::MAX_OPTIONS . ' 個選項。';
+				$errors[] = sprintf( /* translators: 1: 位置 2: 欄位 3: 上限 */ __( '%1$s（%2$s）：options 要是 1～%3$s 個選項。', 'ys-mcp' ), $label, $name, self::MAX_OPTIONS );
 				continue;
 			}
 			$taxonomy = self::global_taxonomy( $name, $a['global'] ?? null );
 			if ( is_wp_error( $taxonomy ) ) {
-				$errors[] = "{$label}：" . $taxonomy->get_error_message();
+				$errors[] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $label, $taxonomy->get_error_message() );
 				continue;
 			}
 			$key = '' !== $taxonomy ? $taxonomy : sanitize_title( $name );
 			if ( '' === $key || mb_strlen( $name ) > 200 ) {
-				$errors[] = "{$label}：屬性名稱不能用（清理後是空的或超過 200 字）。";
+				$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s：屬性名稱不能用（清理後是空的或超過 200 字）。', 'ys-mcp' ), $label );
 				continue;
 			}
 			if ( isset( $seen[ $key ] ) ) {
-				$errors[] = "{$label}：屬性 {$name} 重複。";
+				$errors[] = sprintf( /* translators: 1: 位置 2: 欄位 */ __( '%1$s：屬性 %2$s 重複。', 'ys-mcp' ), $label, $name );
 				continue;
 			}
 			$seen[ $key ] = true;
@@ -95,10 +95,10 @@ final class YSWooImportAttributes {
 				}
 				$planned = YSWooImportTerms::plan( $taxonomy, $raw, $create );
 				foreach ( $planned['errors'] as $e ) {
-					$errors[] = "{$label}（{$item['name']}）：{$e}";
+					$errors[] = sprintf( /* translators: 1: 位置 2: 名稱 3: 原因 */ __( '%1$s（%2$s）：%3$s', 'ys-mcp' ), $label, $item['name'], $e );
 				}
 				foreach ( $planned['create'] as $c ) {
-					$creates[] = $item['name'] . '：' . $c;
+					$creates[] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $item['name'], $c );
 				}
 				foreach ( $planned['ids'] as $tid ) {
 					$tname                                = YSWooImportTerms::name( $taxonomy, $tid );
@@ -114,7 +114,7 @@ final class YSWooImportAttributes {
 				foreach ( $options as $o ) {
 					$text = is_scalar( $o ) ? sanitize_text_field( (string) $o ) : '';
 					if ( '' === $text || false !== strpos( $text, '|' ) || mb_strlen( $text ) > 200 ) {
-						$errors[] = "{$label}（{$name}）：選項要是文字、不能有 |、最多 200 字。";
+						$errors[] = sprintf( /* translators: 1: 位置 2: 欄位 */ __( '%1$s（%2$s）：選項要是文字、不能有 |、最多 200 字。', 'ys-mcp' ), $label, $name );
 						continue;
 					}
 					$item['options'][]                         = $text;
@@ -197,21 +197,21 @@ final class YSWooImportAttributes {
 	 */
 	public static function values( $map, array $list, string $label, bool $allow_any, array &$errors ): array {
 		if ( ! is_array( $map ) ) {
-			$errors[] = "{$label} 要是 { 屬性名稱: 值 }。";
+			$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s 要是 { 屬性名稱: 值 }。', 'ys-mcp' ), $label );
 			return [];
 		}
 		$out = [];
 		foreach ( $map as $name => $value ) {
 			$i = self::find( $list, (string) $name );
 			if ( null === $i ) {
-				$errors[] = "{$label}：商品沒有屬性「" . mb_substr( (string) $name, 0, 60 ) . '」（屬性：' . implode( '、', array_map( static fn( array $a ): string => (string) $a['name'], $list ) ) . '）。';
+				$errors[] = sprintf( /* translators: 1: 位置 2: 名稱 3: 清單 */ __( '%1$s：商品沒有屬性「%2$s」（屬性：%3$s）。', 'ys-mcp' ), $label, mb_substr( (string) $name, 0, 60 ), implode( __( '、', 'ys-mcp' ), array_map( static fn( array $a ): string => (string) $a['name'], $list ) ) );
 				continue;
 			}
 			$item  = $list[ $i ];
 			$value = is_scalar( $value ) ? trim( (string) $value ) : '';
 			if ( '' === $value ) {
 				if ( ! $allow_any ) {
-					$errors[] = "{$label}：{$item['name']} 要給值。";
+					$errors[] = sprintf( /* translators: 1: 位置 2: 名稱 */ __( '%1$s：%2$s 要給值。', 'ys-mcp' ), $label, $item['name'] );
 					continue;
 				}
 				$out[ $item['key'] ] = '';
@@ -219,7 +219,7 @@ final class YSWooImportAttributes {
 			}
 			$hit = $item['norms'][ YSWooImportTerms::norm( $value ) ] ?? ( $item['norms'][ $value ] ?? null );
 			if ( null === $hit ) {
-				$errors[] = "{$label}：{$item['name']} 沒有選項「" . mb_substr( $value, 0, 60 ) . '」（選項：' . implode( '、', array_slice( array_values( array_unique( $item['norms'] ) ), 0, 20 ) ) . '）。';
+				$errors[] = sprintf( /* translators: 1: 位置 2: 名稱 3: 內容 4: 清單 */ __( '%1$s：%2$s 沒有選項「%3$s」（選項：%4$s）。', 'ys-mcp' ), $label, $item['name'], mb_substr( $value, 0, 60 ), implode( __( '、', 'ys-mcp' ), array_slice( array_values( array_unique( $item['norms'] ) ), 0, 20 ) ) );
 				continue;
 			}
 			$out[ $item['key'] ] = $hit;
@@ -310,7 +310,7 @@ final class YSWooImportAttributes {
 	private static function global_taxonomy( string $name, $global ) {
 		if ( 0 === strpos( $name, 'pa_' ) ) {
 			if ( ! taxonomy_exists( $name ) ) {
-				return new \WP_Error( 'ys_mcp_import_attribute', "站上沒有全域屬性 {$name}（不會自動建立，請先到 商品 → 屬性 新增）。" );
+				return new \WP_Error( 'ys_mcp_import_attribute', sprintf( /* translators: %s: 欄位 */ __( '站上沒有全域屬性 %s（不會自動建立，請先到 商品 → 屬性 新增）。', 'ys-mcp' ), $name ) );
 			}
 			return $name;
 		}
@@ -327,7 +327,7 @@ final class YSWooImportAttributes {
 				}
 			}
 		}
-		return new \WP_Error( 'ys_mcp_import_attribute', "站上沒有全域屬性「{$name}」（不會自動建立；請先到 商品 → 屬性 新增，或拿掉 global 當自訂屬性）。" );
+		return new \WP_Error( 'ys_mcp_import_attribute', sprintf( /* translators: %s: 欄位 */ __( '站上沒有全域屬性「%s」（不會自動建立；請先到 商品 → 屬性 新增，或拿掉 global 當自訂屬性）。', 'ys-mcp' ), $name ) );
 	}
 
 	/**

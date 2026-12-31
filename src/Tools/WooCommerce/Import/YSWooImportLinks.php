@@ -55,7 +55,7 @@ final class YSWooImportLinks {
 			'deferred' => [],
 		];
 		if ( ! is_array( $refs ) || count( $refs ) > self::MAX_REFS ) {
-			$errors[] = "{$field} 要是 SKU（或 id:商品ID）的陣列，最多 " . self::MAX_REFS . ' 個。';
+			$errors[] = sprintf( /* translators: 1: 欄位 2: 上限 */ __( '%1$s 要是 SKU（或 id:商品ID）的陣列，最多 %2$s 個。', 'ys-mcp' ), $field, self::MAX_REFS );
 			return $out;
 		}
 		$missing = [];
@@ -67,7 +67,7 @@ final class YSWooImportLinks {
 			$id = self::resolve( $ref );
 			if ( $id > 0 ) {
 				if ( 'grouped_skus' === $field && 'product_variation' === get_post_type( $id ) ) {
-					$errors[] = "grouped_skus：{$ref} 是變體，組合商品的子商品要是商品本身。";
+					$errors[] = sprintf( /* translators: %s: 內容 */ __( 'grouped_skus：%s 是變體，組合商品的子商品要是商品本身。', 'ys-mcp' ), $ref );
 					continue;
 				}
 				$out['ids'][] = $id;
@@ -80,7 +80,7 @@ final class YSWooImportLinks {
 			$missing[] = $ref;
 		}
 		if ( [] !== $missing ) {
-			$warnings[] = "{$field}：找不到 " . implode( '、', array_slice( $missing, 0, 10 ) ) . ( count( $missing ) > 10 ? '…' : '' ) . '，略過。';
+			$warnings[] = sprintf( /* translators: 1: 欄位 2: 清單 3: 數量 */ __( '%1$s：找不到 %2$s%3$s，略過。', 'ys-mcp' ), $field, implode( __( '、', 'ys-mcp' ), array_slice( $missing, 0, 10 ) ), count( $missing ) > 10 ? '…' : '' );
 		}
 		$out['ids']      = array_values( array_unique( $out['ids'] ) );
 		$out['deferred'] = array_values( array_unique( $out['deferred'] ) );

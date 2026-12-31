@@ -121,12 +121,12 @@ final class YSModuleOptionTools {
 		foreach ( $plan['rows'] as $row ) {
 			$rows[] = [
 				'label' => YSModuleOptionPatch::label( $row['path'] ),
-				'value' => self::show( self::mask_leaf( $row['path'], $row['before'] ) ) . ' → ' . ( 'delete' === $row['action'] ? '（刪除這個鍵）' : self::show( self::mask_leaf( $row['path'], $row['after'] ) ) ),
+				'value' => self::show( self::mask_leaf( $row['path'], $row['before'] ) ) . ' → ' . ( 'delete' === $row['action'] ? __( '（刪除這個鍵）', 'ys-mcp' ) : self::show( self::mask_leaf( $row['path'], $row['after'] ) ) ),
 				'tone'  => 'delete' === $row['action'] ? 'danger' : ( 'add' === $row['action'] ? 'warning' : 'normal' ),
 			];
 		}
 		return [
-			'summary'  => '修改模組 ' . $plan['module'] . ' 的設定「' . $plan['option'] . '」：' . count( $rows ) . ' 個欄位',
+			'summary'  => sprintf( /* translators: 1: 模組 2: 設定名稱 3: 欄位數 */ __( '修改模組 %1$s 的設定「%2$s」：%3$s 個欄位', 'ys-mcp' ), $plan['module'], $plan['option'], count( $rows ) ),
 			'rows'     => $rows,
 			'warnings' => $plan['warnings'],
 		];
@@ -264,7 +264,7 @@ final class YSModuleOptionTools {
 		$warnings = [];
 		foreach ( $result['rows'] as $row ) {
 			if ( 'set' !== $row['action'] ) {
-				$warnings[] = YSModuleOptionPatch::label( $row['path'] ) . '：' . ( 'add' === $row['action'] ? '新增鍵（模組的設定格式允許）' : '刪除鍵（模組的設定格式允許）' );
+				$warnings[] = sprintf( 'add' === $row['action'] ? /* translators: %s: 設定的路徑 */ __( '%s：新增鍵（模組的設定格式允許）', 'ys-mcp' ) : /* translators: %s: 設定的路徑 */ __( '%s：刪除鍵（模組的設定格式允許）', 'ys-mcp' ), YSModuleOptionPatch::label( $row['path'] ) );
 			}
 		}
 		return [
@@ -379,7 +379,7 @@ final class YSModuleOptionTools {
 	 */
 	private static function show( $value ): string {
 		if ( null === $value ) {
-			return '（無）';
+			return __( '（無）', 'ys-mcp' );
 		}
 		if ( is_bool( $value ) ) {
 			return $value ? 'true' : 'false';

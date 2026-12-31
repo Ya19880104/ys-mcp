@@ -138,10 +138,10 @@ final class YSOpenFieldList {
 			] + $row;
 		}
 		if ( count( $list ) > self::MAX ) {
-			return new \WP_Error( 'ys_mcp_open_fields_full', '全站最多開放 ' . self::MAX . ' 個欄位，這次沒有存；請先關掉用不到的。' );
+			return new \WP_Error( 'ys_mcp_open_fields_full', sprintf( /* translators: %s: 上限 */ __( '全站最多開放 %s 個欄位，這次沒有存；請先關掉用不到的。', 'ys-mcp' ), self::MAX ) );
 		}
 		if ( ! YSSettings::set( self::SETTING, array_values( $list ) ) ) {
-			return new \WP_Error( 'ys_mcp_open_fields_save', '寫不進設定表，這次沒有存；請再按一次儲存，還是不行就看資料庫的錯誤紀錄。' );
+			return new \WP_Error( 'ys_mcp_open_fields_save', __( '寫不進設定表，這次沒有存；請再按一次儲存，還是不行就看資料庫的錯誤紀錄。', 'ys-mcp' ) );
 		}
 		return true;
 	}

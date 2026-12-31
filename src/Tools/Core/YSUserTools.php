@@ -464,14 +464,14 @@ final class YSUserTools {
 		$object = get_role( $role );
 		$names  = wp_roles()->get_names();
 		return [
-			'summary'  => '建立使用者 ' . mb_substr( YSPostTools::str_arg( $input, 'username' ), 0, 60 ) . '（' . ( $names[ $role ] ?? $role ) . '）',
+			'summary'  => sprintf( /* translators: 1: 帳號 2: 角色 */ __( '建立使用者 %1$s（%2$s）', 'ys-mcp' ), mb_substr( YSPostTools::str_arg( $input, 'username' ), 0, 60 ), ( $names[ $role ] ?? $role ) ),
 			'rows'     => [
-				[ 'label' => '帳號', 'value' => YSPostTools::str_arg( $input, 'username' ) ],
+				[ 'label' => \YangSheep\MCP\Admin\YSAdminUi::pick( __( '帳號|登入名稱', 'ys-mcp' ) ), 'value' => YSPostTools::str_arg( $input, 'username' ) ],
 				[ 'label' => 'email', 'value' => YSPostTools::str_arg( $input, 'email' ) ],
-				[ 'label' => '角色', 'value' => $role . '（' . translate_user_role( (string) ( $names[ $role ] ?? $role ) ) . '，' . ( $object instanceof \WP_Role ? count( self::granted( (array) $object->capabilities ) ) : 0 ) . ' 項能力）', 'tone' => 'warning' ],
-				[ 'label' => '寄設定密碼信', 'value' => ( is_array( $input ) && false === ( $input['send_email'] ?? true ) ) ? '不寄' : '寄' ],
+				[ 'label' => __( '角色', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 角色代稱 2: 角色名稱 3: 數量 */ __( '%1$s（%2$s，%3$s 項能力）', 'ys-mcp' ), $role, translate_user_role( (string) ( $names[ $role ] ?? $role ) ), $object instanceof \WP_Role ? count( self::granted( (array) $object->capabilities ) ) : 0 ), 'tone' => 'warning' ],
+				[ 'label' => __( '寄設定密碼信', 'ys-mcp' ), 'value' => ( is_array( $input ) && false === ( $input['send_email'] ?? true ) ) ? __( '不寄', 'ys-mcp' ) : __( '寄', 'ys-mcp' ) ],
 			],
-			'warnings' => [ '核准後會建立一個可以登入網站的帳號。' ],
+			'warnings' => [ __( '核准後會建立一個可以登入網站的帳號。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -546,10 +546,10 @@ final class YSUserTools {
 		}
 		$role = YSPostTools::str_arg( $input, 'role' );
 		return [
-			'summary'  => '把 ' . $user->user_login . ' 的角色改成 ' . $role,
+			'summary'  => sprintf( /* translators: 1: 帳號 2: 角色 */ __( '把 %1$s 的角色改成 %2$s', 'ys-mcp' ), $user->user_login, $role ),
 			'rows'     => [
-				[ 'label' => '使用者', 'value' => '#' . (int) $user->ID . ' ' . $user->user_login . '（' . $user->display_name . '）' ],
-				[ 'label' => '角色', 'value' => implode( '、', (array) $user->roles ) . ' → ' . $role, 'tone' => 'warning' ],
+				[ 'label' => __( '使用者', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 帳號 3: 顯示名稱 */ __( '#%1$s %2$s（%3$s）', 'ys-mcp' ), (int) $user->ID, $user->user_login, $user->display_name ) ],
+				[ 'label' => __( '角色', 'ys-mcp' ), 'value' => implode( __( '、', 'ys-mcp' ), (array) $user->roles ) . ' → ' . $role, 'tone' => 'warning' ],
 			],
 			'warnings' => [],
 		];
@@ -606,12 +606,12 @@ final class YSUserTools {
 			return $user;
 		}
 		return [
-			'summary'  => '寄重設密碼信給 ' . $user->user_login,
+			'summary'  => sprintf( /* translators: %s: 帳號 */ __( '寄重設密碼信給 %s', 'ys-mcp' ), $user->user_login ),
 			'rows'     => [
-				[ 'label' => '使用者', 'value' => '#' . (int) $user->ID . ' ' . $user->user_login . '（' . implode( '、', (array) $user->roles ) . '）' ],
-				[ 'label' => '寄到', 'value' => self::mask_email( (string) $user->user_email ) ],
+				[ 'label' => __( '使用者', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 帳號 3: 角色 */ __( '#%1$s %2$s（%3$s）', 'ys-mcp' ), (int) $user->ID, $user->user_login, implode( __( '、', 'ys-mcp' ), (array) $user->roles ) ) ],
+				[ 'label' => __( '寄到', 'ys-mcp' ), 'value' => self::mask_email( (string) $user->user_email ) ],
 			],
-			'warnings' => [ '信裡的連結可以重設對方的密碼；確認是對方要求的再核准。' ],
+			'warnings' => [ __( '信裡的連結可以重設對方的密碼；確認是對方要求的再核准。', 'ys-mcp' ) ],
 		];
 	}
 

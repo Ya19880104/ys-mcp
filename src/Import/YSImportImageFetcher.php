@@ -48,21 +48,21 @@ final class YSImportImageFetcher {
 	public static function literal_ok( string $url ) {
 		$url = trim( $url );
 		if ( '' === $url || strlen( $url ) > 2048 || preg_match( '/[\x00-\x20\x7f\\\\]/', $url ) ) {
-			return new \WP_Error( 'ys_mcp_import_bad_image_url', '圖片網址不正確（空白、太長或有不能用的字元）。' );
+			return new \WP_Error( 'ys_mcp_import_bad_image_url', __( '圖片網址不正確（空白、太長或有不能用的字元）。', 'ys-mcp' ) );
 		}
 		$parts = wp_parse_url( $url );
 		if ( ! is_array( $parts ) ) {
-			return new \WP_Error( 'ys_mcp_import_bad_image_url', '圖片網址不是完整的網址。' );
+			return new \WP_Error( 'ys_mcp_import_bad_image_url', __( '圖片網址不是完整的網址。', 'ys-mcp' ) );
 		}
 		$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
 		if ( ! in_array( $scheme, [ 'http', 'https' ], true ) || empty( $parts['host'] ) ) {
-			return new \WP_Error( 'ys_mcp_import_bad_image_url', '圖片網址要是 http:// 或 https:// 開頭的完整網址。' );
+			return new \WP_Error( 'ys_mcp_import_bad_image_url', __( '圖片網址要是 http:// 或 https:// 開頭的完整網址。', 'ys-mcp' ) );
 		}
 		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
-			return new \WP_Error( 'ys_mcp_import_bad_image_url', '圖片網址不能帶帳號密碼。' );
+			return new \WP_Error( 'ys_mcp_import_bad_image_url', __( '圖片網址不能帶帳號密碼。', 'ys-mcp' ) );
 		}
 		if ( isset( $parts['port'] ) && ! in_array( (int) $parts['port'], YSMediaUploader::ALLOWED_PORTS, true ) ) {
-			return new \WP_Error( 'ys_mcp_import_bad_image_url', '圖片網址只能用標準埠（80、443）。' );
+			return new \WP_Error( 'ys_mcp_import_bad_image_url', __( '圖片網址只能用標準埠（80、443）。', 'ys-mcp' ) );
 		}
 		return true;
 	}

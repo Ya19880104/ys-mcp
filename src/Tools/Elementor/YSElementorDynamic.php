@@ -1033,9 +1033,9 @@ final class YSElementorDynamic {
 	 */
 	public static function preview_line( string $control, $one ): string {
 		if ( null === $one ) {
-			return $control . '：移除動態標籤（改回控制項原本的值）';
+			return sprintf( /* translators: %s: 控制項 */ __( '%s：移除動態標籤（改回控制項原本的值）', 'ys-mcp' ), $control );
 		}
 		$settings = (array) ( $one['settings'] ?? [] );
-		return $control . ' → 動態標籤 ' . (string) ( $one['tag'] ?? '' ) . ( [] !== $settings ? ' ' . (string) wp_json_encode( $settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) : '' );
+		return sprintf( /* translators: 1: 控制項 2: 標籤 */ __( '%1$s → 動態標籤 %2$s', 'ys-mcp' ), $control, (string) ( $one['tag'] ?? '' ) . ( [] !== $settings ? ' ' . (string) wp_json_encode( $settings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) : '' ) );
 	}
 }

@@ -4,6 +4,7 @@
  *
  * 只寫核准的人從「原來的值 → 新的值」看不出來的後果：顧客會看到什麼、會不會真的收錢、會不會自動寄信或作廢發票。
  * 沒有列在這裡的欄位不另外說（不寫「請確認內容」這種沒有資訊的話），核准單會附 YS CART 自己寫在欄位旁邊的說明。
+ * 1.8.0：這裡加一句或改一句，YSCartSettingsImpactTexts 也要跟著改（翻譯用）。
  *
  * @package YangSheep\MCP\Tools\YSCart
  */
@@ -294,15 +295,16 @@ final class YSCartSettingsImpact {
 				if ( null === $m || 1 !== preg_match( $field, (string) $name ) || YSCartSettingsFields::same( $m, $expected[ $name ] ?? null, $value ) || ! self::hit( $when, $value, $expected[ $name ] ?? null ) ) {
 					continue;
 				}
+				$m        = YSCartSettingsTexts::field( $key, (string) $name, $m );
 				$labels[] = $m['label'];
 				$shown    = YSCartSettingsFields::text( $m, $value );
 			}
 			if ( [] !== $labels ) {
 				$out[] = strtr(
-					$text,
+					YSCartSettingsImpactTexts::of( $text ),
 					[
-						'{label}' => implode( '、', $labels ),
-						'{what}'  => implode( '、', array_map( static fn( $x ) => (string) preg_replace( '/^啟用於?\s*(?=\S)/u', '', $x ), $labels ) ),
+						'{label}' => implode( __( '、', 'ys-mcp' ), $labels ),
+						'{what}'  => implode( __( '、', 'ys-mcp' ), array_map( static fn( $x ) => (string) preg_replace( '/^啟用於?\s*(?=\S)/u', '', $x ), $labels ) ),
 						'{new}'   => $shown,
 					]
 				);

@@ -99,19 +99,19 @@ final class YSSheetWorkbook {
 	 * @throws YSSheetException 沒有這張工作表。
 	 */
 	public function pick( string $name, YSSheetNotes $notes ): array {
-		$names = implode( '、', array_map( static fn( array $s ): string => '「' . $s['name'] . '」', array_slice( $this->sheets, 0, 30 ) ) );
+		$names = implode( __( '、', 'ys-mcp' ), array_map( static fn( array $s ): string => sprintf( __( '「%s」', 'ys-mcp' ), $s['name'] ), array_slice( $this->sheets, 0, 30 ) ) );
 		if ( '' === trim( $name ) ) {
 			$shown = array_values( array_filter( $this->sheets, static fn( array $s ): bool => ! $s['hidden'] ) );
 			$sheet = $shown[0] ?? $this->sheets[0];
 			if ( count( $this->sheets ) > 1 ) {
-				$notes->say( '這個檔案有 ' . count( $this->sheets ) . " 張工作表（{$names}），沒有指定 sheet，用的是「{$sheet['name']}」。" );
+				$notes->say( sprintf( /* translators: 1: 數量 2: 工作表清單 3: 工作表名稱 */ __( '這個檔案有 %1$s 張工作表（%2$s），沒有指定 sheet，用的是「%3$s」。', 'ys-mcp' ), count( $this->sheets ), $names, $sheet['name'] ) );
 			}
 			return $sheet;
 		}
 		foreach ( $this->sheets as $sheet ) {
 			if ( mb_strtolower( trim( $sheet['name'] ) ) === mb_strtolower( trim( $name ) ) ) {
 				if ( $sheet['hidden'] ) {
-					$notes->say( "「{$sheet['name']}」是隱藏的工作表。" );
+					$notes->say( sprintf( /* translators: %s: 工作表名稱 */ __( '「%s」是隱藏的工作表。', 'ys-mcp' ), $sheet['name'] ) );
 				}
 				return $sheet;
 			}

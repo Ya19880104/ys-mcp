@@ -34,6 +34,7 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Security\YSHtmlGuard;
 use YangSheep\MCP\Tools\YSPermission;
 
@@ -192,8 +193,8 @@ final class YSCartTabTools {
 		$kept_new = array_values( array_filter( $plan['rows'], static fn( $r ) => isset( $before[ $r['key'] ] ) ) );
 		if ( array_column( $kept_old, 'key' ) !== array_column( $kept_new, 'key' ) ) {
 			$rows[] = [
-				'label' => '順序',
-				'value' => implode( '、', array_map( [ self::class, 'row_label' ], $plan['current'] ) ) . ' → ' . implode( '、', array_map( [ self::class, 'row_label' ], $plan['rows'] ) ),
+				'label' => __( '順序', 'ys-mcp' ),
+				'value' => implode( __( '、', 'ys-mcp' ), array_map( [ self::class, 'row_label' ], $plan['current'] ) ) . ' → ' . implode( __( '、', 'ys-mcp' ), array_map( [ self::class, 'row_label' ], $plan['rows'] ) ),
 				'tone'  => 'warning',
 			];
 			++$changed;
@@ -202,11 +203,11 @@ final class YSCartTabTools {
 			$now = self::row_text( self::show_global_row( $row, $names, false ) );
 			if ( ! isset( $before[ $row['key'] ] ) ) {
 				$rows[] = [
-					'label' => '新增',
+					'label' => __( '新增', 'ys-mcp' ),
 					'value' => $now . self::content_hint( $row['content'] ),
 					'tone'  => 'warning',
 				];
-				$src = array_merge( $src, self::source_rows( '新增「' . (string) $row['title'] . '」', (string) $row['content'] ) );
+				$src = array_merge( $src, self::source_rows( sprintf( /* translators: %s: 頁籤名稱 */ __( '新增「%s」', 'ys-mcp' ), (string) $row['title'] ), (string) $row['content'] ) );
 				++$changed;
 				continue;
 			}
@@ -214,12 +215,12 @@ final class YSCartTabTools {
 			$was  = self::row_text( self::show_global_row( $old, $names, false ) );
 			$same = $was === $now && $old['content'] === $row['content'];
 			$rows[] = [
-				'label' => self::row_label( $old ) . '（' . $row['key'] . '）',
-				'value' => $same ? $now . '（不變）' : $was . ' → ' . $now . ( $old['content'] !== $row['content'] ? self::content_hint( $row['content'] ) : '' ),
+				'label' => sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), self::row_label( $old ), $row['key'] ),
+				'value' => $same ? sprintf( /* translators: %s: 目前的設定 */ __( '%s（不變）', 'ys-mcp' ), $now ) : $was . ' → ' . $now . ( $old['content'] !== $row['content'] ? self::content_hint( $row['content'] ) : '' ),
 				'tone'  => $same ? 'normal' : 'warning',
 			];
 			if ( $old['content'] !== $row['content'] ) {
-				$src = array_merge( $src, self::source_rows( self::row_label( $old ) . '（' . $row['key'] . '）新內容', (string) $row['content'] ) );
+				$src = array_merge( $src, self::source_rows( sprintf( /* translators: 1: 頁籤名稱 2: 頁籤代號 */ __( '%1$s（%2$s）新內容', 'ys-mcp' ), self::row_label( $old ), $row['key'] ), (string) $row['content'] ) );
 			}
 			$changed += $same ? 0 : 1;
 		}
@@ -231,20 +232,20 @@ final class YSCartTabTools {
 				}
 			}
 			$rows[] = [
-				'label' => '刪除',
+				'label' => __( '刪除', 'ys-mcp' ),
 				'value' => null !== $old ? self::row_text( self::show_global_row( $old, $names, false ) ) : '#' . $id,
 				'tone'  => 'danger',
 			];
 			++$changed;
 		}
 		$warnings = array_merge(
-			[ '全站頁籤會立刻改變所有商品頁（套用範圍內的每一件商品）；刪除的全域頁籤，覆寫過它的商品也不會再顯示。' ],
+			[ __( '全站頁籤會立刻改變所有商品頁（套用範圍內的每一件商品）；刪除的全域頁籤，覆寫過它的商品也不會再顯示。', 'ys-mcp' ) ],
 			$plan['warnings'],
 			self::unfiltered_warning( $plan['current'], $plan['rows'] ),
-			[ '執行時會重開後台表單，和 expected_hash 不同就不送出。' ]
+			[ __( '執行時會重開後台表單，和 expected_hash 不同就不送出。', 'ys-mcp' ) ]
 		);
 		return [
-			'summary'  => '修改全站商品頁籤：' . $changed . ' 項變動（全域頁籤共 ' . count( array_filter( $plan['rows'], static fn( $r ) => 'tab' === $r['type'] ) ) . ' 個）',
+			'summary'  => sprintf( /* translators: 1: 變動項數 2: 全域頁籤總數 */ __( '修改全站商品頁籤：%1$s 項變動（全域頁籤共 %2$s 個）', 'ys-mcp' ), $changed, count( array_filter( $plan['rows'], static fn( $r ) => 'tab' === $r['type'] ) ) ),
 			'rows'     => self::preview_rows( $src, $rows ),
 			'warnings' => $warnings,
 		];
@@ -336,7 +337,7 @@ final class YSCartTabTools {
 				'new_ids' => $check['new_ids'],
 			]
 		);
-		YSCartPageCache::site( '全站頁籤' );
+		YSCartPageCache::site( __( '全站頁籤|清快取', 'ys-mcp' ) );
 		$names = self::category_names();
 		$out   = [
 			'updated'  => true,
@@ -449,11 +450,11 @@ final class YSCartTabTools {
 		}
 		$parts = self::product_preview_parts( $prep );
 		return [
-			'summary'  => '修改商品 #' . $prep['product_id'] . ' 的頁籤',
+			'summary'  => sprintf( /* translators: %s: 商品 ID */ __( '修改商品 #%s 的頁籤', 'ys-mcp' ), $prep['product_id'] ),
 			'rows'     => self::preview_rows( $parts['source'], $parts['rows'] ),
 			'warnings' => array_merge(
 				$parts['warnings'],
-				[ '用 YS CART 後台的商品編輯表單送出（商品其他欄位原樣送回）；執行時表單上的頁籤基準值和 expected_baseline 不同就不送出。' ]
+				[ __( '用 YS CART 後台的商品編輯表單送出（商品其他欄位原樣送回）；執行時表單上的頁籤基準值和 expected_baseline 不同就不送出。', 'ys-mcp' ) ]
 			),
 		];
 	}
@@ -475,19 +476,19 @@ final class YSCartTabTools {
 		$rows   = [];
 		$src    = [];
 		$html   = [];
-		$old    = implode( '、', array_map( [ self::class, 'custom_text' ], $state['custom'] ) );
-		$new    = implode( '、', array_map( [ self::class, 'custom_text' ], $plan['custom'] ) );
+		$old    = implode( __( '、', 'ys-mcp' ), array_map( [ self::class, 'custom_text' ], $state['custom'] ) );
+		$new    = implode( __( '、', 'ys-mcp' ), array_map( [ self::class, 'custom_text' ], $plan['custom'] ) );
 		$same_c = self::custom_list( $state['custom'] ) === self::custom_list( $plan['custom'] );
 		$rows[] = [
-			'label' => '這件商品自己的頁籤',
-			'value' => $same_c ? ( '' !== $new ? $new : '（無）' ) . '（不變）' : ( '' !== $old ? $old : '（無）' ) . ' → ' . ( '' !== $new ? $new : '（無）' ),
+			'label' => __( '這件商品自己的頁籤', 'ys-mcp' ),
+			'value' => $same_c ? sprintf( __( '%s（不變）', 'ys-mcp' ), '' !== $new ? $new : __( '（無）', 'ys-mcp' ) ) : ( '' !== $old ? $old : __( '（無）', 'ys-mcp' ) ) . ' → ' . ( '' !== $new ? $new : __( '（無）', 'ys-mcp' ) ),
 			'tone'  => $same_c ? 'normal' : 'warning',
 		];
 		// 新的或內容改過的自訂頁籤，列出會存進去的 HTML 原文與連結去向（排在預覽最前面）。
 		foreach ( self::product_new_custom( $state, $plan ) as $tab ) {
-			$src    = array_merge( $src, self::source_rows( '自訂頁籤「' . (string) $tab['title'] . '」', (string) $tab['content'] ) );
+			$src    = array_merge( $src, self::source_rows( sprintf( /* translators: %s: 頁籤名稱 */ __( '自訂頁籤「%s」', 'ys-mcp' ), (string) $tab['title'] ), (string) $tab['content'] ) );
 			$html[] = [
-				'label' => '自訂頁籤「' . (string) $tab['title'] . '」',
+				'label' => sprintf( /* translators: %s: 頁籤名稱 */ __( '自訂頁籤「%s」', 'ys-mcp' ), (string) $tab['title'] ),
 				'html'  => (string) $tab['content'],
 			];
 		}
@@ -500,22 +501,22 @@ final class YSCartTabTools {
 				continue;
 			}
 			$rows[] = [
-				'label' => '全域頁籤「' . ( $titles[ $gid ] ?? '#' . $gid ) . '」（#' . $gid . '）',
+				'label' => sprintf( /* translators: 1: 全域頁籤名稱 2: 全域頁籤 ID */ __( '全域頁籤「%1$s」（#%2$s）', 'ys-mcp' ), $titles[ $gid ] ?? '#' . $gid, $gid ),
 				'value' => $was . ' → ' . $now,
 				'tone'  => 'warning',
 			];
 			if ( in_array( (int) $gid, self::product_changed_overrides( $state, $plan ), true ) ) {
-				$src    = array_merge( $src, self::source_rows( '全域頁籤 #' . $gid . ' 這件商品的覆寫內容', (string) $plan['globals'][ $gid ]['content'] ) );
+				$src    = array_merge( $src, self::source_rows( sprintf( /* translators: %s: 全域頁籤 ID */ __( '全域頁籤 #%s 這件商品的覆寫內容', 'ys-mcp' ), $gid ), (string) $plan['globals'][ $gid ]['content'] ) );
 				$html[] = [
-					'label' => '全域頁籤 #' . $gid . ' 這件商品的覆寫內容',
+					'label' => sprintf( /* translators: %s: 全域頁籤 ID */ __( '全域頁籤 #%s 這件商品的覆寫內容', 'ys-mcp' ), $gid ),
 					'html'  => (string) $plan['globals'][ $gid ]['content'],
 				];
 			}
 		}
 		if ( (int) $state['desc'] !== (int) $plan['desc'] ) {
 			$rows[] = [
-				'label' => '商品描述',
-				'value' => ( 1 === (int) $state['desc'] ? '顯示' : '不顯示' ) . ' → ' . ( 1 === (int) $plan['desc'] ? '顯示' : '不顯示' ),
+				'label' => __( '商品描述', 'ys-mcp' ),
+				'value' => ( 1 === (int) $state['desc'] ? __( '顯示', 'ys-mcp' ) : __( '不顯示', 'ys-mcp' ) ) . ' → ' . ( 1 === (int) $plan['desc'] ? __( '顯示', 'ys-mcp' ) : __( '不顯示', 'ys-mcp' ) ),
 				'tone'  => 'warning',
 			];
 		}
@@ -1009,20 +1010,20 @@ final class YSCartTabTools {
 			}
 			// 0.4.0 合併主線：舊值是這一列現在的標題與內容（新增的列沒有舊值，全部算新的）。
 			if ( array_key_exists( 'title', $item ) ) {
-				$title = self::title( $item['title'], "tabs 第 {$n} 項", $is_new ? null : (string) $base['title'], $warnings );
+				$title = self::title( $item['title'], sprintf( /* translators: %s: 第幾項；tabs 是參數名 */ __( 'tabs 第 %s 項', 'ys-mcp' ), $n ), $is_new ? null : (string) $base['title'], $warnings );
 				if ( is_wp_error( $title ) ) {
 					return $title;
 				}
 				$row['title'] = $title;
 			}
 			if ( array_key_exists( 'content', $item ) ) {
-				$content = self::content( $item['content'], "tabs 第 {$n} 項", $is_new ? '' : (string) $base['content'], $warnings );
+				$content = self::content( $item['content'], sprintf( /* translators: %s: 第幾項；tabs 是參數名 */ __( 'tabs 第 %s 項', 'ys-mcp' ), $n ), $is_new ? '' : (string) $base['content'], $warnings );
 				if ( is_wp_error( $content ) ) {
 					return $content;
 				}
 				$row['content'] = $content['html'];
 				if ( $content['adjusted'] ) {
-					$warnings[] = "tabs 第 {$n} 項的內容有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同）。";
+					$warnings[] = sprintf( /* translators: %s: 第幾項；tabs 是參數名 */ __( 'tabs 第 %s 項的內容有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同）。', 'ys-mcp' ), $n );
 				}
 			}
 			if ( array_key_exists( 'apply_to', $item ) ) {
@@ -1187,16 +1188,16 @@ final class YSCartTabTools {
 					return self::invalid( "custom 第 {$n} 項有不認得的欄位（只收 title、content、active）。" );
 				}
 				$old   = isset( $pair[ $i ] ) ? $olds[ $pair[ $i ] ] : null;
-				$title = self::title( $tab['title'] ?? '', "custom 第 {$n} 項", null === $old ? null : (string) $old['title'], $warnings );
+				$title = self::title( $tab['title'] ?? '', sprintf( /* translators: %s: 第幾項；custom 是參數名 */ __( 'custom 第 %s 項', 'ys-mcp' ), $n ), null === $old ? null : (string) $old['title'], $warnings );
 				if ( is_wp_error( $title ) ) {
 					return $title;
 				}
-				$content = self::content( $tab['content'] ?? '', "custom 第 {$n} 項", null === $old ? '' : (string) $old['content'], $warnings );
+				$content = self::content( $tab['content'] ?? '', sprintf( /* translators: %s: 第幾項；custom 是參數名 */ __( 'custom 第 %s 項', 'ys-mcp' ), $n ), null === $old ? '' : (string) $old['content'], $warnings );
 				if ( is_wp_error( $content ) ) {
 					return $content;
 				}
 				if ( $content['adjusted'] ) {
-					$warnings[] = "custom 第 {$n} 項的內容有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同）。";
+					$warnings[] = sprintf( /* translators: %s: 第幾項；custom 是參數名 */ __( 'custom 第 %s 項的內容有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同）。', 'ys-mcp' ), $n );
 				}
 				$active = array_key_exists( 'active', $tab ) ? self::flag( $tab['active'] ) : 1;
 				if ( null === $active ) {
@@ -1259,7 +1260,7 @@ final class YSCartTabTools {
 					}
 					$html = $content['html'];
 					if ( $content['adjusted'] ) {
-						$warnings[] = "globals[{$id}] 的內容有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同）。";
+						$warnings[] = sprintf( /* translators: %s: 全域頁籤 ID；globals 是參數名 */ __( 'globals[%s] 的內容有部分 HTML 被 WordPress 的安全過濾調整過（與 YS CART 後台存檔的規則相同）。', 'ys-mcp' ), $id );
 					}
 				}
 				$active = array_key_exists( 'active', $g ) ? self::flag( $g['active'] ) : ( isset( $prev['active'] ) ? ( 1 === (int) $prev['active'] ? 1 : 0 ) : 1 );
@@ -1935,7 +1936,7 @@ final class YSCartTabTools {
 		if ( mb_strlen( $value ) > self::MAX_CONTENT ) {
 			return new \WP_Error( 'ys_mcp_yscart_too_long', "{$where} 的內容太長了（上限 " . self::MAX_CONTENT . ' 字）。' );
 		}
-		$field = $where . ' 的 content';
+		$field = sprintf( /* translators: %s: 哪一項，例：tabs 第 3 項；content 是參數名 */ __( '%s 的 content', 'ys-mcp' ), $where );
 		// 一律不吃「允許原始 HTML」（raw_ok false）：頁籤內容存檔前一律過 wp_kses_post，原始 HTML 也存不進去。
 		$guard = YSHtmlGuard::check_document( $value, $old, $field );
 		if ( is_wp_error( $guard ) ) {
@@ -1956,7 +1957,7 @@ final class YSCartTabTools {
 		}
 		$legacy = array_values( array_intersect( $now, $before ) );
 		if ( [] !== $legacy ) {
-			$warnings[] = $field . '：既有內容含 YS CART 不收的 HTML（' . implode( '、', $legacy ) . '），這種寫法原本就有，這次不擋；存檔前照樣過 WordPress 的安全過濾（wp_kses_post）。';
+			$warnings[] = sprintf( /* translators: 1: 哪個欄位 2: 規則代號 */ __( '%1$s：既有內容含 YS CART 不收的 HTML（%2$s），這種寫法原本就有，這次不擋；存檔前照樣過 WordPress 的安全過濾（wp_kses_post）。', 'ys-mcp' ), $field, implode( __( '、', 'ys-mcp' ), $legacy ) );
 		}
 		$clean = (string) wp_kses_post( $value );
 		return [
@@ -2107,7 +2108,7 @@ final class YSCartTabTools {
 	 * @return array<int, array{id:int, name:string}>
 	 */
 	private static function show_categories( array $ids, array $names ): array {
-		return array_map( static fn( $id ) => [ 'id' => (int) $id, 'name' => $names[ (int) $id ] ?? '（不存在或已停用）' ], $ids );
+		return array_map( static fn( $id ) => [ 'id' => (int) $id, 'name' => $names[ (int) $id ] ?? __( '（不存在或已停用）', 'ys-mcp' ) ], $ids );
 	}
 
 	/**
@@ -2143,10 +2144,10 @@ final class YSCartTabTools {
 	 */
 	private static function row_label( array $row ): string {
 		if ( 'description' === $row['type'] ) {
-			return '商品描述';
+			return __( '商品描述', 'ys-mcp' );
 		}
 		if ( 'product' === $row['type'] ) {
-			return '每件商品自己的頁籤';
+			return __( '每件商品自己的頁籤', 'ys-mcp' );
 		}
 		return (string) $row['title'];
 	}
@@ -2158,15 +2159,20 @@ final class YSCartTabTools {
 	 */
 	private static function row_text( array $shown ): string {
 		if ( 'description' === $shown['type'] ) {
-			return '商品描述（' . ( $shown['active'] ? '全站顯示' : '全站關閉' ) . '）';
+			return $shown['active'] ? __( '商品描述（全站顯示）', 'ys-mcp' ) : __( '商品描述（全站關閉）', 'ys-mcp' );
 		}
 		if ( 'product' === $shown['type'] ) {
-			return '每件商品自己的頁籤';
+			return __( '每件商品自己的頁籤', 'ys-mcp' );
 		}
 		$scope = 'categories' === ( $shown['apply_to'] ?? '' )
-			? '指定分類：' . implode( '、', array_map( static fn( $c ) => $c['name'] . '#' . $c['id'], (array) $shown['categories'] ) )
-			: '全部商品';
-		return '「' . $shown['label'] . '」：' . $scope . '，' . ( $shown['active'] ? '顯示' : '關閉' );
+			? sprintf( /* translators: %s: 分類清單 */ __( '指定分類：%s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_map( static fn( $c ) => $c['name'] . '#' . $c['id'], (array) $shown['categories'] ) ) )
+			: __( '全部商品', 'ys-mcp' );
+		return sprintf(
+			/* translators: 1: 頁籤名稱 2: 套用範圍 */
+			$shown['active'] ? __( '「%1$s」：%2$s，顯示', 'ys-mcp' ) : __( '「%1$s」：%2$s，關閉', 'ys-mcp' ),
+			$shown['label'],
+			$scope
+		);
 	}
 
 	/**
@@ -2186,19 +2192,19 @@ final class YSCartTabTools {
 		$len  = mb_strlen( $html );
 		$rows = [
 			[
-				'label' => $label . '：HTML 原文',
-				'value' => mb_substr( $html, 0, self::SOURCE_LIMIT ) . ( $len > self::SOURCE_LIMIT ? '…（共 ' . $len . ' 字，只列前 ' . self::SOURCE_LIMIT . ' 字）' : '' ),
+				'label' => sprintf( /* translators: %s: 哪一段內容 */ __( '%s：HTML 原文', 'ys-mcp' ), $label ),
+				'value' => mb_substr( $html, 0, self::SOURCE_LIMIT ) . ( $len > self::SOURCE_LIMIT ? sprintf( /* translators: 1: 總字數 2: 列出的字數 */ __( '…（共 %1$s 字，只列前 %2$s 字）', 'ys-mcp' ), $len, self::SOURCE_LIMIT ) : '' ),
 				'tone'  => 'normal',
 			],
 		];
 		$targets = self::link_targets( $html );
 		if ( [] !== $targets ) {
-			$rows[] = self::target_row( $label . '：連結與表單指向', $targets );
+			$rows[] = self::target_row( sprintf( /* translators: %s: 哪一段內容 */ __( '%s：連結與表單指向', 'ys-mcp' ), $label ), $targets );
 		}
 		// 圖片、影音、style 的 url() 不用點，開頁就會向外載入（可以拿來追蹤看商品頁的顧客），另列一行。
 		$auto = self::autoload_targets( $html );
 		if ( [] !== $auto ) {
-			$rows[] = self::target_row( $label . '：會自動載入', $auto, '（開頁就會向這些地方載入：圖片、影音、樣式的 url()）' );
+			$rows[] = self::target_row( sprintf( /* translators: %s: 哪一段內容 */ __( '%s：會自動載入', 'ys-mcp' ), $label ), $auto, __( '（開頁就會向這些地方載入：圖片、影音、樣式的 url()）', 'ys-mcp' ) );
 		}
 		return $rows;
 	}
@@ -2226,16 +2232,16 @@ final class YSCartTabTools {
 			}
 			$items[] = $target;
 		}
-		$head = '共 ' . $total . ' 個網域' . $note;
+		$head = sprintf( /* translators: %s: 網域數 */ __( '共 %s 個網域', 'ys-mcp' ), $total ) . $note;
 		if ( $long > 0 ) {
-			$head .= '（有 ' . $long . ' 個名稱太長，只留頭尾）';
+			$head .= sprintf( /* translators: %s: 太長的個數 */ __( '（有 %s 個名稱太長，只留頭尾）', 'ys-mcp' ), $long );
 		}
 		if ( $total > self::TARGET_LIST_MAX ) {
-			$head .= '，只列前 ' . self::TARGET_LIST_MAX . ' 個，其餘見完整參數';
+			$head .= sprintf( /* translators: %s: 列出的個數 */ __( '，只列前 %s 個，其餘見完整參數', 'ys-mcp' ), self::TARGET_LIST_MAX );
 		}
 		return [
 			'label' => $label,
-			'value' => $head . '：' . implode( '、', $items ),
+			'value' => $head . YSI18n::colon() . implode( __( '、', 'ys-mcp' ), $items ),
 			'tone'  => $total > self::TARGET_LIST_MAX || $long > 0 ? 'danger' : 'warning',
 		];
 	}
@@ -2331,9 +2337,9 @@ final class YSCartTabTools {
 			if ( ! in_array( $scheme, [ 'http', 'https' ], true ) ) {
 				return $scheme . ':';
 			}
-			return 0 === strpos( $s[2], '/' ) ? self::authority_target( ltrim( $s[2], '/' ) ) : '（看不懂的網址）';
+			return 0 === strpos( $s[2], '/' ) ? self::authority_target( ltrim( $s[2], '/' ) ) : __( '（看不懂的網址）', 'ys-mcp' );
 		}
-		return '本站（相對網址）';
+		return __( '本站（相對網址）', 'ys-mcp' );
 	}
 
 	/**
@@ -2352,9 +2358,9 @@ final class YSCartTabTools {
 		$host = 1 === preg_match( '/^\[[^\]]*\]/', $auth, $v6 ) ? $v6[0] : (string) explode( ':', $auth, 2 )[0];
 		$host = strtolower( rawurldecode( $host ) );
 		if ( '' === $host ) {
-			return '（看不懂的網址）';
+			return __( '（看不懂的網址）', 'ys-mcp' );
 		}
-		return $user ? '（含帳號的網址，實際主機可能不同）' . $host : $host;
+		return $user ? sprintf( /* translators: %s: 主機名稱 */ __( '（含帳號的網址，實際主機可能不同）%s', 'ys-mcp' ), $host ) : $host;
 	}
 
 	/**
@@ -2436,7 +2442,7 @@ final class YSCartTabTools {
 	 */
 	private static function content_hint( string $html ): string {
 		$text = trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $html ) ) );
-		return '，內容：' . ( '' === $text ? '（空白；空白的頁籤前台不顯示）' : mb_substr( $text, 0, 80 ) . ( mb_strlen( $text ) > 80 ? '…' : '' ) );
+		return sprintf( /* translators: %s: 內容摘要；接在前一句後面 */ __( '，內容：%s', 'ys-mcp' ), '' === $text ? __( '（空白；空白的頁籤前台不顯示）', 'ys-mcp' ) : mb_substr( $text, 0, 80 ) . ( mb_strlen( $text ) > 80 ? '…' : '' ) );
 	}
 
 	/**
@@ -2457,10 +2463,10 @@ final class YSCartTabTools {
 		$hit = [];
 		foreach ( $rows as $row ) {
 			if ( 'tab' === $row['type'] && isset( $keep[ $row['key'] ] ) && $keep[ $row['key'] ] === $row['content'] && (string) wp_kses_post( (string) $row['content'] ) !== (string) $row['content'] ) {
-				$hit[] = '「' . $row['title'] . '」';
+				$hit[] = sprintf( __( '「%s」', 'ys-mcp' ), $row['title'] );
 			}
 		}
-		return [] === $hit ? [] : [ '綁定的帳號沒有「不過濾 HTML」權限，YS CART 存檔時會把這些沒改的頁籤內容也過濾一次（和這個帳號在後台按儲存相同）：' . implode( '、', array_slice( $hit, 0, 10 ) ) . '。' ];
+		return [] === $hit ? [] : [ sprintf( /* translators: %s: 頁籤名稱清單 */ __( '綁定的帳號沒有「不過濾 HTML」權限，YS CART 存檔時會把這些沒改的頁籤內容也過濾一次（和這個帳號在後台按儲存相同）：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_slice( $hit, 0, 10 ) ) ) ];
 	}
 
 	/**
@@ -2469,7 +2475,7 @@ final class YSCartTabTools {
 	 * @param array<string, mixed> $tab 頁籤。
 	 */
 	private static function custom_text( array $tab ): string {
-		return '「' . (string) $tab['title'] . '」' . ( 1 === (int) $tab['active'] ? '' : '（關閉）' );
+		return sprintf( 1 === (int) $tab['active'] ? __( '「%s」', 'ys-mcp' ) : /* translators: %s: 頁籤名稱 */ __( '「%s」（關閉）', 'ys-mcp' ), (string) $tab['title'] );
 	}
 
 	/**
@@ -2489,12 +2495,12 @@ final class YSCartTabTools {
 	 */
 	private static function global_state_text( ?array $g ): string {
 		if ( null === $g ) {
-			return '照全站設定顯示';
+			return __( '照全站設定顯示', 'ys-mcp' );
 		}
 		if ( 'hide' === ( $g['mode'] ?? '' ) ) {
-			return '這件商品不顯示';
+			return __( '這件商品不顯示', 'ys-mcp' );
 		}
-		return '覆寫成「' . (string) ( $g['title'] ?? '' ) . '」' . ( 1 === (int) ( $g['active'] ?? 0 ) ? '' : '（關閉）' ) . self::content_hint( (string) ( $g['content'] ?? '' ) );
+		return sprintf( /* translators: %s: 頁籤名稱 */ 1 === (int) ( $g['active'] ?? 0 ) ? __( '覆寫成「%s」', 'ys-mcp' ) : __( '覆寫成「%s」（關閉）', 'ys-mcp' ), (string) ( $g['title'] ?? '' ) ) . self::content_hint( (string) ( $g['content'] ?? '' ) );
 	}
 
 	/**

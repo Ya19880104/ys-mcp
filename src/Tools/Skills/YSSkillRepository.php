@@ -11,7 +11,7 @@
  * 同一層同名：排前面的（根資料夾順序、再依路徑）採用，其他標 shadowed 並列 duplicate_name（上層有同名、整層都被蓋掉時也照列）。
  * 每個根資料夾帶 anchor（站台層＝wp-content、模組層＝外掛或主題資料夾、共用層＝YS MCP 資料夾），anchor 到根資料夾之間有符號連結就整個不讀。
  *
- * 快取：索引（不含本文）存快取表 YSCacheStore 的 skills_index_<鍵>（值是 JSON），12 小時；鍵含站台、版本、解析器版本、主題、啟用外掛清單與各根資料夾。
+ * 快取：索引（不含本文）存快取表 YSCacheStore 的 skills_index_<鍵>（值是 JSON），12 小時；鍵含站台、版本、解析器版本、目前語言、主題、啟用外掛清單與各根資料夾。
  * 檔案指紋（相對路徑:修改時間:大小，最多 2000 列）只在 skills 工具、initialize、module-block-example 用 skill 範例、後台 SKILLS 分頁時比對；
  * 相關 skills 提示（related_skills）只讀快取、不走資料夾。本文一律在 skill-get 時重新讀檔。
  *
@@ -22,6 +22,7 @@ namespace YangSheep\MCP\Tools\Skills;
 
 use YangSheep\MCP\Database\YSCacheStore;
 use YangSheep\MCP\Guides\YSGuideRepository;
+use YangSheep\MCP\I18n\YSI18n;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -73,6 +74,19 @@ final class YSSkillRepository {
 		'module' => '模組',
 		'shared' => '共用',
 	];
+
+	/**
+	 * 1.8.0：層的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function layer_labels(): array {
+		return [
+			'site'   => __( '站台', 'ys-mcp' ),
+			'module' => __( '模組', 'ys-mcp' ),
+			'shared' => __( '共用', 'ys-mcp' ),
+		];
+	}
 
 	/** @var array<string, mixed>|null 同一請求內的索引。 */
 	private static ?array $index = null;
@@ -153,9 +167,10 @@ final class YSSkillRepository {
 			}
 		}
 
-		$guides = [];
+		$guides     = [];
+		$guides_dir = \YangSheep\MCP\I18n\YSI18n::guides_dir();
 		foreach ( YSGuideRepository::available() as $slug => $meta ) {
-			if ( is_file( YS_MCP_PLUGIN_DIR . 'guides/' . $slug . '.md' ) ) {
+			if ( is_file( YS_MCP_PLUGIN_DIR . $guides_dir . '/' . $slug . '.md' ) ) {
 				$guides[ (string) $slug ] = (string) ( $meta['description'] ?? '' );
 			}
 		}
@@ -163,9 +178,9 @@ final class YSSkillRepository {
 			'id'     => 'shared',
 			'layer'  => 'shared',
 			'rank'   => 0,
-			'dir'    => rtrim( str_replace( '\\', '/', YS_MCP_PLUGIN_DIR ), '/' ) . '/guides',
+			'dir'    => rtrim( str_replace( '\\', '/', YS_MCP_PLUGIN_DIR ), '/' ) . '/' . $guides_dir,
 			'anchor' => rtrim( str_replace( '\\', '/', YS_MCP_PLUGIN_DIR ), '/' ),
-			'label'  => 'ys-mcp/guides',
+			'label'  => 'ys-mcp/' . $guides_dir,
 			'module' => '',
 			'guides' => $guides,
 		];
@@ -260,12 +275,12 @@ final class YSSkillRepository {
 					}
 				}
 				if ( $total + $file['size'] > self::MAX_TOTAL_BYTES ) {
-					$root_errors[] = YSSkillScanner::error( 'total_exceeded', $source, YSSkillParser::ERROR_LABELS['total_exceeded'] . '（8 MB），這個檔起不讀。' );
+					$root_errors[] = YSSkillScanner::error( 'total_exceeded', $source, sprintf( /* translators: %s: 說明 */ __( '%s（8 MB），這個檔起不讀。', 'ys-mcp' ), YSSkillParser::error_labels()['total_exceeded'] ) );
 					continue;
 				}
 				$text = YSSkillScanner::read( $file['abs'], (string) $root['dir'], (string) ( $root['anchor'] ?? '' ) );
 				if ( null === $text ) {
-					$root_errors[] = YSSkillScanner::error( 'unreadable', $source, YSSkillParser::ERROR_LABELS['unreadable'] . '。' );
+					$root_errors[] = YSSkillScanner::error( 'unreadable', $source, sprintf( /* translators: %s: 說明 */ __( '%s。', 'ys-mcp' ), YSSkillParser::error_labels()['unreadable'] ) );
 					continue;
 				}
 				$total += $file['size'];
@@ -444,19 +459,18 @@ final class YSSkillRepository {
 		if ( [] === $general ) {
 			return '';
 		}
-		$head  = '站方提供的說明，先用 skill-get 讀全文（MCP 工具 ys-mcp__skill-get，參數 name）再動手：';
+		$head  = YSI18n::ai( '站方提供的說明，先用 skill-get 讀全文（MCP 工具 ys-mcp__skill-get，參數 name）再動手：' );
 		$lines = [];
 		$used  = mb_strlen( $head );
 		$left  = count( $general );
 		$tail  = static function ( int $left, int $scoped ): string {
-			$parts = [];
+			if ( $left > 0 && $scoped > 0 ) {
+				return sprintf( YSI18n::ai( '（還有 %1$s 條整站通用的說明沒列出；另有 %2$s 條只適用特定區塊或工具包，用 ys-mcp__skills-list 查。）' ), $left, $scoped );
+			}
 			if ( $left > 0 ) {
-				$parts[] = '還有 ' . $left . ' 條整站通用的說明沒列出';
+				return sprintf( YSI18n::ai( '（還有 %s 條整站通用的說明沒列出，用 ys-mcp__skills-list 查。）' ), $left );
 			}
-			if ( $scoped > 0 ) {
-				$parts[] = '另有 ' . $scoped . ' 條只適用特定區塊或工具包';
-			}
-			return [] === $parts ? '' : '（' . implode( '；', $parts ) . '，用 ys-mcp__skills-list 查。）';
+			return $scoped > 0 ? sprintf( YSI18n::ai( '（另有 %s 條只適用特定區塊或工具包，用 ys-mcp__skills-list 查。）' ), $scoped ) : '';
 		};
 		foreach ( $general as $skill ) {
 			if ( count( $lines ) >= self::INSTRUCTIONS_MAX_ITEMS ) {
@@ -466,7 +480,7 @@ final class YSSkillRepository {
 			if ( mb_strlen( $desc ) > self::INSTRUCTIONS_DESC_CHARS ) {
 				$desc = mb_substr( $desc, 0, self::INSTRUCTIONS_DESC_CHARS - 1 ) . '…';
 			}
-			$line = '- ' . (string) $skill['name'] . '：' . $desc;
+			$line = sprintf( YSI18n::ai( '- %1$s：%2$s' ), (string) $skill['name'], $desc );
 			// 留位置給結尾那一句（最壞情況：全部剩下的都沒列）。
 			$reserve = mb_strlen( $tail( $left - 1, $scoped ) ) + 2;
 			if ( $used + 1 + mb_strlen( $line ) + $reserve > self::INSTRUCTIONS_MAX_CHARS ) {
@@ -511,11 +525,32 @@ final class YSSkillRepository {
 		$index = self::index( true );
 		return [
 			'folders'  => (array) $index['folders'],
-			'skills'   => array_map( [ self::class, 'public_row' ], (array) $index['skills'] ),
+			'skills'   => self::admin_rows( (array) $index['skills'] ),
 			'examples' => array_map( [ self::class, 'public_example' ], (array) $index['examples'] ),
 			'errors'   => (array) $index['errors'],
 			'built_at' => (int) ( $index['built_at'] ?? 0 ),
 		];
+	}
+
+	/**
+	 * 後台列表的列。內附指引的檔案自己寫的 description 是給 AI 的語言（中文或英文）；
+	 * 畫面不是中文時改用指引清單上的說明，那一份照登入者的語言（1.8.0）。
+	 *
+	 * @param array<int, array<string, mixed>> $skills 索引裡的 skill。
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function admin_rows( array $skills ): array {
+		$rows = array_map( [ self::class, 'public_row' ], $skills );
+		if ( 'zh' === YSI18n::current() ) {
+			return $rows;
+		}
+		$guides = YSGuideRepository::available();
+		foreach ( $rows as $i => $row ) {
+			if ( 'shared' === $row['layer'] && isset( $guides[ $row['name'] ] ) ) {
+				$rows[ $i ]['description'] = $guides[ $row['name'] ]['description'];
+			}
+		}
+		return $rows;
 	}
 
 	/**
@@ -628,6 +663,7 @@ final class YSSkillRepository {
 			(int) get_current_blog_id(),
 			defined( 'YS_MCP_VERSION' ) ? YS_MCP_VERSION : '',
 			self::PARSER_VERSION,
+			YSI18n::current(), // 1.8.0：錯誤說明照目前語言存進索引，每種語言各存一份。
 			get_stylesheet(),
 			get_template(),
 			self::active_plugin_dirs(),
@@ -707,12 +743,20 @@ final class YSSkillRepository {
 				$layer_top[ $slot ] = $i; // 這一層的第一個，只是被上層蓋掉，不算重複。
 				continue;
 			}
-			$own      = $skills[ $layer_top[ $slot ] ];
+			$own  = $skills[ $layer_top[ $slot ] ];
+			$site = 0 === strpos( (string) $own['root'], 'site:sites/' );
+			if ( ! empty( $own['shadowed'] ) ) {
+				$message = $site
+					? /* translators: 1: skill 名稱 2: 採用的檔案 3: 蓋過它的檔案 */ __( '同一層有同名的 skill「%1$s」，這一層採用 %2$s（子站資料夾優先）（它整體又被 %3$s 蓋過），這個版本不用。', 'ys-mcp' )
+					: /* translators: 1: skill 名稱 2: 採用的檔案 3: 蓋過它的檔案 */ __( '同一層有同名的 skill「%1$s」，這一層採用 %2$s（它整體又被 %3$s 蓋過），這個版本不用。', 'ys-mcp' );
+			} else {
+				$message = $site
+					? /* translators: 1: skill 名稱 2: 採用的檔案 */ __( '同一層有同名的 skill「%1$s」，這一層採用 %2$s（子站資料夾優先），這個版本不用。', 'ys-mcp' )
+					: /* translators: 1: skill 名稱 2: 採用的檔案 */ __( '同一層有同名的 skill「%1$s」，這一層採用 %2$s，這個版本不用。', 'ys-mcp' );
+			}
 			$errors[] = [
 				'code'    => 'duplicate_name',
-				'message' => YSSkillParser::ERROR_LABELS['duplicate_name'] . '「' . $name . '」，這一層採用 ' . $own['source']
-					. ( 0 === strpos( (string) $own['root'], 'site:sites/' ) ? '（子站資料夾優先）' : '' )
-					. ( ! empty( $own['shadowed'] ) ? '（它整體又被 ' . $top['source'] . ' 蓋過）' : '' ) . '，這個版本不用。',
+				'message' => sprintf( $message, $name, $own['source'], $top['source'] ),
 				'source'  => (string) $skill['source'],
 				'layer'   => (string) $skill['layer'],
 			];

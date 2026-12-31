@@ -330,7 +330,7 @@ final class YSFieldTools {
 		$plan = self::plan( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => '修改欄位（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( '修改欄位（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
@@ -342,21 +342,21 @@ final class YSFieldTools {
 		$rows   = [];
 		foreach ( $prep['after'] as $name => $after ) {
 			$rows[] = [
-				'label' => mb_substr( (string) ( $labels[ $name ] ?? $name ) . '（' . $name . '）', 0, 80 ),
+				'label' => mb_substr( sprintf( /* translators: 1: 名稱 2: 鍵名 */ __( '%1$s（%2$s）', 'ys-mcp' ), (string) ( $labels[ $name ] ?? $name ), $name ), 0, 80 ),
 				'value' => self::show( $prep['before'][ $name ] ?? null ) . ' → ' . self::show( $after ),
 				'tone'  => isset( $danger[ $name ] ) ? 'danger' : 'normal',
 			];
 		}
 		foreach ( $plan['props'] as $prop => $pair ) {
 			$rows[] = [
-				'label' => '商品 ' . $prop,
+				'label' => sprintf( /* translators: %s: 商品欄位 */ __( '商品 %s', 'ys-mcp' ), $prop ),
 				'value' => self::show( $pair['before'] ) . ' → ' . self::show( $pair['after'] ),
 				'tone'  => 'warning',
 			];
 		}
 		$warnings = $prep['warnings'];
 		if ( [] !== $danger ) {
-			$warnings[] = '會清空或變少的欄位：' . implode( '、', array_keys( $danger ) ) . '。';
+			$warnings[] = sprintf( /* translators: %s: 欄位名單 */ __( '會清空或變少的欄位：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_keys( $danger ) ) );
 		}
 		$hidden = [];
 		foreach ( $prep['after'] as $name => $after ) {
@@ -365,13 +365,13 @@ final class YSFieldTools {
 			}
 		}
 		if ( [] !== $hidden ) {
-			$warnings[] = '個資或秘密欄位（' . implode( '、', $hidden ) . '）的前後值在核准單上遮蔽，不顯示原值。';
+			$warnings[] = sprintf( /* translators: %s: 欄位名單 */ __( '個資或秘密欄位（%s）的前後值在核准單上遮蔽，不顯示原值。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $hidden ) );
 		}
 		if ( [] !== $plan['props'] ) {
-			$warnings[] = '模組的計算會改商品的' . implode( '、', array_keys( $plan['props'] ) ) . '（前台價格立刻變）。';
+			$warnings[] = sprintf( /* translators: %s: 商品欄位名單 */ __( '模組的計算會改商品的%s（前台價格立刻變）。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_keys( $plan['props'] ) ) );
 		}
 		return [
-			'summary'  => '修改' . self::object_label( $obj ) . '的 ' . count( $prep['after'] ) . ' 個欄位' . ( [] !== $plan['props'] ? '與商品價格' : '' ),
+			'summary'  => sprintf( [] !== $plan['props'] ? /* translators: 1: 改哪一個 2: 數量 */ __( '修改%1$s的 %2$s 個欄位與商品價格', 'ys-mcp' ) : /* translators: 1: 改哪一個 2: 數量 */ __( '修改%1$s的 %2$s 個欄位', 'ys-mcp' ), self::object_label( $obj ), count( $prep['after'] ) ),
 			'rows'     => $rows,
 			'warnings' => array_values( array_unique( $warnings ) ),
 		];
@@ -730,13 +730,13 @@ final class YSFieldTools {
 	 */
 	private static function show( $value ): string {
 		if ( null === $value || '' === $value || [] === $value ) {
-			return '（空）';
+			return __( '（空）', 'ys-mcp' );
 		}
 		if ( is_bool( $value ) ) {
 			return $value ? 'true' : 'false';
 		}
 		$text = is_scalar( $value ) ? (string) $value : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-		return mb_strlen( $text ) > self::PREVIEW_CHARS ? mb_substr( $text, 0, self::PREVIEW_CHARS ) . '…（共 ' . mb_strlen( $text ) . ' 字）' : $text;
+		return mb_strlen( $text ) > self::PREVIEW_CHARS ? mb_substr( $text, 0, self::PREVIEW_CHARS ) . sprintf( /* translators: %s: 字數 */ __( '…（共 %s 字）', 'ys-mcp' ), mb_strlen( $text ) ) : $text;
 	}
 
 	/**
@@ -747,14 +747,14 @@ final class YSFieldTools {
 	private static function object_label( array $obj ): string {
 		switch ( $obj['object_type'] ) {
 			case 'post':
-				return '「' . mb_substr( wp_strip_all_tags( (string) get_the_title( (int) $obj['object_id'] ) ), 0, 60 ) . '」（' . $obj['subtype'] . ' #' . $obj['object_id'] . '）';
+				return sprintf( /* translators: 1: 標題 2: 類型 3: 編號 */ __( '「%1$s」（%2$s #%3$s）', 'ys-mcp' ), mb_substr( wp_strip_all_tags( (string) get_the_title( (int) $obj['object_id'] ) ), 0, 60 ), $obj['subtype'], $obj['object_id'] );
 			case 'term':
 				$term = get_term( (int) $obj['object_id'] );
-				return '分類項目「' . ( $term instanceof \WP_Term ? mb_substr( $term->name, 0, 60 ) : '' ) . '」（' . $obj['subtype'] . ' #' . $obj['object_id'] . '）';
+				return sprintf( /* translators: 1: 名稱 2: 分類法 3: 編號 */ __( '分類項目「%1$s」（%2$s #%3$s）', 'ys-mcp' ), $term instanceof \WP_Term ? mb_substr( $term->name, 0, 60 ) : '', $obj['subtype'], $obj['object_id'] );
 			case 'user':
-				return '使用者 #' . $obj['object_id'];
+				return sprintf( /* translators: %s: 編號 */ __( '使用者 #%s', 'ys-mcp' ), $obj['object_id'] );
 		}
-		return '選項頁 ' . $obj['subtype'];
+		return sprintf( /* translators: %s: 選項頁代稱 */ __( '選項頁 %s', 'ys-mcp' ), $obj['subtype'] );
 	}
 
 	/**

@@ -20,8 +20,6 @@ final class YSCartPromotionLayers {
 	/** YS CART 收的代號寫法（YSLayerTargetingGate::KEY_PATTERN）。 */
 	private const KEY = '/^[a-z0-9_]{1,64}$/D';
 
-	private const BROKEN = '指定溫層的資料格式不對，目前不會套用';
-
 	/**
 	 * 資料表存的 → 代號清單：沒有指定是空的；格式不對的原樣放一個、前面加問號，才看得出有設、又不會當成代號。
 	 *
@@ -50,11 +48,11 @@ final class YSCartPromotionLayers {
 		foreach ( $keys as $key ) {
 			$one = $all[ $key ] ?? null;
 			if ( 1 !== preg_match( self::KEY, $key ) ) {
-				$out[ $key ] = '（格式不對）';
+				$out[ $key ] = __( '（格式不對）', 'ys-mcp' );
 			} elseif ( null !== $one ) {
-				$out[ $key ] = $one['title'] . ( empty( $one['enabled'] ) ? '（已停用）' : '' );
+				$out[ $key ] = empty( $one['enabled'] ) ? sprintf( /* translators: %s: 溫層的名稱 */ __( '%s（已停用）', 'ys-mcp' ), $one['title'] ) : $one['title'];
 			} else {
-				$out[ $key ] = $key . ( ! empty( $catalog['authoritative'] ) ? '（已移除）' : '' );
+				$out[ $key ] = ! empty( $catalog['authoritative'] ) ? sprintf( /* translators: %s: 溫層的代號 */ __( '%s（已移除）', 'ys-mcp' ), $key ) : $key;
 			}
 		}
 		return $out;
@@ -71,11 +69,12 @@ final class YSCartPromotionLayers {
 			return '';
 		}
 		if ( [] !== preg_grep( self::KEY, $keys, PREG_GREP_INVERT ) ) {
-			return self::BROKEN;
+			return __( '指定溫層的資料格式不對，目前不會套用', 'ys-mcp' );
 		}
 		$catalog = self::catalog();
-		$note    = 'off' === $catalog['state'] ? "\n目前沒有開多溫層，指定了溫層的優惠不會套用" : ( empty( $catalog['authoritative'] ) ? "\n這次讀不到溫層的名稱，先寫代號" : '' );
-		return '只在這些溫層套用：' . implode( '、', array_map( static fn( string $key ): string => (string) ( $m['names'][ $key ] ?? $key ), $keys ) ) . $note;
+		$note    = 'off' === $catalog['state'] ? "\n" . __( '目前沒有開多溫層，指定了溫層的優惠不會套用', 'ys-mcp' ) : ( empty( $catalog['authoritative'] ) ? "\n" . __( '這次讀不到溫層的名稱，先寫代號', 'ys-mcp' ) : '' );
+		$names   = implode( __( '、', 'ys-mcp' ), array_map( static fn( string $key ): string => (string) ( $m['names'][ $key ] ?? $key ), $keys ) );
+		return sprintf( /* translators: %s: 溫層的名稱 */ __( '只在這些溫層套用：%s', 'ys-mcp' ), $names ) . $note;
 	}
 
 	/**

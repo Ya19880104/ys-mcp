@@ -18,6 +18,8 @@
 
 namespace YangSheep\MCP\Tools\GreenShift;
 
+use YangSheep\MCP\Admin\YSAdminUi;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSGsMarkupValidator {
@@ -45,7 +47,7 @@ final class YSGsMarkupValidator {
 		$warnings = [];
 		$strict   = 'warn' !== ( $ctx['mode'] ?? 'strict' );
 		$style    = static function ( string $path, string $message ) use ( &$errors, &$warnings, $strict ): void {
-			$item = self::item( 'inline_style_rejected', $path, $message . '請改用類別；需要新樣式用 greenshift-local-css-set 或 greenshift-class-upsert。' );
+			$item = self::item( 'inline_style_rejected', $path, YSAdminUi::sentences( [ $message, __( '請改用類別；需要新樣式用 greenshift-local-css-set 或 greenshift-class-upsert。', 'ys-mcp' ) ] ) );
 			if ( $strict ) {
 				$errors[] = $item;
 			} else {
@@ -114,20 +116,20 @@ final class YSGsMarkupValidator {
 			}
 			foreach ( self::STYLE_KEYS as $key ) {
 				if ( array_key_exists( $key, $attrs ) ) {
-					$style( $path, '區塊 JSON 不能帶 ' . $key . '（逐區塊樣式）。' );
+					$style( $path, sprintf( /* translators: %s: 鍵名 */ __( '區塊 JSON 不能帶 %s（逐區塊樣式）。', 'ys-mcp' ), $key ) );
 				}
 			}
 			if ( isset( $attrs['isVariation'] ) && 'stylemanager' === $attrs['isVariation'] ) {
-				$style( $path, '不能用 Style Manager 區塊。' );
+				$style( $path, __( '不能用 Style Manager 區塊。', 'ys-mcp' ) );
 			}
 			if ( array_key_exists( 'style', $attrs ) ) {
-				$style( $path, 'wp:' . $name . ' 的 JSON 帶 style（前台會輸出 inline style）。' );
+				$style( $path, sprintf( /* translators: %s: 區塊名稱 */ __( 'wp:%s 的 JSON 帶 style（前台會輸出 inline style）。', 'ys-mcp' ), $name ) );
 			}
 			if ( isset( $attrs['dynamicAttributes'] ) && is_array( $attrs['dynamicAttributes'] ) ) {
 				foreach ( $attrs['dynamicAttributes'] as $da ) {
 					$da_name = is_array( $da ) && isset( $da['name'] ) ? strtolower( trim( (string) $da['name'] ) ) : '';
 					if ( 'style' === $da_name ) {
-						$style( $path, 'dynamicAttributes 不能設 style。' );
+						$style( $path, __( 'dynamicAttributes 不能設 style。', 'ys-mcp' ) );
 					} elseif ( 0 === strpos( $da_name, 'on' ) ) {
 						$errors[] = self::item( 'script_rejected', $path, 'dynamicAttributes 不能設事件屬性 ' . $da_name . '。' );
 					}
@@ -147,9 +149,9 @@ final class YSGsMarkupValidator {
 					}
 					$owner = [] === $reserved ? null : YSGsEnvironment::reserved_prefix_for( $token, $reserved );
 					$item  = null === $owner
-						? self::item( 'unknown_class', $path, '類別 ' . $token . ' 沒有定義（不是全域類別、模組宣告的類別、本頁 local 類別或 gsbp-*）。請改用 greenshift-classes-list 裡的（source=global 或 module），或先用 local_css／greenshift-local-css-set 定義。' )
+						? self::item( 'unknown_class', $path, sprintf( /* translators: %s: 類別 */ __( '類別 %s 沒有定義（不是全域類別、模組宣告的類別、本頁 local 類別或 gsbp-*）。請改用 greenshift-classes-list 裡的（source=global 或 module），或先用 local_css／greenshift-local-css-set 定義。', 'ys-mcp' ), $token ) )
 						// 0.3.0-beta.6：模組的保留前綴開頭、但模組沒宣告這個類別：不要手寫，也不要用 local CSS 補。
-						: self::item( 'unknown_class', $path, '類別 ' . $token . ' 沒有定義：' . $owner['prefix'] . ' 是模組「' . YSGsEnvironment::module_label( $owner ) . '」的保留前綴，由模組自己輸出，不要手寫（也不能用 local CSS 或全域類別定義這個開頭的類別）。要用模組的類別請查 greenshift-classes-list 的 source=module；要本頁樣式請另取本頁前綴（例 pg-）的 local 類別。' );
+						: self::item( 'unknown_class', $path, sprintf( /* translators: 1: 類別 2: 前綴 3: 模組名稱 */ __( '類別 %1$s 沒有定義：%2$s 是模組「%3$s」的保留前綴，由模組自己輸出，不要手寫（也不能用 local CSS 或全域類別定義這個開頭的類別）。要用模組的類別請查 greenshift-classes-list 的 source=module；要本頁樣式請另取本頁前綴（例 pg-）的 local 類別。', 'ys-mcp' ), $token, $owner['prefix'], YSGsEnvironment::module_label( $owner ) ) );
 					if ( 'error' === ( $ctx['unknown_class'] ?? 'warning' ) ) {
 						$errors[] = $item;
 					} else {
@@ -252,7 +254,7 @@ final class YSGsMarkupValidator {
 					$errors[] = self::item( 'script_rejected', $path, '不能用 on* 事件屬性（例 onclick）：' . self::shown( $tag ) );
 				}
 				if ( 1 === $st ) {
-					$style( $path, 'HTML 不能有 style="…"：' . self::shown( $tag ) . '。' );
+					$style( $path, sprintf( /* translators: %s: 標籤 */ __( 'HTML 不能有 style="…"：%s。', 'ys-mcp' ), self::shown( $tag ) ) );
 				}
 			}
 		}
@@ -348,7 +350,7 @@ final class YSGsMarkupValidator {
 		return [
 			'code'    => $code,
 			'path'    => $path,
-			'message' => ( '' !== $path ? '區塊 ' . $path . '：' : '' ) . $message,
+			'message' => '' !== $path ? sprintf( /* translators: 1: 區塊位置 2: 說明 */ __( '區塊 %1$s：%2$s', 'ys-mcp' ), $path, $message ) : $message,
 		];
 	}
 }

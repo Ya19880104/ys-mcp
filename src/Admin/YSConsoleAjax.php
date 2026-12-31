@@ -41,12 +41,12 @@ final class YSConsoleAjax {
 	 */
 	private static function guard( string $level ): int {
 		if ( false === check_ajax_referer( YSConsolePage::NONCE_ACTION, 'nonce', false ) ) {
-			wp_send_json_error( [ 'message' => '頁面已過期，請重新整理後再試。' ], 403 );
+			wp_send_json_error( [ 'message' => __( '頁面已過期，請重新整理後再試。', 'ys-mcp' ) ], 403 );
 		}
 		$me = get_current_user_id();
 		$ok = YSConsoleAccess::MANAGE === $level ? YSConsoleAccess::can_manage( $me ) : YSConsoleAccess::can_view( $me );
 		if ( ! $ok ) {
-			wp_send_json_error( [ 'message' => YSConsoleAccess::can_view( $me ) ? '你的主控台權限是「檢視」，只能看，不能操作。' : '權限不足。' ], 403 );
+			wp_send_json_error( [ 'message' => YSConsoleAccess::can_view( $me ) ? __( '你的主控台權限是「檢視」，只能看，不能操作。', 'ys-mcp' ) : __( '權限不足。', 'ys-mcp' ) ], 403 );
 		}
 		return $me;
 	}
@@ -107,7 +107,7 @@ final class YSConsoleAjax {
 	private static function require_agent(): array {
 		$agent = YSAgentRepository::find( self::post_int( 'agent_id' ) );
 		if ( ! $agent ) {
-			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個連線。' ), 404 );
+			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個連線。', 'ys-mcp' ) ), 404 );
 		}
 		return (array) $agent;
 	}
@@ -121,7 +121,7 @@ final class YSConsoleAjax {
 		$id  = self::post_int( 'approval_id' );
 		$row = YSApprovalRepository::find( $id );
 		if ( ! $row ) {
-			self::fail( new \WP_Error( 'ys_mcp_approval_not_found', '找不到核准單 #' . $id . '。' ), 404 );
+			self::fail( new \WP_Error( 'ys_mcp_approval_not_found', sprintf( /* translators: %s: 核准單號 */ __( '找不到核准單 #%s。', 'ys-mcp' ), $id ) ), 404 );
 		}
 		return (array) $row;
 	}
@@ -142,10 +142,10 @@ final class YSConsoleAjax {
 		$after = YSAgentRepository::find( (int) $agent['id'] );
 		if ( $after && (string) $agent['status'] !== $status ) {
 			YSAgentRepository::STATUS_ACTIVE === $status
-				? YSAgentAudit::record( YSAgentAudit::ENABLED, $after, $me, YSAgentAudit::VIA_CONSOLE, '啟用' )
-				: YSAgentAudit::record( YSAgentAudit::DISABLED, $after, $me, YSAgentAudit::VIA_CONSOLE, '停用（OAuth 連線撤銷、未用掉的核准單關閉）' );
+				? YSAgentAudit::record( YSAgentAudit::ENABLED, $after, $me, YSAgentAudit::VIA_CONSOLE, YSAdminUi::pick( __( '啟用|稽核', 'ys-mcp' ) ) )
+				: YSAgentAudit::record( YSAgentAudit::DISABLED, $after, $me, YSAgentAudit::VIA_CONSOLE, __( '停用（OAuth 連線撤銷、未用掉的核准單關閉）', 'ys-mcp' ) );
 		}
-		wp_send_json_success( [ 'message' => YSAgentRepository::STATUS_ACTIVE === $status ? '連線已啟用。' : '連線已停用，金鑰暫時不能用；OAuth 連線已撤銷，要重新授權。' ] );
+		wp_send_json_success( [ 'message' => YSAgentRepository::STATUS_ACTIVE === $status ? __( '連線已啟用。', 'ys-mcp' ) : __( '連線已停用，金鑰暫時不能用；OAuth 連線已撤銷，要重新授權。', 'ys-mcp' ) ] );
 	}
 
 	/** 撤銷別人的連線（金鑰與 OAuth 連線永久失效）。 */
@@ -161,8 +161,8 @@ final class YSConsoleAjax {
 			self::fail( $result );
 		}
 		$after = YSAgentRepository::find( (int) $agent['id'] );
-		YSAgentAudit::record( YSAgentAudit::REVOKED, $after ? $after : $agent, $me, YSAgentAudit::VIA_CONSOLE, '撤銷（金鑰與 OAuth 連線永久失效）' );
-		wp_send_json_success( [ 'message' => '連線已撤銷，金鑰與 OAuth 連線永久失效。' ] );
+		YSAgentAudit::record( YSAgentAudit::REVOKED, $after ? $after : $agent, $me, YSAgentAudit::VIA_CONSOLE, __( '撤銷（金鑰與 OAuth 連線永久失效）', 'ys-mcp' ) );
+		wp_send_json_success( [ 'message' => __( '連線已撤銷，金鑰與 OAuth 連線永久失效。', 'ys-mcp' ) ] );
 	}
 
 	/** 核准或拒絕核准單。 */
@@ -180,10 +180,10 @@ final class YSConsoleAjax {
 				self::fail( $can, 403 );
 			}
 			if ( ! YSApprovalRepository::approve( $id, $me, (int) YSSettings::get( 'approval_ttl_hours' ) ) ) {
-				self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經不是待核准狀態（可能已過期或處理過了）。' ) );
+				self::fail( new \WP_Error( 'ys_mcp_approval_state', sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已經不是待核准狀態（可能已過期或處理過了）。', 'ys-mcp' ), $id ) ) );
 			}
-			YSAgentAudit::record( YSAgentAudit::APPROVAL_APPROVED, $agent, $me, YSAgentAudit::VIA_CONSOLE, '核准核准單 #' . $id . '（' . $tool . '）', $id );
-			wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' . \YangSheep\MCP\Approvals\YSPreBackup::approved_message( $id ) ] );
+			YSAgentAudit::record( YSAgentAudit::APPROVAL_APPROVED, $agent, $me, YSAgentAudit::VIA_CONSOLE, sprintf( /* translators: 1: 核准單號 2: 工具 */ __( '核准核准單 #%1$s（%2$s）', 'ys-mcp' ), $id, $tool ), $id );
+			wp_send_json_success( [ 'message' => YSAdminUi::sentences( [ sprintf( /* translators: %s: 核准單號 */ __( '已核准 #%s。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。', 'ys-mcp' ), $id ), \YangSheep\MCP\Approvals\YSPreBackup::approved_message( $id ) ] ) ] );
 		}
 		// 1.1.0：重試執行前備份——和核准同樣的權限。
 		if ( 'retry_backup' === $decision ) {
@@ -199,12 +199,12 @@ final class YSConsoleAjax {
 				self::fail( $can, 403 );
 			}
 			if ( ! YSApprovalRepository::reject( $id, $me, mb_substr( self::post_text( 'note' ), 0, 500 ) ) ) {
-				self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經處理過了，不能再拒絕。' ) );
+				self::fail( new \WP_Error( 'ys_mcp_approval_state', sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已經處理過了，不能再拒絕。', 'ys-mcp' ), $id ) ) );
 			}
-			YSAgentAudit::record( YSAgentAudit::APPROVAL_REJECTED, $agent, $me, YSAgentAudit::VIA_CONSOLE, '拒絕核准單 #' . $id . '（' . $tool . '）', $id );
-			wp_send_json_success( [ 'message' => '已拒絕 #' . $id . '。' ] );
+			YSAgentAudit::record( YSAgentAudit::APPROVAL_REJECTED, $agent, $me, YSAgentAudit::VIA_CONSOLE, sprintf( /* translators: 1: 核准單號 2: 工具 */ __( '拒絕核准單 #%1$s（%2$s）', 'ys-mcp' ), $id, $tool ), $id );
+			wp_send_json_success( [ 'message' => sprintf( /* translators: %s: 核准單號 */ __( '已拒絕 #%s。', 'ys-mcp' ), $id ) ] );
 		}
-		self::fail( new \WP_Error( 'ys_mcp_bad_decision', '不認得的動作。' ) );
+		self::fail( new \WP_Error( 'ys_mcp_bad_decision', __( '不認得的動作。', 'ys-mcp' ) ) );
 	}
 
 	/** 展開核准單內容（檢視級也可以；權限比自己高的帳號的單看不到）。 */
@@ -212,7 +212,7 @@ final class YSConsoleAjax {
 		$me  = self::guard( YSConsoleAccess::VIEW );
 		$row = self::require_approval();
 		if ( ! YSConsoleAccess::can_see_content( $me, (int) $row['user_id'], 'approval' ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_console_denied', '綁定的帳號有你沒有的權限，看不到這張單的內容。' ), 403 );
+			self::fail( new \WP_Error( 'ys_mcp_console_denied', __( '綁定的帳號有你沒有的權限，看不到這張單的內容。', 'ys-mcp' ) ), 403 );
 		}
 		wp_send_json_success( [ 'html' => YSAdminMenu::approval_detail_html( $row ) ] );
 	}
@@ -220,17 +220,17 @@ final class YSConsoleAjax {
 	/** 系統設定「主控台存取」：兩級各自的角色與使用者（只有 manage_options）。 */
 	public static function access_save(): void {
 		if ( false === check_ajax_referer( YSAdminMenu::NONCE_ACTION, 'nonce', false ) ) {
-			wp_send_json_error( [ 'message' => '頁面已過期，請重新整理後再試。' ], 403 );
+			wp_send_json_error( [ 'message' => __( '頁面已過期，請重新整理後再試。', 'ys-mcp' ) ], 403 );
 		}
 		if ( ! current_user_can( YSAdminMenu::CAPABILITY ) ) {
-			wp_send_json_error( [ 'message' => '只有網站管理員能改主控台存取。' ], 403 );
+			wp_send_json_error( [ 'message' => __( '只有網站管理員能改主控台存取。', 'ys-mcp' ) ], 403 );
 		}
 		$config = [];
 		foreach ( [ YSConsoleAccess::VIEW, YSConsoleAccess::MANAGE ] as $level ) {
 			$roles = self::post_list( $level . '_roles' );
 			$users = array_values( array_filter( array_map( 'absint', self::post_list( $level . '_users' ) ) ) );
 			if ( count( $roles ) > YSConsoleAccess::MAX_ENTRIES || count( $users ) > YSConsoleAccess::MAX_ENTRIES ) {
-				self::fail( new \WP_Error( 'ys_mcp_console_too_many', '每一級的角色或使用者各最多 ' . YSConsoleAccess::MAX_ENTRIES . ' 筆。' ) );
+				self::fail( new \WP_Error( 'ys_mcp_console_too_many', sprintf( /* translators: %s: 上限 */ __( '每一級的角色或使用者各最多 %s 筆。', 'ys-mcp' ), YSConsoleAccess::MAX_ENTRIES ) ) );
 			}
 			$config[ $level ] = [
 				'roles' => $roles,
@@ -238,13 +238,19 @@ final class YSConsoleAjax {
 			];
 		}
 		if ( ! YSConsoleAccess::save( $config ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_console_save', '主控台存取儲存失敗。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_console_save', __( '主控台存取儲存失敗。', 'ys-mcp' ) ) );
 		}
 		$saved = YSConsoleAccess::config();
 		wp_send_json_success(
 			[
-				'message' => '已儲存。檢視：' . count( $saved['view']['roles'] ) . ' 個角色、' . count( $saved['view']['users'] ) . ' 位使用者；管理：'
-					. count( $saved['manage']['roles'] ) . ' 個角色、' . count( $saved['manage']['users'] ) . ' 位使用者（網站管理員一律可以用）。',
+				'message' => sprintf(
+					/* translators: 1: 檢視級角色數 2: 檢視級使用者數 3: 管理級角色數 4: 管理級使用者數 */
+					__( '已儲存。檢視：%1$s 個角色、%2$s 位使用者；管理：%3$s 個角色、%4$s 位使用者（網站管理員一律可以用）。', 'ys-mcp' ),
+					count( $saved['view']['roles'] ),
+					count( $saved['view']['users'] ),
+					count( $saved['manage']['roles'] ),
+					count( $saved['manage']['users'] )
+				),
 			]
 		);
 	}

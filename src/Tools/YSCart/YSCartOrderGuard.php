@@ -66,12 +66,12 @@ final class YSCartOrderGuard {
 		$out   = [];
 		try {
 			if ( ! $live && is_callable( [ $class, 'has_unfinished_payment' ] ) && $class::has_unfinished_payment( $o ) ) {
-				$out[] = [ 'label' => '取消方式', 'value' => 'YS CART 先向金流查這筆付款：查到已付款就不取消；查不到結果時，要店家自己在後台確認沒有收到款項，這次不會取消', 'tone' => 'warning' ];
+				$out[] = [ 'label' => __( '取消方式', 'ys-mcp' ), 'value' => __( 'YS CART 先向金流查這筆付款：查到已付款就不取消；查不到結果時，要店家自己在後台確認沒有收到款項，這次不會取消', 'ys-mcp' ), 'tone' => 'warning' ];
 			}
 			foreach ( is_callable( [ $class, 'hints' ] ) ? (array) $class::hints( $o ) : [] as $hint ) {
 				$hint = self::text( $hint );
 				if ( '' !== $hint && 0 !== strpos( $hint, '按下後' ) && ! ( $live && false !== strpos( $hint, '繳費代碼' ) ) ) {
-					$out[] = [ 'label' => '取消之後', 'value' => $hint, 'tone' => 'warning' ];
+					$out[] = [ 'label' => __( '取消之後', 'ys-mcp' ), 'value' => $hint, 'tone' => 'warning' ];
 				}
 			}
 		} catch ( \Throwable $e ) {

@@ -168,7 +168,6 @@ final class YSAgentRepository {
 	 */
 	private static function check_actor( int $actor, int $target, bool $manage ) {
 		$code = $manage ? 'ys_mcp_agent_manage_denied' : 'ys_mcp_agent_bind_denied';
-		$verb = $manage ? '管理綁在他身上的代理與核准單' : '把代理綁給他';
 		if ( $actor === $target && $actor > 0 ) {
 			return true;
 		}
@@ -176,18 +175,32 @@ final class YSAgentRepository {
 			if ( defined( 'WP_CLI' ) && WP_CLI ) {
 				return true;
 			}
-			return new \WP_Error( $code, $manage ? '要登入才能管理代理。' : '要登入才能綁定代理。' );
+			return new \WP_Error( $code, $manage ? __( '要登入才能管理代理。', 'ys-mcp' ) : __( '要登入才能綁定代理。', 'ys-mcp' ) );
 		}
 		$target_user = $target ? get_userdata( $target ) : false;
 		if ( ! $target_user ) {
-			return $manage ? true : new \WP_Error( 'ys_mcp_agent_user', '綁定的 WordPress 使用者不存在。' );
+			return $manage ? true : new \WP_Error( 'ys_mcp_agent_user', __( '綁定的 WordPress 使用者不存在。', 'ys-mcp' ) );
 		}
 		$label = $target_user->display_name ? $target_user->display_name : $target_user->user_login;
 		if ( ! user_can( $actor, 'edit_user', $target ) ) {
-			return new \WP_Error( $code, "你沒有管理「{$label}」這個帳號的權限（edit_user），不能{$verb}。" );
+			return new \WP_Error(
+				$code,
+				sprintf(
+					/* translators: %s: 帳號名稱 */
+					$manage ? __( '你沒有管理「%s」這個帳號的權限（edit_user），不能管理綁在他身上的代理與核准單。', 'ys-mcp' ) : __( '你沒有管理「%s」這個帳號的權限（edit_user），不能把代理綁給他。', 'ys-mcp' ),
+					$label
+				)
+			);
 		}
 		if ( is_super_admin( $target ) && ! is_super_admin( $actor ) ) {
-			return new \WP_Error( $code, "「{$label}」是超級管理員，只有超級管理員能{$verb}。" );
+			return new \WP_Error(
+				$code,
+				sprintf(
+					/* translators: %s: 帳號名稱 */
+					$manage ? __( '「%s」是超級管理員，只有超級管理員能管理綁在他身上的代理與核准單。', 'ys-mcp' ) : __( '「%s」是超級管理員，只有超級管理員能把代理綁給他。', 'ys-mcp' ),
+					$label
+				)
+			);
 		}
 		$missing = [];
 		$caps    = array_keys( array_filter( (array) $target_user->allcaps ) );
@@ -203,8 +216,17 @@ final class YSAgentRepository {
 			}
 		}
 		if ( [] !== $missing ) {
-			$shown = implode( '、', array_slice( $missing, 0, 6 ) ) . ( count( $missing ) > 6 ? ' 等 ' . count( $missing ) . ' 項' : '' );
-			return new \WP_Error( $code, "「{$label}」有你沒有的權限（{$shown}），不能{$verb}；請權限更高的管理員處理。" );
+			$shown = implode( __( '、', 'ys-mcp' ), array_slice( $missing, 0, 6 ) );
+			$shown = count( $missing ) > 6 ? sprintf( /* translators: 1: 前幾項 2: 總共幾項 */ __( '%1$s 等 %2$s 項', 'ys-mcp' ), $shown, count( $missing ) ) : $shown;
+			return new \WP_Error(
+				$code,
+				sprintf(
+					/* translators: 1: 帳號名稱 2: 能力清單 */
+					$manage ? __( '「%1$s」有你沒有的權限（%2$s），不能管理綁在他身上的代理與核准單；請權限更高的管理員處理。', 'ys-mcp' ) : __( '「%1$s」有你沒有的權限（%2$s），不能把代理綁給他；請權限更高的管理員處理。', 'ys-mcp' ),
+					$label,
+					$shown
+				)
+			);
 		}
 		return true;
 	}
@@ -249,7 +271,7 @@ final class YSAgentRepository {
 			]
 		);
 		if ( false === $ok ) {
-			return new \WP_Error( 'ys_mcp_agent_insert_failed', '代理建立失敗。' );
+			return new \WP_Error( 'ys_mcp_agent_insert_failed', __( '代理建立失敗。', 'ys-mcp' ) );
 		}
 		return [ (int) $wpdb->insert_id, $key ];
 	}
@@ -271,7 +293,7 @@ final class YSAgentRepository {
 		global $wpdb;
 		$agent = self::find( $id );
 		if ( ! $agent ) {
-			return new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' );
+			return new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) );
 		}
 		// 改任何設定前，操作者要能管理目前綁定的帳號（低權限管理員不能改高權限帳號的代理）。
 		$can = self::can_manage( $actor, (int) $agent['user_id'] );
@@ -313,7 +335,7 @@ final class YSAgentRepository {
 		// 改綁其他使用者：原使用者授權的 OAuth 連線全部作廢（新使用者要自己重新授權），核准單也關閉。
 		if ( $rebind ) {
 			YSTokenRepository::revoke_for_agent( $id );
-			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, '代理改綁使用者' );
+			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, __( '代理改綁使用者', 'ys-mcp' ) );
 		}
 		return true;
 	}
@@ -342,14 +364,14 @@ final class YSAgentRepository {
 		$old_exp = (string) ( $agent['expires_at'] ?? '' );
 		$new_exp = (string) ( $clean['expires_at'] ?? '' );
 		if ( '' !== $old_exp && ( '' === $new_exp || strtotime( $new_exp . ' UTC' ) > strtotime( $old_exp . ' UTC' ) ) ) {
-			return '這個連線是管理員替你建立的，到期日只能提前、不能延後或取消。要延長請找網站管理員。';
+			return __( '這個連線是管理員替你建立的，到期日只能提前、不能延後或取消。要延長請找網站管理員。', 'ys-mcp' );
 		}
 		$old_ips = array_values( array_filter( array_map( 'trim', preg_split( '/\R/', (string) ( $agent['ip_allowlist'] ?? '' ) ) ?: [] ) ) );
 		$new_ips = array_values( array_filter( array_map( 'trim', preg_split( '/\R/', (string) ( $clean['ip_allowlist'] ?? '' ) ) ?: [] ) ) );
 		if ( [] === $old_ips ) {
 			return '';
 		}
-		$why = '這個連線是管理員替你建立的，IP 白名單只能刪減或縮小、不能清空或加入新的位址。要放寬請找網站管理員。';
+		$why = __( '這個連線是管理員替你建立的，IP 白名單只能刪減或縮小、不能清空或加入新的位址。要放寬請找網站管理員。', 'ys-mcp' );
 		if ( [] === $new_ips ) {
 			return $why;
 		}
@@ -445,17 +467,17 @@ final class YSAgentRepository {
 	public static function set_status( int $id, string $status, int $actor = 0 ) {
 		global $wpdb;
 		if ( ! in_array( $status, [ self::STATUS_ACTIVE, self::STATUS_DISABLED ], true ) ) {
-			return new \WP_Error( 'ys_mcp_bad_status', '狀態不正確。' );
+			return new \WP_Error( 'ys_mcp_bad_status', __( '狀態不正確。', 'ys-mcp' ) );
 		}
 		$agent = self::find( $id );
 		if ( ! $agent ) {
-			return new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' );
+			return new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) );
 		}
 		if ( self::STATUS_REVOKED === $agent['status'] ) {
-			return new \WP_Error( 'ys_mcp_agent_revoked', '已撤銷的代理不能再啟用，請建立新的代理。' );
+			return new \WP_Error( 'ys_mcp_agent_revoked', __( '已撤銷的代理不能再啟用，請建立新的代理。', 'ys-mcp' ) );
 		}
 		if ( self::STATUS_ACTIVE === $status && self::bound_user_missing( $agent ) ) {
-			return new \WP_Error( 'ys_mcp_agent_user_missing', '這個代理綁定的帳號已經不在了（已刪除或移出本站），不能啟用。請先改綁其他帳號（改綁後再重新產生金鑰），或直接刪除這個代理。' );
+			return new \WP_Error( 'ys_mcp_agent_user_missing', __( '這個代理綁定的帳號已經不在了（已刪除或移出本站），不能啟用。請先改綁其他帳號（改綁後再重新產生金鑰），或直接刪除這個代理。', 'ys-mcp' ) );
 		}
 		$fields = [ 'status' => $status, 'updated_at' => self::now() ];
 		if ( self::STATUS_ACTIVE === $status ) {
@@ -468,7 +490,7 @@ final class YSAgentRepository {
 		// 待核准與已核准未使用的核准單一律關閉（重新啟用後要重新申請，不會讓停用前核准的單復活）。
 		if ( self::STATUS_DISABLED === $status ) {
 			YSTokenRepository::revoke_for_agent( $id );
-			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, '代理已停用' );
+			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, __( '代理已停用', 'ys-mcp' ) );
 		}
 		return true;
 	}
@@ -479,10 +501,10 @@ final class YSAgentRepository {
 	 * 不能留著一把還能用的金鑰。
 	 *
 	 * @param int    $user_id 使用者 ID。
-	 * @param string $note    核准單的關閉原因。
+	 * @param string $note    核准單的關閉原因（空字串＝綁定的帳號已刪除）。
 	 * @return int[] 處理到的代理 ID。
 	 */
-	public static function disable_for_user( int $user_id, string $note = '綁定的帳號已刪除' ): array {
+	public static function disable_for_user( int $user_id, string $note = '' ): array {
 		global $wpdb;
 		if ( $user_id <= 0 ) {
 			return [];
@@ -503,7 +525,7 @@ final class YSAgentRepository {
 		);
 		foreach ( $ids as $id ) {
 			YSTokenRepository::revoke_for_agent( $id );
-			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, $note );
+			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, '' !== $note ? $note : __( '綁定的帳號已刪除', 'ys-mcp' ) );
 		}
 		return $ids;
 	}
@@ -517,7 +539,7 @@ final class YSAgentRepository {
 	public static function revoke( int $id ) {
 		global $wpdb;
 		if ( ! self::find( $id ) ) {
-			return new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' );
+			return new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) );
 		}
 		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			self::table(),
@@ -529,7 +551,7 @@ final class YSAgentRepository {
 			[ 'id' => $id ]
 		);
 		YSTokenRepository::revoke_for_agent( $id );
-		\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, '代理已撤銷' );
+		\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $id, __( '代理已撤銷', 'ys-mcp' ) );
 		return true;
 	}
 
@@ -546,10 +568,10 @@ final class YSAgentRepository {
 		global $wpdb;
 		$agent = self::find( $id );
 		if ( ! $agent ) {
-			return new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' );
+			return new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) );
 		}
 		if ( self::STATUS_REVOKED === $agent['status'] ) {
-			return new \WP_Error( 'ys_mcp_agent_revoked', '已撤銷的代理不能重新產生金鑰。' );
+			return new \WP_Error( 'ys_mcp_agent_revoked', __( '已撤銷的代理不能重新產生金鑰。', 'ys-mcp' ) );
 		}
 		$can = self::can_bind( $actor, (int) $agent['user_id'] );
 		if ( is_wp_error( $can ) ) {
@@ -580,10 +602,10 @@ final class YSAgentRepository {
 		global $wpdb;
 		$agent = self::find( $id );
 		if ( ! $agent ) {
-			return new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' );
+			return new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) );
 		}
 		if ( self::STATUS_ACTIVE === $agent['status'] ) {
-			return new \WP_Error( 'ys_mcp_agent_active', '啟用中的代理不能直接刪除，請先停用或撤銷。' );
+			return new \WP_Error( 'ys_mcp_agent_active', __( '啟用中的代理不能直接刪除，請先停用或撤銷。', 'ys-mcp' ) );
 		}
 		YSGrantRepository::delete_for_agent( $id );
 		YSTokenRepository::delete_for_agent( $id );
@@ -616,15 +638,15 @@ final class YSAgentRepository {
 	private static function sanitize( array $data ) {
 		$name = sanitize_text_field( (string) ( $data['name'] ?? '' ) );
 		if ( '' === $name ) {
-			return new \WP_Error( 'ys_mcp_agent_name', '請填代理名稱。' );
+			return new \WP_Error( 'ys_mcp_agent_name', __( '請填代理名稱。', 'ys-mcp' ) );
 		}
 		$user_id = absint( $data['user_id'] ?? 0 );
 		$user    = $user_id ? get_userdata( $user_id ) : false;
 		if ( ! $user ) {
-			return new \WP_Error( 'ys_mcp_agent_user', '綁定的 WordPress 使用者不存在。' );
+			return new \WP_Error( 'ys_mcp_agent_user', __( '綁定的 WordPress 使用者不存在。', 'ys-mcp' ) );
 		}
 		if ( is_multisite() && ! is_user_member_of_blog( $user_id ) ) {
-			return new \WP_Error( 'ys_mcp_agent_user', '綁定的使用者不是這個站的成員。' );
+			return new \WP_Error( 'ys_mcp_agent_user', __( '綁定的使用者不是這個站的成員。', 'ys-mcp' ) );
 		}
 
 		// 到期：後台與 CLI 給的是網站時區的日期（當天 23:59:59 到期）；資料庫裡已存的值本來就是 UTC（帶 expires_at_utc 旗標）。
@@ -636,14 +658,14 @@ final class YSAgentRepository {
 			} elseif ( preg_match( '/^\d{4}-\d{2}-\d{2}$/', $raw_exp ) && false !== strtotime( $raw_exp ) ) {
 				$expires = get_gmt_from_date( $raw_exp . ' 23:59:59' );
 			} else {
-				return new \WP_Error( 'ys_mcp_agent_expires', '到期日格式不正確（YYYY-MM-DD）。' );
+				return new \WP_Error( 'ys_mcp_agent_expires', __( '到期日格式不正確（YYYY-MM-DD）。', 'ys-mcp' ) );
 			}
 		}
 
 		$ip_raw = (string) ( $data['ip_allowlist'] ?? '' );
 		$ips    = YSIpMatcher::normalize( $ip_raw );
 		if ( '' !== trim( $ip_raw ) && '' === $ips ) {
-			return new \WP_Error( 'ys_mcp_agent_ip', 'IP 白名單沒有任何有效的位址（可填 IPv4、IPv6 或 CIDR）。' );
+			return new \WP_Error( 'ys_mcp_agent_ip', __( 'IP 白名單沒有任何有效的位址（可填 IPv4、IPv6 或 CIDR）。', 'ys-mcp' ) );
 		}
 
 		return [

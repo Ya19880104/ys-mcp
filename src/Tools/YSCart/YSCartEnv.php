@@ -373,7 +373,7 @@ final class YSCartEnv {
 		} catch ( \Throwable $e ) {
 			unset( $e );
 		}
-		return '（這個付款方式目前沒有啟用，查不到名稱）';
+		return __( '（這個付款方式目前沒有啟用，查不到名稱）', 'ys-mcp' );
 	}
 
 	/**
@@ -397,7 +397,7 @@ final class YSCartEnv {
 		} catch ( \Throwable $e ) {
 			unset( $e );
 		}
-		return '（這個運送方式目前沒有啟用，查不到名稱）';
+		return __( '（這個運送方式目前沒有啟用，查不到名稱）', 'ys-mcp' );
 	}
 
 	/**
@@ -423,6 +423,11 @@ final class YSCartEnv {
 
 	/** 還沒收到錢時的字樣（跟 YS CART 後台一樣）。 */
 	public const AWAITING_LABEL = '貨到付款，取貨時付款';
+
+	/** AWAITING_LABEL，目前畫面的語言（1.8.0）。 */
+	private static function awaiting_label(): string {
+		return __( '貨到付款，取貨時付款', 'ys-mcp' );
+	}
 
 	/**
 	 * 是不是取貨時才收錢的訂單（貨到付款、超商取貨付款、門市自取付款）。
@@ -458,7 +463,7 @@ final class YSCartEnv {
 	 */
 	public static function order_status_label( object $order, ?string $status = null ): string {
 		$status = $status ?? (string) ( $order->status ?? '' );
-		return 'processing' === $status && self::is_deferred( $order ) ? self::AWAITING_LABEL : self::status_label( $status );
+		return 'processing' === $status && self::is_deferred( $order ) ? self::awaiting_label() : self::status_label( $status );
 	}
 
 	/**
@@ -478,7 +483,7 @@ final class YSCartEnv {
 	 */
 	public static function payment_display( object $order, ?callable $probe = null ): ?string {
 		if ( self::awaiting_collection( $order ) ) {
-			return self::AWAITING_LABEL; // 1.4.9。
+			return self::awaiting_label(); // 1.4.9。
 		}
 		$class = '\YangSheep\Ecommerce\Services\Payment\YSPaymentConfirmingState';
 		if ( ! class_exists( $class ) || ! method_exists( $class, 'display_for_order' ) || ! method_exists( $class, 'admin_label' ) ) {

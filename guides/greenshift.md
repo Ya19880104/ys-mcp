@@ -128,8 +128,8 @@ GreenShift 的編輯器與前台只讀 `gspb_global_settings` 的 `global_classe
 - 圖片：用真的 `<img>`（tag img、type no、src、alt、originalWidth／originalHeight，HTML 加 width／height、loading="lazy"）。不要用背景圖 div 假裝圖片，使用者會換不了圖。
 - 連結：`href`、`linkNewWindow`（target=_blank＋rel=noopener）、`linkNoFollow`。
 - 其他 HTML 屬性：`dynamicAttributes` `[{"name":"aria-label","value":"..."}]`。不能用 style 或 on* 事件屬性。
-- SVG 圖示：tag svg，`icon.icon.svg` 裡的 `<` `>` `"` 要寫成 `<` `>` `"`，HTML 裡的 svg 拿掉 xmlns。綁定帳號沒有「不過濾 HTML」權限時 svg 可能被拿掉（回 `kses_stripped`），改用圖片。
-- JSON 裡的 `--` 要寫成 `--`（例 `var(--theme-palette-color-2)`）；工具存檔時也會自動轉。
+- SVG 圖示：tag svg，`icon.icon.svg` 裡的 `<` `>` `"` 要寫成 `\u003c` `\u003e` `\u0022`，HTML 裡的 svg 拿掉 xmlns。綁定帳號沒有「不過濾 HTML」權限時 svg 可能被拿掉（回 `kses_stripped`），改用圖片。
+- JSON 裡的 `--` 要寫成 `\u002d\u002d`（例 `var(\u002d\u002dtheme-palette-color-2)`）；工具存檔時也會自動轉。
 - 可以放這站已註冊的 `ys-*` 自家區塊與 `core/*` 區塊（自家區塊的寫法用 `ys-components` 工具包查）；`core/html` 要綁定帳號有「不過濾 HTML」權限。
 
 ## 一個區段的骨架

@@ -25,9 +25,9 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLUG = 'ys-mcp'
 # 打包後一定不能出現的路徑（就算 .distignore 被改壞也擋）。
-MUST_NOT = ('tests/', 'bin/', 'build/', 'composer.json', 'composer.lock', '.distignore', '.gitignore', '.gitattributes', '.git/')
+MUST_NOT = ('languages/src/', 'tests/', 'bin/', 'build/', 'composer.json', 'composer.lock', '.distignore', '.gitignore', '.gitattributes', '.git/')
 # docs/module-contract.md 要跟著外掛走：module 工具包的指引與回應會叫 AI／模組作者去看這份規範。
-MUST_HAVE = ('ys-mcp.php', 'uninstall.php', 'src/', 'guides/', 'docs/module-contract.md', 'docs/content-model.md', 'docs/skills-spec.md', 'vendor/yangsheep/ys-plugin-hub-client/ys-plugin-hub-client.php')
+MUST_HAVE = ('ys-mcp.php', 'uninstall.php', 'src/', 'guides/', 'guides-en/', 'languages/ys-mcp-en_US.l10n.php', 'languages/ys-mcp-ja.l10n.php', 'languages/tools-en.php', 'languages/tools-ja.php', 'languages/js-en.php', 'languages/js-ja.php', 'docs/module-contract.md', 'docs/content-model.md', 'docs/skills-spec.md', 'vendor/yangsheep/ys-plugin-hub-client/ys-plugin-hub-client.php')
 
 
 def read_distignore():

@@ -471,12 +471,12 @@ final class YSSettingsTools {
 	public static function preview_search_visibility( $input = null ): array {
 		$visible = is_array( $input ) && true === ( $input['visible'] ?? null );
 		return [
-			'summary'  => $visible ? '讓搜尋引擎重新索引網站' : '叫搜尋引擎不要索引整個網站',
+			'summary'  => $visible ? __( '讓搜尋引擎重新索引網站', 'ys-mcp' ) : __( '叫搜尋引擎不要索引整個網站', 'ys-mcp' ),
 			'rows'     => [
-				[ 'label' => '網站', 'value' => home_url( '/' ) ],
-				[ 'label' => '搜尋引擎可見度', 'value' => ( $visible ? '不要索引 → 可見' : '可見 → 不要索引' ), 'tone' => $visible ? 'warning' : 'danger' ],
+				[ 'label' => __( '網站', 'ys-mcp' ), 'value' => home_url( '/' ) ],
+				[ 'label' => __( '搜尋引擎可見度', 'ys-mcp' ), 'value' => ( $visible ? __( '不要索引 → 可見', 'ys-mcp' ) : __( '可見 → 不要索引', 'ys-mcp' ) ), 'tone' => $visible ? 'warning' : 'danger' ],
 			],
-			'warnings' => $visible ? [] : [ '核准後網站會慢慢從 Google 等搜尋結果消失，正式站請確認不是誤操作。' ],
+			'warnings' => $visible ? [] : [ __( '核准後網站會慢慢從 Google 等搜尋結果消失，正式站請確認不是誤操作。', 'ys-mcp' ) ],
 		];
 	}
 

@@ -46,28 +46,28 @@ final class YSRegistrationEndpoint {
 	 */
 	public static function handle( \WP_REST_Request $request ): \WP_REST_Response {
 		if ( ! (int) YSSettings::get( 'oauth_dcr_enabled' ) ) {
-			return self::error( 'access_denied', '這個網站關閉了動態註冊。請網站管理員在「YS 工具箱 → MCP 系統設定 → OAuth 與進階設定」開啟，或改用代理金鑰連線。', 403 );
+			return self::error( 'access_denied', __( '這個網站關閉了動態註冊。請網站管理員在「YS 工具箱 → MCP 系統設定 → OAuth 與進階設定」開啟，或改用代理金鑰連線。', 'ys-mcp' ), 403 );
 		}
 		if ( strlen( (string) $request->get_body() ) > self::MAX_BODY ) {
-			return self::error( 'invalid_client_metadata', '註冊內容太大。', 413 );
+			return self::error( 'invalid_client_metadata', __( '註冊內容太大。', 'ys-mcp' ), 413 );
 		}
 		$body = $request->get_json_params();
 		if ( ! is_array( $body ) ) {
-			return self::error( 'invalid_client_metadata', '內容必須是 JSON 物件。' );
+			return self::error( 'invalid_client_metadata', __( '內容必須是 JSON 物件。', 'ys-mcp' ) );
 		}
 
 		// redirect_uris。
 		$uris = $body['redirect_uris'] ?? null;
 		if ( ! is_array( $uris ) || [] === $uris ) {
-			return self::error( 'invalid_redirect_uri', '必須提供 redirect_uris（陣列）。' );
+			return self::error( 'invalid_redirect_uri', __( '必須提供 redirect_uris（陣列）。', 'ys-mcp' ) );
 		}
 		if ( count( $uris ) > YSRedirectUriPolicy::MAX_COUNT ) {
-			return self::error( 'invalid_redirect_uri', 'redirect_uris 最多 ' . YSRedirectUriPolicy::MAX_COUNT . ' 個。' );
+			return self::error( 'invalid_redirect_uri', sprintf( /* translators: %s: 上限 */ __( 'redirect_uris 最多 %s 個。', 'ys-mcp' ), YSRedirectUriPolicy::MAX_COUNT ) );
 		}
 		$clean_uris = [];
 		foreach ( $uris as $uri ) {
 			if ( ! is_string( $uri ) || ! YSRedirectUriPolicy::is_allowed( $uri ) ) {
-				return self::error( 'invalid_redirect_uri', 'redirect_uri 必須是 https（本機 localhost／127.0.0.1／[::1] 可用 http），不能有 #片段或帳密，最長 ' . YSRedirectUriPolicy::MAX_LENGTH . ' 字。' );
+				return self::error( 'invalid_redirect_uri', sprintf( /* translators: %s: 上限 */ __( 'redirect_uri 必須是 https（本機 localhost／127.0.0.1／[::1] 可用 http），不能有 #片段或帳密，最長 %s 字。', 'ys-mcp' ), YSRedirectUriPolicy::MAX_LENGTH ) );
 			}
 			$clean_uris[] = $uri;
 		}
@@ -75,7 +75,7 @@ final class YSRegistrationEndpoint {
 		$host_list  = (string) YSSettings::get( 'oauth_redirect_hosts' );
 		foreach ( $clean_uris as $uri ) {
 			if ( ! YSRedirectUriPolicy::host_allowed( $uri, $host_list ) ) {
-				return self::error( 'invalid_redirect_uri', '這個網站只允許這些回呼主機：' . str_replace( "\n", '、', $host_list ) . '。「' . YSRedirectUriPolicy::display_host( $uri ) . '」不在清單裡，請網站管理員到 YS MCP 設定加入。' );
+				return self::error( 'invalid_redirect_uri', sprintf( /* translators: 1: 允許的主機 2: 這次的主機 */ __( '這個網站只允許這些回呼主機：%1$s。「%2$s」不在清單裡，請網站管理員到 YS MCP 設定加入。', 'ys-mcp' ), str_replace( "\n", __( '、', 'ys-mcp' ), $host_list ), YSRedirectUriPolicy::display_host( $uri ) ) );
 			}
 		}
 
@@ -83,21 +83,21 @@ final class YSRegistrationEndpoint {
 		$grant_types = [ 'authorization_code', 'refresh_token' ];
 		if ( isset( $body['grant_types'] ) ) {
 			if ( ! is_array( $body['grant_types'] ) ) {
-				return self::error( 'invalid_client_metadata', 'grant_types 必須是陣列。' );
+				return self::error( 'invalid_client_metadata', __( 'grant_types 必須是陣列。', 'ys-mcp' ) );
 			}
 			$asked = array_values( array_filter( $body['grant_types'], 'is_string' ) );
 			if ( array_diff( $asked, $grant_types ) || ! in_array( 'authorization_code', $asked, true ) ) {
-				return self::error( 'invalid_client_metadata', 'grant_types 只支援 authorization_code 與 refresh_token。' );
+				return self::error( 'invalid_client_metadata', __( 'grant_types 只支援 authorization_code 與 refresh_token。', 'ys-mcp' ) );
 			}
 			$grant_types = array_values( array_unique( $asked ) );
 		}
 		if ( isset( $body['response_types'] ) ) {
 			if ( ! is_array( $body['response_types'] ) || [ 'code' ] !== array_values( array_unique( array_filter( $body['response_types'], 'is_string' ) ) ) ) {
-				return self::error( 'invalid_client_metadata', 'response_types 只支援 code。' );
+				return self::error( 'invalid_client_metadata', __( 'response_types 只支援 code。', 'ys-mcp' ) );
 			}
 		}
 		if ( isset( $body['token_endpoint_auth_method'] ) && ! is_string( $body['token_endpoint_auth_method'] ) ) {
-			return self::error( 'invalid_client_metadata', 'token_endpoint_auth_method 格式不正確。' );
+			return self::error( 'invalid_client_metadata', __( 'token_endpoint_auth_method 格式不正確。', 'ys-mcp' ) );
 		}
 
 		// 名稱：只留純文字。
@@ -108,18 +108,18 @@ final class YSRegistrationEndpoint {
 		$ip = self::ip_bucket( YSIpMatcher::client_ip() );
 		YSClientRepository::purge_stale();
 		if ( YSClientRepository::count_recent_from_ip( $ip ) >= YSClientRepository::MAX_PER_IP_PER_HOUR ) {
-			return self::error( 'temporarily_unavailable', '這個來源一小時內已經註冊 ' . YSClientRepository::MAX_PER_IP_PER_HOUR . ' 次（上限），這次沒有註冊。請改用已經註冊好的客戶端，或等一小時後再註冊。', 429 );
+			return self::error( 'temporarily_unavailable', sprintf( /* translators: %s: 上限 */ __( '這個來源一小時內已經註冊 %s 次（上限），這次沒有註冊。請改用已經註冊好的客戶端，或等一小時後再註冊。', 'ys-mcp' ), YSClientRepository::MAX_PER_IP_PER_HOUR ), 429 );
 		}
 		if ( YSClientRepository::count() >= YSClientRepository::MAX_CLIENTS ) {
 			YSClientRepository::purge_stale( HOUR_IN_SECONDS );
 			if ( YSClientRepository::count() >= YSClientRepository::MAX_CLIENTS ) {
-				return self::error( 'temporarily_unavailable', '已註冊的客戶端數量到上限，請網站管理員清理後再試。', 503 );
+				return self::error( 'temporarily_unavailable', __( '已註冊的客戶端數量到上限，請網站管理員清理後再試。', 'ys-mcp' ), 503 );
 			}
 		}
 
 		$client_id = YSClientRepository::create( $name, $clean_uris, $grant_types, $ip );
 		if ( null === $client_id ) {
-			return self::error( 'server_error', '客戶端資料寫入資料庫失敗，這次沒有註冊。請再送一次註冊。', 500 );
+			return self::error( 'server_error', __( '客戶端資料寫入資料庫失敗，這次沒有註冊。請再送一次註冊。', 'ys-mcp' ), 500 );
 		}
 
 		$response = new \WP_REST_Response(

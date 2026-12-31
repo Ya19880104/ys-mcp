@@ -14,6 +14,7 @@
 
 namespace YangSheep\MCP\Tools\GreenShift;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Security\YSHtmlGuard;
 use YangSheep\MCP\Tools\Core\YSBlockTools;
 use YangSheep\MCP\Tools\YSCachePurger;
@@ -148,7 +149,7 @@ final class YSGsWriteTools {
 		}
 		// 0.3.0-beta.9：名稱撞到偵測到的模組前台 .css 裡的類別選擇器（模組沒宣告成樣式類別、也不是保留前綴）只警告不擋。
 		if ( [] === $errors && isset( $ctx['front_classes'][ $name ] ) ) {
-			$warnings[] = self::item( 'local_name_in_module_css', $path, $name . '：這是模組「' . (string) $ctx['front_classes'][ $name ] . '」的前台類別，改了會影響它的區塊樣式（模組前台 CSS 裡有 .' . $name . ' 選擇器；用到這個類別的區塊都會套到本頁的設定）。只想改本頁的話請另取類別名（例 pg-' . $name . '）。' );
+			$warnings[] = self::item( 'local_name_in_module_css', $path, sprintf( /* translators: 1: 類別 2: 模組名稱 */ __( '%1$s：這是模組「%2$s」的前台類別，改了會影響它的區塊樣式（模組前台 CSS 裡有 .%1$s 選擇器；用到這個類別的區塊都會套到本頁的設定）。只想改本頁的話請另取類別名（例 pg-%1$s）。', 'ys-mcp' ), $name, (string) $ctx['front_classes'][ $name ] ) );
 		}
 		$css   = (string) ( $item['css'] ?? '' );
 		$extra = (string) ( $item['extra_css'] ?? '' );
@@ -545,22 +546,22 @@ final class YSGsWriteTools {
 		$diff   = self::diff_summary( $plan['old_tree'], $plan['new_tree'] );
 		$shrink = $plan['old_n'] > 0 && $plan['new_n'] * 2 < $plan['old_n'];
 		$rows   = [
-			[ 'label' => '頁面', 'value' => '#' . $post->ID . '「' . get_the_title( $post ) . '」（' . $post->post_status . '）' ],
-			[ 'label' => '區塊數', 'value' => $plan['old_n'] . ' → ' . $plan['new_n'], 'tone' => $shrink ? 'danger' : 'warning' ],
-			[ 'label' => '頂層區塊', 'value' => '原本 ' . $diff['top_level_before'] . '、之後 ' . $diff['top_level_after'] . '（保留 ' . $diff['kept'] . '、新增 ' . $diff['added'] . '、移除 ' . $diff['removed'] . '）', 'tone' => $diff['removed'] > 0 ? 'warning' : 'normal' ],
+			[ 'label' => __( '頁面', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: ID 2: 標題 3: 狀態 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), $post->ID, get_the_title( $post ), $post->post_status ) ],
+			[ 'label' => __( '區塊數', 'ys-mcp' ), 'value' => $plan['old_n'] . ' → ' . $plan['new_n'], 'tone' => $shrink ? 'danger' : 'warning' ],
+			[ 'label' => __( '頂層區塊', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 原本的數量 2: 之後的數量 3: 保留 4: 新增 5: 移除 */ __( '原本 %1$s、之後 %2$s（保留 %3$s、新增 %4$s、移除 %5$s）', 'ys-mcp' ), $diff['top_level_before'], $diff['top_level_after'], $diff['kept'], $diff['added'], $diff['removed'] ), 'tone' => $diff['removed'] > 0 ? 'warning' : 'normal' ],
 		];
 		if ( [] !== $plan['local_names'] ) {
-			$rows[] = [ 'label' => '改動的 local 類別', 'value' => implode( '、', $plan['local_names'] ) ];
+			$rows[] = [ 'label' => __( '改動的 local 類別', 'ys-mcp' ), 'value' => implode( __( '、', 'ys-mcp' ), $plan['local_names'] ) ];
 		}
 		$warnings = self::messages( array_slice( $plan['warnings'], 0, 10 ) );
 		if ( $shrink ) {
-			array_unshift( $warnings, '新內容的區塊數不到原本一半（allow_shrink=true）：大部分內容會被換掉。' );
+			array_unshift( $warnings, __( '新內容的區塊數不到原本一半（allow_shrink=true）：大部分內容會被換掉。', 'ys-mcp' ) );
 		}
 		if ( 'publish' === $post->post_status ) {
-			$warnings[] = '這頁已發佈，核准後前台立即生效（寫前會存修訂版，可還原）。';
+			$warnings[] = __( '這頁已發佈，核准後前台立即生效（寫前會存修訂版，可還原）。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '頁面 #' . $post->ID . ' 整頁替換：區塊 ' . $plan['old_n'] . ' → ' . $plan['new_n'] . ( $diff['removed'] > 0 ? '，移除 ' . $diff['removed'] . ' 個頂層區塊' : '' ),
+			'summary'  => $diff['removed'] > 0 ? sprintf( /* translators: 1: ID 2: 原本的數量 3: 之後的數量 4: 移除的數量 */ __( '頁面 #%1$s 整頁替換：區塊 %2$s → %3$s，移除 %4$s 個頂層區塊', 'ys-mcp' ), $post->ID, $plan['old_n'], $plan['new_n'], $diff['removed'] ) : sprintf( /* translators: 1: ID 2: 原本的數量 3: 之後的數量 */ __( '頁面 #%1$s 整頁替換：區塊 %2$s → %3$s', 'ys-mcp' ), $post->ID, $plan['old_n'], $plan['new_n'] ),
 			'rows'     => $rows,
 			'warnings' => array_values( array_filter( $warnings, static fn( string $w ): bool => '' !== $w ) ),
 		];
@@ -694,7 +695,7 @@ final class YSGsWriteTools {
 		if ( null === $index && ! YSGsClassNames::remember( $value ) ) {
 			$warnings[] = self::item( 'class_name_not_recorded', $value, '類別已經新增，但名稱沒有記下來；之後要改它會被當成站上原本就有的類別而拒收。請告訴使用者。' );
 		}
-		YSCachePurger::on_site_wide( 'GreenShift 全域類別' );
+		YSCachePurger::on_site_wide( __( 'GreenShift 全域類別', 'ys-mcp' ) );
 		// 0.3.0-beta.8：GreenShift 自己的類別清單（greenshift_global_classes）跟著換掉或補上（主設定已經寫好，這份失敗不還原主設定）。
 		$copy = self::sync_copy( $value, $entry );
 		if ( 'changed' === $copy ) {
@@ -819,37 +820,37 @@ final class YSGsWriteTools {
 		$refs     = YSGsReadTools::external_refs( $value );
 		$pages    = [];
 		foreach ( (array) ( $usage['items'] ?? [] ) as $item ) {
-			$pages[] = '#' . (int) ( $item['id'] ?? 0 ) . '「' . (string) ( $item['title'] ?? '' ) . '」×' . (int) ( $item['count'] ?? 0 );
+			$pages[] = sprintf( /* translators: 1: ID 2: 標題 3: 次數 */ __( '#%1$s「%2$s」×%3$s', 'ys-mcp' ), (int) ( $item['id'] ?? 0 ), (string) ( $item['title'] ?? '' ), (int) ( $item['count'] ?? 0 ) );
 		}
 		$old_css = (string) ( $plan['old']['css'] ?? '' );
 		$new_css = (string) $plan['entry']['css'];
 		$rows    = [
-			[ 'label' => '類別', 'value' => $value ],
-			[ 'label' => '動作', 'value' => $creating ? '新增' : '修改', 'tone' => $creating ? 'normal' : 'warning' ],
-			[ 'label' => '用到的頁面', 'value' => (int) ( $usage['total'] ?? 0 ) . ' 頁' . ( [] !== $pages ? "\n" . implode( "\n", $pages ) : '' ), 'tone' => ! $creating && (int) ( $usage['total'] ?? 0 ) > 0 ? 'warning' : 'normal' ],
+			[ 'label' => YSAdminUi::pick( __( '類別|CSS', 'ys-mcp' ) ), 'value' => $value ],
+			[ 'label' => YSAdminUi::pick( __( '動作|核准單', 'ys-mcp' ) ), 'value' => $creating ? __( '新增', 'ys-mcp' ) : __( '修改', 'ys-mcp' ), 'tone' => $creating ? 'normal' : 'warning' ],
+			[ 'label' => __( '用到的頁面', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 頁', 'ys-mcp' ), (int) ( $usage['total'] ?? 0 ) ) . ( [] !== $pages ? "\n" . implode( "\n", $pages ) : '' ), 'tone' => ! $creating && (int) ( $usage['total'] ?? 0 ) > 0 ? 'warning' : 'normal' ],
 		];
 		if ( [] !== $refs ) {
-			$rows[] = [ 'label' => '外部 CSS 也用到', 'value' => implode( '、', $refs ) ];
+			$rows[] = [ 'label' => __( '外部 CSS 也用到', 'ys-mcp' ), 'value' => implode( __( '、', 'ys-mcp' ), $refs ) ];
 		}
 		if ( ! $creating ) {
-			$rows[] = [ 'label' => '原本的 CSS', 'value' => $old_css ];
+			$rows[] = [ 'label' => __( '原本的 CSS', 'ys-mcp' ), 'value' => $old_css ];
 		}
-		$rows[] = [ 'label' => $creating ? 'CSS' : '新的 CSS', 'value' => $new_css, 'tone' => ! $creating && $old_css !== $new_css ? 'warning' : 'normal' ];
+		$rows[] = [ 'label' => $creating ? 'CSS' : __( '新的 CSS', 'ys-mcp' ), 'value' => $new_css, 'tone' => ! $creating && $old_css !== $new_css ? 'warning' : 'normal' ];
 		// 0.3.0-beta.8：GreenShift 自己的類別清單會不會跟著改。
 		$copy   = self::copy_state( $value );
 		$rows[] = [
-			'label' => 'GreenShift 類別清單副本',
-			'value' => 'absent' === $copy['state'] ? 'greenshift_global_classes 不存在，不建立（前台與編輯器只讀 gspb_global_settings）'
-				: ( 'unreadable' === $copy['state'] ? 'greenshift_global_classes 格式無法辨識，不會同步（前台與編輯器只讀 gspb_global_settings）'
-				: 'greenshift_global_classes 會跟著' . ( null !== $copy['index'] ? '換成新版' : '補上這一筆' ) . '（GreenShift 自己的 abilities 讀這份）' ),
+			'label' => __( 'GreenShift 類別清單副本', 'ys-mcp' ),
+			'value' => 'absent' === $copy['state'] ? __( 'greenshift_global_classes 不存在，不建立（前台與編輯器只讀 gspb_global_settings）', 'ys-mcp' )
+				: ( 'unreadable' === $copy['state'] ? __( 'greenshift_global_classes 格式無法辨識，不會同步（前台與編輯器只讀 gspb_global_settings）', 'ys-mcp' )
+				: ( null !== $copy['index'] ? __( 'greenshift_global_classes 會跟著換成新版（GreenShift 自己的 abilities 讀這份）', 'ys-mcp' ) : __( 'greenshift_global_classes 會跟著補上這一筆（GreenShift 自己的 abilities 讀這份）', 'ys-mcp' ) ) ),
 			'tone'  => 'unreadable' === $copy['state'] ? 'warning' : 'normal',
 		];
 		$warnings = self::messages( array_slice( $plan['warnings'], 0, 10 ) );
 		if ( ! $creating ) {
-			array_unshift( $warnings, '全域類別改了全站立即生效：所有用到 ' . $value . ' 的頁面都會變。' );
+			array_unshift( $warnings, sprintf( /* translators: %s: 類別 */ __( '全域類別改了全站立即生效：所有用到 %s 的頁面都會變。', 'ys-mcp' ), $value ) );
 		}
 		return [
-			'summary'  => ( $creating ? '新增' : '修改' ) . '全域類別 ' . $value . ( $creating ? '' : '（' . (int) ( $usage['total'] ?? 0 ) . ' 頁在用）' ),
+			'summary'  => $creating ? sprintf( /* translators: %s: 類別 */ __( '新增全域類別 %s', 'ys-mcp' ), $value ) : sprintf( /* translators: 1: 類別 2: 數量 */ __( '修改全域類別 %1$s（%2$s 頁在用）', 'ys-mcp' ), $value, (int) ( $usage['total'] ?? 0 ) ),
 			'rows'     => $rows,
 			'warnings' => array_values( array_filter( $warnings, static fn( string $w ): bool => '' !== $w ) ),
 		];
@@ -1514,7 +1515,7 @@ final class YSGsWriteTools {
 	private static function messages( array $items ): array {
 		$out = [];
 		foreach ( $items as $item ) {
-			$out[] = $item['code'] . '：' . $item['message'];
+			$out[] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $item['code'], $item['message'] );
 		}
 		return array_values( array_unique( $out ) );
 	}

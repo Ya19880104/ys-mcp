@@ -305,15 +305,15 @@ final class YSRestRoutes {
 		$lower = strtolower( $route );
 		foreach ( self::BLOCKED_PREFIXES as $prefix => $why ) {
 			if ( self::covers( $prefix, $lower ) ) {
-				return $why;
+				return YSRestRouteTexts::of( $why );
 			}
 		}
 		foreach ( self::BLOCKED_PATTERNS as $pattern => $why ) {
 			if ( 1 === preg_match( $pattern, $lower ) ) {
-				return $why;
+				return YSRestRouteTexts::of( $why );
 			}
 		}
-		return self::has_mcp_segment( $lower ) ? self::MCP_SEGMENT_REASON : '';
+		return self::has_mcp_segment( $lower ) ? YSRestRouteTexts::of( self::MCP_SEGMENT_REASON ) : '';
 	}
 
 	/**
@@ -339,7 +339,7 @@ final class YSRestRoutes {
 	public static function blocked( string $route, string $method ): string {
 		$category = self::category( $method );
 		if ( '' === $category ) {
-			return '不支援的方法 ' . strtoupper( $method ) . '。';
+			return sprintf( /* translators: %s: HTTP 方法 */ __( '不支援的方法 %s。', 'ys-mcp' ), strtoupper( $method ) );
 		}
 		$lower  = strtolower( $route );
 		$reason = self::hard_blocked( $route );
@@ -347,7 +347,7 @@ final class YSRestRoutes {
 			// 不公開的自訂類型（0.2.0-beta.3）：讀也不行（常是表單收到的姓名、電話、Email）。
 			foreach ( YSPostTools::hidden_rest_prefixes() as $prefix => $type ) {
 				if ( self::covers( $prefix, $lower ) ) {
-					$reason = '「' . $type . '」是不公開的自訂類型（前台看不到，常是表單收到的個資），預設不開放給 YS MCP；模組要開放請在 ys_mcp_module_profile 宣告 open_post_types。';
+					$reason = sprintf( /* translators: %s: 內容類型 */ __( '「%s」是不公開的自訂類型（前台看不到，常是表單收到的個資），預設不開放給 YS MCP；模組要開放請在 ys_mcp_module_profile 宣告 open_post_types。', 'ys-mcp' ), $type );
 					break;
 				}
 			}
@@ -355,7 +355,7 @@ final class YSRestRoutes {
 		if ( '' === $reason ) {
 			foreach ( self::BLOCKED_SEGMENTS as $segment => $why ) {
 				if ( false !== strpos( $lower, '/' . $segment ) ) {
-					$reason = $why;
+					$reason = YSRestRouteTexts::of( $why );
 					break;
 				}
 			}
@@ -363,25 +363,25 @@ final class YSRestRoutes {
 		if ( '' === $reason && 'GET' !== $category ) {
 			$product = self::product_namespace( $lower );
 			if ( '' !== $product ) {
-				$reason = $product . '的 REST 端點經 YS MCP 只准讀（GET）；寫入請用對應的專用工具（有核准、預覽與稽核）。';
+				$reason = sprintf( /* translators: %s: 產品名稱 */ __( '%s的 REST 端點經 YS MCP 只准讀（GET）；寫入請用對應的專用工具（有核准、預覽與稽核）。', 'ys-mcp' ), YSRestRouteTexts::of( $product ) );
 			}
 		}
 		if ( '' === $reason && 'GET' !== $category ) {
 			$foreign = self::foreign_ys_namespace( $lower );
 			if ( '' !== $foreign ) {
-				$reason = '「' . $foreign . '」是 YS 外掛的 REST 端點，而且不是這個站偵測到的自建模組（例如 WooCommerce 那邊的 YS 金流、物流外掛），經 YS MCP 只准讀（GET）；寫入請到該外掛的後台操作。';
+				$reason = sprintf( /* translators: %s: 路徑第一段 */ __( '「%s」是 YS 外掛的 REST 端點，而且不是這個站偵測到的自建模組（例如 WooCommerce 那邊的 YS 金流、物流外掛），經 YS MCP 只准讀（GET）；寫入請到該外掛的後台操作。', 'ys-mcp' ), $foreign );
 			}
 		}
 		if ( '' === $reason && 'GET' !== $category ) {
 			$owner = self::product_module_namespace( $lower );
 			if ( '' !== $owner ) {
-				$reason = '「' . $owner . '」屬於產品型外掛（模組白名單蓋過了產品排除，但產品的設定、REST 寫入、資料表查詢一律不開放），經 YS MCP 只准讀（GET）；寫入請到該外掛的後台操作。';
+				$reason = sprintf( /* translators: %s: 路徑第一段 */ __( '「%s」屬於產品型外掛（模組白名單蓋過了產品排除，但產品的設定、REST 寫入、資料表查詢一律不開放），經 YS MCP 只准讀（GET）；寫入請到該外掛的後台操作。', 'ys-mcp' ), $owner );
 			}
 		}
 		if ( '' === $reason && 'GET' !== $category ) {
 			foreach ( self::READ_ONLY_PREFIXES as $prefix => $why ) {
 				if ( self::covers( $prefix, $lower ) ) {
-					$reason = $why;
+					$reason = YSRestRouteTexts::of( $why );
 					break;
 				}
 			}
@@ -389,7 +389,7 @@ final class YSRestRoutes {
 		if ( '' === $reason && 'GET' !== $category ) {
 			foreach ( self::WRITE_BLOCKED_WORDS as $word => $why ) {
 				if ( false !== strpos( $lower, $word ) ) {
-					$reason = '路徑含「' . $word . '」（' . $why . '），不能用寫入方法。';
+					$reason = sprintf( /* translators: 1: 路徑裡的字、2: 原因 */ __( '路徑含「%1$s」（%2$s），不能用寫入方法。', 'ys-mcp' ), $word, YSRestRouteTexts::of( $why ) );
 					break;
 				}
 			}
@@ -473,15 +473,15 @@ final class YSRestRoutes {
 	 */
 	public static function grantable( string $category, string $prefix ) {
 		if ( ! in_array( $category, self::CATEGORIES, true ) ) {
-			return new \WP_Error( 'ys_mcp_route_bad_method', '方法類別只能是 GET、POST、DELETE。' );
+			return new \WP_Error( 'ys_mcp_route_bad_method', __( '方法類別只能是 GET、POST、DELETE。', 'ys-mcp' ) );
 		}
 		$key = $category . ' ' . $prefix;
 		if ( ! YSGrantRepository::is_route_key( $key ) ) {
-			return new \WP_Error( 'ys_mcp_route_bad_key', '路由前綴格式不對：' . mb_substr( $prefix, 0, 120 ) . '。' );
+			return new \WP_Error( 'ys_mcp_route_bad_key', sprintf( /* translators: %s: 路由 */ __( '路由前綴格式不對：%s。', 'ys-mcp' ), mb_substr( $prefix, 0, 120 ) ) );
 		}
 		$reason = self::blocked( $prefix, $category );
 		if ( '' !== $reason ) {
-			return new \WP_Error( 'ys_mcp_route_blocked', $category . ' ' . $prefix . ' 不能授權：' . $reason );
+			return new \WP_Error( 'ys_mcp_route_blocked', sprintf( /* translators: 1: 方法與路由、2: 原因 */ __( '%1$s 不能授權：%2$s', 'ys-mcp' ), $category . ' ' . $prefix, $reason ) );
 		}
 		$exists = in_array( $prefix, self::namespaces(), true );
 		if ( ! $exists ) {
@@ -493,7 +493,7 @@ final class YSRestRoutes {
 			}
 		}
 		if ( ! $exists ) {
-			return new \WP_Error( 'ys_mcp_route_unknown', '網站沒有這個路由：' . $prefix . '。' );
+			return new \WP_Error( 'ys_mcp_route_unknown', sprintf( /* translators: %s: 路由 */ __( '網站沒有這個路由：%s。', 'ys-mcp' ), $prefix ) );
 		}
 		return true;
 	}
@@ -649,7 +649,7 @@ final class YSRestRoutes {
 		$sensitive = '';
 		foreach ( self::SENSITIVE_PREFIXES as $sp => $why ) {
 			if ( self::covers( $sp, $prefix ) || ( $is_root && self::covers( $prefix, $sp ) ) ) {
-				$sensitive = $why;
+				$sensitive = YSRestRouteTexts::of( $why );
 				break;
 			}
 		}

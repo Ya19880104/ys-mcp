@@ -4,7 +4,7 @@
  * 使用者搜尋、專用帳號精靈
  *
  * 寫入一律 POST 到 admin-ajax（action＋nonce），伺服器端再驗 nonce 與權限（系統設定：manage_options；個人頁：ys_mcp_connect＋只能動自己的）。
- * 金鑰只在建立、重新產生那次的 AJAX 回應裡，只放進彈窗；不寫進 localStorage、網址或 console，關掉彈窗（或離開頁面）就從 DOM 清掉。
+ * 金鑰只在建立、重新產生那次的 AJAX 回應裡，只放進彈窗；不寫進 localStorage、網址或 console，關掉彈窗（或離開頁面）就從 DOM 和變數清掉。
  * 伺服器回的文字一律用 textContent 放進畫面；只有核准單內容（伺服器端已全部跳脫的 html）用 innerHTML。
  */
 ( function () {
@@ -12,6 +12,28 @@
 
 	var cfg = window.ysMcpAdmin || {};
 	var i18n = cfg.i18n || {};
+
+	/* ───── 多語（1.8.0）：原文是中文，英文、日文的對照表由 PHP 放在 ysMcpAdmin.strings（languages/js-*.php）───── */
+
+	function __( text ) {
+		var s = window.ysMcpAdmin && window.ysMcpAdmin.strings;
+		return s && Object.prototype.hasOwnProperty.call( s, text ) ? s[ text ] : text;
+	}
+
+	// 把 %s 或 %1$s、%2$s 換成後面的參數（譯文可以換順序）。
+	function fmt( text ) {
+		var args = arguments;
+		var at = 0;
+		return text.replace( /%(?:(\d+)\$)?s/g, function ( all, no ) {
+			at++;
+			return String( args[ no ? Number( no ) : at ] );
+		} );
+	}
+
+	// 兩句接成一句話：前一句用半形標點結尾（英文）時中間要空一格。
+	function join( before, after ) {
+		return before + ( /[!-~]$/.test( before ) ? ' ' : '' ) + after;
+	}
 
 	function setStatus( host, text, isError ) {
 		var el = host && host.querySelector( '[data-ys-mcp-status]' );
@@ -22,7 +44,14 @@
 		el.classList.toggle( 'is-error', !! isError );
 	}
 
+	// 會產生金鑰的動作：回應讀不出來時，可能已經做完了（舊金鑰已失效、連線已建立），要請人先到清單確認，不能叫他重試。
+	var KEY_ACTION = /_(agent_create|agent_rotate|quick_full|quick_scoped|quick_wizard)$/;
+	var keyRequests = 0;
+
 	function post( action, body ) {
+		var makesKey = KEY_ACTION.test( action );
+		var lost = { success: false, data: { message: makesKey ? __( '讀不到網站的回應，可能已經完成。請先重新整理頁面，到連線清單確認，不要重複操作；已經建立的，從清單重新產生金鑰。' ) : i18n.failed } };
+		keyRequests += makesKey ? 1 : 0;
 		body.append( 'action', action );
 		body.append( 'nonce', cfg.nonce || '' );
 		return fetch( cfg.ajaxUrl, {
@@ -31,9 +60,11 @@
 			cache: 'no-store',
 			body: body
 		} ).then( function ( res ) {
-			return res.json().catch( function () {
-				return { success: false, data: { message: i18n.failed } };
-			} );
+			return res.json();
+		} ).catch( function () {
+			return lost;
+		} ).finally( function () {
+			keyRequests -= makesKey ? 1 : 0;
 		} );
 	}
 
@@ -68,19 +99,36 @@
 		node.focus( { preventScroll: true } );
 	}
 
-	// 清掉彈窗裡的金鑰：金鑰欄換回「—」、設定範例換回預留字、訊息清空、金鑰段與 OAuth 段藏起來。
+	// 複製的框、選取範圍、金鑰：關窗、離開頁面時全部清掉，換回頁面原本的內容（「—」與預留字）。
 	function clearSecrets( modal ) {
+		var picked = window.getSelection();
+		if ( saving && saving.modal === modal ) {
+			saving = null;
+			if ( picked && picked.rangeCount && modal.contains( picked.anchorNode ) ) {
+				picked.removeAllRanges();
+			}
+		}
 		modal.querySelectorAll( '[data-ys-mcp-secret], [data-ys-mcp-snippet]' ).forEach( function ( node ) {
 			node.textContent = originals.has( node ) ? originals.get( node ) : '';
+			node.classList.toggle( 'ys-mcp-is-masked', node.hasAttribute( 'data-ys-mcp-secret' ) );
 		} );
-		modal.querySelectorAll( '[data-ys-mcp-keyblock], [data-ys-mcp-oauthblock]' ).forEach( function ( node ) {
-			node.hidden = true;
-		} );
-		modal.querySelectorAll( '[data-ys-mcp-info-message], [data-ys-mcp-info-name]' ).forEach( function ( node ) {
+		modal.querySelectorAll( '[data-ys-mcp-info-message], [data-ys-mcp-info-name], [data-ys-mcp-save-state], [data-ys-mcp-save-error], [data-ys-mcp-save-clip], [data-ys-mcp-save-ackhint], [data-ys-mcp-leave-title]' ).forEach( function ( node ) {
 			node.textContent = '';
 		} );
-		modal.removeAttribute( 'data-ys-mcp-key-shown' );
-		modal.removeAttribute( 'data-ys-mcp-key-copied' );
+		modal.querySelectorAll( '[data-ys-mcp-keyblock], [data-ys-mcp-oauthblock], [data-ys-mcp-keymissing], [data-ys-mcp-save-notools], [data-ys-mcp-save-ackrow], [data-ys-mcp-info-next], [data-ys-mcp-leave]' ).forEach( function ( node ) {
+			node.hidden = true;
+		} );
+		modal.querySelectorAll( '[data-ys-mcp-savemain], [data-ys-mcp-save-more]' ).forEach( function ( node ) {
+			node.hidden = false;
+		} );
+		modal.querySelectorAll( '[data-ys-mcp-save-ack]' ).forEach( function ( box ) {
+			box.checked = false;
+			box.disabled = true;
+		} );
+		modal.querySelectorAll( '.ys-mcp-copy-error' ).forEach( function ( node ) {
+			node.remove();
+		} );
+		modal.removeAttribute( 'data-ys-mcp-saving' );
 	}
 
 	function showModal( modal, opener ) {
@@ -92,30 +140,40 @@
 		openModal = modal;
 	}
 
-	// 關窗：金鑰還沒複製時先確認；清掉金鑰；有變更（建立、產生金鑰）就重新整理頁面，否則焦點回到打開它的按鈕。
+	// 關窗：建立還沒回來時不關（不然看不到金鑰）；金鑰還沒確認存好就先換成離開確認；清掉金鑰；有排隊的金鑰接著顯示；
+	// 有變更（建立、產生金鑰）就重新整理頁面（頁面上有改了沒存的就不重新整理），否則焦點回到打開它的按鈕。
 	function hideModal( modal, force ) {
-		if ( ! force && modal.hasAttribute( 'data-ys-mcp-key-shown' ) && ! modal.hasAttribute( 'data-ys-mcp-key-copied' ) && ! window.confirm( i18n.keyClose || '金鑰還沒複製。關掉這個視窗後就看不到了，只能重新產生。確定關閉？' ) ) {
-			return false;
+		if ( ! force && modal.hasAttribute( 'data-ys-mcp-busy' ) ) {
+			return;
 		}
+		if ( ! force && keyPending( modal ) ) {
+			askLeave( '' );
+			return;
+		}
+		var opener = openers.get( modal );
+		var reload = modal.hasAttribute( 'data-ys-mcp-reload-on-close' );
 		clearSecrets( modal );
 		modal.hidden = true;
+		modal.removeAttribute( 'data-ys-mcp-reload-on-close' );
+		openers.delete( modal );
 		if ( openModal === modal ) {
 			openModal = null;
 		}
-		var opener = openers.get( modal );
-		openers.delete( modal );
-		if ( modal.hasAttribute( 'data-ys-mcp-reload-on-close' ) ) {
-			modal.removeAttribute( 'data-ys-mcp-reload-on-close' );
+		if ( ! openModal && waiting.length ) {
+			var next = waiting.shift();
+			showKeyModal( next.data, next.opener, { next: next.opts.next, reload: reload || next.opts.reload } );
+			return;
+		}
+		if ( reload && ! anyUnsaved() ) {
 			window.location.reload();
-			return true;
+			return;
 		}
 		if ( opener && document.body.contains( opener ) && 'function' === typeof opener.focus ) {
 			opener.focus();
 		}
-		return true;
 	}
 
-	// 右上 ×、「取消」、「完成」、「我已保存，關閉」。點背景不關（精靈裡有還沒送出的資料、或只顯示一次的金鑰）。
+	// 右上 ×、「取消」、「完成」。點背景不關（精靈裡有還沒送出的資料、或只顯示一次的金鑰）。
 	document.addEventListener( 'click', function ( event ) {
 		var close = event.target.closest( '[data-ys-mcp-modal-close]' );
 		var modal = close && close.closest( '[data-ys-mcp-modal]' );
@@ -148,6 +206,12 @@
 				typed.dispatchEvent( new Event( 'input', { bubbles: true } ) );
 				return;
 			}
+			if ( saving && ! savePart( '[data-ys-mcp-leave]' ).hidden ) {
+				if ( ! event.repeat ) {
+					backToSave(); // 離開確認畫面按 Esc＝回去繼續保存。
+				}
+				return;
+			}
 			hideModal( openModal );
 			return;
 		}
@@ -164,7 +228,8 @@
 		if ( ! openModal.contains( document.activeElement ) ) {
 			event.preventDefault();
 			( event.shiftKey ? last : first ).focus();
-		} else if ( event.shiftKey && document.activeElement === first ) {
+		} else if ( event.shiftKey && ( document.activeElement === first || document.activeElement.compareDocumentPosition( first ) & window.Node.DOCUMENT_POSITION_FOLLOWING ) ) {
+			// 焦點在視窗標題（排在第一個可按的元素前面）時也要繞回來，不能跑到視窗後面。
 			event.preventDefault();
 			last.focus();
 		} else if ( ! event.shiftKey && document.activeElement === last ) {
@@ -175,7 +240,20 @@
 
 	// 離開頁面（含進入往返快取）前清掉金鑰，返回這一頁時不會還在 DOM 裡。
 	window.addEventListener( 'pagehide', function () {
+		var shown = saving && saving.modal;
+		waiting = [];
 		document.querySelectorAll( '[data-ys-mcp-modal]' ).forEach( clearSecrets );
+		if ( shown ) {
+			shown.hidden = true;
+			openModal = null;
+		}
+	} );
+
+	// 從往返快取回來：剛才建立或換了金鑰的，重新整理才看得到新的列表。
+	window.addEventListener( 'pageshow', function ( event ) {
+		if ( event.persisted && document.querySelector( '[data-ys-mcp-modal][hidden][data-ys-mcp-reload-on-close]' ) ) {
+			window.location.reload();
+		}
 	} );
 
 	/* ───── 依 AI 用戶端分頁的教學（partials/client-guide.php）───── */
@@ -261,61 +339,220 @@
 		} );
 	}
 
-	/* ───── 連線資訊（建立完成、金鑰視窗）───── */
+	/* ───── 保存網址和金鑰（建立完成、金鑰視窗；partials/connection-info.php，1.8.0）─────
+	 * 金鑰與帶金鑰的設定範例只從這次的 AJAX 回應來，明文只放在 saving；畫面上先遮住，按「顯示」才寫進 DOM，關窗就整個丟掉。
+	 * 複製成功過金鑰、或按過「顯示」才能勾「已存放在安全的位置」；勾了才能完成。沒勾就要離開時，在同一個視窗先問。
+	 */
+	var MASK = '••••••••••••••••';
+	var saving = null; // 目前畫面上的這一筆。複製是非同步的：回來時不是同一筆就不理。
+	var waiting = []; // 前一把還沒存好、又來一把：等前一個視窗關掉再顯示。
 
-	// 訊息、金鑰、帶金鑰的設定範例只從這次的 AJAX 回應填進彈窗。
-	function fillInfo( modal, data ) {
-		var message = modal.querySelector( '[data-ys-mcp-info-message]' );
-		if ( message ) {
-			message.textContent = data.message || '';
+	function savePart( selector ) {
+		return saving.modal.querySelector( selector );
+	}
+
+	function saveItem( name, selector ) {
+		return savePart( '[data-ys-mcp-save-item="' + name + '"] ' + ( selector || '' ) );
+	}
+
+	// 有金鑰、還沒勾「已存放在安全的位置」。
+	function keyPending( modal ) {
+		return !! saving && '' !== saving.key && ( ! modal || saving.modal === modal ) && ! savePart( '[data-ys-mcp-save-ack]' ).checked;
+	}
+
+	// data：AJAX 回應。opts.missing＝應該有金鑰、回應卻沒有；opts.next＝顯示下一步連結。
+	function showSave( modal, data, opts ) {
+		clearSecrets( modal );
+		saving = {
+			modal: modal,
+			key: opts.missing ? '' : String( data.key || '' ),
+			url: modal.querySelector( '[data-ys-mcp-save-url]' ).textContent,
+			snippets: data.snippets && 'object' === typeof data.snippets ? data.snippets : {},
+			copied: { url: false, key: false },
+			keySaved: false, // 複製成功過金鑰，或按過「顯示」。
+			clip: '',
+			next: ''
+		};
+		var keyed = '' !== saving.key;
+		modal.setAttribute( 'data-ys-mcp-saving', '' );
+		savePart( '[data-ys-mcp-modal-title]' ).textContent = opts.missing ? __( '沒有拿到金鑰' ) : ( keyed ? __( '保存網址和金鑰' ) : __( '連線資訊' ) );
+		savePart( '[data-ys-mcp-info-message]' ).textContent = opts.missing ? '' : ( data.message || '' );
+		savePart( '[data-ys-mcp-info-name]' ).textContent = data.name || '';
+		savePart( '[data-ys-mcp-keymissing]' ).hidden = ! opts.missing;
+		savePart( '[data-ys-mcp-oauthblock]' ).hidden = keyed || opts.missing;
+		modal.querySelectorAll( '[data-ys-mcp-keyblock]' ).forEach( function ( node ) {
+			node.hidden = ! keyed;
+		} );
+		saveItem( 'url' ).hidden = opts.missing;
+		saveItem( 'key' ).hidden = ! keyed;
+		savePart( '[data-ys-mcp-save-ackrow]' ).hidden = ! keyed;
+		savePart( '[data-ys-mcp-save-notools]' ).hidden = opts.missing || 0 !== data.granted;
+		savePart( '[data-ys-mcp-save-more]' ).hidden = opts.missing;
+		savePart( '[data-ys-mcp-save-done]' ).textContent = opts.missing ? __( '關閉' ) : __( '完成' );
+		var next = savePart( '[data-ys-mcp-info-next]' );
+		next.hidden = ! ( opts.next && data.next );
+		next.setAttribute( 'href', next.hidden ? '#' : data.next );
+		maskKey( true );
+		refreshSave();
+	}
+
+	// 遮住或露出金鑰；設定範例裡的金鑰跟著一起。回應沒帶的範例留著預留字。
+	function maskKey( on ) {
+		if ( '' === saving.key ) {
+			return;
 		}
-		var keyblock = modal.querySelector( '[data-ys-mcp-keyblock]' );
-		if ( data.key && keyblock ) {
-			keyblock.querySelector( '[data-ys-mcp-secret]' ).textContent = data.key;
-			var snippets = data.snippets && 'object' === typeof data.snippets ? data.snippets : {};
-			modal.querySelectorAll( '[data-ys-mcp-snippet]' ).forEach( function ( node ) {
-				var name = node.getAttribute( 'data-ys-mcp-snippet' );
-				if ( 'string' === typeof snippets[ name ] ) {
-					node.textContent = snippets[ name ];
-				}
-			} );
-			keyblock.hidden = false;
-			modal.setAttribute( 'data-ys-mcp-key-shown', '1' );
-			modal.removeAttribute( 'data-ys-mcp-key-copied' );
-		}
-		var oauthblock = modal.querySelector( '[data-ys-mcp-oauthblock]' );
-		if ( oauthblock ) {
-			oauthblock.hidden = ! ( 'oauth' === data.auth && ! data.key );
-			var name = oauthblock.querySelector( '[data-ys-mcp-info-name]' );
-			if ( name ) {
-				name.textContent = data.name || '';
+		saving.shown = ! on;
+		savePart( '[data-ys-mcp-save-reveal]' ).textContent = on ? __( '顯示' ) : __( '隱藏' );
+		saving.modal.querySelectorAll( '[data-ys-mcp-secret], [data-ys-mcp-snippet]' ).forEach( function ( node ) {
+			var text = node.hasAttribute( 'data-ys-mcp-secret' ) ? saving.key : saving.snippets[ node.getAttribute( 'data-ys-mcp-snippet' ) ];
+			if ( 'string' === typeof text ) {
+				node.textContent = on ? text.split( saving.key ).join( MASK ) : text;
+				node.classList.toggle( 'ys-mcp-is-masked', on && -1 !== text.indexOf( saving.key ) );
 			}
+		} );
+	}
+
+	// 計數、剪貼簿現在是什麼、能不能勾、能不能完成。不用金鑰的連線沒有這些。
+	function refreshSave() {
+		if ( '' === saving.key ) {
+			savePart( '[data-ys-mcp-save-done]' ).disabled = false;
+			return;
+		}
+		var done = ( saving.copied.url ? 1 : 0 ) + ( saving.copied.key ? 1 : 0 );
+		var ack = savePart( '[data-ys-mcp-save-ack]' );
+		var clip = {
+			'': __( '請逐項貼到安全的位置，每次複製都會取代剪貼簿的內容。' ),
+			url: saving.copied.key ? __( '剪貼簿現在是網址，請先貼到安全的位置。' ) : __( '剪貼簿現在是網址，請先貼好再複製金鑰。' ),
+			key: __( '剪貼簿現在是金鑰，請先貼到安全的位置。' ),
+			both: __( '剪貼簿現在是設定範例，裡面有網址和金鑰。' ),
+			command: __( '剪貼簿現在是設定指令，裡面有金鑰、沒有網址。' ),
+			other: __( '剪貼簿現在是其他內容，裡面沒有金鑰。' )
+		};
+		savePart( '[data-ys-mcp-save-clip]' ).textContent = join( fmt( __( '已複製 %1$s / %2$s。' ), done, 2 ), clip[ saving.clip ] );
+		ack.disabled = ! saving.keySaved;
+		savePart( '[data-ys-mcp-save-done]' ).disabled = ! ack.checked;
+		var hint = __( '請確認兩項都已貼到安全的位置。' );
+		if ( ack.checked ) {
+			hint = __( '按「完成」後就看不到這把金鑰了。' );
+		} else if ( ! saving.keySaved ) {
+			hint = __( '請先複製金鑰，或按「顯示」後自己存好。' );
+		} else if ( ! saving.copied.url ) {
+			hint = __( '網址還沒複製，請確認也存好了。' );
+		}
+		savePart( '[data-ys-mcp-save-ackhint]' ).textContent = hint;
+		leaveTitle();
+	}
+
+	// 一列（url、key）的複製結果。
+	function markCopied( name, ok ) {
+		var fail = 'key' === name ? __( '複製失敗。請按「顯示」，再選取金鑰手動複製。' ) : __( '複製失敗。請選取上面的網址，用裝置的複製功能。' );
+		saving.copied[ name ] = saving.copied[ name ] || ok; // 複製成功過就算，之後失敗只在那一列說明。
+		saving.keySaved = saving.keySaved || ( ok && 'key' === name );
+		saveItem( name, '[data-ys-mcp-save-state]' ).textContent = ok ? __( '已複製' ) : __( '複製失敗' );
+		saveItem( name, '[data-ys-mcp-save-error]' ).textContent = ok ? '' : fail;
+	}
+
+	// 複製了保存區以外的東西。看內容算哪幾項：沒有真的金鑰（預留字、提示詞、OAuth 的指令）就都不算。
+	function markOther( text ) {
+		var hasUrl = -1 !== text.indexOf( saving.url );
+		if ( '' === saving.key || -1 === text.indexOf( saving.key ) ) {
+			saving.clip = 'other';
+			return;
+		}
+		markCopied( 'key', true );
+		if ( hasUrl ) {
+			markCopied( 'url', true );
+		}
+		saving.clip = hasUrl ? 'both' : 'command';
+	}
+
+	// 同一個視窗換成離開確認（href：確認後要去的下一步連結，空的就是關窗）；金鑰先遮回去。
+	function leaveTitle() {
+		var title = __( '還沒確認存好，確定離開？' );
+		if ( ! saving.copied.key ) {
+			title = __( '金鑰還沒複製，確定離開？' );
+		} else if ( ! saving.copied.url ) {
+			title = __( '網址還沒複製，確定離開？' );
+		}
+		savePart( '[data-ys-mcp-leave-title]' ).textContent = title;
+	}
+
+	function askLeave( href ) {
+		maskKey( true );
+		saving.next = href;
+		leaveTitle();
+		savePart( '[data-ys-mcp-savemain]' ).hidden = true;
+		savePart( '[data-ys-mcp-leave]' ).hidden = false;
+		savePart( '[data-ys-mcp-leave-back]' ).focus();
+	}
+
+	function backToSave() {
+		savePart( '[data-ys-mcp-leave]' ).hidden = true;
+		savePart( '[data-ys-mcp-savemain]' ).hidden = false;
+		saveItem( 'key', '[data-ys-mcp-copy]' ).focus();
+	}
+
+	// 關窗後去下一步（還有排隊的金鑰就先顯示那一把，不換頁）。
+	function goNext( modal, href ) {
+		modal.removeAttribute( 'data-ys-mcp-reload-on-close' );
+		hideModal( modal, true );
+		if ( ! openModal ) {
+			window.location.href = href;
 		}
 	}
 
-	// 金鑰視窗（重新產生、產生金鑰；系統設定的建立代理、快速建立、專用帳號精靈）。這幾個入口沒有指定用戶端：分頁留所有能用金鑰連線的，說明只留金鑰段。
-	function showKeyModal( data, opener, opts ) {
-		var modal = document.querySelector( '[data-ys-mcp-modal="key"]' );
-		if ( ! modal || ! data || ! data.key ) {
-			return false;
+	document.addEventListener( 'click', function ( event ) {
+		if ( ! saving || ! saving.modal.contains( event.target ) ) {
+			return;
 		}
-		opts = opts || {};
-		clearSecrets( modal );
-		fillInfo( modal, data );
-		narrowGuide( modal, [ 'claude', 'codex', 'cursor', 'other' ], 'key' );
-		var next = modal.querySelector( '[data-ys-mcp-info-next]' );
-		if ( next ) {
-			next.hidden = ! ( opts.next && data.next );
-			if ( ! next.hidden ) {
-				next.setAttribute( 'href', data.next );
+		var next = event.target.closest( '[data-ys-mcp-info-next]' );
+		if ( next && ! event.ctrlKey && ! event.metaKey && ! event.shiftKey ) {
+			event.preventDefault();
+			if ( keyPending() ) {
+				askLeave( next.href );
+			} else {
+				goNext( saving.modal, next.href );
+			}
+		} else if ( event.target.closest( '[data-ys-mcp-save-reveal]' ) ) {
+			saving.keySaved = true;
+			maskKey( saving.shown );
+			refreshSave();
+		} else if ( event.target.closest( '[data-ys-mcp-leave-back]' ) ) {
+			backToSave();
+		} else if ( event.target.closest( '[data-ys-mcp-leave-go]' ) ) {
+			if ( saving.next ) {
+				goNext( saving.modal, saving.next );
+			} else {
+				hideModal( saving.modal, true );
 			}
 		}
-		if ( opts.reload ) {
-			modal.setAttribute( 'data-ys-mcp-reload-on-close', '1' );
+	} );
+
+	document.addEventListener( 'change', function ( event ) {
+		if ( saving && event.target.matches( '[data-ys-mcp-save-ack]' ) ) {
+			refreshSave();
 		}
-		showModal( modal, opener );
-		focusInto( modal, modal.querySelector( '[data-ys-mcp-modal-title]' ) );
-		return true;
+	} );
+
+	// 金鑰視窗（重新產生、產生金鑰；系統設定的建立代理、快速建立、專用帳號精靈）。這幾個入口沒有指定用戶端：分頁留所有能用金鑰連線的，說明只留金鑰段。
+	// 這些動作一定會給金鑰：回應沒有就是出錯，回傳錯誤訊息（正常時回傳空字串）。別的視窗還開著就排隊。
+	function showKeyModal( data, opener, opts ) {
+		var modal = document.querySelector( '[data-ys-mcp-modal="key"]' );
+		var missing = ! data.key;
+		if ( ! modal ) {
+			return '';
+		}
+		if ( openModal ) {
+			waiting.push( { data: data, opener: opener, opts: opts } );
+		} else {
+			showSave( modal, data, { missing: missing, next: opts.next } );
+			narrowGuide( modal, [ 'claude', 'codex', 'cursor', 'other' ], 'key' );
+			modal.toggleAttribute( 'data-ys-mcp-reload-on-close', !! opts.reload );
+			showModal( modal, opener );
+			focusInto( modal, modal.querySelector( '[data-ys-mcp-modal-title]' ) );
+			modal.querySelector( '.ysca-modal' ).scrollTop = 0;
+		}
+		return missing ? modal.querySelector( '[data-ys-mcp-keymissing]' ).textContent.trim() : '';
 	}
 
 	/* ───── 權限元件（partials/grants-table.php）───── */
@@ -415,7 +652,7 @@
 				}
 			} );
 			if ( summary ) {
-				summary.textContent = ( prefix || '' ) + '已選 ' + picked + ' 支工具，其中 ' + approval + ' 支要核准。';
+				summary.textContent = join( prefix || '', fmt( __( '已選 %1$s 支工具，其中 %2$s 支要核准。' ), picked, approval ) );
 			}
 		}
 
@@ -429,14 +666,14 @@
 				rows().forEach( function ( row ) {
 					check( row, false );
 				} );
-				prefix = '已全部取消。';
+				prefix = __( '已全部取消。' );
 			} else if ( button.hasAttribute( 'data-ys-mcp-grant-all' ) ) {
 				rows().forEach( function ( row ) {
 					if ( bulk( row ) ) {
 						check( row, true );
 					}
 				} );
-				prefix = '已勾選全部可以用的工具：';
+				prefix = __( '已勾選全部可以用的工具：' );
 			} else {
 				var slug = ' ' + button.getAttribute( 'data-ys-mcp-grant-preset' ) + ' ';
 				var skipped = 0;
@@ -451,7 +688,8 @@
 					}
 				} );
 				// 組合裡超出上限或帳號沒權限的工具不會加入，要講出來（每列的原因寫在列上）。
-				prefix = '已加入「' + button.textContent.replace( /^＋/, '' ) + '」' + ( skipped ? '（' + skipped + ' 支不能勾，沒加入）' : '' ) + '：';
+				var preset = button.getAttribute( 'data-ys-mcp-grant-preset-name' ) || '';
+				prefix = skipped ? fmt( __( '已加入「%1$s」（%2$s 支不能勾，沒加入）：' ), preset, skipped ) : fmt( __( '已加入「%s」：' ), preset );
 			}
 			refresh( prefix );
 		} );
@@ -770,7 +1008,7 @@
 			if ( ! users.length ) {
 				var none = document.createElement( 'li' );
 				none.className = 'ysca-field__hint';
-				none.textContent = i18n.noResult || '找不到符合的使用者。';
+				none.textContent = i18n.noResult || __( '找不到符合的使用者。' );
 				list.appendChild( none );
 			}
 			users.forEach( function ( user ) {
@@ -900,8 +1138,9 @@
 		markUnsaved( form );
 	} );
 
+	// 還沒確認存好的金鑰（畫面上的、排隊的）也算。
 	window.addEventListener( 'beforeunload', function ( event ) {
-		if ( anyUnsaved() ) {
+		if ( anyUnsaved() || keyPending() || waiting.length || keyRequests > 0 ) {
 			event.preventDefault();
 			event.returnValue = '';
 		}
@@ -945,7 +1184,10 @@
 					setStatus( form, data.message || i18n.saved );
 					if ( form.hasAttribute( 'data-ys-mcp-keyform' ) ) {
 						// 建立代理（系統設定）：金鑰只在金鑰視窗顯示；關掉視窗後重新整理，列表才有新代理。
-						showKeyModal( data, button, { next: true, reload: true } );
+						var problem = showKeyModal( data, button, { next: true, reload: true } );
+						if ( problem ) {
+							setStatus( form, problem, true );
+						}
 						form.reset();
 						return;
 					}
@@ -1010,14 +1252,17 @@
 					setStatus( host, data.message || i18n.saved );
 					// 批次（刪除全部已撤銷）有沒處理的：留著訊息讓人看原因，不自動重新整理。
 					if ( data.failed > 0 ) {
-						setStatus( host, data.message + '重新整理頁面看最新狀態。', true );
+						setStatus( host, join( data.message, __( '重新整理頁面看最新狀態。' ) ), true );
 						button.disabled = false;
 						return;
 					}
 					if ( button.hasAttribute( 'data-ys-mcp-keyaction' ) ) {
 						// 重新產生／產生金鑰：金鑰只在金鑰視窗顯示；關掉視窗後重新整理（金鑰前綴、按鈕文字跟著更新）。
 						button.disabled = false;
-						showKeyModal( data, button, { reload: true } );
+						var problem = showKeyModal( data, button, { reload: true } );
+						if ( problem ) {
+							setStatus( host, problem, true );
+						}
 						return;
 					}
 					window.setTimeout( function () {
@@ -1038,10 +1283,10 @@
 	/* ───── 批次操作（1.2.2，全站的代理）：表格勾選＋操作下拉＋套用 ───── */
 
 	var BULK_CONFIRM = {
-		disable: '停用勾選的 %d 個代理？金鑰暫停、OAuth 連線撤銷、還沒用掉的核准單關閉。',
-		enable: '啟用勾選的 %d 個代理？',
-		revoke: '撤銷勾選的 %d 個代理？金鑰與 OAuth 連線永久失效、不能再啟用。',
-		'delete': '刪除勾選的 %d 個代理與它們的授權？啟用中的不會刪（要先停用或撤銷）；稽核紀錄保留。這個動作不能復原。'
+		disable: __( '停用勾選的 %s 個代理？金鑰暫停、OAuth 連線撤銷、還沒用掉的核准單關閉。' ),
+		enable: __( '啟用勾選的 %s 個代理？' ),
+		revoke: __( '撤銷勾選的 %s 個代理？金鑰與 OAuth 連線永久失效、不能再啟用。' ),
+		'delete': __( '刪除勾選的 %s 個代理與它們的授權？啟用中的不會刪（要先停用或撤銷）；稽核紀錄保留。這個動作不能復原。' )
 	};
 
 	document.querySelectorAll( 'form[data-ys-mcp-bulk]' ).forEach( function ( form ) {
@@ -1060,7 +1305,7 @@
 			var list = items();
 			var n = picked().length;
 			if ( count ) {
-				count.textContent = '已勾選 ' + n + ' 個';
+				count.textContent = fmt( __( '已勾選 %s 個' ), n );
 			}
 			if ( all ) {
 				all.checked = list.length > 0 && n === list.length;
@@ -1085,14 +1330,14 @@
 			var op = form.querySelector( 'select[name="op"]' ).value;
 			var list = picked();
 			if ( ! op ) {
-				setStatus( host, '請選擇要做的操作。', true );
+				setStatus( host, __( '請選擇要做的操作。' ), true );
 				return;
 			}
 			if ( 0 === list.length ) {
-				setStatus( host, '請先勾選代理。', true );
+				setStatus( host, __( '請先勾選代理。' ), true );
 				return;
 			}
-			if ( ! window.confirm( ( BULK_CONFIRM[ op ] || '' ).replace( '%d', String( list.length ) ) ) ) {
+			if ( ! window.confirm( fmt( BULK_CONFIRM[ op ] || '', list.length ) ) ) {
 				return;
 			}
 			var body = new FormData();
@@ -1113,7 +1358,7 @@
 					}
 					// 全部成功就重新整理；有沒處理的留著訊息，讓人看完原因（列表要重新整理才會更新）。
 					if ( data.failed > 0 ) {
-						setStatus( host, data.message + '重新整理頁面看最新狀態。', true );
+						setStatus( host, join( data.message, __( '重新整理頁面看最新狀態。' ) ), true );
 						button.disabled = false;
 						return;
 					}
@@ -1147,7 +1392,7 @@
 			toggle.hidden = false;
 			toggle.addEventListener( 'click', function () {
 				var expanded = ! box.classList.toggle( CLAMP );
-				toggle.textContent = expanded ? ( i18n.collapse || '收合' ) : ( i18n.expand || '展開' );
+				toggle.textContent = expanded ? ( i18n.collapse || __( '收合' ) ) : ( i18n.expand || __( '展開' ) );
 				toggle.setAttribute( 'aria-expanded', expanded ? 'true' : 'false' );
 			} );
 		} );
@@ -1171,7 +1416,7 @@
 				return;
 			}
 			details.setAttribute( 'data-ys-mcp-loading', '1' );
-			target.textContent = i18n.loading || '讀取中…';
+			target.textContent = i18n.loading || __( '讀取中…' );
 			var body = new FormData();
 			body.append( 'approval_id', details.getAttribute( 'data-ys-mcp-detail' ) );
 			post( details.getAttribute( 'data-ys-mcp-detail-action' ) || 'ys_mcp_approval_detail', body )
@@ -1244,7 +1489,9 @@
 					item.removeAttribute( 'aria-current' );
 				}
 			} );
-			focusInto( modal, panel( step ).querySelector( '.ysca-wizard__panel-title' ) );
+			// 連線資訊：步驟條收起來，保存網址和金鑰的地方才在最上面；焦點放視窗標題（1.8.0）。
+			form.querySelector( '.ysca-wizard' ).classList.toggle( 'ys-mcp-is-saved', 'done' === step );
+			focusInto( modal, 'done' === step ? title : panel( step ).querySelector( '.ysca-wizard__panel-title' ) );
 			modal.querySelector( '.ysca-modal' ).scrollTop = 0; // 手機：從上一步的底部過來時，也看得到這一步的開頭（金鑰只顯示一次）。
 		}
 
@@ -1278,7 +1525,7 @@
 			var exp = field( 'expires_at' );
 			if ( '' === nameInput.value.trim() ) {
 				nameInput.value = '';
-				setStatus( panel( 'basic' ), '請填名稱。', true );
+				setStatus( panel( 'basic' ), __( '請填名稱。' ), true );
 				nameInput.reportValidity();
 				nameInput.focus();
 				return false;
@@ -1298,7 +1545,7 @@
 			}
 			if ( 'client' === state.step ) {
 				if ( ! picked() ) {
-					setStatus( panel( 'client' ), '請先選你要用的 AI。', true );
+					setStatus( panel( 'client' ), __( '請先選你要用的 AI。' ), true );
 					form.querySelector( 'input[name="client"]' ).focus();
 					return;
 				}
@@ -1337,6 +1584,7 @@
 			var data = body();
 			data.append( 'client', client.value );
 			state.busy = true;
+			modal.setAttribute( 'data-ys-mcp-busy', '' );
 			button.disabled = true;
 			setStatus( host, i18n.saving );
 			post( 'ys_mcp_connect_agent_create', data )
@@ -1349,7 +1597,10 @@
 					state.done = true;
 					setStatus( host, '' );
 					modal.setAttribute( 'data-ys-mcp-reload-on-close', '1' );
-					fillInfo( modal, result );
+					showSave( modal, result, {
+						missing: 'oauth' !== result.auth && ! result.key, // 要用金鑰的連線沒拿到金鑰：不能當成 OAuth。
+						next: 0 === result.granted
+					} );
 					narrowGuide( panel( 'done' ), [ CLIENT_PANEL[ result.client ] || 'other' ], result.key ? 'key' : 'oauth' );
 					go( 'done' );
 				} )
@@ -1358,6 +1609,7 @@
 				} )
 				.finally( function () {
 					state.busy = false;
+					modal.removeAttribute( 'data-ys-mcp-busy' );
 					button.disabled = false;
 				} );
 		}
@@ -1453,8 +1705,11 @@
 
 		document.querySelectorAll( '[data-ys-mcp-open="connect"]' ).forEach( function ( button ) {
 			button.addEventListener( 'click', function () {
+				if ( keyPending() ) {
+					return; // 還有沒存好的金鑰，不能把視窗內容換掉。
+				}
 				prepare( 'create' );
-				title.textContent = '建立連線';
+				title.textContent = __( '建立連線' );
 				showModal( modal, button );
 				go( 'client' );
 			} );
@@ -1468,11 +1723,11 @@
 				} catch ( e ) {
 					return;
 				}
-				if ( ! data || ! data.id ) {
+				if ( ! data || ! data.id || keyPending() ) {
 					return;
 				}
 				prepare( 'edit' );
-				title.textContent = '編輯連線：' + ( data.name || '' );
+				title.textContent = fmt( __( '編輯連線：%s' ), data.name || '' );
 				field( 'agent_id' ).value = String( data.id );
 				nameInput.value = data.name || '';
 				field( 'description' ).value = data.description || '';
@@ -1507,11 +1762,13 @@
 	function renderPreview( target, data ) {
 		target.textContent = '';
 		var summary = el( 'p' );
-		summary.appendChild( document.createTextNode( '權限範圍：' ) );
+		summary.appendChild( document.createTextNode( __( '權限範圍：' ) ) );
 		summary.appendChild( el( 'strong', '', data.summary || '' ) );
 		target.appendChild( summary );
-		target.appendChild( el( 'p', '', '專用帳號用得到的工具：' + ( data.usable || 0 ) + ' 個' + ( data.third_party ? '（其中第三方外掛的 ' + data.third_party + ' 個）' : '' ) + '。' ) );
-		target.appendChild( el( 'p', 'ysca-field__label', '加在帳號上的能力（每個能力都列出是哪個工具要用）' ) );
+		target.appendChild( el( 'p', '', data.third_party
+			? fmt( __( '專用帳號用得到的工具：%1$s 個（其中第三方外掛的 %2$s 個）。' ), data.usable || 0, data.third_party )
+			: fmt( __( '專用帳號用得到的工具：%s 個。' ), data.usable || 0 ) ) );
+		target.appendChild( el( 'p', 'ysca-field__label', __( '加在帳號上的能力（每個能力都列出是哪個工具要用）' ) ) );
 		var caps = Array.isArray( data.caps ) ? data.caps : [];
 		var reasons = data.reasons && 'object' === typeof data.reasons ? data.reasons : {};
 		if ( caps.length ) {
@@ -1520,36 +1777,36 @@
 				var li = el( 'li' );
 				li.appendChild( el( 'code', '', cap ) );
 				if ( reasons[ cap ] ) {
-					li.appendChild( document.createTextNode( '：' + reasons[ cap ] ) );
+					li.appendChild( document.createTextNode( __( '：' ) + reasons[ cap ] ) );
 				}
 				capList.appendChild( li );
 			} );
 			var capFold = el( 'details', 'ys-mcp-fold' );
-			capFold.appendChild( el( 'summary', '', caps.length + ' 個能力' ) );
+			capFold.appendChild( el( 'summary', '', fmt( __( '%s 個能力' ), caps.length ) ) );
 			capFold.appendChild( capList );
 			target.appendChild( capFold );
 			var missing = Array.isArray( data.missing ) ? data.missing : [];
 			if ( missing.length ) {
 				var warn = el( 'div', 'ys-admin-note ys-admin-note--warning' );
-				warn.appendChild( el( 'p', '', '你自己沒有這些能力，不能交給專用帳號，建立會被拒絕：' + missing.join( '、' ) ) );
+				warn.appendChild( el( 'p', '', fmt( __( '你自己沒有這些能力，不能交給專用帳號，建立會被拒絕：%s' ), missing.join( __( '、' ) ) ) ) );
 				target.appendChild( warn );
 			}
 		} else {
-			target.appendChild( el( 'p', 'ysca-field__hint', '不需要額外能力（只有「閱讀」）。' ) );
+			target.appendChild( el( 'p', 'ysca-field__hint', __( '不需要額外能力（只有「閱讀」）。' ) ) );
 		}
 		var unusable = Array.isArray( data.unusable ) ? data.unusable : [];
 		if ( unusable.length ) {
 			var note = el( 'div', 'ys-admin-note ys-admin-note--warning' );
-			note.appendChild( el( 'p', '', unusable.length + ' 個工具專用帳號用不到（需要的權限不能給專用帳號，例如 manage_options），不會授權。' ) );
+			note.appendChild( el( 'p', '', fmt( __( '%s 個工具專用帳號用不到（需要的權限不能給專用帳號，例如 manage_options），不會授權。' ), unusable.length ) ) );
 			// 清單可能有幾十列：收在折疊框裡，要看再展開。
 			var fold = el( 'details', 'ys-mcp-fold' );
-			fold.appendChild( el( 'summary', '', '看是哪些工具' ) );
+			fold.appendChild( el( 'summary', '', __( '看是哪些工具' ) ) );
 			var ul = el( 'ul', 'ys-mcp-notes' );
 			unusable.slice( 0, 50 ).forEach( function ( row ) {
-				ul.appendChild( el( 'li', '', row.tool + '：' + row.reason ) );
+				ul.appendChild( el( 'li', '', row.tool + __( '：' ) + row.reason ) );
 			} );
 			if ( unusable.length > 50 ) {
-				ul.appendChild( el( 'li', '', '…還有 ' + ( unusable.length - 50 ) + ' 個' ) );
+				ul.appendChild( el( 'li', '', fmt( __( '…還有 %s 個' ), unusable.length - 50 ) ) );
 			}
 			fold.appendChild( ul );
 			note.appendChild( fold );
@@ -1592,10 +1849,10 @@
 
 		function preview( panel ) {
 			if ( scopeEmpty() ) {
-				setStatus( panel, '請至少選一個預設組合或一個工具。', true );
+				setStatus( panel, __( '請至少選一個預設組合或一個工具。' ), true );
 				return;
 			}
-			setStatus( panel, i18n.loading || '讀取中…' );
+			setStatus( panel, i18n.loading || __( '讀取中…' ) );
 			var body = new FormData();
 			form.querySelectorAll( 'input[data-ys-mcp-preset]:checked, input[data-ys-mcp-tool]:checked:not(:disabled)' ).forEach( function ( box ) {
 				body.append( box.name, box.value );
@@ -1612,7 +1869,7 @@
 					submit.disabled = ! data.usable;
 				}
 				if ( ! data.usable ) {
-					setStatus( form.querySelector( '[data-ys-mcp-wizard-panel="3"]' ), '這個範圍裡沒有專用帳號用得到的工具，請回上一步調整。', true );
+					setStatus( form.querySelector( '[data-ys-mcp-wizard-panel="3"]' ), __( '這個範圍裡沒有專用帳號用得到的工具，請回上一步調整。' ), true );
 				}
 				go( 3 );
 			} ).catch( function () {
@@ -1674,11 +1931,13 @@
 					submit.disabled = false;
 					return;
 				}
+				// 帳號已經建立，沒拿到金鑰也不能再送一次。
 				done = true;
-				setStatus( panel, '' );
-				go( 4 );
+				if ( data.key ) {
+					go( 4 );
+				}
 				// 金鑰在金鑰視窗顯示；關掉視窗後焦點回到「完成」這一步。
-				showKeyModal( data, null, { next: true } );
+				setStatus( panel, showKeyModal( data, null, { next: true } ), ! data.key );
 			} ).catch( function () {
 				setStatus( panel, i18n.failed, true );
 				submit.disabled = false;
@@ -1847,49 +2106,111 @@
 		}
 	}, true );
 
-	/* ───── 複製 ───── */
+	/* ───── 複製（1.8.0：真的寫進剪貼簿才算成功）───── */
 
+	// 沒有剪貼簿功能（http 網站）或被瀏覽器拒絕時的備援。框放在開著的視窗裡，用完清空、拿掉、焦點還回去。
 	function fallbackCopy( text ) {
 		var area = document.createElement( 'textarea' );
-		area.value = text;
+		var back = document.activeElement;
+		var ok = false;
+		area.className = 'ys-mcp-copybox';
 		area.setAttribute( 'readonly', '' );
-		area.style.position = 'fixed';
-		area.style.opacity = '0';
-		document.body.appendChild( area );
+		area.setAttribute( 'aria-hidden', 'true' );
+		area.value = text;
+		( openModal || document.body ).appendChild( area );
+		area.focus( { preventScroll: true } );
 		area.select();
+		area.setSelectionRange( 0, text.length );
 		try {
-			document.execCommand( 'copy' );
+			ok = true === document.execCommand( 'copy' );
 		} catch ( e ) {
-			// 複製失敗時使用者可以手動選取。
+			ok = false;
 		}
-		document.body.removeChild( area );
-		return Promise.resolve();
+		area.value = '';
+		area.remove();
+		if ( back && 'function' === typeof back.focus ) {
+			back.focus( { preventScroll: true } );
+		}
+		return ok;
+	}
+
+	// 回傳 Promise<有沒有寫成功>。alive()＝畫面還在：關窗後才回來的失敗，不能再把舊金鑰放進備援的框。
+	function copyText( text, alive ) {
+		if ( ! navigator.clipboard || 'function' !== typeof navigator.clipboard.writeText ) {
+			return Promise.resolve( fallbackCopy( text ) );
+		}
+		return new Promise( function ( resolve ) {
+			resolve( navigator.clipboard.writeText( text ) );
+		} ).then( function () {
+			return true;
+		}, function () {
+			return alive() && fallbackCopy( text );
+		} );
+	}
+
+	// 一般的複製按鈕：成功時按鈕寫「已複製」1.5 秒（連按也要變回原本的字）；失敗時按鈕字不變，內容下面寫怎麼辦。
+	var copyLabels = new Map();
+
+	function showCopied( button, target, ok, masked ) {
+		var row = target.closest( '.ys-mcp-copyrow' ) || target;
+		var old = row.nextElementSibling;
+		var label = copyLabels.get( button ) || { text: button.textContent, timer: 0 };
+		window.clearTimeout( label.timer );
+		if ( old && old.classList.contains( 'ys-mcp-copy-error' ) ) {
+			old.remove();
+		}
+		button.textContent = ok ? __( '已複製' ) : label.text;
+		if ( ok ) {
+			label.timer = window.setTimeout( function () {
+				button.textContent = label.text;
+				copyLabels.delete( button );
+			}, 1500 );
+			copyLabels.set( button, label );
+			return;
+		}
+		copyLabels.delete( button );
+		var note = document.createElement( 'p' );
+		note.className = 'ys-mcp-copy-error';
+		note.setAttribute( 'role', 'alert' );
+		note.textContent = masked ? __( '複製失敗。請先按金鑰那一列的「顯示」，再選取文字，用裝置的複製功能。' ) : __( '複製失敗。請選取文字，用裝置的複製功能。' );
+		row.after( note );
 	}
 
 	document.addEventListener( 'click', function ( event ) {
 		var button = event.target.closest( '[data-ys-mcp-copy]' );
-		if ( ! button ) {
-			return;
-		}
-		var target = document.querySelector( button.getAttribute( 'data-ys-mcp-copy' ) );
+		var target = button && document.querySelector( button.getAttribute( 'data-ys-mcp-copy' ) );
 		if ( ! target ) {
 			return;
 		}
-		// 複製了金鑰（或帶金鑰的設定範例）：關窗時不再追問。
-		var modal = button.closest( '[data-ys-mcp-modal]' );
-		if ( modal && modal.hasAttribute( 'data-ys-mcp-key-shown' ) && target.matches( '[data-ys-mcp-secret], [data-ys-mcp-snippet]' ) ) {
-			modal.setAttribute( 'data-ys-mcp-key-copied', '1' );
-		}
+		// 保存畫面裡的按鈕：遮住時畫面上沒有金鑰，要複製的從 saving 拿。
+		var mine = saving && saving.modal.contains( button ) ? saving : null;
+		var item = button.closest( '[data-ys-mcp-save-item]' );
+		var name = item ? item.getAttribute( 'data-ys-mcp-save-item' ) : '';
 		var text = target.textContent || '';
-		var done = navigator.clipboard && window.isSecureContext ? navigator.clipboard.writeText( text ).catch( function () {
-			return fallbackCopy( text );
-		} ) : fallbackCopy( text );
-		var label = button.textContent;
-		done.then( function () {
-			button.textContent = i18n.copied || '已複製';
-			window.setTimeout( function () {
-				button.textContent = label;
-			}, 1500 );
+		if ( mine && 'key' === name ) {
+			text = mine.key;
+		} else if ( mine && 'string' === typeof mine.snippets[ target.getAttribute( 'data-ys-mcp-snippet' ) ] ) {
+			text = mine.snippets[ target.getAttribute( 'data-ys-mcp-snippet' ) ];
+		}
+		copyText( text, function () {
+			return mine === null || mine === saving;
+		} ).then( function ( ok ) {
+			if ( mine && mine !== saving ) {
+				return;
+			}
+			if ( ! mine || ! name ) {
+				showCopied( button, target, ok, target.classList.contains( 'ys-mcp-is-masked' ) );
+			}
+			if ( ! mine ) {
+				return;
+			}
+			if ( name ) {
+				markCopied( name, ok );
+				saving.clip = ok ? name : saving.clip;
+			} else if ( ok ) {
+				markOther( text );
+			}
+			refreshSave();
 		} );
 	} );
 }() );

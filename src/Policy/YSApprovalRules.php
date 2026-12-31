@@ -44,6 +44,19 @@ final class YSApprovalRules {
 		self::NONE  => '不用核准（直接執行）',
 	];
 
+	/**
+	 * 1.8.0：核准規則的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function labels(): array {
+		return [
+			self::SELF  => __( '本人可以核准自己的 AI 送來的單', 'ys-mcp' ),
+			self::ADMIN => __( '只有管理員能核准', 'ys-mcp' ),
+			self::NONE  => __( '不用核准（直接執行）', 'ys-mcp' ),
+		];
+	}
+
 	/** 規則的寬鬆程度（多個角色取最大的）。 */
 	private const RANK = [
 		self::ADMIN => 0,
@@ -56,6 +69,11 @@ final class YSApprovalRules {
 
 	/** 1.4.0：依核准規則直接執行時，稽核訊息的開頭。 */
 	public const NONE_NOTE = '依核准規則不用核准';
+
+	/** NONE_NOTE 的翻譯（1.8.0）。 */
+	public static function none_note(): string {
+		return __( '依核准規則不用核准', 'ys-mcp' );
+	}
 
 	/** rule_outcome()：照常走核准（開單或消耗核准單）。 */
 	public const OUTCOME_APPROVAL = 'approval';
@@ -155,7 +173,7 @@ final class YSApprovalRules {
 	 */
 	public static function admin_only_why( array $row ): string {
 		if ( self::admin_only_ability( (string) ( $row['ability'] ?? '' ) ) ) {
-			return '這個工具在「永遠要核准」清單裡';
+			return __( '這個工具在「永遠要核准」清單裡', 'ys-mcp' );
 		}
 		return YSApprovalPreview::escalation( $row );
 	}

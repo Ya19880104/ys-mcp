@@ -587,20 +587,20 @@ final class YSPostLifecycleTools {
 			}
 		}
 		$rows = [
-			[ 'label' => '永久刪除', 'value' => '#' . $post->ID . '「' . $post->post_title . '」（' . $post->post_type . '，垃圾桶）', 'tone' => 'danger' ],
-			[ 'label' => '一起刪除的修訂版本', 'value' => $revisions . ' 個' ],
-			[ 'label' => '一起刪除的留言', 'value' => $comments . ' 則', 'tone' => $comments > 0 ? 'warning' : 'normal' ],
+			[ 'label' => __( '永久刪除', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 標題 3: 類型 */ __( '#%1$s「%2$s」（%3$s，垃圾桶）', 'ys-mcp' ), $post->ID, $post->post_title, $post->post_type ), 'tone' => 'danger' ],
+			[ 'label' => __( '一起刪除的修訂版本', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個', 'ys-mcp' ), $revisions ) ],
+			[ 'label' => __( '一起刪除的留言', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 則', 'ys-mcp' ), $comments ), 'tone' => $comments > 0 ? 'warning' : 'normal' ],
 		];
 		if ( $kids > 0 ) {
-			$rows[] = [ 'label' => '子頁面', 'value' => $kids . ' 個（不會刪，會改掛到上一層）', 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '子頁面', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個（不會刪，會改掛到上一層）', 'ys-mcp' ), $kids ), 'tone' => 'warning' ];
 		}
 		if ( $media > 0 ) {
-			$rows[] = [ 'label' => '附加的媒體', 'value' => $media . ' 個（不會刪）' ];
+			$rows[] = [ 'label' => __( '附加的媒體', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個（不會刪）', 'ys-mcp' ), $media ) ];
 		}
 		return [
-			'summary'  => '永久刪除 #' . $post->ID . '「' . mb_substr( $post->post_title, 0, 60 ) . '」',
+			'summary'  => sprintf( /* translators: 1: 編號 2: 標題 */ __( '永久刪除 #%1$s「%2$s」', 'ys-mcp' ), $post->ID, mb_substr( $post->post_title, 0, 60 ) ),
 			'rows'     => $rows,
-			'warnings' => [ '永久刪除無法復原。' ],
+			'warnings' => [ __( '永久刪除無法復原。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -617,16 +617,16 @@ final class YSPostLifecycleTools {
 		}
 		$post     = YSPostTools::resolve( $input );
 		$rows     = [
-			[ 'label' => '移到垃圾桶', 'value' => '#' . $post->ID . '「' . $post->post_title . '」（' . $post->post_type . '）', 'tone' => 'warning' ],
-			[ 'label' => '目前狀態', 'value' => YSPostTools::status_label( $post->post_status ) ],
+			[ 'label' => __( '移到垃圾桶', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 標題 3: 類型 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), $post->ID, $post->post_title, $post->post_type ), 'tone' => 'warning' ],
+			[ 'label' => __( '目前狀態', 'ys-mcp' ), 'value' => YSPostTools::status_label( $post->post_status ) ],
 		];
 		$warnings = [];
 		if ( in_array( $post->post_status, [ 'publish', 'private' ], true ) ) {
-			$rows[]     = [ 'label' => '網址', 'value' => (string) get_permalink( $post ) ];
-			$warnings[] = '這篇已發佈，移到垃圾桶後前台就看不到了。';
+			$rows[]     = [ 'label' => __( '網址', 'ys-mcp' ), 'value' => (string) get_permalink( $post ) ];
+			$warnings[] = __( '這篇已發佈，移到垃圾桶後前台就看不到了。', 'ys-mcp' );
 		}
 		if ( 'page' === $post->post_type && in_array( $post->ID, [ (int) get_option( 'page_on_front' ), (int) get_option( 'page_for_posts' ) ], true ) ) {
-			$warnings[] = '這頁是網站的首頁或文章頁，移到垃圾桶會讓首頁設定失效。';
+			$warnings[] = __( '這頁是網站的首頁或文章頁，移到垃圾桶會讓首頁設定失效。', 'ys-mcp' );
 		}
 		$menu_items = get_posts(
 			[
@@ -648,12 +648,12 @@ final class YSPostLifecycleTools {
 			]
 		);
 		if ( [] !== $menu_items ) {
-			$rows[]     = [ 'label' => '選單項目', 'value' => count( $menu_items ) . ' 個指向這篇', 'tone' => 'warning' ];
-			$warnings[] = '選單裡指向這篇的項目會跟著消失。';
+			$rows[]     = [ 'label' => __( '選單項目', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個指向這篇', 'ys-mcp' ), count( $menu_items ) ), 'tone' => 'warning' ];
+			$warnings[] = __( '選單裡指向這篇的項目會跟著消失。', 'ys-mcp' );
 		}
-		$warnings[] = '可從後台垃圾桶還原；' . (int) EMPTY_TRASH_DAYS . ' 天後自動永久刪除。';
+		$warnings[] = sprintf( /* translators: %s: 天數 */ __( '可從後台垃圾桶還原；%s 天後自動永久刪除。', 'ys-mcp' ), (int) EMPTY_TRASH_DAYS );
 		return [
-			'summary'  => '把 #' . $post->ID . '「' . mb_substr( $post->post_title, 0, 60 ) . '」移到垃圾桶',
+			'summary'  => sprintf( /* translators: 1: 編號 2: 標題 */ __( '把 #%1$s「%2$s」移到垃圾桶', 'ys-mcp' ), $post->ID, mb_substr( $post->post_title, 0, 60 ) ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];

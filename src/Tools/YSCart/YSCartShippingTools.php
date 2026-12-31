@@ -130,7 +130,7 @@ final class YSCartShippingTools {
 			$now = self::show_row( $row );
 			if ( ! isset( $row['id'] ) ) {
 				$rows[] = [
-					'label' => '新增',
+					'label' => __( '新增', 'ys-mcp' ),
 					'value' => self::row_text( $now ),
 					'tone'  => 'warning',
 				];
@@ -141,14 +141,14 @@ final class YSCartShippingTools {
 			$same = null !== $old && self::row_text( $old ) === self::row_text( $now );
 			$rows[] = [
 				'label' => (string) $row['id'],
-				'value' => $same ? self::row_text( $now ) . '（不變）' : self::row_text( (array) $old ) . ' → ' . self::row_text( $now ),
+				'value' => $same ? sprintf( /* translators: %s: 內容 */ __( '%s（不變）', 'ys-mcp' ), self::row_text( $now ) ) : self::row_text( (array) $old ) . ' → ' . self::row_text( $now ),
 				'tone'  => $same ? 'normal' : 'warning',
 			];
 			$changed += $same ? 0 : 1;
 		}
 		foreach ( $plan['deleted'] as $id ) {
 			$rows[] = [
-				'label' => '刪除',
+				'label' => __( '刪除', 'ys-mcp' ),
 				'value' => isset( $before[ $id ] ) ? self::row_text( $before[ $id ] ) : $id,
 				'tone'  => 'danger',
 			];
@@ -156,15 +156,15 @@ final class YSCartShippingTools {
 		}
 		$currency = YSCartEnv::currency();
 		return [
-			'summary'  => '修改自訂物流：' . $changed . ' 筆變動（共 ' . count( $plan['methods'] ) . ' 筆）',
+			'summary'  => sprintf( /* translators: 1: 幾筆有變 2: 總共幾筆 */ __( '修改自訂物流：%1$d 筆變動（共 %2$d 筆）', 'ys-mcp' ), $changed, count( $plan['methods'] ) ),
 			'rows'     => $rows,
 			'warnings' => array_merge(
 				[
-					'運費與免運門檻會立刻改變顧客結帳時付的金額（' . $currency . '）。',
-					'YS CART 3.0.2 起非新台幣商店不列貨到付款；切換幣別前，自訂物流的運費與免運門檻請用整數（小數運費在切回新台幣後會從後台列表消失）。',
+					sprintf( /* translators: %s: 幣別 */ __( '運費與免運門檻會立刻改變顧客結帳時付的金額（%s）。', 'ys-mcp' ), $currency ),
+					__( 'YS CART 3.0.2 起非新台幣商店不列貨到付款；切換幣別前，自訂物流的運費與免運門檻請用整數（小數運費在切回新台幣後會從後台列表消失）。', 'ys-mcp' ),
 				],
 				(array) ( $plan['warnings'] ?? [] ),
-				[ '執行時會重讀自訂物流，和 expected_hash 不同就不送出。' ]
+				[ __( '執行時會重讀自訂物流，和 expected_hash 不同就不送出。', 'ys-mcp' ) ]
 			),
 		];
 	}
@@ -200,7 +200,7 @@ final class YSCartShippingTools {
 				'deleted' => $plan['deleted'],
 			]
 		);
-		YSCartPageCache::site( '自訂物流' );
+		YSCartPageCache::site( __( '自訂物流|清快取', 'ys-mcp' ) );
 		return [
 			'updated'  => true,
 			'methods'  => array_map( [ self::class, 'show_row' ], $after['methods'] ),
@@ -472,10 +472,17 @@ final class YSCartShippingTools {
 	 */
 	private static function row_text( array $row ): string {
 		if ( [] === $row ) {
-			return '（無）';
+			return __( '（無）', 'ys-mcp' );
 		}
-		$free = (float) ( $row['free_threshold'] ?? 0 ) > 0 ? '滿 ' . $row['free_threshold'] . ' 免運' : '不設免運門檻';
-		return (string) ( $row['name'] ?? '' ) . '：運費 ' . ( $row['base_cost'] ?? '0.00' ) . '，' . $free . '，' . ( ! empty( $row['enabled'] ) ? '啟用' : '停用' ) . ( '' !== (string) ( $row['description'] ?? '' ) ? '，說明「' . mb_substr( (string) $row['description'], 0, 60 ) . '」' : '' );
+		$on = ! empty( $row['enabled'] );
+		if ( (float) ( $row['free_threshold'] ?? 0 ) > 0 ) {
+			$text = $on ? /* translators: 1: 名稱 2: 運費 3: 免運門檻 */ __( '%1$s：運費 %2$s，滿 %3$s 免運，啟用', 'ys-mcp' ) : /* translators: 1: 名稱 2: 運費 3: 免運門檻 */ __( '%1$s：運費 %2$s，滿 %3$s 免運，停用', 'ys-mcp' );
+		} else {
+			$text = $on ? /* translators: 1: 名稱 2: 運費 */ __( '%1$s：運費 %2$s，不設免運門檻，啟用', 'ys-mcp' ) : /* translators: 1: 名稱 2: 運費 */ __( '%1$s：運費 %2$s，不設免運門檻，停用', 'ys-mcp' );
+		}
+		$text = sprintf( $text, (string) ( $row['name'] ?? '' ), $row['base_cost'] ?? '0.00', $row['free_threshold'] ?? '' );
+		$note = mb_substr( (string) ( $row['description'] ?? '' ), 0, 60 );
+		return '' !== $note ? sprintf( /* translators: 1: 名稱、運費 2: 說明 */ __( '%1$s，說明「%2$s」', 'ys-mcp' ), $text, $note ) : $text;
 	}
 
 	/**

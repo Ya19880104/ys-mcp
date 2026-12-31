@@ -31,6 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 		exit;
 	}
 	define( 'ABSPATH', __DIR__ . '/' );
+	require_once __DIR__ . '/fixtures/i18n-stubs.php';
 	require __DIR__ . '/fixtures/fields-160-stubs.php';
 	spl_autoload_register(
 		static function ( string $class ): void {

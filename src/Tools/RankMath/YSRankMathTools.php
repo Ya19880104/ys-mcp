@@ -156,7 +156,7 @@ final class YSRankMathTools {
 	 * @param int $count 送來幾個。
 	 */
 	public static function keywords_text( int $count ): string {
-		return '焦點關鍵字最多 ' . self::max_keywords() . ' 個（第一個是主關鍵字），送來 ' . $count . ' 個。';
+		return sprintf( /* translators: 1: 上限 2: 送來幾個 */ __( '焦點關鍵字最多 %1$s 個（第一個是主關鍵字），送來 %2$s 個。', 'ys-mcp' ), self::max_keywords(), $count );
 	}
 
 	/**
@@ -170,12 +170,12 @@ final class YSRankMathTools {
 		foreach ( $robots as $value ) {
 			$value = strtolower( trim( is_scalar( $value ) ? (string) $value : '' ) );
 			if ( ! in_array( $value, self::ROBOTS, true ) ) {
-				return new \WP_Error( 'ys_mcp_rm_robots_invalid', 'robots 只能用 ' . implode( '、', self::ROBOTS ) . '：' . mb_substr( $value, 0, 30 ) );
+				return new \WP_Error( 'ys_mcp_rm_robots_invalid', sprintf( /* translators: 1: 可用的值 2: 收到的值 */ __( 'robots 只能用 %1$s：%2$s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), self::ROBOTS ), mb_substr( $value, 0, 30 ) ) );
 			}
 			$out[ $value ] = true;
 		}
 		if ( isset( $out['index'], $out['noindex'] ) || isset( $out['follow'], $out['nofollow'] ) ) {
-			return new \WP_Error( 'ys_mcp_rm_robots_conflict', 'robots 不能同時有 index 與 noindex（或 follow 與 nofollow）。' );
+			return new \WP_Error( 'ys_mcp_rm_robots_conflict', __( 'robots 不能同時有 index 與 noindex（或 follow 與 nofollow）。', 'ys-mcp' ) );
 		}
 		$list = array_keys( $out );
 		usort( $list, static fn( $a, $b ) => array_search( $a, self::ROBOTS, true ) <=> array_search( $b, self::ROBOTS, true ) );
@@ -196,10 +196,10 @@ final class YSRankMathTools {
 		$parts = wp_parse_url( $url );
 		$home  = wp_parse_url( home_url( '/' ) );
 		if ( ! is_array( $parts ) || ! in_array( strtolower( (string) ( $parts['scheme'] ?? '' ) ), [ 'http', 'https' ], true ) || ! wp_http_validate_url( $url ) ) {
-			return new \WP_Error( 'ys_mcp_rm_canonical_invalid', 'canonical 要是完整的 http(s) 網址。' );
+			return new \WP_Error( 'ys_mcp_rm_canonical_invalid', __( 'canonical 要是完整的 http(s) 網址。', 'ys-mcp' ) );
 		}
 		if ( strtolower( (string) ( $parts['host'] ?? '' ) ) !== strtolower( (string) ( $home['host'] ?? '' ) ) ) {
-			return new \WP_Error( 'ys_mcp_rm_canonical_offsite', 'canonical 只能指向本站（' . (string) ( $home['host'] ?? '' ) . '）；指向別站會把排名轉給別人。' );
+			return new \WP_Error( 'ys_mcp_rm_canonical_offsite', sprintf( /* translators: %s: 本站主機 */ __( 'canonical 只能指向本站（%s）；指向別站會把排名轉給別人。', 'ys-mcp' ), (string) ( $home['host'] ?? '' ) ) );
 		}
 		// 1.4.0 第六次審查 B1：清理後的網址也過 check_url（wp_http_validate_url 已經不收帳號密碼段、主機只能是本站，這裡是同一套檢查）。
 		$clean = esc_url_raw( $url );
@@ -382,7 +382,7 @@ final class YSRankMathTools {
 		$plan = self::plan_schema_delete( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => '刪除結構化資料（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( '刪除結構化資料（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
@@ -391,12 +391,12 @@ final class YSRankMathTools {
 		$sum  = $plan['summary'];
 		$keys = array_keys( self::summarize( $plan['row']['value'] ) );
 		return [
-			'summary'  => '刪除 #' . $post->ID . ' 的結構化資料 ' . $sum['type'] . '（meta_id ' . $plan['meta_id'] . '）',
+			'summary'  => sprintf( /* translators: 1: 文章 ID 2: 結構化資料類型 3: meta_id */ __( '刪除 #%1$s 的結構化資料 %2$s（meta_id %3$s）', 'ys-mcp' ), $post->ID, $sum['type'], $plan['meta_id'] ),
 			'rows'     => [
-				[ 'label' => '文章', 'value' => '#' . $post->ID . '（' . get_the_title( $post ) . '）' ],
-				[ 'label' => '要刪的', 'value' => $sum['type'] . '「' . $sum['title'] . '」，meta_id ' . $plan['meta_id'] . ( $sum['is_primary'] ? '，主要' : '' ), 'tone' => 'danger' ],
-				[ 'label' => '欄位', 'value' => [] !== $keys ? implode( '、', array_slice( $keys, 0, 20 ) ) : '（沒有欄位）' ],
-				[ 'label' => '刪除後', 'value' => '剩 ' . ( count( $plan['rows'] ) - 1 ) . ' 筆；rank_math_rich_snippet 設為 off（同 Rank Math 後台刪除）' ],
+				[ 'label' => __( '文章', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 文章 ID 2: 標題 */ __( '%1$s（%2$s）', 'ys-mcp' ), '#' . $post->ID, get_the_title( $post ) ) ],
+				[ 'label' => __( '要刪的', 'ys-mcp' ), 'value' => sprintf( $sum['is_primary'] ? /* translators: 1: 類型 2: 標題 3: meta_id */ __( '%1$s「%2$s」，meta_id %3$s，主要', 'ys-mcp' ) : /* translators: 1: 類型 2: 標題 3: meta_id */ __( '%1$s「%2$s」，meta_id %3$s', 'ys-mcp' ), $sum['type'], $sum['title'], $plan['meta_id'] ), 'tone' => 'danger' ],
+				[ 'label' => __( '欄位', 'ys-mcp' ), 'value' => [] !== $keys ? implode( __( '、', 'ys-mcp' ), array_slice( $keys, 0, 20 ) ) : __( '（沒有欄位）', 'ys-mcp' ) ],
+				[ 'label' => __( '刪除後', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 幾筆 */ __( '剩 %s 筆；rank_math_rich_snippet 設為 off（同 Rank Math 後台刪除）', 'ys-mcp' ), count( $plan['rows'] ) - 1 ) ],
 			],
 			'warnings' => $plan['warn'],
 		];
@@ -433,9 +433,9 @@ final class YSRankMathTools {
 		$warn = [];
 		$left = count( $rows ) - 1;
 		if ( 0 === $left ) {
-			$warn[] = 'no_schema：這是這篇最後一筆結構化資料；刪掉後這篇不會輸出結構化資料，也不會回到 Rank Math 全站預設類型（同 Rank Math 後台刪除的行為）。';
+			$warn[] = __( 'no_schema：這是這篇最後一筆結構化資料；刪掉後這篇不會輸出結構化資料，也不會回到 Rank Math 全站預設類型（同 Rank Math 後台刪除的行為）。', 'ys-mcp' );
 		} elseif ( $primary ) {
-			$warn[] = 'isPrimary：刪掉的是主要結構化資料，剩下的都不是主要；需要的話用 rankmath-post-schema-update 把其中一筆的 metadata.isPrimary 改成 true。';
+			$warn[] = __( 'isPrimary：刪掉的是主要結構化資料，剩下的都不是主要；需要的話用 rankmath-post-schema-update 把其中一筆的 metadata.isPrimary 改成 true。', 'ys-mcp' );
 		}
 		return [
 			'post'    => $post,
@@ -1334,22 +1334,22 @@ final class YSRankMathTools {
 	 */
 	public static function normalize_advanced( $value ) {
 		if ( ! is_array( $value ) ) {
-			return new \WP_Error( 'ys_mcp_rm_advanced_invalid', 'advanced_robots 要是物件（max-snippet、max-video-preview、max-image-preview）；{} 表示回到預設。' );
+			return new \WP_Error( 'ys_mcp_rm_advanced_invalid', __( 'advanced_robots 要是物件（max-snippet、max-video-preview、max-image-preview）；{} 表示回到預設。', 'ys-mcp' ) );
 		}
 		$out = [];
 		foreach ( $value as $key => $v ) {
 			if ( in_array( $key, [ 'max-snippet', 'max-video-preview' ], true ) ) {
 				if ( ! is_numeric( $v ) || (int) $v < -1 ) {
-					return new \WP_Error( 'ys_mcp_rm_advanced_invalid', $key . ' 要是 -1（不限）以上的整數。' );
+					return new \WP_Error( 'ys_mcp_rm_advanced_invalid', sprintf( /* translators: %s: 欄位 */ __( '%s 要是 -1（不限）以上的整數。', 'ys-mcp' ), $key ) );
 				}
 				$out[ $key ] = (string) (int) $v;
 			} elseif ( 'max-image-preview' === $key ) {
 				if ( ! in_array( $v, [ 'none', 'standard', 'large' ], true ) ) {
-					return new \WP_Error( 'ys_mcp_rm_advanced_invalid', 'max-image-preview 只能是 none、standard、large。' );
+					return new \WP_Error( 'ys_mcp_rm_advanced_invalid', __( 'max-image-preview 只能是 none、standard、large。', 'ys-mcp' ) );
 				}
 				$out[ $key ] = (string) $v;
 			} else {
-				return new \WP_Error( 'ys_mcp_rm_advanced_invalid', 'advanced_robots 不認得 ' . mb_substr( (string) $key, 0, 30 ) . '。' );
+				return new \WP_Error( 'ys_mcp_rm_advanced_invalid', sprintf( /* translators: %s: 鍵 */ __( 'advanced_robots 不認得 %s。', 'ys-mcp' ), mb_substr( (string) $key, 0, 30 ) ) );
 			}
 		}
 		return $out;

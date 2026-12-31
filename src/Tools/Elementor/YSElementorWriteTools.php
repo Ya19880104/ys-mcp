@@ -111,9 +111,10 @@ final class YSElementorWriteTools {
 	 * @param array<int, mixed>                             $nodes    要寫的元素。
 	 * @param array<string, array{id: string, key: string}> $allowed  原本就有的指紋。
 	 * @param string[]                                      $warnings 警告（會被加）。
+	 * @param bool                                          $told     寫死樣式的警告呼叫的人已經寫過，不再加。
 	 * @return true|\WP_Error
 	 */
-	private static function literal_gate( array $nodes, array $allowed, array &$warnings ) {
+	private static function literal_gate( array $nodes, array $allowed, array &$warnings, bool $told = false ) {
 		$literal = YSElementorRules::new_literals( $nodes, $allowed );
 		$hard    = YSElementorDataSources::violations( $nodes, $allowed );
 		$soft    = [];
@@ -125,8 +126,8 @@ final class YSElementorWriteTools {
 			}
 		}
 		if ( [] !== $soft && YSElementorRules::literal_allowed() ) {
-			foreach ( $soft as $e ) {
-				$warnings[] = '（管理員已允許，照寫）' . $e['message'];
+			foreach ( $told ? [] : $soft as $e ) {
+				$warnings[] = sprintf( /* translators: %s: 說明 */ __( '（管理員已允許，照寫）%s', 'ys-mcp' ), $e['message'] );
 			}
 			$soft = [];
 		}
@@ -137,7 +138,7 @@ final class YSElementorWriteTools {
 		// 1.4.0：頁面上原本就有的會讀資料的短代碼（YSShortcodeGuard）照收，但要警告。
 		foreach ( YSElementorRules::literal_fingerprints( $nodes ) as $fp => $where ) {
 			if ( 0 === strpos( (string) $fp, YSElementorRules::SHORTCODE_FP ) && isset( $allowed[ $fp ] ) ) {
-				$warnings[] = '元素 ' . $where['id'] . '（' . $where['key'] . '）：既有內容含會讀資料的短代碼（頁面上原本就有，這次照收、沒有拿掉）：' . ( $where['what'] ?? '' ) . '。';
+				$warnings[] = sprintf( /* translators: 1: 元素 ID 2: 設定 3: 短代碼 */ __( '元素 %1$s（%2$s）：既有內容含會讀資料的短代碼（頁面上原本就有，這次照收、沒有拿掉）：%3$s。', 'ys-mcp' ), $where['id'], $where['key'], $where['what'] ?? '' );
 			}
 		}
 		return true;
@@ -329,36 +330,36 @@ final class YSElementorWriteTools {
 			return mb_strlen( $text ) > 300 ? mb_substr( $text, 0, 300 ) . '…' : $text;
 		};
 		$rows = [
-			[ 'label' => '頁面', 'value' => '#' . $post->ID . '「' . get_the_title( $post ) . '」（' . $post->post_status . '）' ],
-			[ 'label' => '元素', 'value' => (string) $node['id'] . '（' . (string) ( $node['widgetType'] ?? $node['elType'] ?? '' ) . '）' ],
+			[ 'label' => __( '頁面', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: ID 2: 標題 3: 狀態 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), $post->ID, get_the_title( $post ), $post->post_status ) ],
+			[ 'label' => __( '元素', 'ys-mcp' ), 'value' => sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), (string) $node['id'], (string) ( $node['widgetType'] ?? $node['elType'] ?? '' ) ) ],
 		];
 		foreach ( $plan['keys'] as $key ) {
 			$rows[] = [
 				'label' => $key,
-				'value' => ( array_key_exists( $key, $old ) ? $short( $old[ $key ] ) : '（沒設定）' ) . ' → ' . $short( $plan['new']['settings'][ $key ] ),
+				'value' => ( array_key_exists( $key, $old ) ? $short( $old[ $key ] ) : __( '（沒設定）', 'ys-mcp' ) ) . ' → ' . $short( $plan['new']['settings'][ $key ] ),
 			];
 		}
 		$bound = YSElementorDynamic::describe( $old[ YSElementorDynamic::KEY ] ?? [] );
 		foreach ( $plan['dynamic'] as $control => $one ) {
-			$before = isset( $bound[ $control ]['tag'] ) ? '原本綁 ' . $bound[ $control ]['tag'] . '；' : '';
+			$line   = YSElementorDynamic::preview_line( (string) $control, $one );
 			$rows[] = [
-				'label' => '動態：' . $control,
-				'value' => $before . YSElementorDynamic::preview_line( (string) $control, $one ),
+				'label' => sprintf( /* translators: %s: 控制項 */ __( '動態：%s', 'ys-mcp' ), $control ),
+				'value' => isset( $bound[ $control ]['tag'] ) ? sprintf( /* translators: 1: 原本的標籤 2: 這次的變更 */ __( '原本綁 %1$s；%2$s', 'ys-mcp' ), $bound[ $control ]['tag'], $line ) : $line,
 			];
 		}
 		$warnings = $plan['warnings'];
 		if ( 'publish' === $post->post_status ) {
-			$warnings[] = '這頁已發佈，核准後前台立即生效（寫前會存修訂版，可還原）。';
+			$warnings[] = __( '這頁已發佈，核准後前台立即生效（寫前會存修訂版，可還原）。', 'ys-mcp' );
 		}
 		$parts = [];
 		if ( [] !== $plan['keys'] ) {
-			$parts[] = '改 ' . count( $plan['keys'] ) . ' 個設定';
+			$parts[] = sprintf( /* translators: %s: 數量 */ __( '改 %s 個設定', 'ys-mcp' ), count( $plan['keys'] ) );
 		}
 		if ( [] !== $plan['dynamic'] ) {
-			$parts[] = '動態標籤 ' . count( $plan['dynamic'] ) . ' 個';
+			$parts[] = sprintf( /* translators: %s: 數量 */ __( '動態標籤 %s 個', 'ys-mcp' ), count( $plan['dynamic'] ) );
 		}
 		return [
-			'summary'  => '頁面 #' . $post->ID . ' 元素 ' . (string) $node['id'] . '：' . implode( '、', $parts ),
+			'summary'  => sprintf( /* translators: 1: 頁面 ID 2: 元素 ID 3: 變更 */ __( '頁面 #%1$s 元素 %2$s：%3$s', 'ys-mcp' ), $post->ID, (string) $node['id'], implode( __( '、', 'ys-mcp' ), $parts ) ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];
@@ -454,7 +455,7 @@ final class YSElementorWriteTools {
 		$bound = is_array( $new['settings'][ YSElementorDynamic::KEY ] ?? null ) ? $new['settings'][ YSElementorDynamic::KEY ] : [];
 		foreach ( array_keys( $in ) as $key ) {
 			if ( isset( $bound[ (string) $key ] ) ) {
-				$warnings[] = '「' . $key . '」綁著動態標籤，前台顯示的是標籤的值；剛改的固定值要拿掉動態標籤（dynamic: { "' . $key . '": null }）才看得到。';
+				$warnings[] = sprintf( /* translators: %1$s: 控制項 */ __( '「%1$s」綁著動態標籤，前台顯示的是標籤的值；剛改的固定值要拿掉動態標籤（dynamic: { "%1$s": null }）才看得到。', 'ys-mcp' ), $key );
 			}
 		}
 		return [
@@ -626,16 +627,10 @@ final class YSElementorWriteTools {
 			return YSElementorRules::to_error( $errors );
 		}
 		// 1.4.0 補審 E：一律過守門（以前允許寫死樣式時整個跳過，短代碼、資料來源設定也一起放行）；
-		// 寫死的顏色在上面已經照管理員設定處理、寫過警告，守門轉成的同一句警告不重複列。
-		$gate_warnings = [];
-		$gate          = self::literal_gate( [ $new ], YSElementorRules::literal_fingerprints( $tree ), $gate_warnings );
+		// 寫死的顏色在上面已經照管理員設定處理、寫過警告，守門轉成的同一句警告不重複列（$told）。
+		$gate = self::literal_gate( [ $new ], YSElementorRules::literal_fingerprints( $tree ), $warnings, $literal_ok );
 		if ( true !== $gate ) {
 			return $gate;
-		}
-		foreach ( $gate_warnings as $one ) {
-			if ( ! $literal_ok || 0 !== strpos( $one, '（管理員已允許，照寫）' ) ) {
-				$warnings[] = $one;
-			}
 		}
 		YSElementorTree::apply_at(
 			$tree,
@@ -948,18 +943,18 @@ final class YSElementorWriteTools {
 		$count   = YSElementorTree::count_nodes( [ $removed ] );
 		$post    = $plan['doc']['post'];
 		$rows    = [
-			[ 'label' => '頁面', 'value' => '#' . $post->ID . '「' . get_the_title( $post ) . '」（' . $post->post_status . '）' ],
-			[ 'label' => '刪除的元素', 'value' => $plan['element_id'] . '（' . self::node_kind( $removed ) . '）', 'tone' => 'danger' ],
-			[ 'label' => '連同子元素共', 'value' => $count . ' 個', 'tone' => $count > 1 ? 'warning' : 'normal' ],
-			[ 'label' => '各類型數量', 'value' => self::kind_counts( [ $removed ] ) ],
+			[ 'label' => __( '頁面', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: ID 2: 標題 3: 狀態 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), $post->ID, get_the_title( $post ), $post->post_status ) ],
+			[ 'label' => __( '刪除的元素', 'ys-mcp' ), 'value' => sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $plan['element_id'], self::node_kind( $removed ) ), 'tone' => 'danger' ],
+			[ 'label' => __( '連同子元素共', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個', 'ys-mcp' ), $count ), 'tone' => $count > 1 ? 'warning' : 'normal' ],
+			[ 'label' => __( '各類型數量', 'ys-mcp' ), 'value' => self::kind_counts( [ $removed ] ) ],
 		];
 		if ( [] !== $plan['texts'] ) {
-			$rows[] = [ 'label' => '會消失的文字', 'value' => implode( "\n", $plan['texts'] ) ];
+			$rows[] = [ 'label' => __( '會消失的文字', 'ys-mcp' ), 'value' => implode( "\n", $plan['texts'] ) ];
 		}
 		return [
-			'summary'  => '頁面 #' . $post->ID . '：刪除元素 ' . $plan['element_id'] . '（' . self::node_kind( $removed ) . '）與 ' . max( 0, $count - 1 ) . ' 個子元素',
+			'summary'  => sprintf( /* translators: 1: 頁面 ID 2: 元素 ID 3: 類型 4: 數量 */ __( '頁面 #%1$s：刪除元素 %2$s（%3$s）與 %4$s 個子元素', 'ys-mcp' ), $post->ID, $plan['element_id'], self::node_kind( $removed ), max( 0, $count - 1 ) ),
 			'rows'     => $rows,
-			'warnings' => 'publish' === $post->post_status ? [ '這頁已發佈，核准後前台立即生效（可從修訂版本還原）。' ] : [],
+			'warnings' => 'publish' === $post->post_status ? [ __( '這頁已發佈，核准後前台立即生效（可從修訂版本還原）。', 'ys-mcp' ) ] : [],
 		];
 	}
 
@@ -1033,7 +1028,7 @@ final class YSElementorWriteTools {
 		foreach ( array_slice( $counts, 0, 15, true ) as $kind => $n ) {
 			$out[] = $kind . ' × ' . $n;
 		}
-		return [] !== $out ? implode( '、', $out ) : '（無）';
+		return [] !== $out ? implode( __( '、', 'ys-mcp' ), $out ) : __( '（無）', 'ys-mcp' );
 	}
 
 	/* ───────────── 12. page-write ───────────── */
@@ -1102,12 +1097,12 @@ final class YSElementorWriteTools {
 		$kept     = count( array_intersect_key( $old_ids, $new_ids ) );
 		$gone     = count( array_diff_key( $old_ids, $new_ids ) );
 		$rows     = [
-			[ 'label' => '頁面', 'value' => '#' . $post->ID . '「' . get_the_title( $post ) . '」（' . $post->post_status . '）' ],
-			[ 'label' => '元素數', 'value' => $plan['old'] . ' → ' . $plan['new'], 'tone' => $plan['new'] * 2 < $plan['old'] ? 'danger' : 'warning' ],
-			[ 'label' => '保留原本的元素', 'value' => $kept . ' 個（沿用原 id）' ],
-			[ 'label' => '原本有、新樹沒有', 'value' => $gone . ' 個', 'tone' => $gone > 0 ? 'warning' : 'normal' ],
-			[ 'label' => '改之前的類型', 'value' => self::kind_counts( $plan['doc']['tree'] ) ],
-			[ 'label' => '改之後的類型', 'value' => self::kind_counts( $plan['elements'] ) ],
+			[ 'label' => __( '頁面', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: ID 2: 標題 3: 狀態 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), $post->ID, get_the_title( $post ), $post->post_status ) ],
+			[ 'label' => __( '元素數', 'ys-mcp' ), 'value' => $plan['old'] . ' → ' . $plan['new'], 'tone' => $plan['new'] * 2 < $plan['old'] ? 'danger' : 'warning' ],
+			[ 'label' => __( '保留原本的元素', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個（沿用原 id）', 'ys-mcp' ), $kept ) ],
+			[ 'label' => __( '原本有、新樹沒有', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個', 'ys-mcp' ), $gone ), 'tone' => $gone > 0 ? 'warning' : 'normal' ],
+			[ 'label' => __( '改之前的類型', 'ys-mcp' ), 'value' => self::kind_counts( $plan['doc']['tree'] ) ],
+			[ 'label' => __( '改之後的類型', 'ys-mcp' ), 'value' => self::kind_counts( $plan['elements'] ) ],
 		];
 		$lines = [];
 		foreach ( $plan['dynamic'] as $element_id => $controls ) {
@@ -1116,17 +1111,17 @@ final class YSElementorWriteTools {
 			}
 		}
 		if ( [] !== $lines ) {
-			$rows[] = [ 'label' => '動態標籤', 'value' => implode( "\n", array_slice( $lines, 0, 40 ) ) . ( count( $lines ) > 40 ? "\n…共 " . count( $lines ) . ' 個' : '' ) ];
+			$rows[] = [ 'label' => __( '動態標籤', 'ys-mcp' ), 'value' => implode( "\n", array_slice( $lines, 0, 40 ) ) . ( count( $lines ) > 40 ? "\n" . sprintf( /* translators: %s: 數量 */ __( '…共 %s 個', 'ys-mcp' ), count( $lines ) ) : '' ) ];
 		}
 		$warnings = $plan['warnings'];
 		if ( $plan['new'] * 2 < $plan['old'] ) {
-			$warnings[] = '新的樹比原本少一半以上（allow_shrink=true）：大部分內容會被換掉。';
+			$warnings[] = __( '新的樹比原本少一半以上（allow_shrink=true）：大部分內容會被換掉。', 'ys-mcp' );
 		}
 		if ( 'publish' === $post->post_status ) {
-			$warnings[] = '這頁已發佈，核准後前台立即生效（寫前會存修訂版，可還原）。';
+			$warnings[] = __( '這頁已發佈，核准後前台立即生效（寫前會存修訂版，可還原）。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '頁面 #' . $post->ID . ' 整頁替換：元素 ' . $plan['old'] . ' → ' . $plan['new'] . ( $gone > 0 ? '，' . $gone . ' 個原有元素會消失' : '' ),
+			'summary'  => $gone > 0 ? sprintf( /* translators: 1: 頁面 ID 2: 原本的數量 3: 之後的數量 4: 消失的數量 */ __( '頁面 #%1$s 整頁替換：元素 %2$s → %3$s，%4$s 個原有元素會消失', 'ys-mcp' ), $post->ID, $plan['old'], $plan['new'], $gone ) : sprintf( /* translators: 1: 頁面 ID 2: 原本的數量 3: 之後的數量 */ __( '頁面 #%1$s 整頁替換：元素 %2$s → %3$s', 'ys-mcp' ), $post->ID, $plan['old'], $plan['new'] ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];

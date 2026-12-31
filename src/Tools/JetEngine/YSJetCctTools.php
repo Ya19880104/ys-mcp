@@ -546,9 +546,9 @@ final class YSJetCctTools {
 		$rows     = [];
 		$warnings = $plan['warnings'];
 		if ( $create ) {
-			$rows[] = YSJetPreview::row( '狀態', $plan['status'] );
+			$rows[] = YSJetPreview::row( __( '狀態', 'ys-mcp' ), $plan['status'] );
 		} elseif ( $plan['status'] !== (string) $plan['before']['cct_status'] ) {
-			$rows[] = YSJetPreview::row( '狀態', (string) $plan['before']['cct_status'] . ' → ' . $plan['status'], 'warning' );
+			$rows[] = YSJetPreview::row( __( '狀態', 'ys-mcp' ), (string) $plan['before']['cct_status'] . ' → ' . $plan['status'], 'warning' );
 		}
 		$entries = [];
 		foreach ( $plan['expected'] as $name => $value ) {
@@ -567,11 +567,11 @@ final class YSJetCctTools {
 		}
 		$rows = array_merge( $rows, YSJetPreview::fields_rows( $entries, $create, $warnings ) );
 		if ( $factory->get_arg( 'has_single' ) ) {
-			$warnings[] = '這個內容類型有對應的單篇文章，JetEngine 會一起新增或更新那篇文章。';
+			$warnings[] = __( '這個內容類型有對應的單篇文章，JetEngine 會一起新增或更新那篇文章。', 'ys-mcp' );
 		}
 		$summary = $create
-			? sprintf( '新增內容類型「%s」（%s）的一筆資料', $plan['name'], $plan['slug'] )
-			: sprintf( '修改內容類型「%s」（%s）第 #%d 筆：%d 個欄位', $plan['name'], $plan['slug'], $plan['item_id'], count( $plan['expected'] ) );
+			? sprintf( /* translators: 1: 內容類型名稱 2: 代稱 */ __( '新增內容類型「%1$s」（%2$s）的一筆資料', 'ys-mcp' ), $plan['name'], $plan['slug'] )
+			: sprintf( /* translators: 1: 內容類型名稱 2: 代稱 3: 資料 ID 4: 幾個欄位 */ __( '修改內容類型「%1$s」（%2$s）第 #%3$d 筆：%4$d 個欄位', 'ys-mcp' ), $plan['name'], $plan['slug'], $plan['item_id'], count( $plan['expected'] ) );
 		return YSJetPreview::build( $summary, $rows, $warnings );
 	}
 
@@ -609,7 +609,7 @@ final class YSJetCctTools {
 		}
 		$after = YSJetEnv::cct_item( $factory, $id );
 		if ( null === $after || in_array( 'publish', [ (string) ( $after['cct_status'] ?? '' ), (string) ( $plan['before']['cct_status'] ?? '' ) ], true ) ) {
-			\YangSheep\MCP\Tools\YSCachePurger::on_plugin_table( 'JetEngine 內容類型 ' . $plan['slug'] ); // 1.4.7：草稿不清。
+			\YangSheep\MCP\Tools\YSCachePurger::on_plugin_table( sprintf( /* translators: %s: 代稱 */ __( 'JetEngine 內容類型 %s', 'ys-mcp' ), $plan['slug'] ) ); // 1.4.7：草稿不清。
 		}
 		$bad   = null === $after ? [ '整筆讀不到' ] : self::mismatches( $plan, $after );
 		if ( [] !== $bad ) {
@@ -902,7 +902,7 @@ final class YSJetCctTools {
 			return $plan;
 		}
 		$factory = $plan['factory'];
-		$rows    = [ YSJetPreview::row( '狀態', (string) $plan['before']['cct_status'] ) ];
+		$rows    = [ YSJetPreview::row( __( '狀態', 'ys-mcp' ), (string) $plan['before']['cct_status'] ) ];
 		foreach ( $plan['fields'] as $name => $field ) {
 			if ( empty( $plan['access'][ $name ]['readable'] ) ) {
 				continue;
@@ -910,16 +910,16 @@ final class YSJetCctTools {
 			// 個資、秘密不放進預覽（預覽也會回給 AI）。
 			$value  = YSJetGuard::mask_value( $field, $plan['before'][ $name ] ?? null, false );
 			$rows[] = YSJetPreview::row(
-				YSJetFields::title( $field ) . '（' . $name . '）',
+				sprintf( /* translators: 1: 欄位標題 2: 欄位名 */ __( '%1$s（%2$s）', 'ys-mcp' ), YSJetFields::title( $field ), $name ),
 				YSJetGuard::hidden( $field, false ) ? (string) ( is_scalar( $value ) ? $value : '' ) : YSJetFields::display( $field, self::out_value( $factory, $field, $value ) )
 			);
 		}
-		$warnings = [ '刪除後不能復原。' ];
+		$warnings = [ __( '刪除後不能復原。', 'ys-mcp' ) ];
 		if ( $factory->get_arg( 'has_single' ) && ! empty( $plan['before']['cct_single_post_id'] ) ) {
-			$warnings[] = sprintf( '對應的單篇文章 #%d 也會一起刪除。', (int) $plan['before']['cct_single_post_id'] );
+			$warnings[] = sprintf( /* translators: %d: 文章 ID */ __( '對應的單篇文章 #%d 也會一起刪除。', 'ys-mcp' ), (int) $plan['before']['cct_single_post_id'] );
 		}
 		return YSJetPreview::build(
-			sprintf( '刪除內容類型「%s」（%s）第 #%d 筆（不能復原）', $plan['name'], $plan['slug'], $plan['item_id'] ),
+			sprintf( /* translators: 1: 內容類型名稱 2: 代稱 3: 資料 ID */ __( '刪除內容類型「%1$s」（%2$s）第 #%3$d 筆（不能復原）', 'ys-mcp' ), $plan['name'], $plan['slug'], $plan['item_id'] ),
 			$rows,
 			$warnings
 		);
@@ -946,7 +946,7 @@ final class YSJetCctTools {
 			}
 		);
 		if ( 'publish' === (string) ( $plan['before']['cct_status'] ?? '' ) ) {
-			\YangSheep\MCP\Tools\YSCachePurger::on_plugin_table( 'JetEngine 內容類型 ' . $plan['slug'] ); // 1.4.7
+			\YangSheep\MCP\Tools\YSCachePurger::on_plugin_table( sprintf( /* translators: %s: 代稱 */ __( 'JetEngine 內容類型 %s', 'ys-mcp' ), $plan['slug'] ) ); // 1.4.7
 		}
 		if ( null !== YSJetEnv::cct_item( $factory, $id ) ) {
 			return new \WP_Error( 'ys_mcp_jet_delete_failed', sprintf( 'JetEngine 沒有刪掉第 #%d 筆（讀回還在）。', $id ) );

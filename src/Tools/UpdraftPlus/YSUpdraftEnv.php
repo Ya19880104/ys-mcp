@@ -282,7 +282,7 @@ final class YSUpdraftEnv {
 			if ( ! is_string( $service ) || '' === $service || 'none' === $service ) {
 				continue;
 			}
-			$name = isset( $labels[ $service ] ) ? (string) $labels[ $service ] : ( 'remotesend' === $service ? '傳到另一個網站' : $service );
+			$name = isset( $labels[ $service ] ) ? (string) $labels[ $service ] : ( 'remotesend' === $service ? __( '傳到另一個網站', 'ys-mcp' ) : $service );
 			$out[ $name ] = true;
 		}
 		return array_keys( $out );
@@ -317,7 +317,7 @@ final class YSUpdraftEnv {
 		if ( $retain >= self::RETAIN_WARN_BELOW ) {
 			return '';
 		}
-		return 'UpdraftPlus 的資料庫備份保留份數只有 ' . $retain . ' 份。AI 的執行前備份也算進保留份數，做幾次就會把較舊的備份（包括排程或手動做的好備份）輪替掉。建議到 UpdraftPlus 設定把資料庫備份的保留份數調高（至少 ' . self::RETAIN_WARN_BELOW . ' 份）。';
+		return sprintf( /* translators: 1: 目前的份數 2: 建議的最少份數 */ __( 'UpdraftPlus 的資料庫備份保留份數只有 %1$s 份。AI 的執行前備份也算進保留份數，做幾次就會把較舊的備份（包括排程或手動做的好備份）輪替掉。建議到 UpdraftPlus 設定把資料庫備份的保留份數調高（至少 %2$s 份）。', 'ys-mcp' ), $retain, self::RETAIN_WARN_BELOW );
 	}
 
 	/** 目前設定的遠端儲存（名稱）。 */
@@ -370,28 +370,28 @@ final class YSUpdraftEnv {
 	}
 
 	/**
-	 * UpdraftPlus 工作狀態的中文。純函式。
+	 * UpdraftPlus 工作狀態的說法（1.8.0 起跟著目前語言）。
 	 *
 	 * @param string $status jobstatus。
 	 */
 	public static function status_label( string $status ): string {
 		$map = [
-			'begun'             => '開始',
-			'dbcreating'        => '正在匯出資料庫',
-			'dbcreated'         => '資料庫匯出完成',
-			'filescreating'     => '正在壓縮檔案',
-			'filescreated'      => '檔案壓縮完成',
-			'clouduploading'    => '正在上傳到遠端儲存',
-			'pruning'           => '清理舊備份',
-			'resumingforerrors' => '重試中（上次有錯誤）',
-			'finished'          => '完成',
+			'begun'             => __( '開始', 'ys-mcp' ),
+			'dbcreating'        => __( '正在匯出資料庫', 'ys-mcp' ),
+			'dbcreated'         => __( '資料庫匯出完成', 'ys-mcp' ),
+			'filescreating'     => __( '正在壓縮檔案', 'ys-mcp' ),
+			'filescreated'      => __( '檔案壓縮完成', 'ys-mcp' ),
+			'clouduploading'    => __( '正在上傳到遠端儲存', 'ys-mcp' ),
+			'pruning'           => __( '清理舊備份', 'ys-mcp' ),
+			'resumingforerrors' => __( '重試中（上次有錯誤）', 'ys-mcp' ),
+			'finished'          => __( '完成', 'ys-mcp' ),
 		];
 		foreach ( $map as $prefix => $label ) {
 			if ( 0 === strpos( $status, $prefix ) ) {
 				return $label;
 			}
 		}
-		return '' === $status ? '準備中' : '進行中';
+		return '' === $status ? __( '準備中', 'ys-mcp' ) : __( '進行中', 'ys-mcp' );
 	}
 
 	/**

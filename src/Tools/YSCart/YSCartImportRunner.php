@@ -199,7 +199,7 @@ final class YSCartImportRunner {
 		}
 		if ( $id > 0 && ( [] !== $out['written'] || null !== $out['partially_written'] || $unsure ) ) {
 			// 1.4.7：只存了一部分、或結果待確認的也要清。1.4.8：上架那一步沒有拿到結果時，現在讀到的可能還是草稿，照整站算。
-			$unsure && 'status' === $out['failed_step'] ? YSCartPageCache::site( '商品' ) : YSCartPageCache::product( $id, $was );
+			$unsure && 'status' === $out['failed_step'] ? YSCartPageCache::site( __( '商品|清快取', 'ys-mcp' ) ) : YSCartPageCache::product( $id, $was );
 		}
 		return $out;
 	}

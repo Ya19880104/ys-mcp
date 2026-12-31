@@ -591,10 +591,6 @@ form:not(.ys-admin-stack) > .ys-mcp-rows + * {
 	min-width: 0;
 }
 
-.ys-mcp-conninfo > * + * {
-	margin-top: var(--ysca-space-3, 12px);
-}
-
 /*
  * 權限元件：分類的「全選」勾選框放在折疊框外面（分類收起來也能勾），用絕對定位疊到折疊框標題列的左邊；
  * 標題列左邊留位置給它。
@@ -1093,14 +1089,14 @@ code.ys-mcp-nowrap {
 	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > .ys-mcp-approval-content {
 		order: 1;
 	}
-	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > td[data-label="工具"] {
+	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > .ys-mcp-approval-tool {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0 12px;
 		align-items: baseline;
 		order: 1;
 	}
-	.ys-mcp-approvals > tbody > tr > td[data-label="工具"]::before {
+	.ys-mcp-approvals > tbody > tr > .ys-mcp-approval-tool::before {
 		content: none;
 	}
 	.ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > .ys-mcp-morecell {
@@ -1380,7 +1376,7 @@ code.ys-mcp-nowrap {
 	padding: 10px 14px;
 }
 .ys-mcp-stack > thead > tr > .ys-mcp-col-pick::after {
-	content: '全選這一頁';
+	content: attr(data-ys-mcp-pick);
 }
 
 /* 全站的代理：勾選欄與批次操作列（1.2.2） */
@@ -1742,4 +1738,330 @@ code.ys-mcp-nowrap {
 /* 連線說明：先登入後台的提醒，跟上面的頁籤、下面的標題都留空 */
 .ys-mcp-page .ys-mcp-guide .ys-mcp-guide__login {
 	margin: 0 0 20px;
+}
+
+/*
+ * 保存網址和金鑰（1.8.0，partials/connection-info.php）：網址、金鑰各一列，標題和結果在上、內容和複製按鈕在下。
+ * 下面的教學、設定範例、開工提示詞用一條線隔開。
+ */
+.ys-mcp-conninfo [hidden] {
+	display: none;
+}
+
+.ys-mcp-page .ysca-wizard.ys-mcp-is-saved {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.ysca-wizard.ys-mcp-is-saved > .ysca-wizard__steps {
+	display: none;
+}
+
+.ys-mcp-save,
+.ys-mcp-save__leave {
+	display: grid;
+	gap: 14px;
+	min-width: 0;
+}
+
+.ys-mcp-conninfo :is(.ys-mcp-save, .ys-mcp-save__leave, .ys-mcp-save__item, .ys-mcp-save__ack) > * {
+	min-width: 0;
+	margin: 0;
+}
+
+.ys-mcp-save > p:empty,
+.ys-mcp-save__error:empty {
+	display: none;
+}
+
+.ys-mcp-save__item {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(128px, auto);
+	gap: 6px 8px;
+	align-items: start;
+}
+
+.ys-mcp-save__head {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 12px;
+	align-items: baseline;
+	grid-column: 1 / -1;
+	color: var(--ysca-text, #1d2327);
+	font-size: 14px;
+}
+
+.ys-mcp-save__state {
+	color: var(--ysca-text-body, #374151);
+	font-size: 13px;
+}
+
+.ys-mcp-save__value {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	justify-content: space-between;
+	box-sizing: border-box;
+	min-height: 44px;
+	padding: 0 4px 0 12px;
+	border: 1px solid var(--ysca-border, #e2e4e9);
+	border-radius: var(--ysca-radius-sm, 6px);
+	background: var(--ysca-bg-subtle, #f6f7f9);
+}
+
+.ys-mcp-save__value > code {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	padding: 10px 0;
+	background: none;
+	color: var(--ysca-text, #1d2327);
+	font-family: Menlo, Consolas, Monaco, monospace;
+	font-size: 14px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.ys-mcp-save__value > .ysca-btn {
+	flex: 0 0 auto;
+}
+
+.ys-mcp-save__item > .ysca-btn {
+	justify-content: center;
+	min-height: 44px;
+}
+
+.ys-mcp-modal[data-ys-mcp-saving] .ysca-modal__head {
+	align-items: center;
+}
+
+/* 遮住的金鑰不能選取：手動選到的只會是圓點 */
+.ys-mcp-is-masked {
+	user-select: none;
+}
+
+.ys-mcp-save__error,
+.ys-mcp-copy-error {
+	margin: 0;
+	color: var(--ysca-danger, #b42318);
+	font-size: 14px;
+	line-height: 1.6;
+}
+
+.ys-mcp-save__error {
+	grid-column: 1 / -1;
+}
+
+.ys-mcp-copyrow + .ys-mcp-copy-error,
+.ys-mcp-starter__text + .ys-mcp-copy-error {
+	margin-top: 6px;
+}
+
+.ys-mcp-save__bottom {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px 24px;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.ys-mcp-save__ack {
+	display: grid;
+	flex: 1 1 320px;
+	gap: 4px;
+}
+
+.ys-mcp-save__ack > label {
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	color: var(--ysca-text, #1d2327);
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.ys-mcp-save__ack > label > input {
+	flex: 0 0 auto;
+	margin: 2px 0 0;
+}
+
+.ys-mcp-save__ack > p {
+	padding-left: 24px;
+}
+
+.ys-mcp-save__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-left: auto;
+}
+
+.ys-mcp-conninfo .ys-mcp-save__leave > .ys-mcp-save__actions {
+	justify-self: end;
+}
+
+.ys-mcp-save__title {
+	color: var(--ysca-text, #1d2327);
+	font-size: 16px;
+}
+
+.ys-mcp-conninfo [data-ys-mcp-save-more] {
+	padding-top: var(--ysca-space-5, 20px);
+	border-top: 1px solid var(--ysca-line, #e5e7eb);
+}
+
+/* 備援複製用的框：看不到，字級 16px 讓手機不會放大畫面 */
+.ys-mcp-copybox {
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	border: 0;
+	opacity: 0;
+	font-size: 16px;
+}
+
+/* 手機：按鈕至少 44px */
+@media (max-width: 782px) {
+	.ys-mcp-conninfo .ysca-btn,
+	.ys-mcp-modal[data-ys-mcp-saving] .ysca-modal__head .ysca-btn {
+		min-width: 44px;
+		min-height: 44px;
+		justify-content: center;
+	}
+
+	.ys-mcp-save__ack > label {
+		align-items: center;
+		min-height: 44px;
+	}
+
+	.ys-mcp-save__ack > label > input {
+		margin: 0;
+	}
+
+	.ys-mcp-save__ack > p {
+		padding-left: 0;
+	}
+}
+
+/* 手機：複製按鈕跟標題同一行，網址、金鑰用整行；視窗的留白縮小，兩列在第一屏看得到 */
+@media (max-width: 600px) {
+	.ys-mcp-save__item {
+		grid-template-columns: minmax(0, 1fr) minmax(112px, auto);
+	}
+
+	.ys-mcp-save__head {
+		grid-column: 1;
+		align-self: center;
+	}
+
+	.ys-mcp-save__value {
+		grid-column: 1 / -1;
+		grid-row: 2;
+	}
+
+	.ys-mcp-save__actions,
+	.ys-mcp-conninfo .ys-mcp-save__leave > .ys-mcp-save__actions {
+		flex: 1 1 100%;
+		justify-self: stretch;
+	}
+
+	.ys-mcp-save__actions > .ysca-btn {
+		flex: 1 1 auto;
+	}
+
+	.ys-mcp-modal[data-ys-mcp-saving] {
+		padding: 8px;
+	}
+
+	.ys-mcp-modal[data-ys-mcp-saving] > .ysca-modal {
+		max-height: calc(100dvh - 16px);
+	}
+
+	.ys-mcp-modal[data-ys-mcp-saving] .ysca-modal__head {
+		padding: 6px 6px 6px 16px;
+	}
+
+	.ys-mcp-modal[data-ys-mcp-saving] .ysca-modal__body {
+		padding: 12px 16px 16px;
+	}
+
+	.ys-mcp-save {
+		gap: 10px;
+	}
+
+	.ys-mcp-save .ys-admin-note {
+		padding: 8px 12px;
+	}
+}
+
+/* ───── 英文、日文（1.8.0）：欄名、標籤比中文長，只在不是中文的畫面放寬，中文版面不動 ───── */
+/* 手機一列一塊：欄名折成兩行時，那一格跟著變高，不要疊到下一格 */
+.ys-mcp-page:not(:lang(zh)) .ys-mcp-stack > tbody > tr > [data-label]::before {
+	position: static;
+	float: left;
+	margin-right: 12px;
+	margin-left: -104px;
+}
+.ys-mcp-page:not(:lang(zh)) .ys-mcp-stack > tbody > tr > [data-label]::after {
+	content: "";
+	display: block;
+	clear: both;
+}
+.ys-mcp-page:not(:lang(zh)) .ys-mcp-stack > tbody > tr > [data-label]:has(> .ys-admin-actions)::before {
+	margin-top: 7px;
+}
+@media (max-width: 1100px) {
+	.ys-mcp-page:not(:lang(zh)) .ys-mcp-approvals.ysca-table.ys-admin-table--compact > tbody > tr:not(.ys-mcp-detail-row) > td[data-label] {
+		grid-template-columns: 88px minmax(0, 1fr);
+	}
+}
+/* 桌機的核准單：日期不要斷成三行，左右留白縮一點，按鈕才不會貼到框外 */
+@media (min-width: 1101px) {
+	.ys-mcp-page:not(:lang(zh)) .ys-mcp-approvals.ysca-table.ys-admin-table--compact > :is(thead, tbody) > tr:not(.ys-mcp-detail-row) > :is(th, td) {
+		padding-right: 8px;
+		padding-left: 8px;
+	}
+	.ys-mcp-page:not(:lang(zh)) .ys-mcp-approvals > thead > tr > th:first-child {
+		white-space: normal;
+	}
+	.ys-mcp-page:not(:lang(zh)) .ys-mcp-approvals > thead > tr > th:nth-child(2) {
+		min-width: 92px;
+	}
+	.ys-mcp-page:not(:lang(zh)) :is(.ys-mcp-approval-state .ysca-badge, .ys-mcp-approval-act .ysca-btn) {
+		white-space: normal;
+	}
+	.ys-mcp-page:not(:lang(zh)) .ys-mcp-approval-act .ysca-btn {
+		padding-top: 5px;
+		padding-bottom: 5px;
+		line-height: 1.35;
+	}
+}
+/* 標題和旁邊的說明一行放不下時，說明整段換到下一行 */
+.ys-mcp-page:not(:lang(zh)) .ys-admin-chipset__legend {
+	flex-wrap: wrap;
+	gap: 0 8px;
+}
+/* 全站的代理：名稱和「勾了幾個」的小字不要被別的欄擠成一個字一行；欄多，左右留白縮一點才放得下 */
+.ys-mcp-page:not(:lang(zh)) #ys-mcp-agents-table:not(.ys-mcp-stack) :is(.ys-mcp-col-name, .ys-mcp-col-tools) {
+	min-width: 96px;
+}
+.ys-mcp-page:not(:lang(zh)) #ys-mcp-agents-table:not(.ys-mcp-stack) :is(th, td) {
+	padding-right: 8px;
+	padding-left: 8px;
+}
+/* 日文的欄名和欄位標籤照詞折行，不要最後一個字自己一行 */
+.ys-mcp-page:lang(ja) :is(.ysca-field__label, .ys-admin-onoff__name, .ys-mcp-approval-state .ysca-badge, .ys-mcp-approval-act .ysca-btn, th) {
+	word-break: auto-phrase;
+}
+@media (min-width: 783px) {
+	.ys-mcp-page:not(:lang(zh)) .ys-mcp-filterbar .ysca-field:has(> [type="search"]) {
+		min-width: 230px;
+	}
+}
+
+/* 日文：表格的窄欄照文節折行，不在詞的中間斷開（1.8.0） */
+.ys-mcp-phrase:lang(ja) :is(th, td) {
+	word-break: auto-phrase;
 }

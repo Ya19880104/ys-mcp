@@ -11,6 +11,8 @@
 
 namespace YangSheep\MCP\Admin;
 
+use YangSheep\MCP\I18n\YSI18n;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSAdminUi {
@@ -35,5 +37,50 @@ final class YSAdminUi {
 		wp_register_style( 'ys-admin-ui-base', $url . 'ysca-admin-base.css', [ 'ys-admin-ui-tokens' ], self::VERSION );
 		wp_register_style( 'ys-admin-ui-components', $url . 'ys-cart-admin-components.css', [ 'ys-admin-ui-base' ], self::VERSION );
 		wp_register_style( 'ys-admin-ui', $url . 'ys-admin-ui.css', [ 'ys-admin-ui-components' ], self::VERSION );
+	}
+
+	/** 說明文字裡可以有的標籤（1.8.0）；其他標籤一律拿掉。 */
+	private const INLINE_TAGS = [
+		'code'   => [ 'data-*' => true ],
+		'strong' => [],
+		'br'     => [],
+		'span'   => [
+			'class'  => true,
+			'hidden' => true,
+			'data-*' => true,
+		],
+		'a'      => [
+			'href'   => true,
+			'target' => true,
+			'rel'    => true,
+		],
+	];
+
+	/**
+	 * 含 <code>、<strong>、連結的整句譯文，輸出前只留 INLINE_TAGS（1.8.0）。
+	 * 句子裡有變數時先 esc_html()／esc_url() 再 sprintf()。
+	 *
+	 * @param string $html 譯文。
+	 */
+	public static function html( string $html ): string {
+		return wp_kses( $html, self::INLINE_TAGS );
+	}
+
+	/**
+	 * 同一個中文在不同地方要翻成不同字時（例：狀態「啟用」與按鈕「啟用」），原文寫成「啟用|狀態」，顯示時拿掉「|」後面的註記（1.8.0）。
+	 *
+	 * @param string $text __() 的結果。
+	 */
+	public static function pick( string $text ): string {
+		return explode( '|', $text, 2 )[0];
+	}
+
+	/**
+	 * 好幾句接成一段（空的略過）：中文、日文直接相連，英文中間空一格（1.8.0）。
+	 *
+	 * @param string[] $sentences 句子。
+	 */
+	public static function sentences( array $sentences ): string {
+		return implode( 'en' === YSI18n::current() ? ' ' : '', array_filter( $sentences, static fn( string $s ): bool => '' !== $s ) );
 	}
 }

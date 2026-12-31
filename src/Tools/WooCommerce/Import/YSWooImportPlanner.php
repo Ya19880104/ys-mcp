@@ -145,7 +145,7 @@ final class YSWooImportPlanner {
 			$p = self::row( $i, $row, $opts, $batch, $ctx );
 			$total_v += count( $p['variations'] );
 			if ( 'error' !== $p['action'] && $total_v > self::MAX_VARIATIONS_TOTAL && empty( $ctx['no_total_limit'] ) ) {
-				$p['errors'][] = '這一批的變體合計超過 ' . self::MAX_VARIATIONS_TOTAL . ' 個，請分批送。';
+				$p['errors'][] = sprintf( /* translators: %s: 上限 */ __( '這一批的變體合計超過 %s 個，請分批送。', 'ys-mcp' ), self::MAX_VARIATIONS_TOTAL );
 				$p['action']   = 'error';
 			}
 			++$counts[ $p['action'] ];
@@ -168,8 +168,8 @@ final class YSWooImportPlanner {
 	 *
 	 * @param array<int, mixed>    $rows 列。
 	 * @param array<string, mixed> $opts options()。
-	 * @return array{counts: array<string, int>, live: int, errors: array<int, string>, fp: string[]}
-	 *         fp＝每列的比對指紋（只看商品本身，同 fingerprint( $p, false )）。
+	 * @return array{counts: array<string, int>, live: int, errors: array<int, string>, dup: array<int, array{0: string, 1: string, 2: int, 3: string}>, fp: string[]}
+	 *         dup＝errors 裡跟別列重複的（dup_text() 的 $dup）；fp＝每列的比對指紋（只看商品本身，同 fingerprint( $p, false )）。
 	 */
 	public static function match_only( array $rows, array $opts ): array {
 		$batch  = self::batch_index( array_values( $rows ), $opts );
@@ -187,7 +187,7 @@ final class YSWooImportPlanner {
 			$row = is_array( $row ) ? $row : [];
 			if ( isset( $batch['dup'][ $i ] ) ) {
 				++$counts['error'];
-				$errors[ $i ] = $batch['dup'][ $i ];
+				$errors[ $i ] = self::dup_text( $batch['dup'][ $i ] );
 				$fp[ $i ]     = 'e';
 				continue;
 			}
@@ -222,6 +222,7 @@ final class YSWooImportPlanner {
 			'counts' => $counts,
 			'live'   => $live,
 			'errors' => $errors,
+			'dup'    => $batch['dup'],
 			'fp'     => array_values( $fp ),
 		];
 	}
@@ -310,7 +311,7 @@ final class YSWooImportPlanner {
 	 *
 	 * @param array<int, mixed>    $rows 列。
 	 * @param array<string, mixed> $opts options()。
-	 * @return array{dup: array<int, string>, skus: array<string, bool>}
+	 * @return array{dup: array<int, array{0: string, 1: string, 2: int, 3: string}>, skus: array<string, bool>} dup：dup_text() 的 $dup。
 	 */
 	private static function batch_index( array $rows, array $opts ): array {
 		$dup   = [];
@@ -324,7 +325,7 @@ final class YSWooImportPlanner {
 			$key = self::match_value( $row, $opts['match_by'] );
 			if ( '' !== $key ) {
 				if ( isset( $keys[ $key ] ) ) {
-					$dup[ $i ] = '跟第 ' . ( $keys[ $key ] + 1 ) . ' 列的 ' . $opts['match_by'] . '（' . mb_substr( $key, 0, 60 ) . '）重複。';
+					$dup[ $i ] = [ 'key', mb_substr( $key, 0, 60 ), $keys[ $key ], $opts['match_by'] ];
 					continue;
 				}
 				$keys[ $key ] = $i;
@@ -341,11 +342,11 @@ final class YSWooImportPlanner {
 			}
 			foreach ( $row_skus as $sku ) {
 				if ( isset( $owner[ $sku ] ) && $owner[ $sku ] !== $i ) {
-					$dup[ $i ] = 'SKU ' . mb_substr( $sku, 0, 60 ) . ' 跟第 ' . ( $owner[ $sku ] + 1 ) . ' 列重複。';
+					$dup[ $i ] = [ 'sku', mb_substr( $sku, 0, 60 ), $owner[ $sku ], '' ];
 					break;
 				}
 				if ( isset( $owner[ $sku ] ) && $owner[ $sku ] === $i && count( array_keys( $row_skus, $sku, true ) ) > 1 ) {
-					$dup[ $i ] = 'SKU ' . mb_substr( $sku, 0, 60 ) . ' 在這一列（含變體）出現不只一次。';
+					$dup[ $i ] = [ 'self', mb_substr( $sku, 0, 60 ), $i, '' ];
 					break;
 				}
 				$owner[ $sku ] = $i;
@@ -355,6 +356,28 @@ final class YSWooImportPlanner {
 			'dup'  => $dup,
 			'skus' => $skus,
 		];
+	}
+
+	/**
+	 * 重複的列要說的話。
+	 *
+	 * @param array{0: string, 1: string, 2: int, 3: string} $dup   [ key（比對值）、sku 或 self（同一列裡重複）, 重複的值, 先出現的列索引, 比對方式 ]。
+	 * @param int[]|null                                     $lines 列索引 => 檔案行號（null＝說第幾列）。
+	 */
+	public static function dup_text( array $dup, ?array $lines = null ): string {
+		[ $kind, $value, $first, $by ] = $dup;
+		if ( 'self' === $kind ) {
+			return sprintf( /* translators: %s: 貨號 */ __( 'SKU %s 在這一列（含變體）出現不只一次。', 'ys-mcp' ), $value );
+		}
+		$no = null === $lines ? $first + 1 : (int) ( $lines[ $first ] ?? 0 );
+		if ( 'sku' === $kind ) {
+			return null === $lines
+				? sprintf( /* translators: 1: 貨號 2: 列號 */ __( 'SKU %1$s 跟第 %2$s 列重複。', 'ys-mcp' ), $value, $no )
+				: sprintf( /* translators: 1: 貨號 2: 檔案行號 */ __( 'SKU %1$s 跟第 %2$s 行重複。', 'ys-mcp' ), $value, $no );
+		}
+		return null === $lines
+			? sprintf( /* translators: 1: 列號 2: 比對方式 3: 重複的值 */ __( '跟第 %1$s 列的 %2$s（%3$s）重複。', 'ys-mcp' ), $no, $by, $value )
+			: sprintf( /* translators: 1: 檔案行號 2: 比對方式 3: 重複的值 */ __( '跟第 %1$s 行的 %2$s（%3$s）重複。', 'ys-mcp' ), $no, $by, $value );
 	}
 
 	/**
@@ -387,7 +410,7 @@ final class YSWooImportPlanner {
 		$by    = $opts['match_by'];
 		$value = self::match_value( $row, $by );
 		if ( '' === $value ) {
-			$out['warning'] = "這一列沒有 {$by}，一律新增（重複匯入會建出重複的商品）。";
+			$out['warning'] = sprintf( /* translators: %s: 內容 */ __( '這一列沒有 %s，一律新增（重複匯入會建出重複的商品）。', 'ys-mcp' ), $by );
 			return $out;
 		}
 		$id = 0;
@@ -395,7 +418,7 @@ final class YSWooImportPlanner {
 			case 'id':
 				$id = (int) $value;
 				if ( ! in_array( get_post_type( $id ), [ 'product', 'product_variation' ], true ) ) {
-					$out['warning'] = "找不到商品 #{$id}，會新增成新商品（新的 ID）。";
+					$out['warning'] = sprintf( /* translators: %s: ID */ __( '找不到商品 #%s，會新增成新商品（新的 ID）。', 'ys-mcp' ), $id );
 					return $out;
 				}
 				break;
@@ -404,19 +427,19 @@ final class YSWooImportPlanner {
 				break;
 			case 'global_unique_id':
 				if ( ! function_exists( 'wc_get_product_id_by_global_unique_id' ) ) {
-					$out['error'] = 'match_by=global_unique_id：這個 WooCommerce 版本沒有 GTIN 欄位（要 9.2 以上）。';
+					$out['error'] = __( 'match_by=global_unique_id：這個 WooCommerce 版本沒有 GTIN 欄位（要 9.2 以上）。', 'ys-mcp' );
 					return $out;
 				}
 				$id = (int) wc_get_product_id_by_global_unique_id( $value );
 				break;
 			case 'import_key':
 				if ( mb_strlen( $value ) > self::MAX_IMPORT_KEY ) {
-					$out['error'] = 'import_key 太長（最多 ' . self::MAX_IMPORT_KEY . ' 字）。';
+					$out['error'] = sprintf( /* translators: %s: 上限 */ __( 'import_key 太長（最多 %s 字）。', 'ys-mcp' ), self::MAX_IMPORT_KEY );
 					return $out;
 				}
 				$ids = self::ids_by_import_key( $value );
 				if ( count( $ids ) > 1 ) {
-					$out['error'] = 'import_key 對到不只一個商品（#' . implode( '、#', $ids ) . '），請改用 id 比對。';
+					$out['error'] = sprintf( /* translators: %s: 清單 */ __( 'import_key 對到不只一個商品（#%s），請改用 id 比對。', 'ys-mcp' ), implode( __( '、#', 'ys-mcp' ), $ids ) );
 					return $out;
 				}
 				$id = $ids[0] ?? 0;
@@ -430,11 +453,11 @@ final class YSWooImportPlanner {
 			return $out;
 		}
 		if ( 'product_variation' === $post->post_type ) {
-			$out['error'] = "{$by} {$value} 是商品 #{$post->post_parent} 的變體（只能比對商品本身；變體請寫在父商品的 variations）。";
+			$out['error'] = sprintf( /* translators: 1: 內容 2: 內容 3: 內容 */ __( '%1$s %2$s 是商品 #%3$s 的變體（只能比對商品本身；變體請寫在父商品的 variations）。', 'ys-mcp' ), $by, $value, $post->post_parent );
 			return $out;
 		}
 		if ( 'trash' === $post->post_status ) {
-			$out['error'] = "商品 #{$id} 在垃圾桶（請先到後台還原或永久刪除）。";
+			$out['error'] = sprintf( /* translators: %s: ID */ __( '商品 #%s 在垃圾桶（請先到後台還原或永久刪除）。', 'ys-mcp' ), $id );
 			return $out;
 		}
 		if ( 'auto-draft' === $post->post_status ) {
@@ -442,12 +465,12 @@ final class YSWooImportPlanner {
 		}
 		// 上次匯入中斷留下的半成品（標記核對通過的）：執行前會先移到垃圾桶（YSWooImportPartial::clean），這裡當成不存在。
 		if ( YSWooImportPartial::cleanable( $id ) ) {
-			$out['warning'] = "商品 #{$id} 是上次匯入中斷留下、寫到一半的商品，執行時會先移到垃圾桶，這一列當成新增。";
+			$out['warning'] = sprintf( /* translators: %s: ID */ __( '商品 #%s 是上次匯入中斷留下、寫到一半的商品，執行時會先移到垃圾桶，這一列當成新增。', 'ys-mcp' ), $id );
 			return $out;
 		}
 		$product = wc_get_product( $id );
 		if ( ! $product instanceof \WC_Product ) {
-			$out['error'] = "商品 #{$id} 讀不到。";
+			$out['error'] = sprintf( /* translators: %s: ID */ __( '商品 #%s 讀不到。', 'ys-mcp' ), $id );
 			return $out;
 		}
 		$out['product'] = $product;
@@ -522,13 +545,13 @@ final class YSWooImportPlanner {
 			'create_terms'  => ! empty( $opts['create_missing_terms'] ),
 		];
 		if ( ! is_array( $row ) ) {
-			$p['errors'][] = '這一列要是物件。';
+			$p['errors'][] = __( '這一列要是物件。', 'ys-mcp' );
 			return $p;
 		}
 		$p['sku']  = is_scalar( $row['sku'] ?? null ) ? trim( (string) $row['sku'] ) : '';
 		$p['name'] = is_scalar( $row['name'] ?? null ) ? mb_substr( wp_strip_all_tags( (string) $row['name'] ), 0, 80 ) : '';
 		if ( isset( $batch['dup'][ $i ] ) ) {
-			$p['errors'][] = $batch['dup'][ $i ];
+			$p['errors'][] = self::dup_text( $batch['dup'][ $i ] );
 			return $p;
 		}
 		$m = self::match( $row, $opts );
@@ -546,14 +569,14 @@ final class YSWooImportPlanner {
 			$p['name']          = '' !== $p['name'] ? $p['name'] : mb_substr( (string) $product->get_name( 'edit' ), 0, 80 );
 			if ( 'skip' === $opts['on_existing'] ) {
 				$p['action']     = 'skip';
-				$p['warnings'][] = "已經有商品 #{$product->get_id()}，on_existing=skip 略過。";
+				$p['warnings'][] = sprintf( /* translators: %s: ID */ __( '已經有商品 #%s，on_existing=skip 略過。', 'ys-mcp' ), $product->get_id() );
 				return $p;
 			}
 			$p['action'] = 'update';
 		} else {
 			if ( 'skip' === $opts['on_missing'] ) {
 				$p['action']     = 'skip';
-				$p['warnings'][] = '站上沒有這個商品，on_missing=skip 略過。';
+				$p['warnings'][] = __( '站上沒有這個商品，on_missing=skip 略過。', 'ys-mcp' );
 				return $p;
 			}
 			$p['action'] = 'create';
@@ -561,7 +584,7 @@ final class YSWooImportPlanner {
 
 		// 權限：既有商品逐個 edit_product；新增要 edit_products（工具層已查）。
 		if ( null !== $product && ! current_user_can( 'edit_product', $product->get_id() ) ) {
-			$p['errors'][] = "綁定的 WordPress 帳號沒有權限編輯商品 #{$product->get_id()}。";
+			$p['errors'][] = sprintf( /* translators: %s: ID */ __( '綁定的 WordPress 帳號沒有權限編輯商品 #%s。', 'ys-mcp' ), $product->get_id() );
 			$p['action']   = 'error';
 			return $p;
 		}
@@ -572,9 +595,9 @@ final class YSWooImportPlanner {
 		if ( array_key_exists( 'type', $row ) ) {
 			$want = is_string( $row['type'] ) ? strtolower( trim( $row['type'] ) ) : '';
 			if ( ! in_array( $want, self::TYPES, true ) ) {
-				$p['errors'][] = 'type 只能是 ' . implode( '、', self::TYPES ) . '。';
+				$p['errors'][] = sprintf( /* translators: %s: 清單 */ __( 'type 只能是 %s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), self::TYPES ) );
 			} elseif ( null !== $product && $want !== $type ) {
-				$p['errors'][] = "不能把商品 #{$product->get_id()} 從 {$type} 改成 {$want}（請在後台改類型，或新增一個商品）。";
+				$p['errors'][] = sprintf( /* translators: 1: ID 2: 類型 3: 內容 */ __( '不能把商品 #%1$s 從 %2$s 改成 %3$s（請在後台改類型，或新增一個商品）。', 'ys-mcp' ), $product->get_id(), $type, $want );
 			} else {
 				$type = $want;
 			}
@@ -582,7 +605,7 @@ final class YSWooImportPlanner {
 			$type = 'variable'; // 店家的表格多半沒有類型欄：底下有規格的新商品就是可變商品。
 		}
 		if ( ! in_array( $type, self::TYPES, true ) ) {
-			$p['errors'][] = "商品 #{$p['product_id']} 的類型 {$type} 不支援匯入（只支援 " . implode( '、', self::TYPES ) . '）。';
+			$p['errors'][] = sprintf( /* translators: 1: ID 2: 類型 3: 清單 */ __( '商品 #%1$s 的類型 %2$s 不支援匯入（只支援 %3$s）。', 'ys-mcp' ), $p['product_id'], $type, implode( __( '、', 'ys-mcp' ), self::TYPES ) );
 		}
 		$p['type'] = $type;
 
@@ -614,11 +637,11 @@ final class YSWooImportPlanner {
 		if ( is_scalar( $row['import_key'] ?? null ) && '' !== trim( (string) $row['import_key'] ) ) {
 			$key = trim( (string) $row['import_key'] );
 			if ( mb_strlen( $key ) > self::MAX_IMPORT_KEY ) {
-				$errors[] = 'import_key 太長（最多 ' . self::MAX_IMPORT_KEY . ' 字）。';
+				$errors[] = sprintf( /* translators: %s: 上限 */ __( 'import_key 太長（最多 %s 字）。', 'ys-mcp' ), self::MAX_IMPORT_KEY );
 			} else {
 				$others = array_diff( self::ids_by_import_key( $key ), [ $p['product_id'] ] );
 				if ( [] !== $others ) {
-					$errors[] = 'import_key 已經被商品 #' . implode( '、#', $others ) . ' 用了。';
+					$errors[] = sprintf( /* translators: %s: 清單 */ __( 'import_key 已經被商品 #%s 用了。', 'ys-mcp' ), implode( __( '、#', 'ys-mcp' ), $others ) );
 				}
 				$p['import_key'] = $key;
 			}
@@ -632,31 +655,31 @@ final class YSWooImportPlanner {
 				continue;
 			}
 			if ( ! is_array( $apply[ $key ] ) ) {
-				$errors[] = "{$key} 要是陣列（id 或「父 > 子」路徑）。";
+				$errors[] = sprintf( /* translators: %s: 欄位 */ __( '%s 要是陣列（id 或「父 > 子」路徑）。', 'ys-mcp' ), $key );
 				continue;
 			}
 			if ( ! taxonomy_exists( $taxonomy ) ) {
-				$errors[] = "{$key}：站上沒有 {$taxonomy} 分類法" . ( 'brands' === $key ? '（WooCommerce 9.6 起內建品牌，或品牌外掛沒啟用）' : '' ) . '。';
+				$errors[] = 'brands' === $key ? sprintf( /* translators: 1: 欄位 2: 內容 */ __( '%1$s：站上沒有 %2$s 分類法（WooCommerce 9.6 起內建品牌，或品牌外掛沒啟用）。', 'ys-mcp' ), $key, $taxonomy ) : sprintf( /* translators: 1: 欄位 2: 內容 */ __( '%1$s：站上沒有 %2$s 分類法。', 'ys-mcp' ), $key, $taxonomy );
 				continue;
 			}
 			$values = array_values( $apply[ $key ] );
 			$plan   = YSWooImportTerms::plan( $taxonomy, $values, $p['create_terms'] );
 			foreach ( $plan['errors'] as $e ) {
-				$errors[] = "{$key}：{$e}";
+				$errors[] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $key, $e );
 			}
 			$tax = get_taxonomy( $taxonomy );
 			if ( [] !== $values && ! current_user_can( $tax instanceof \WP_Taxonomy ? (string) $tax->cap->assign_terms : 'assign_product_terms' ) ) {
-				$errors[] = "{$key}：綁定的 WordPress 帳號沒有權限設定" . YSWooImportTerms::label( $taxonomy ) . '。';
+				$errors[] = sprintf( /* translators: 1: 欄位 2: 名稱 */ __( '%1$s：綁定的 WordPress 帳號沒有權限設定%2$s。', 'ys-mcp' ), $key, YSWooImportTerms::label( $taxonomy ) );
 			}
 			if ( [] !== $plan['create'] && ! current_user_can( $tax instanceof \WP_Taxonomy ? (string) $tax->cap->edit_terms : 'manage_product_terms' ) ) {
-				$errors[] = "{$key}：要新增" . YSWooImportTerms::label( $taxonomy ) . '，但綁定的 WordPress 帳號沒有權限新增。';
+				$errors[] = sprintf( /* translators: 1: 欄位 2: 名稱 */ __( '%1$s：要新增%2$s，但綁定的 WordPress 帳號沒有權限新增。', 'ys-mcp' ), $key, YSWooImportTerms::label( $taxonomy ) );
 			}
 			$p['terms'][ $taxonomy ] = $values;
 			foreach ( $plan['create'] as $c ) {
-				$p['term_creates'][] = YSWooImportTerms::label( $taxonomy ) . '：' . $c;
+				$p['term_creates'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), YSWooImportTerms::label( $taxonomy ), $c );
 			}
 			$before = null !== $product ? self::term_names( $taxonomy, wp_get_object_terms( $product->get_id(), $taxonomy, [ 'fields' => 'ids' ] ) ) : '';
-			$after  = implode( '、', array_merge( array_map( static fn( int $id ): string => YSWooImportTerms::path( $taxonomy, $id ), $plan['ids'] ), array_map( static fn( string $c ): string => $c . '（新增）', $plan['create'] ) ) );
+			$after  = implode( __( '、', 'ys-mcp' ), array_merge( array_map( static fn( int $id ): string => YSWooImportTerms::path( $taxonomy, $id ), $plan['ids'] ), array_map( static fn( string $c ): string => sprintf( /* translators: %s: 內容 */ __( '%s（新增）', 'ys-mcp' ), $c ), $plan['create'] ) ) );
 			if ( $before !== $after ) {
 				$p['changes'][] = [ $key, $before, $after ];
 			}
@@ -678,7 +701,7 @@ final class YSWooImportPlanner {
 		}
 		if ( null !== $fields_in ) {
 			if ( ! is_array( $fields_in ) || [] === $fields_in ) {
-				$errors[] = 'fields 要是 { 欄位名稱: 值 }。';
+				$errors[] = __( 'fields 要是 { 欄位名稱: 值 }。', 'ys-mcp' );
 			} else {
 				$rule = (string) ( $opts['on_price_conflict'] ?? 'error' );
 				$held = self::held_prices( $row, null !== $product ? $opts['update_fields'] : null, $rule );
@@ -693,7 +716,7 @@ final class YSWooImportPlanner {
 				$errors   = array_merge( $errors, $f['errors'] );
 				$warnings = array_merge( $warnings, $f['warnings'] );
 				if ( [] !== $f['props'] && 'variable' === $type && [] !== array_intersect_key( $f['props'], array_flip( [ 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to' ] ) ) ) {
-					$errors[] = 'fields：可變商品的價格要算在變體上（變體的 fields），父商品不能收 compute 的價格。';
+					$errors[] = __( 'fields：可變商品的價格要算在變體上（變體的 fields），父商品不能收 compute 的價格。', 'ys-mcp' );
 				}
 				$props       = YSWooImportFields::merge_props( $props, $f['props'], 'fields', $errors, $rule, $p );
 				if ( [] !== $f['props'] ) {
@@ -722,14 +745,14 @@ final class YSWooImportPlanner {
 		foreach ( YSWooImportLinks::FIELDS as $key => $prop ) {
 			if ( array_key_exists( $key, $apply ) ) {
 				$p['links'][ $key ] = YSWooImportLinks::plan( $apply[ $key ], $key, $batch['skus'], $errors, $warnings );
-				$p['changes'][] = [ $key, '', implode( '、', array_merge( array_map( static fn( int $id ): string => '#' . $id, $p['links'][ $key ]['ids'] ), $p['links'][ $key ]['deferred'] ) ) ];
+				$p['changes'][] = [ $key, '', implode( __( '、', 'ys-mcp' ), array_merge( array_map( static fn( int $id ): string => '#' . $id, $p['links'][ $key ]['ids'] ), $p['links'][ $key ]['deferred'] ) ) ];
 			}
 		}
 
 		// Rank Math。
 		if ( array_key_exists( 'rank_math', $apply ) ) {
 			if ( ! is_array( $apply['rank_math'] ) ) {
-				$errors[] = 'rank_math 要是物件。';
+				$errors[] = __( 'rank_math 要是物件。', 'ys-mcp' );
 			} else {
 				$rm               = YSWooImportRankMath::plan( $apply['rank_math'], $p['product_id'], $cat_after, isset( $ctx['lines'] ) );
 				$errors           = array_merge( $errors, $rm['errors'] );
@@ -746,7 +769,7 @@ final class YSWooImportPlanner {
 		$p['status_after'] = $status_after;
 		$p['live']         = in_array( $status_after, [ 'publish', 'private' ], true ) || in_array( $p['status_before'], self::LIVE, true );
 		if ( in_array( $status_after, [ 'publish', 'private' ], true ) && ! in_array( $p['status_before'], self::LIVE, true ) && ! current_user_can( YSWooPermission::type_cap( 'publish_posts', 'product' ) ) ) {
-			$errors[] = 'status：綁定的 WordPress 帳號沒有權限上架商品（需要 ' . YSWooPermission::type_cap( 'publish_posts', 'product' ) . '）。';
+			$errors[] = sprintf( /* translators: %s: 類型 */ __( 'status：綁定的 WordPress 帳號沒有權限上架商品（需要 %s）。', 'ys-mcp' ), YSWooPermission::type_cap( 'publish_posts', 'product' ) );
 		}
 
 		if ( $shop ) {
@@ -781,16 +804,16 @@ final class YSWooImportPlanner {
 		$list = null;
 		if ( array_key_exists( 'attributes', $apply ) ) {
 			if ( ! is_array( $apply['attributes'] ) ) {
-				$errors[] = 'attributes 要是陣列。';
+				$errors[] = __( 'attributes 要是陣列。', 'ys-mcp' );
 				return;
 			}
 			$creates = [];
 			$list    = YSWooImportAttributes::plan( $apply['attributes'], $p['create_terms'], $errors, $creates );
 			foreach ( $creates as $c ) {
-				$p['term_creates'][] = '屬性選項 ' . $c;
+				$p['term_creates'][] = sprintf( /* translators: %s: 內容 */ __( '屬性選項 %s', 'ys-mcp' ), $c );
 			}
 			if ( [] !== $creates && ! current_user_can( 'manage_product_terms' ) ) {
-				$errors[] = 'attributes：要新增全域屬性的選項，但綁定的 WordPress 帳號沒有 manage_product_terms 權限。';
+				$errors[] = __( 'attributes：要新增全域屬性的選項，但綁定的 WordPress 帳號沒有 manage_product_terms 權限。', 'ys-mcp' );
 			}
 			$p['changes'][] = [ 'attributes', null !== $product ? self::attr_text( YSWooImportAttributes::from_product( $product ) ) : '', self::attr_text( $list ) ];
 		}
@@ -798,14 +821,14 @@ final class YSWooImportPlanner {
 
 		if ( 'variable' === $type && array_key_exists( 'variations', $apply ) ) {
 			if ( ! is_array( $apply['variations'] ) ) {
-				$errors[] = 'variations 要是陣列。';
+				$errors[] = __( 'variations 要是陣列。', 'ys-mcp' );
 			} elseif ( count( $apply['variations'] ) > self::MAX_VARIATIONS ) {
-				$errors[] = 'variations 一列最多 ' . self::MAX_VARIATIONS . ' 個。';
+				$errors[] = sprintf( /* translators: %s: 上限 */ __( 'variations 一列最多 %s 個。', 'ys-mcp' ), self::MAX_VARIATIONS );
 			} else {
 				self::plan_variations( $p, array_values( $apply['variations'] ), $product, $known, $opts, $errors, $warnings );
 			}
 		} elseif ( 'variable' === $type && null === $product && [] === $p['variations'] ) {
-			$warnings[] = '可變商品沒有 variations：前台不能購買，之後要再補變體。';
+			$warnings[] = __( '可變商品沒有 variations：前台不能購買，之後要再補變體。', 'ys-mcp' );
 		}
 
 		// 被變體用到的屬性，沒指定 variation 的自動打開；指定 false 的報錯。
@@ -816,12 +839,12 @@ final class YSWooImportPlanner {
 						continue;
 					}
 					if ( ! $item['variation'] && $item['variation_set'] && null !== $list ) {
-						$errors[] = "attributes：{$item['name']} 被變體用到，不能設 variation: false。";
+						$errors[] = sprintf( /* translators: %s: 名稱 */ __( 'attributes：%s 被變體用到，不能設 variation: false。', 'ys-mcp' ), $item['name'] );
 					}
 					if ( ! $item['variation'] && null !== $list ) {
 						$known[ $k ]['variation'] = true;
 					} elseif ( ! $item['variation'] && null === $list ) {
-						$errors[] = "variations：屬性 {$item['name']} 沒有設成「用於變體」，請在 attributes 一起送（variation: true）。";
+						$errors[] = sprintf( /* translators: %s: 名稱 */ __( 'variations：屬性 %s 沒有設成「用於變體」，請在 attributes 一起送（variation: true）。', 'ys-mcp' ), $item['name'] );
 					}
 				}
 			}
@@ -833,7 +856,7 @@ final class YSWooImportPlanner {
 
 		if ( array_key_exists( 'default_attributes', $apply ) ) {
 			if ( 'variable' !== $type ) {
-				$errors[] = 'default_attributes 只有可變商品可以用。';
+				$errors[] = __( 'default_attributes 只有可變商品可以用。', 'ys-mcp' );
 			} elseif ( [] === $apply['default_attributes'] || null === $apply['default_attributes'] ) {
 				$p['default_attrs'] = [];
 			} else {
@@ -871,7 +894,7 @@ final class YSWooImportPlanner {
 		foreach ( $list as $j => $v ) {
 			$label = "variations[{$j}]";
 			if ( ! is_array( $v ) ) {
-				$errors[] = "{$label} 要是物件。";
+				$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s 要是物件。', 'ys-mcp' ), $label );
 				continue;
 			}
 			// 比對既有變體：id → SKU → 屬性組合。
@@ -879,7 +902,7 @@ final class YSWooImportPlanner {
 			if ( isset( $v['id'] ) ) {
 				$vid = is_numeric( $v['id'] ) ? (int) $v['id'] : 0;
 				if ( ! isset( $children[ $vid ] ) ) {
-					$errors[] = "{$label}：#{$vid} 不是這個商品的變體。";
+					$errors[] = sprintf( /* translators: 1: 位置 2: ID */ __( '%1$s：#%2$s 不是這個商品的變體。', 'ys-mcp' ), $label, $vid );
 					continue;
 				}
 				$match = $children[ $vid ];
@@ -904,11 +927,11 @@ final class YSWooImportPlanner {
 				}
 			}
 			if ( null !== $match && isset( $used[ $match->get_id() ] ) ) {
-				$errors[] = "{$label}：跟 variations[{$used[ $match->get_id() ]}] 對到同一個變體 #{$match->get_id()}。";
+				$errors[] = sprintf( /* translators: 1: 位置 2: ID 3: ID */ __( '%1$s：跟 variations[%2$s] 對到同一個變體 #%3$s。', 'ys-mcp' ), $label, $used[ $match->get_id() ], $match->get_id() );
 				continue;
 			}
 			if ( null === $match && null !== $groups && ! in_array( 'variations', $groups, true ) ) {
-				$warnings[] = "{$label}：找不到對應的既有變體；update_fields 沒有 variations，不新增。";
+				$warnings[] = sprintf( /* translators: %s: 位置 */ __( '%s：找不到對應的既有變體；update_fields 沒有 variations，不新增。', 'ys-mcp' ), $label );
 				continue;
 			}
 			if ( null === $match && [] !== $e ) {
@@ -916,14 +939,14 @@ final class YSWooImportPlanner {
 				continue;
 			}
 			if ( null === $match && ( null === $values || [] === $values ) ) {
-				$errors[] = "{$label}：新增變體要有 attributes（{ 屬性名稱: 值 }）。";
+				$errors[] = sprintf( /* translators: %s: 位置 */ __( '%s：新增變體要有 attributes（{ 屬性名稱: 值 }）。', 'ys-mcp' ), $label );
 				continue;
 			}
 			$errors = array_merge( $errors, $e );
 			if ( null !== $values && [] === $e ) {
 				$combo = self::combo_key( $values );
 				if ( isset( $combos[ $combo ] ) ) {
-					$errors[] = "{$label}：屬性組合跟 variations[{$combos[ $combo ]}] 一樣。";
+					$errors[] = sprintf( /* translators: 1: 位置 2: 內容 */ __( '%1$s：屬性組合跟 variations[%2$s] 一樣。', 'ys-mcp' ), $label, $combos[ $combo ] );
 					continue;
 				}
 				$combos[ $combo ] = $j;
@@ -953,7 +976,7 @@ final class YSWooImportPlanner {
 			if ( array_key_exists( 'sku', $props ) && '' !== $props['sku'] ) {
 				$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
 				if ( $other > 0 && ( null === $match || $other !== $match->get_id() ) && ! YSWooImportPartial::cleanable( $other ) ) {
-					$ve[] = "{$label}.sku {$props['sku']} 已經被商品 #{$other} 用了。";
+					$ve[] = sprintf( /* translators: 1: 位置 2: 內容 3: ID */ __( '%1$s.sku %2$s 已經被商品 #%3$s 用了。', 'ys-mcp' ), $label, $props['sku'], $other );
 				}
 			}
 			$slots = null;
@@ -964,7 +987,7 @@ final class YSWooImportPlanner {
 			$fields = null;
 			if ( array_key_exists( 'fields', $fv ) ) {
 				if ( ! is_array( $fv['fields'] ) || [] === $fv['fields'] ) {
-					$ve[] = "{$label}.fields 要是 { 欄位名稱: 值 }。";
+					$ve[] = sprintf( /* translators: %s: 位置 */ __( '%s.fields 要是 { 欄位名稱: 值 }。', 'ys-mcp' ), $label );
 				} else {
 					$rule   = (string) ( $opts['on_price_conflict'] ?? 'error' );
 					$held   = self::held_prices( $v, null !== $match && null !== $groups && ! in_array( 'variations', $groups, true ) ? $groups : null, $rule );
@@ -985,7 +1008,7 @@ final class YSWooImportPlanner {
 				}
 			}
 			if ( null === $match && ! isset( $props['regular_price'] ) ) {
-				$warnings[] = "{$label}：新的變體沒有 regular_price，前台不能購買。";
+				$warnings[] = sprintf( /* translators: %s: 位置 */ __( '%s：新的變體沒有 regular_price，前台不能購買。', 'ys-mcp' ), $label );
 			}
 			if ( 'custom' === $opts['format'] ) {
 				$props = YSWooImportStoreSheet::stored( $props, $match, $label . '.', $warnings );
@@ -1015,7 +1038,7 @@ final class YSWooImportPlanner {
 		}
 		if ( $created + $updated > 0 ) {
 			$untouched = count( $children ) - $updated;
-			$p['changes'][] = [ 'variations', null !== $product ? count( $children ) . ' 個' : '', "新增 {$created}、更新 {$updated}" . ( $untouched > 0 ? "（其他 {$untouched} 個既有變體不動）" : '' ) ];
+			$p['changes'][] = [ 'variations', null !== $product ? sprintf( /* translators: %s: 數量 */ __( '%s 個', 'ys-mcp' ), count( $children ) ) : '', $untouched > 0 ? sprintf( /* translators: 1: 內容 2: 內容 3: 內容 */ __( '新增 %1$s、更新 %2$s（其他 %3$s 個既有變體不動）', 'ys-mcp' ), $created, $updated, $untouched ) : sprintf( /* translators: 1: 內容 2: 內容 */ __( '新增 %1$s、更新 %2$s', 'ys-mcp' ), $created, $updated ) ];
 		}
 	}
 
@@ -1120,7 +1143,7 @@ final class YSWooImportPlanner {
 			}
 		}
 		if ( [] !== $skipped ) {
-			$warnings[] = '不在 update_fields 的欄位略過：' . implode( '、', $skipped ) . '。';
+			$warnings[] = sprintf( /* translators: %s: 清單 */ __( '不在 update_fields 的欄位略過：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $skipped ) );
 		}
 		return $apply;
 	}
@@ -1137,13 +1160,13 @@ final class YSWooImportPlanner {
 		if ( isset( $props['sku'] ) && '' !== $props['sku'] ) {
 			$other = (int) wc_get_product_id_by_sku( (string) $props['sku'] );
 			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::cleanable( $other ) ) {
-				$errors[] = "sku {$props['sku']} 已經被商品 #{$other} 用了。";
+				$errors[] = sprintf( /* translators: 1: 內容 2: ID */ __( 'sku %1$s 已經被商品 #%2$s 用了。', 'ys-mcp' ), $props['sku'], $other );
 			}
 		}
 		if ( isset( $props['global_unique_id'] ) && '' !== $props['global_unique_id'] && function_exists( 'wc_get_product_id_by_global_unique_id' ) ) {
 			$other = (int) wc_get_product_id_by_global_unique_id( (string) $props['global_unique_id'] );
 			if ( $other > 0 && $other !== $own_id && ! YSWooImportPartial::cleanable( $other ) ) {
-				$errors[] = "global_unique_id {$props['global_unique_id']} 已經被商品 #{$other} 用了。";
+				$errors[] = sprintf( /* translators: 1: ID 2: ID */ __( 'global_unique_id %1$s 已經被商品 #%2$s 用了。', 'ys-mcp' ), $props['global_unique_id'], $other );
 			}
 		}
 	}
@@ -1195,7 +1218,7 @@ final class YSWooImportPlanner {
 			$name = str_replace( ', ', ' / ', wp_strip_all_tags( (string) wc_get_formatted_variation( $match, true, false ) ) );
 			$sku  = '' !== $sku ? $sku : (string) $match->get_sku( 'edit' );
 		} else {
-			$name = implode( ' / ', array_map( static fn( string $one ): string => '' === $one ? '任何' : $one, $values ) );
+			$name = implode( ' / ', array_map( static fn( string $one ): string => '' === $one ? __( '任何', 'ys-mcp' ) : $one, $values ) );
 		}
 		if ( '' === trim( $name ) ) {
 			$name = '' !== $sku ? $sku : '#' . ( null !== $match ? $match->get_id() : 0 );
@@ -1222,7 +1245,7 @@ final class YSWooImportPlanner {
 			return (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 		}
 		$text = (string) $value;
-		return mb_strlen( $text ) > 300 ? mb_substr( wp_strip_all_tags( $text ), 0, 300 ) . '…（共 ' . mb_strlen( $text ) . ' 字）' : $text;
+		return mb_strlen( $text ) > 300 ? sprintf( /* translators: 1: 內容 2: 內容 */ __( '%1$s…（共 %2$s 字）', 'ys-mcp' ), mb_substr( wp_strip_all_tags( $text ), 0, 300 ), mb_strlen( $text ) ) : $text;
 	}
 
 	/**
@@ -1232,7 +1255,7 @@ final class YSWooImportPlanner {
 	 * @param mixed  $ids      id。
 	 */
 	private static function term_names( string $taxonomy, $ids ): string {
-		return implode( '、', array_map( static fn( $id ): string => YSWooImportTerms::path( $taxonomy, (int) $id ), is_array( $ids ) ? $ids : [] ) );
+		return implode( __( '、', 'ys-mcp' ), array_map( static fn( $id ): string => YSWooImportTerms::path( $taxonomy, (int) $id ), is_array( $ids ) ? $ids : [] ) );
 	}
 
 	/**
@@ -1243,9 +1266,9 @@ final class YSWooImportPlanner {
 	private static function attr_text( array $list ): string {
 		$out = [];
 		foreach ( $list as $item ) {
-			$out[] = $item['name'] . '：' . implode( '｜', array_values( array_unique( $item['norms'] ) ) ) . ( $item['variation'] ? '（變體）' : '' );
+			$out[] = $item['variation'] ? sprintf( /* translators: 1: 名稱 2: 清單 */ __( '%1$s：%2$s（變體）', 'ys-mcp' ), $item['name'], implode( __( '｜', 'ys-mcp' ), array_values( array_unique( $item['norms'] ) ) ) ) : sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $item['name'], implode( __( '｜', 'ys-mcp' ), array_values( array_unique( $item['norms'] ) ) ) );
 		}
-		return implode( '；', $out );
+		return implode( __( '；', 'ys-mcp' ), $out );
 	}
 
 	/**
@@ -1255,6 +1278,6 @@ final class YSWooImportPlanner {
 	 */
 	private static function image_names( \WC_Product $product ): string {
 		$ids = array_filter( array_merge( [ (int) $product->get_image_id( 'edit' ) ], array_map( 'intval', $product->get_gallery_image_ids( 'edit' ) ) ) );
-		return [] === $ids ? '' : '#' . implode( '、#', $ids );
+		return [] === $ids ? '' : '#' . implode( __( '、#', 'ys-mcp' ), $ids );
 	}
 }

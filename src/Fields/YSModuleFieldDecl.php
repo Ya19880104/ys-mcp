@@ -64,7 +64,7 @@ final class YSModuleFieldDecl {
 	 */
 	public static function check( string $slug, string $id, $raw, array $others, callable $reject ): array {
 		if ( ! is_array( $raw ) ) {
-			$reject( 'fields', '*', '要是陣列：群組代稱 => 宣告，沒有採用' );
+			$reject( 'fields', '*', __( '要是陣列：群組代稱 => 宣告，沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$taken = self::foreign_keys( $others );
@@ -73,20 +73,20 @@ final class YSModuleFieldDecl {
 		foreach ( $raw as $group => $decl ) {
 			$group = (string) $group;
 			if ( ! preg_match( '/^[a-z0-9_-]{1,60}$/', $group ) ) {
-				$reject( 'fields', $group, '群組代稱要是小寫英數、底線或連字號（1～60 字）' );
+				$reject( 'fields', $group, __( '群組代稱要是小寫英數、底線或連字號（1～60 字）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( count( $out ) >= self::MAX_GROUPS ) {
-				$reject( 'fields', $group, '超過 ' . self::MAX_GROUPS . ' 組，沒有採用' );
+				$reject( 'fields', $group, sprintf( /* translators: %s: 組數 */ __( '超過 %s 組，沒有採用', 'ys-mcp' ), self::MAX_GROUPS ) );
 				continue;
 			}
 			if ( ! is_array( $decl ) ) {
-				$reject( 'fields', $group, '宣告要是陣列' );
+				$reject( 'fields', $group, __( '宣告要是陣列', 'ys-mcp' ) );
 				continue;
 			}
 			$type = (string) ( $decl['object_type'] ?? '' );
 			if ( ! in_array( $type, [ 'post', 'term', 'user' ], true ) ) {
-				$reject( 'fields', $group, 'object_type 只能是 post、term 或 user' );
+				$reject( 'fields', $group, __( 'object_type 只能是 post、term 或 user', 'ys-mcp' ) );
 				continue;
 			}
 			$subtypes = self::subtypes( $type, $decl['subtypes'] ?? [], $group, $reject );
@@ -96,13 +96,13 @@ final class YSModuleFieldDecl {
 			$compute = null;
 			if ( array_key_exists( 'compute', $decl ) && null !== $decl['compute'] ) {
 				if ( ! is_callable( $decl['compute'] ) ) {
-					$reject( 'fields', $group . '.compute', 'compute 不是可以呼叫的回呼' );
+					$reject( 'fields', $group . '.compute', __( 'compute 不是可以呼叫的回呼', 'ys-mcp' ) );
 					continue;
 				}
 				$file  = YSModuleRegistrations::callback_file( $decl['compute'] );
 				$owner = '' !== $file ? YSModuleOwnership::owner_of_file( $file ) : null;
 				if ( null === $owner || $owner['id'] !== $id ) {
-					$reject( 'fields', $group . '.compute', 'compute 回呼不在這個模組的資料夾裡' . ( null !== $owner ? '（在「' . $owner['id'] . '」）' : '' ) . '，整組沒有採用' );
+					$reject( 'fields', $group . '.compute', null !== $owner ? sprintf( /* translators: %s: 外掛或佈景的識別 */ __( 'compute 回呼不在這個模組的資料夾裡（在「%s」），整組沒有採用', 'ys-mcp' ), $owner['id'] ) : __( 'compute 回呼不在這個模組的資料夾裡，整組沒有採用', 'ys-mcp' ) );
 					continue;
 				}
 				$compute = $decl['compute'];
@@ -112,18 +112,18 @@ final class YSModuleFieldDecl {
 				$key = (string) $key;
 				$why = self::key_problem( $key );
 				if ( '' === $why && count( $fields ) >= self::MAX_FIELDS ) {
-					$why = '超過 ' . self::MAX_FIELDS . ' 個欄位';
+					$why = sprintf( /* translators: %s: 個數 */ __( '超過 %s 個欄位', 'ys-mcp' ), self::MAX_FIELDS );
 				}
 				if ( '' === $why ) {
 					foreach ( $taken[ $type ][ $key ] ?? [] as $other => $their ) {
 						if ( 'user' === $type || [] !== array_intersect( $their, $subtypes ) ) {
-							$why = '模組「' . $other . '」也宣告了這個鍵，兩邊都不採用（請協調由一個模組宣告）';
+							$why = sprintf( /* translators: %s: 模組代稱 */ __( '模組「%s」也宣告了這個鍵，兩邊都不採用（請協調由一個模組宣告）', 'ys-mcp' ), $other );
 							break;
 						}
 					}
 				}
 				if ( '' === $why && isset( $mine[ $type ][ $key ] ) && ( 'user' === $type || [] !== array_intersect( $mine[ $type ][ $key ], $subtypes ) ) ) {
-					$why = '同一個模組的另一個群組已經宣告了這個鍵';
+					$why = __( '同一個模組的另一個群組已經宣告了這個鍵', 'ys-mcp' );
 				}
 				$clean = '' === $why ? self::field( $field, $why ) : null;
 				if ( null === $clean ) {
@@ -140,13 +140,13 @@ final class YSModuleFieldDecl {
 				$name = (string) $name;
 				$why  = '';
 				if ( null === $compute ) {
-					$why = '沒有 compute，輸入欄位用不到';
+					$why = __( '沒有 compute，輸入欄位用不到', 'ys-mcp' );
 				} elseif ( ! preg_match( '/^[a-z][a-z0-9_]{0,59}$/', $name ) ) {
-					$why = '輸入名稱要是小寫英數或底線、字母開頭（1～60 字）';
+					$why = __( '輸入名稱要是小寫英數或底線、字母開頭（1～60 字）', 'ys-mcp' );
 				} elseif ( isset( $fields[ $name ] ) ) {
-					$why = '跟同組的欄位鍵同名';
+					$why = __( '跟同組的欄位鍵同名', 'ys-mcp' );
 				} elseif ( count( $inputs ) >= self::MAX_INPUTS ) {
-					$why = '超過 ' . self::MAX_INPUTS . ' 個輸入';
+					$why = sprintf( /* translators: %s: 個數 */ __( '超過 %s 個輸入', 'ys-mcp' ), self::MAX_INPUTS );
 				}
 				$clean = '' === $why ? self::field( $field, $why ) : null;
 				if ( null === $clean ) {
@@ -158,13 +158,13 @@ final class YSModuleFieldDecl {
 				$inputs[ $name ]   = $clean;
 			}
 			if ( [] === $fields ) {
-				$reject( 'fields', $group, '沒有任何可用的欄位，整組沒有採用' );
+				$reject( 'fields', $group, __( '沒有任何可用的欄位，整組沒有採用', 'ys-mcp' ) );
 				continue;
 			}
 			// 使用者欄位預設只有能編輯其他使用者的人（edit_users）能改；模組明確宣告 self_editable => true 才開放本人改自己的。
 			$self = array_key_exists( 'self_editable', $decl ) ? $decl['self_editable'] : false;
 			if ( false !== $self && ( 'user' !== $type || true !== $self ) ) {
-				$reject( 'fields', $group . '.self_editable', 'user' !== $type ? 'self_editable 只有 object_type 是 user 的群組能用，沒有採用（群組照常採用）' : 'self_editable 要是 true 或 false，沒有採用（本人不能改）' );
+				$reject( 'fields', $group . '.self_editable', 'user' !== $type ? __( 'self_editable 只有 object_type 是 user 的群組能用，沒有採用（群組照常採用）', 'ys-mcp' ) : __( 'self_editable 要是 true 或 false，沒有採用（本人不能改）', 'ys-mcp' ) );
 			}
 			$out[ $group ] = [
 				'label'         => mb_substr( is_scalar( $decl['label'] ?? null ) ? wp_strip_all_tags( (string) $decl['label'] ) : $group, 0, 100 ),
@@ -187,13 +187,13 @@ final class YSModuleFieldDecl {
 	 */
 	public static function key_problem( string $key ): string {
 		if ( ! preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,99}$/', $key ) ) {
-			return '鍵要是英數、底線或連字號，字母或底線開頭（1～100 字）';
+			return __( '鍵要是英數、底線或連字號，字母或底線開頭（1～100 字）', 'ys-mcp' );
 		}
 		if ( YSFieldAccess::is_protected_key( $key ) ) {
-			return '受保護的鍵：' . YSFieldAccess::protected_reason( $key );
+			return sprintf( /* translators: %s: 原因 */ __( '受保護的鍵：%s', 'ys-mcp' ), YSFieldAccess::protected_reason_label( $key ) );
 		}
 		if ( YSSecretMasker::is_secret_name( $key ) ) {
-			return '鍵名看起來是秘密（密碼、金鑰、token），不開放給 AI 寫';
+			return __( '鍵名看起來是秘密（密碼、金鑰、token），不開放給 AI 寫', 'ys-mcp' );
 		}
 		return '';
 	}
@@ -207,13 +207,13 @@ final class YSModuleFieldDecl {
 	private static function subtypes( string $type, $raw, string $group, callable $reject ): ?array {
 		if ( 'user' === $type ) {
 			if ( ! empty( $raw ) ) {
-				$reject( 'fields', $group . '.subtypes', 'object_type 是 user 時不要給 subtypes' );
+				$reject( 'fields', $group . '.subtypes', __( 'object_type 是 user 時不要給 subtypes', 'ys-mcp' ) );
 				return null;
 			}
 			return [ '' ];
 		}
 		if ( ! is_array( $raw ) || [] === $raw ) {
-			$reject( 'fields', $group . '.subtypes', 'subtypes 要是' . ( 'post' === $type ? '文章類型' : '分類法' ) . '的陣列' );
+			$reject( 'fields', $group . '.subtypes', 'post' === $type ? __( 'subtypes 要是文章類型的陣列', 'ys-mcp' ) : __( 'subtypes 要是分類法的陣列', 'ys-mcp' ) );
 			return null;
 		}
 		$out = [];
@@ -221,7 +221,7 @@ final class YSModuleFieldDecl {
 			$sub = is_string( $sub ) ? $sub : '';
 			$ok  = 'post' === $type ? post_type_exists( $sub ) && ! YSPostTools::is_transaction_type( $sub ) : taxonomy_exists( $sub );
 			if ( ! $ok ) {
-				$reject( 'fields', $group . '.subtypes', '「' . mb_substr( $sub, 0, 40 ) . '」' . ( 'post' === $type ? '不存在或是交易類型（訂單、優惠券…）' : '分類法不存在' ) );
+				$reject( 'fields', $group . '.subtypes', sprintf( 'post' === $type ? /* translators: %s: 宣告的名稱 */ __( '「%s」不存在或是交易類型（訂單、優惠券…）', 'ys-mcp' ) : /* translators: %s: 宣告的名稱 */ __( '「%s」分類法不存在', 'ys-mcp' ), mb_substr( $sub, 0, 40 ) ) );
 				continue;
 			}
 			$out[ $sub ] = $sub;
@@ -241,12 +241,12 @@ final class YSModuleFieldDecl {
 	 */
 	private static function field( $raw, string &$why ): ?array {
 		if ( ! is_array( $raw ) ) {
-			$why = '宣告要是陣列（type、label…）';
+			$why = __( '宣告要是陣列（type、label…）', 'ys-mcp' );
 			return null;
 		}
 		$type = (string) ( $raw['type'] ?? '' );
 		if ( ! in_array( $type, self::TYPES, true ) ) {
-			$why = 'type 要是 ' . implode( '、', self::TYPES ) . ' 之一';
+			$why = sprintf( /* translators: %s: 型別清單 */ __( 'type 要是 %s 之一', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), self::TYPES ) );
 			return null;
 		}
 		$options = [];
@@ -257,13 +257,13 @@ final class YSModuleFieldDecl {
 			$options[ (string) $value ] = mb_substr( is_scalar( $label ) ? (string) $label : (string) $value, 0, 100 );
 		}
 		if ( in_array( $type, [ 'select', 'multiselect', 'checkbox', 'radio' ], true ) && [] === $options ) {
-			$why = $type . ' 要給 options（值 => 標籤）';
+			$why = sprintf( /* translators: %s: 欄位型別 */ __( '%s 要給 options（值 => 標籤）', 'ys-mcp' ), $type );
 			return null;
 		}
 		if ( isset( $raw['schema'] ) ) {
 			$schema = $raw['schema'];
 			if ( ! is_array( $schema ) || ! isset( $schema['type'] ) || ! YSCanonicalJson::depth_ok( $schema ) || strlen( (string) wp_json_encode( $schema ) ) > 5000 ) {
-				$why = 'schema 要是有 type 的 JSON schema（不超過 5000 字）';
+				$why = __( 'schema 要是有 type 的 JSON schema（不超過 5000 字）', 'ys-mcp' );
 				return null;
 			}
 		} else {

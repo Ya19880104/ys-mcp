@@ -15,6 +15,7 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Import\YSImportImageJob;
 use YangSheep\MCP\Import\YSImportJobs;
@@ -204,18 +205,18 @@ final class YSWooImportTools {
 		foreach ( array_slice( $plan['rows'], 0, 55 ) as $p ) {
 			$rows[] = self::approval_row( $p );
 			foreach ( array_slice( (array) $p['warnings'], 0, 2 ) as $w ) {
-				$warn[] = '第 ' . $p['line'] . ' 列：' . $w;
+				$warn[] = sprintf( /* translators: 1: 列號 2: 原因 */ __( '第 %1$s 列：%2$s', 'ys-mcp' ), $p['line'], $w );
 			}
 		}
 		if ( count( $plan['rows'] ) > 55 ) {
-			$rows[] = [ 'label' => '其他', 'value' => '還有 ' . ( count( $plan['rows'] ) - 55 ) . ' 列沒有列出。' ];
+			$rows[] = [ 'label' => __( '其他', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '還有 %s 列沒有列出。', 'ys-mcp' ), count( $plan['rows'] ) - 55 ) ];
 		}
 		if ( $plan['image_pending'] > 0 ) {
-			$warn[] = '有 ' . $plan['image_pending'] . ' 張圖片要從網址背景下載；已上架商品的舊圖會留到新圖下載完才換。';
+			$warn[] = sprintf( /* translators: %s: 內容 */ __( '有 %s 張圖片要從網址背景下載；已上架商品的舊圖會留到新圖下載完才換。', 'ys-mcp' ), $plan['image_pending'] );
 		}
 		$live = count( array_filter( $plan['rows'], static fn( array $p ): bool => (bool) $p['live'] ) );
 		return [
-			'summary'  => "商品匯入：建立 {$c['create']}、更新 {$c['update']}、略過 {$c['skip']}" . ( $c['error'] > 0 ? "、不合格 {$c['error']}" : '' ) . "；其中 {$live} 個會上架或改到已上架的商品。",
+			'summary'  => $c['error'] > 0 ? sprintf( /* translators: 1: 內容 2: 內容 3: 內容 4: 內容 5: 內容 */ __( '商品匯入：建立 %1$s、更新 %2$s、略過 %3$s、不合格 %4$s；其中 %5$s 個會上架或改到已上架的商品。', 'ys-mcp' ), $c['create'], $c['update'], $c['skip'], $c['error'], $live ) : sprintf( /* translators: 1: 內容 2: 內容 3: 內容 4: 內容 */ __( '商品匯入：建立 %1$s、更新 %2$s、略過 %3$s；其中 %4$s 個會上架或改到已上架的商品。', 'ys-mcp' ), $c['create'], $c['update'], $c['skip'], $live ),
 			'rows'     => $rows,
 			'warnings' => array_slice( array_values( array_unique( $warn ) ), 0, 20 ),
 			// 伺服器端紀錄（不顯示）：每列的比對指紋，執行時重新規劃再比（YSWooImportApproval）。
@@ -431,8 +432,8 @@ final class YSWooImportTools {
 		}
 		return [
 			[
-				'label' => '價格跟自訂欄位算出的不一樣時',
-				'value' => 'row' === $rule ? '照匯入資料給的原價、特價寫' : '用自訂欄位算出的價格寫，匯入資料給的不用',
+				'label' => __( '價格跟自訂欄位算出的不一樣時', 'ys-mcp' ),
+				'value' => 'row' === $rule ? __( '照匯入資料給的原價、特價寫', 'ys-mcp' ) : __( '用自訂欄位算出的價格寫，匯入資料給的不用', 'ys-mcp' ),
 			],
 		];
 	}
@@ -474,10 +475,10 @@ final class YSWooImportTools {
 	 */
 	public static function approval_row( array $p ): array {
 		$what = [
-			'create' => '建立',
-			'update' => '更新 #' . $p['product_id'],
-			'skip'   => '略過',
-			'error'  => '不合格',
+			'create' => YSAdminUi::pick( __( '建立|匯入', 'ys-mcp' ) ),
+			'update' => sprintf( /* translators: %s: ID */ __( '更新 #%s', 'ys-mcp' ), $p['product_id'] ),
+			'skip'   => __( '略過', 'ys-mcp' ),
+			'error'  => __( '不合格', 'ys-mcp' ),
 		][ $p['action'] ] ?? $p['action'];
 		$parts = [];
 		if ( 'error' === $p['action'] ) {
@@ -490,7 +491,7 @@ final class YSWooImportTools {
 				}
 			}
 			if ( count( $p['changes'] ) > 25 ) {
-				$parts[] = '…還有 ' . ( count( $p['changes'] ) - 25 ) . ' 項';
+				$parts[] = sprintf( /* translators: %s: 數量 */ __( '…還有 %s 項', 'ys-mcp' ), count( $p['changes'] ) - 25 );
 			}
 		}
 		$tone = 'normal';
@@ -500,7 +501,7 @@ final class YSWooImportTools {
 			$tone = 'warning';
 		}
 		return [
-			'label' => mb_substr( '第 ' . $p['line'] . ' 列 ' . $what . '「' . $p['name'] . '」' . ( '' !== $p['sku'] ? ' ' . $p['sku'] : '' ), 0, 80 ),
+			'label' => mb_substr( sprintf( /* translators: 1: 列號 2: 內容 3: 名稱 4: 內容 */ __( '第 %1$s 列 %2$s「%3$s」%4$s', 'ys-mcp' ), $p['line'], $what, $p['name'], '' !== $p['sku'] ? ' ' . $p['sku'] : '' ), 0, 80 ),
 			'value' => mb_substr( implode( "\n", $parts ), 0, 3900 ),
 			'tone'  => $tone,
 		];
@@ -515,10 +516,10 @@ final class YSWooImportTools {
 		$out = [];
 		foreach ( $rows as $p ) {
 			if ( 'error' === $p['action'] ) {
-				$out[] = '第 ' . $p['line'] . ' 列：' . implode( ' ', array_slice( (array) $p['errors'], 0, 3 ) );
+				$out[] = sprintf( /* translators: 1: 列號 2: 清單 */ __( '第 %1$s 列：%2$s', 'ys-mcp' ), $p['line'], implode( ' ', array_slice( (array) $p['errors'], 0, 3 ) ) );
 			}
 		}
-		return implode( '；', array_slice( $out, 0, 10 ) ) . ( count( $out ) > 10 ? '（還有 ' . ( count( $out ) - 10 ) . ' 列）' : '' );
+		return implode( __( '；', 'ys-mcp' ), array_slice( $out, 0, 10 ) ) . ( count( $out ) > 10 ? sprintf( /* translators: %s: 數量 */ __( '（還有 %s 列）', 'ys-mcp' ), count( $out ) - 10 ) : '' );
 	}
 
 	/**

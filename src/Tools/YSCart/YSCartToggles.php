@@ -67,13 +67,14 @@ final class YSCartToggles {
 		foreach ( $plan as $id => $want ) {
 			$rows[]  = [
 				'label' => $all[ $id ]['name'],
-				'value' => $want ? '關 → 開' : '開 → 關',
+				'value' => $want ? __( '關 → 開', 'ys-mcp' ) : __( '開 → 關', 'ys-mcp' ),
 				'tone'  => 'warning',
 			];
-			$parts[] = ( $want ? '打開' : '關閉' ) . '「' . $all[ $id ]['name'] . '」';
+			$parts[] = sprintf( $want ? /* translators: %s: 開關的名稱 */ __( '打開「%s」', 'ys-mcp' ) : /* translators: %s: 開關的名稱 */ __( '關閉「%s」', 'ys-mcp' ), $all[ $id ]['name'] );
 		}
+		$list = implode( __( '、', 'ys-mcp' ), array_slice( $parts, 0, 5 ) );
 		return [
-			'summary' => implode( '、', array_slice( $parts, 0, 5 ) ) . ( count( $parts ) > 5 ? ' 等 ' . count( $parts ) . ' 個' : '' ),
+			'summary' => count( $parts ) > 5 ? sprintf( /* translators: 1: 前幾個 2: 總共幾個 */ __( '%1$s 等 %2$d 個', 'ys-mcp' ), $list, count( $parts ) ) : $list,
 			'rows'    => $rows,
 		];
 	}
@@ -111,7 +112,7 @@ final class YSCartToggles {
 		}
 		if ( [] !== $done ) {
 			YSCartFormOps::log( $log, $names );
-			YSCartPageCache::site( '設定' );
+			YSCartPageCache::site( __( '設定|清快取', 'ys-mcp' ) );
 		}
 		if ( null === $error || [] === $done ) {
 			return $error ?? $done;

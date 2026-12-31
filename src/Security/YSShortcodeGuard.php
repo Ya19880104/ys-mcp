@@ -33,6 +33,7 @@
 
 namespace YangSheep\MCP\Security;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Tools\GreenShift\YSGsBlockText;
 
 defined( 'ABSPATH' ) || exit;
@@ -54,6 +55,12 @@ final class YSShortcodeGuard {
 		'elementor-element'    => '直接輸出一份 Elementor 元素資料，跳過所有元件規則',
 	];
 
+	/** filter 加的、沒寫原因的短代碼用這句（1.8.0：$names 存原文，寫進說明時才照目前語言翻，見 why()）。 */
+	private const FILTER_WHY = '網站設定為會讀資料的短代碼（ys_mcp_data_shortcodes）';
+
+	/** JetEngine 日曆換回來的連字號寫法，接在原因後面。 */
+	private const ALIAS_WHY = '（JetEngine 日曆會把 [jet-engine 換回 [jet_engine 執行）';
+
 	/** 有條件開放：id 要是已發布（沒有密碼）的文章，或綁定帳號能編輯它。 */
 	private const TEMPLATE = 'elementor-template';
 
@@ -63,25 +70,14 @@ final class YSShortcodeGuard {
 	/** 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊名稱開頭（一律不收新的）。 */
 	private const JET_BLOCKS = 'jet-engine/';
 
-	/** JetEngine 區塊的原因。 */
-	private const JET_BLOCK_WHY = 'JetEngine 的 Gutenberg 區塊照區塊屬性直接讀欄位、listing 範本、使用者資料，MCP 不檢查區塊屬性；要顯示動態資料請用 Elementor 工具（elementor-dynamic 指引的資料來源規則）或 JetEngine 工具（選項頁、CCT、listing 範本）';
-
 	/** 1.4.0 第六次審查 B1：網址的帳號密碼段或主機有方括號（發現的名稱）。 */
 	private const URL_TAG = 'url:authority';
-
-	/** 網址的原因。 */
-	private const URL_WHY = 'esc_url、esc_url_raw 只把路徑之後的 [ ] 換成 %5B %5D，帳號密碼段與主機的方括號原樣保留（U+00A0 也留著，短代碼解析當空白），'
-		. 'core/navigation-link 輸出前還會把 %5B %5D 解回 [ ]；這種網址放進導覽、社群連結、按鈕連結，頁面內容輸出時 href 裡的短代碼會被執行';
 
 	/** 1.4.0 第七次審查 X1：esc_url 留下的字元以外都刪掉（formatting.php esc_url() 同一組）。 */
 	private const ESC_URL_DROP = '|[^a-z0-9\-~+_.?#=!&;,/:%@$\|*\'()\[\]\x80-\xff]|i';
 
 	/** 1.4.0 補審 B：Interactivity API 的 data-wp-context（發現的名稱）。 */
 	private const CONTEXT_TAG = 'html:data-wp-context';
-
-	/** data-wp-context 的原因。 */
-	private const CONTEXT_WHY = 'Interactivity API 的 data-wp-context 是 JSON 資料：互動區塊（accordion、tabs、query…）輸出時解開實體與 JSON，'
-		. '經 data-wp-text、data-wp-bind 寫進頁面，接著執行短代碼；MCP 不收新的（頁面上原本就有、沒改的照收）';
 
 	/** 1.4.0 補審 B：一段 HTML 最多看幾個標籤的屬性。 */
 	private const MAX_TAGS = 50000;
@@ -557,7 +553,7 @@ final class YSShortcodeGuard {
 	 * @return array<string, string>
 	 */
 	private static function budget_finding( string $text, string $path, string $view = 'budget' ): array {
-		return self::finding( '?', '檢查超過時間上限（' . self::$budget . ' 秒）：內容太大，或標籤、實體、反斜線、包裝短代碼的組合太多，沒辦法確認；請把內容拆小，分幾次寫入', $text, $path, $view );
+		return self::finding( '?', sprintf( /* translators: %s: 秒數 */ __( '檢查超過時間上限（%s 秒）：內容太大，或標籤、實體、反斜線、包裝短代碼的組合太多，沒辦法確認；請把內容拆小，分幾次寫入', 'ys-mcp' ), self::$budget ), $text, $path, $view );
 	}
 
 	/* ───────────── 逐字串比（1.4.0 複審 D3） ───────────── */
@@ -616,7 +612,7 @@ final class YSShortcodeGuard {
 				break;
 			}
 			if ( $deep ) {
-				$out[] = self::finding( '?', '太深，沒辦法逐一檢查', $text, $path, 'd' );
+				$out[] = self::finding( '?', __( '太深，沒辦法逐一檢查', 'ys-mcp' ), $text, $path, 'd' );
 				continue;
 			}
 			self::scan_string( $text, $path, $depth, $out );
@@ -677,6 +673,7 @@ final class YSShortcodeGuard {
 
 	/**
 	 * 不開放的短代碼名稱 => 原因（含 filter 加的、JetEngine 日曆會換回來的連字號寫法；不含有條件開放的 elementor-template）。
+	 * 原因是原文（每次檢查都會建這份清單，不在這裡翻譯）；要顯示用 why()。
 	 *
 	 * @return array<string, string>
 	 */
@@ -691,14 +688,14 @@ final class YSShortcodeGuard {
 			if ( ! is_string( $tag ) || 1 !== preg_match( '/^[^<>&\/\[\]\x00-\x20=]{1,64}$/', $tag ) || isset( $list[ $tag ] ) ) {
 				continue;
 			}
-			$list[ $tag ] = is_string( $why ) && '' !== $why ? $why : '網站設定為會讀資料的短代碼（ys_mcp_data_shortcodes）';
+			$list[ $tag ] = is_string( $why ) && '' !== $why ? $why : self::FILTER_WHY;
 		}
 		// JetEngine 日曆（decode_engine_shortcode）把 [jet-engine 換回 [jet_engine 再執行：jet-engine、jet-engine_data… 一樣不收。
 		foreach ( $list as $tag => $why ) {
 			if ( 0 === strpos( $tag, 'jet_engine' ) ) {
 				$alias = 'jet-engine' . substr( $tag, 10 );
 				if ( ! isset( $list[ $alias ] ) ) {
-					$list[ $alias ] = $why . '（JetEngine 日曆會把 [jet-engine 換回 [jet_engine 執行）';
+					$list[ $alias ] = $why . self::ALIAS_WHY;
 				}
 			}
 		}
@@ -709,14 +706,58 @@ final class YSShortcodeGuard {
 	 * 給 AI 看的規則說明（錯誤訊息後半段；Elementor 的錯誤也用）。
 	 */
 	public static function rule(): string {
-		return 'MCP 寫入不收會依參數讀資料的短代碼（jet_engine、jet_engine_data、jet_engine_condition、acf、elementor-element，'
-			. '與不公開文章的 elementor-template；不看 unfiltered_html、不能核准）：它們在前台執行時直接讀任意文章、選項頁或使用者的資料，'
-			. '繞過 Elementor／JetEngine 工具的資料來源規則。要顯示欄位請用 Elementor 動態標籤或 JetEngine 元件（elementor-dynamic 指引）；'
-			. '要照字面顯示短代碼，開頭的 [ 請寫成十六進位實體 &#x5B;（例：&#x5B;jet_engine …]；只限文字，HTML 屬性的值會解開實體再檢查）。十進位 &#91;、兩層括號 [[…]] 都不算跳脫：'
-			. '短代碼輸出裡的 &#91; 會被 WordPress 換回 [、[[x]] 會變成 [x]，Elementor 文字編輯器執行一次、頁面輸出又執行一次就生效；'
-			. '用 HTML 標籤、%xx、反斜線（\x5b）把名稱拆開也一樣不收（檢查看存檔、解析後的樣子）；'
-			. '沒有閉合的開頭（例「標題 [jet_engine」「標題 [jet_e」）、結尾單獨一個 [（例「標題 [」）、開頭就是名稱（例「jet_engine component=option …]」）也不收：'
-			. 'JetEngine 巨集、Elementor 動態標籤的 before／after 會把這段文字跟別的文字接起來，接上就是完整的短代碼。';
+		return __( 'MCP 寫入不收會依參數讀資料的短代碼（jet_engine、jet_engine_data、jet_engine_condition、acf、elementor-element，與不公開文章的 elementor-template；不看 unfiltered_html、不能核准）：它們在前台執行時直接讀任意文章、選項頁或使用者的資料，繞過 Elementor／JetEngine 工具的資料來源規則。要顯示欄位請用 Elementor 動態標籤或 JetEngine 元件（elementor-dynamic 指引）；要照字面顯示短代碼，開頭的 [ 請寫成十六進位實體 &#x5B;（例：&#x5B;jet_engine …]；只限文字，HTML 屬性的值會解開實體再檢查）。十進位 &#91;、兩層括號 [[…]] 都不算跳脫：短代碼輸出裡的 &#91; 會被 WordPress 換回 [、[[x]] 會變成 [x]，Elementor 文字編輯器執行一次、頁面輸出又執行一次就生效；用 HTML 標籤、%xx、反斜線（\\x5b）把名稱拆開也一樣不收（檢查看存檔、解析後的樣子）；沒有閉合的開頭（例「標題 [jet_engine」「標題 [jet_e」）、結尾單獨一個 [（例「標題 [」）、開頭就是名稱（例「jet_engine component=option …]」）也不收：JetEngine 巨集、Elementor 動態標籤的 before／after 會把這段文字跟別的文字接起來，接上就是完整的短代碼。', 'ys-mcp' );
+	}
+
+	/**
+	 * 被拒短代碼的原因，照目前語言（1.8.0）。filter 自己寫的原因照原文。
+	 *
+	 * @param string $tag  名稱。
+	 * @param string $else 不在清單裡（elementor-template）時用的說明。
+	 */
+	private static function why( string $tag, string $else ): string {
+		$raw = self::$names[ $tag ] ?? null;
+		if ( null === $raw ) {
+			return $else;
+		}
+		$base = 0 === strpos( $tag, 'jet-engine' ) ? 'jet_engine' . substr( $tag, 10 ) : '';
+		if ( isset( self::$names[ $base ] ) && self::$names[ $base ] . self::ALIAS_WHY === $raw ) {
+			return sprintf( /* translators: %s: 原因 */ __( '%s（JetEngine 日曆會把 [jet-engine 換回 [jet_engine 執行）', 'ys-mcp' ), self::why( $base, $else ) );
+		}
+		if ( self::FILTER_WHY === $raw ) {
+			return __( '網站設定為會讀資料的短代碼（ys_mcp_data_shortcodes）', 'ys-mcp' );
+		}
+		return ( self::DENIED[ $tag ] ?? null ) === $raw ? self::denied_labels()[ $tag ] : $raw;
+	}
+
+	/**
+	 * DENIED 的原因，照目前語言（1.8.0）。
+	 *
+	 * @return array<string, string>
+	 */
+	private static function denied_labels(): array {
+		return [
+			'jet_engine'           => __( '依參數讀任意文章的 meta（component="meta_field" 的 post_id、field）或 JetEngine 選項頁（component="option"）', 'ys-mcp' ),
+			'jet_engine_data'      => __( '整個 JetEngine Dynamic Field 由屬性決定（來源、meta 鍵、object_context="current_user" 這類情境、filter callback）', 'ys-mcp' ),
+			'jet_engine_condition' => __( '拿任意 meta 或使用者資料當顯示條件，內容出不出現就洩漏了資料', 'ys-mcp' ),
+			'acf'                  => __( '依參數讀任意文章、選項頁（post_id="option"）或使用者（post_id="user_1"）的 ACF 欄位', 'ys-mcp' ),
+			'elementor-element'    => __( '直接輸出一份 Elementor 元素資料，跳過所有元件規則', 'ys-mcp' ),
+		];
+	}
+
+	/** JetEngine 區塊的原因。 */
+	private static function jet_block_why(): string {
+		return __( 'JetEngine 的 Gutenberg 區塊照區塊屬性直接讀欄位、listing 範本、使用者資料，MCP 不檢查區塊屬性；要顯示動態資料請用 Elementor 工具（elementor-dynamic 指引的資料來源規則）或 JetEngine 工具（選項頁、CCT、listing 範本）', 'ys-mcp' );
+	}
+
+	/** 網址的帳號密碼段或主機有方括號的原因。 */
+	private static function url_why(): string {
+		return __( 'esc_url、esc_url_raw 只把路徑之後的 [ ] 換成 %5B %5D，帳號密碼段與主機的方括號原樣保留（U+00A0 也留著，短代碼解析當空白），core/navigation-link 輸出前還會把 %5B %5D 解回 [ ]；這種網址放進導覽、社群連結、按鈕連結，頁面內容輸出時 href 裡的短代碼會被執行', 'ys-mcp' );
+	}
+
+	/** data-wp-context 的原因。 */
+	private static function context_why(): string {
+		return __( 'Interactivity API 的 data-wp-context 是 JSON 資料：互動區塊（accordion、tabs、query…）輸出時解開實體與 JSON，經 data-wp-text、data-wp-bind 寫進頁面，接著執行短代碼；MCP 不收新的（頁面上原本就有、沒改的照收）', 'ys-mcp' );
 	}
 
 	/**
@@ -726,15 +767,15 @@ final class YSShortcodeGuard {
 	 */
 	public static function describe_one( array $f ): string {
 		if ( 0 === strpos( $f['tag'], 'wp:' ) ) {
-			return '區塊 <!-- ' . $f['tag'] . ' -->（' . $f['why'] . '）';
+			return sprintf( /* translators: 1: 區塊 2: 原因 */ __( '區塊 <!-- %1$s -->（%2$s）', 'ys-mcp' ), $f['tag'], $f['why'] );
 		}
 		if ( self::URL_TAG === $f['tag'] ) {
-			return '網址的帳號密碼段或主機有方括號或 %5B %5D「' . $f['text'] . '」（' . $f['why'] . '）';
+			return sprintf( /* translators: 1: 網址的那一段 2: 原因 */ __( '網址的帳號密碼段或主機有方括號或 %%5B %%5D「%1$s」（%2$s）', 'ys-mcp' ), $f['text'], $f['why'] );
 		}
 		if ( self::CONTEXT_TAG === $f['tag'] ) {
-			return 'HTML 屬性 ' . $f['text'] . '（' . $f['why'] . '）';
+			return sprintf( /* translators: 1: 屬性 2: 原因 */ __( 'HTML 屬性 %1$s（%2$s）', 'ys-mcp' ), $f['text'], $f['why'] );
 		}
-		return ( '' === $f['tag'] ? '單獨的 [' : '[' . $f['tag'] . ']' ) . '（' . $f['why'] . '）：' . $f['text'];
+		return sprintf( /* translators: 1: 短代碼 2: 原因 3: 原文 */ __( '%1$s（%2$s）：%3$s', 'ys-mcp' ), '' === $f['tag'] ? __( '單獨的 [', 'ys-mcp' ) : '[' . $f['tag'] . ']', $f['why'], $f['text'] );
 	}
 
 	/* ───────────── 掃描 ───────────── */
@@ -757,7 +798,7 @@ final class YSShortcodeGuard {
 			return;
 		}
 		if ( $depth > self::MAX_DEPTH ) {
-			$out[] = self::finding( '?', '太深，沒辦法逐一檢查', md5( (string) wp_json_encode( $value ) ), $path, 'd' );
+			$out[] = self::finding( '?', __( '太深，沒辦法逐一檢查', 'ys-mcp' ), md5( (string) wp_json_encode( $value ) ), $path, 'd' );
 			return;
 		}
 		if ( is_string( $value ) ) {
@@ -813,7 +854,7 @@ final class YSShortcodeGuard {
 		self::scan_lead( $text, $path, $out );
 		// 1.4.0 複審 D1：過濾的組合多到固定點展開不完，沒展開的樣子又可疑：整段當一個發現（這段沒變才算舊的），不放行。
 		if ( self::views_overflow( $text ) ) {
-			$out[] = self::finding( '?', '存檔與輸出時的過濾、拆包裝組合太多（超過 ' . self::VIEW_ROUNDS . ' 輪或 ' . self::VIEW_MAX . ' 種），保守檢查（標籤、註解、script／style、%xx、反斜線、十進位實體、包裝短代碼反覆拿掉）之後，[ 後面接著會讀資料的短代碼名稱比逐一展開的樣子多，或檢查時正則出錯', $text, $path, 'v' );
+			$out[] = self::finding( '?', sprintf( /* translators: 1: 輪數 2: 幾種 */ __( '存檔與輸出時的過濾、拆包裝組合太多（超過 %1$s 輪或 %2$s 種），保守檢查（標籤、註解、script／style、%%xx、反斜線、十進位實體、包裝短代碼反覆拿掉）之後，[ 後面接著會讀資料的短代碼名稱比逐一展開的樣子多，或檢查時正則出錯', 'ys-mcp' ), self::VIEW_ROUNDS, self::VIEW_MAX ), $text, $path, 'v' );
 		}
 		// 1.4.0 第五次審查：JetEngine 的 Gutenberg 區塊（屬性裡不一定有 [），也放在前面。
 		if ( false !== strpos( $text, 'wp:' . self::JET_BLOCKS ) ) {
@@ -1701,7 +1742,7 @@ final class YSShortcodeGuard {
 			return;
 		}
 		if ( $depth > self::MAX_DEPTH ) {
-			$out[] = self::finding( '?', '短代碼包太多層，沒辦法逐一檢查', $text, $path, $view );
+			$out[] = self::finding( '?', __( '短代碼包太多層，沒辦法逐一檢查', 'ys-mcp' ), $text, $path, $view );
 			return;
 		}
 		// 1.4.0 複審：第一輪只用被拒的名稱對全文。以前 elementor-tag、elementor-template 跟被拒的名稱放在同一個正則裡，
@@ -1710,14 +1751,14 @@ final class YSShortcodeGuard {
 		$found = preg_match_all( '/' . get_shortcode_regex( array_keys( self::$names ) ) . '/', $text, $m, PREG_SET_ORDER );
 		if ( false === $found ) {
 			// 正則跑不完（很長的內容）：當作有發現，鍵含整段文字（沒變才算舊的）。
-			$out[] = self::finding( '?', '內容太大，沒辦法檢查短代碼', $text, $path, $view );
+			$out[] = self::finding( '?', __( '內容太大，沒辦法檢查短代碼', 'ys-mcp' ), $text, $path, $view );
 			return;
 		}
 		foreach ( $m as $one ) {
 			// 1.4.0 複審 A：[[tag]] 不再當跳脫。Elementor 文字編輯器先 do_shortcode 一次把 [[x]] 變 [x]，輸出再進 the_content
 			// （priority 11 的 do_shortcode）就執行；舊內容本來就有的照指紋照收。照字面顯示請寫 &#x5B;。
 			$tag   = (string) $one[2];
-			$out[] = self::finding( $tag, self::$names[ $tag ] ?? '會讀資料', $one[0], $path, $view );
+			$out[] = self::finding( $tag, self::why( $tag, __( '會讀資料', 'ys-mcp' ) ), $one[0], $path, $view );
 			if ( isset( $one[5] ) && '' !== $one[5] ) {
 				self::scan_text( (string) $one[5], $path, $view, $depth + 1, $out );
 			}
@@ -1725,7 +1766,7 @@ final class YSShortcodeGuard {
 		// 第二輪：elementor-template（id 要公開或能編輯）、elementor-tag（解開 settings）；屬性與包起來的內容再掃一次（巢狀的包裝）。
 		$found = preg_match_all( '/' . get_shortcode_regex( [ self::TEMPLATE, self::TAG ] ) . '/', $text, $m, PREG_SET_ORDER );
 		if ( false === $found ) {
-			$out[] = self::finding( '?', '內容太大，沒辦法檢查短代碼', $text, $path, $view );
+			$out[] = self::finding( '?', __( '內容太大，沒辦法檢查短代碼', 'ys-mcp' ), $text, $path, $view );
 			return;
 		}
 		foreach ( $m as $one ) {
@@ -1774,8 +1815,8 @@ final class YSShortcodeGuard {
 		if ( preg_match_all( '/\[(' . $alt . ')(?![\w-])/', $tail, $m, PREG_SET_ORDER ) ) {
 			foreach ( $m as $one ) {
 				$tag   = (string) $one[1];
-				$why   = self::$names[ $tag ] ?? '輸出任意 Elementor 文章，判斷不了 id';
-				$out[] = self::finding( $tag, $why . '；這是沒有閉合的開頭，後面接上的文字（例如 JetEngine 把巨集換成這段文字）就能補成完整的短代碼', $one[0], $path, $view, true );
+				$why   = self::why( $tag, __( '輸出任意 Elementor 文章，判斷不了 id', 'ys-mcp' ) );
+				$out[] = self::finding( $tag, sprintf( /* translators: %s: 原因 */ __( '%s；這是沒有閉合的開頭，後面接上的文字（例如 JetEngine 把巨集換成這段文字）就能補成完整的短代碼', 'ys-mcp' ), $why ), $one[0], $path, $view, true );
 			}
 		}
 		// 1.4.0 複審：字串最後是「[」加某個被拒名稱的開頭幾個字（「[jet_e」「[ac」；至少一個名稱字元）：
@@ -1785,7 +1826,7 @@ final class YSShortcodeGuard {
 		if ( '' !== $prefix ) {
 			foreach ( $names as $tag ) {
 				if ( $prefix !== $tag && 0 === strpos( $tag, $prefix ) ) {
-					$why   = '短代碼名稱只寫了開頭（可以補成 [' . $tag . ']：' . ( self::$names[ $tag ] ?? '輸出任意 Elementor 文章' ) . '）；接上後面的文字（例如 JetEngine 把巨集換成這段文字）就是完整的短代碼';
+					$why   = sprintf( /* translators: 1: 短代碼名稱 2: 原因 */ __( '短代碼名稱只寫了開頭（可以補成 [%1$s]：%2$s）；接上後面的文字（例如 JetEngine 把巨集換成這段文字）就是完整的短代碼', 'ys-mcp' ), $tag, self::why( $tag, __( '輸出任意 Elementor 文章', 'ys-mcp' ) ) );
 					$out[] = self::finding( $tag, $why, '[' . $prefix, $path, $view, true );
 					break;
 				}
@@ -1794,7 +1835,7 @@ final class YSShortcodeGuard {
 		// 1.4.0 第四次審查 A：去掉結尾空白後以單獨的「[」結尾（「x [」「jet_engine … ] [」）：後面接上以名稱開頭的文字
 		// （動態標籤的 after、巨集換成的標題、下一個欄位）就是完整的短代碼。任何欄位都擋，誤擋可以接受（照字面寫 &#x5B;）。
 		if ( '[' === substr( rtrim( $tail ), -1 ) ) {
-			$out[] = self::finding( '', '結尾單獨一個 [：後面接上以短代碼名稱開頭的文字（例如動態標籤的 after、JetEngine 巨集換成的標題）就是完整的短代碼；照字面顯示 [ 請寫 &#x5B;', '[', $path, $view, true );
+			$out[] = self::finding( '', __( '結尾單獨一個 [：後面接上以短代碼名稱開頭的文字（例如動態標籤的 after、JetEngine 巨集換成的標題）就是完整的短代碼；照字面顯示 [ 請寫 &#x5B;', 'ys-mcp' ), '[', $path, $view, true );
 		}
 	}
 
@@ -1836,15 +1877,15 @@ final class YSShortcodeGuard {
 		$regex = '/\[(' . $quote( $heads ) . ')' . $wraps . '|\[\[\/' . $alts . '|(?:&(?:#[xX]?[0-9a-fA-F]*)?|\\\\(?:[xX][0-9a-fA-F]?|u[0-9a-fA-F]{0,3}|[0-7]{1,2})?)' . $wraps . '/';
 		$found = preg_match_all( $regex, $text, $m, PREG_SET_ORDER );
 		if ( false === $found ) {
-			$out[] = self::finding( '?', '內容太大，沒辦法檢查被包裝短代碼切開的名稱', $text, $path, $view );
+			$out[] = self::finding( '?', __( '內容太大，沒辦法檢查被包裝短代碼切開的名稱', 'ys-mcp' ), $text, $path, $view );
 			return;
 		}
 		foreach ( $m as $one ) {
 			$head  = isset( $one[1] ) ? (string) $one[1] : '';
 			$tag   = '' !== $head ? (string) ( $prefix[ $head ] ?? '?' ) : '?';
 			$why   = '' !== $head
-				? '短代碼名稱 ' . $tag . ' 被其他已註冊的短代碼（包裝）從中間切開：各個包裝執行後回傳的不一樣（找不到附件的 gallery 回空字串、caption 回包住的內容），接起來就是完整的 [' . $tag . ']'
-				: '「&」、實體或反斜線跳脫被其他已註冊的短代碼（包裝）從中間切開：包裝執行後接成 &#91;、\x5b，再換回 [，就能拼出會讀資料的短代碼';
+				? sprintf( /* translators: %1$s: 短代碼名稱 */ __( '短代碼名稱 %1$s 被其他已註冊的短代碼（包裝）從中間切開：各個包裝執行後回傳的不一樣（找不到附件的 gallery 回空字串、caption 回包住的內容），接起來就是完整的 [%1$s]', 'ys-mcp' ), $tag )
+				: __( '「&」、實體或反斜線跳脫被其他已註冊的短代碼（包裝）從中間切開：包裝執行後接成 &#91;、\x5b，再換回 [，就能拼出會讀資料的短代碼', 'ys-mcp' );
 			$out[] = self::finding( $tag, $why, $one[0], $path, $view );
 		}
 	}
@@ -1861,13 +1902,13 @@ final class YSShortcodeGuard {
 	private static function scan_jet_blocks( string $text, string $path, array &$out ): void {
 		$openers = YSGsBlockText::openers( $text );
 		if ( is_wp_error( $openers ) ) {
-			$out[] = self::finding( 'wp:' . self::JET_BLOCKS . '?', self::JET_BLOCK_WHY . '（區塊註解解析不了，判斷不了是哪些區塊）', $text, $path, 'w' );
+			$out[] = self::finding( 'wp:' . self::JET_BLOCKS . '?', sprintf( /* translators: %s: 原因 */ __( '%s（區塊註解解析不了，判斷不了是哪些區塊）', 'ys-mcp' ), self::jet_block_why() ), $text, $path, 'w' );
 			return;
 		}
 		foreach ( $openers as $opener ) {
 			$block = (string) ( $opener['name'] ?? '' );
 			if ( 0 === strpos( $block, self::JET_BLOCKS ) ) {
-				$out[] = self::finding( 'wp:' . $block, self::JET_BLOCK_WHY, $block . ' ' . (string) wp_json_encode( $opener['attrs'] ?? null ), $path, 'w' );
+				$out[] = self::finding( 'wp:' . $block, self::jet_block_why(), $block . ' ' . (string) wp_json_encode( $opener['attrs'] ?? null ), $path, 'w' );
 			}
 		}
 	}
@@ -1897,13 +1938,13 @@ final class YSShortcodeGuard {
 		}
 		// 1.4.0 第七次審查 X2：%5B、%5D（不分大小寫）一律擋：core/navigation-link 輸出前會整串 rawurldecode。
 		if ( 1 === preg_match( '/%5[bd]/i', $authority ) ) {
-			$out[] = self::finding( self::URL_TAG, self::URL_WHY, $authority, $path, $view );
+			$out[] = self::finding( self::URL_TAG, self::url_why(), $authority, $path, $view );
 			return;
 		}
 		if ( false === strpbrk( $authority, '[]' ) || 1 === preg_match( '/^(?:[^\[\]@]*@)?\[(?=[0-9a-f.]*:)[0-9a-f:.]+\](?::\d*)?$/i', $authority ) ) {
 			return;
 		}
-		$out[] = self::finding( self::URL_TAG, self::URL_WHY, $authority, $path, $view );
+		$out[] = self::finding( self::URL_TAG, self::url_why(), $authority, $path, $view );
 	}
 
 	/**
@@ -2008,13 +2049,13 @@ final class YSShortcodeGuard {
 		$tags = 0;
 		while ( $p->next_tag( [ 'tag_closers' => 'skip' ] ) ) {
 			if ( ++$tags > self::MAX_TAGS ) {
-				$tmp[] = self::finding( '?', 'HTML 標籤太多，沒辦法逐一檢查屬性', $text, $path, 'a' );
+				$tmp[] = self::finding( '?', __( 'HTML 標籤太多，沒辦法逐一檢查屬性', 'ys-mcp' ), $text, $path, 'a' );
 				break;
 			}
 			foreach ( (array) $p->get_attribute_names_with_prefix( '' ) as $name ) {
 				$value = $p->get_attribute( (string) $name );
 				if ( 1 === preg_match( '/^data-wp-context(?:-|$)/', (string) $name ) ) {
-					$tmp[] = self::finding( self::CONTEXT_TAG, self::CONTEXT_WHY, $name . '=' . ( is_string( $value ) ? $value : '' ), $path, 'a' );
+					$tmp[] = self::finding( self::CONTEXT_TAG, self::context_why(), $name . '=' . ( is_string( $value ) ? $value : '' ), $path, 'a' );
 				}
 				// 解開後有方括號、反斜線（JSON 的 \u005b）、%5B %5D，或像 JSON 的才看（一般網址、文字不用再看一次）。
 				if ( ! is_string( $value ) || '' === $value || 1 !== preg_match( '/[\[\]\\\\]|%5[bd]|^\s*[{"]/i', $value ) ) {
@@ -2107,7 +2148,7 @@ final class YSShortcodeGuard {
 		foreach ( self::edge_views( $text ) as $one ) {
 			$tag = self::lead_name( ltrim( $one ), $names );
 			if ( null !== $tag ) {
-				$why   = ( self::$names[ $tag ] ?? '輸出任意 Elementor 文章，判斷不了 id' ) . '；字串開頭就是短代碼名稱，前面接上「[」（例如動態標籤的 before、結尾是 [ 的另一段文字）就是完整的短代碼';
+				$why   = sprintf( /* translators: %s: 原因 */ __( '%s；字串開頭就是短代碼名稱，前面接上「[」（例如動態標籤的 before、結尾是 [ 的另一段文字）就是完整的短代碼', 'ys-mcp' ), self::why( $tag, __( '輸出任意 Elementor 文章，判斷不了 id', 'ys-mcp' ) ) );
 				$out[] = self::finding( $tag, $why, $tag . ' …', $path, 'b', true );
 				return;
 			}
@@ -2215,17 +2256,17 @@ final class YSShortcodeGuard {
 			return null; // 沒有 id 不輸出任何東西。
 		}
 		if ( ! ctype_digit( $raw ) || (int) $raw <= 0 ) {
-			return '輸出任意 Elementor 文章；id「' . mb_substr( $raw, 0, 20 ) . '」不是正整數，判斷不了是哪一篇';
+			return sprintf( /* translators: %s: 寫的 id */ __( '輸出任意 Elementor 文章；id「%s」不是正整數，判斷不了是哪一篇', 'ys-mcp' ), mb_substr( $raw, 0, 20 ) );
 		}
 		$post = get_post( (int) $raw );
 		if ( ! $post instanceof \WP_Post ) {
-			return '輸出任意 Elementor 文章；找不到 #' . $raw;
+			return sprintf( /* translators: %s: 文章 ID */ __( '輸出任意 Elementor 文章；找不到 #%s', 'ys-mcp' ), $raw );
 		}
 		$can = null === $user ? current_user_can( 'edit_post', $post->ID ) : ( $user > 0 && user_can( $user, 'edit_post', $post->ID ) );
 		if ( ( 'publish' === $post->post_status && '' === (string) $post->post_password ) || $can ) {
 			return null;
 		}
-		return '輸出任意 Elementor 文章（不看文章狀態）；#' . $post->ID . ' 不是公開的已發布文章（狀態 ' . $post->post_status . ( '' !== (string) $post->post_password ? '、有密碼' : '' ) . '），綁定帳號也不能編輯它';
+		return sprintf( '' !== (string) $post->post_password ? /* translators: 1: 文章 ID 2: 文章狀態 */ __( '輸出任意 Elementor 文章（不看文章狀態）；#%1$s 不是公開的已發布文章（狀態 %2$s、有密碼），綁定帳號也不能編輯它', 'ys-mcp' ) : /* translators: 1: 文章 ID 2: 文章狀態 */ __( '輸出任意 Elementor 文章（不看文章狀態）；#%1$s 不是公開的已發布文章（狀態 %2$s），綁定帳號也不能編輯它', 'ys-mcp' ), $post->ID, $post->post_status );
 	}
 
 	/**
@@ -2269,7 +2310,7 @@ final class YSShortcodeGuard {
 			return $out;
 		}
 		$out   = array_slice( $out, 0, self::MAX_FINDINGS );
-		$out[] = self::finding( '?', '會讀資料的短代碼超過 ' . self::MAX_FINDINGS . ' 個，沒辦法逐一跟舊內容比對', is_string( $whole ) ? $whole : (string) wp_json_encode( $whole ), '', 'cap' );
+		$out[] = self::finding( '?', sprintf( /* translators: %s: 上限幾個 */ __( '會讀資料的短代碼超過 %s 個，沒辦法逐一跟舊內容比對', 'ys-mcp' ), self::MAX_FINDINGS ), is_string( $whole ) ? $whole : (string) wp_json_encode( $whole ), '', 'cap' );
 		return $out;
 	}
 
@@ -2328,7 +2369,7 @@ final class YSShortcodeGuard {
 						$counts[ $k ] = ( $counts[ $k ] ?? 0 ) + $n;
 						$where[ $k ]  = $where[ $k ] ?? $path;
 						$fps[ $k ]    = $fp;
-						$infos[ $fp ] = $info[ $fp ] ?? [ '?', '會讀資料', $fp ];
+						$infos[ $fp ] = $info[ $fp ] ?? [ '?', __( '會讀資料', 'ys-mcp' ), $fp ];
 					}
 				}
 				$pool = [];
@@ -2392,7 +2433,7 @@ final class YSShortcodeGuard {
 							[ $got, $why, $info ] = self::probe_leaf( $text, $target );
 							$found                = null === $got ? [ self::finding( '?', $why, $text, $path, 'p' ) ] : [];
 							foreach ( null === $got ? [] : $got as $fp => $n ) {
-								$one = $info[ $fp ] ?? [ '?', '會讀資料', $fp ];
+								$one = $info[ $fp ] ?? [ '?', __( '會讀資料', 'ys-mcp' ), $fp ];
 								$f   = self::finding( $one[0], $one[1], $one[2], $path, 'p' );
 								for ( $i = 0; $i < min( $n, self::MAX_FINDINGS ); $i++ ) {
 									$found[] = $f;
@@ -2426,7 +2467,7 @@ final class YSShortcodeGuard {
 		$limit = apply_filters( self::BYTES_FILTER, self::PROBE_MAX_BYTES );
 		$limit = is_numeric( $limit ) && (int) $limit > 0 ? (int) $limit : self::PROBE_MAX_BYTES;
 		if ( strlen( $text ) > $limit ) {
-			return [ null, '文字超過實際執行偵測的大小上限（' . $limit . ' 位元組），沒辦法確認；請把內容拆小，分幾次寫入', [] ];
+			return [ null, sprintf( /* translators: %s: 位元組數 */ __( '文字超過實際執行偵測的大小上限（%s 位元組），沒辦法確認；請把內容拆小，分幾次寫入', 'ys-mcp' ), $limit ), [] ];
 		}
 		$memo = md5( $text ) . '|' . ( null === $target ? 0 : (int) $target->ID ) . '|' . md5( implode( "\n", self::guard_names() ) )
 			. '|' . md5( implode( "\n", array_keys( is_array( $shortcode_tags ) ? $shortcode_tags : [] ) ) );
@@ -2436,7 +2477,7 @@ final class YSShortcodeGuard {
 		[ $got, $fail ] = self::probe_text( $text );
 		$info           = [];
 		foreach ( null === $got ? [] : array_keys( $got ) as $fp ) {
-			$info[ $fp ] = self::$probe['info'][ $fp ] ?? [ '?', '會讀資料', $fp ];
+			$info[ $fp ] = self::$probe['info'][ $fp ] ?? [ '?', __( '會讀資料', 'ys-mcp' ), $fp ];
 		}
 		$result = [ $got, null === $got ? self::probe_fail_why( $fail ) : '', $info ];
 		if ( 'budget' !== $fail ) {
@@ -2470,12 +2511,12 @@ final class YSShortcodeGuard {
 	 */
 	private static function probe_fail_why( string $fail ): string {
 		if ( 'budget' === $fail ) {
-			return '檢查超過時間上限（' . self::$budget . ' 秒），實際執行偵測沒有跑完，沒辦法確認；請把內容拆小，分幾次寫入';
+			return sprintf( /* translators: %s: 秒數 */ __( '檢查超過時間上限（%s 秒），實際執行偵測沒有跑完，沒辦法確認；請把內容拆小，分幾次寫入', 'ys-mcp' ), self::$budget );
 		}
 		if ( 'runs' === $fail ) {
-			return '實際執行偵測的輪數與轉換組合超過上限（' . self::PROBE_MAX_RUNS . ' 次），沒辦法確認；請把內容拆小，或少用跳脫、實體與巢狀的短代碼';
+			return sprintf( /* translators: %s: 次數 */ __( '實際執行偵測的輪數與轉換組合超過上限（%s 次），沒辦法確認；請把內容拆小，或少用跳脫、實體與巢狀的短代碼', 'ys-mcp' ), self::PROBE_MAX_RUNS );
 		}
-		return '實際執行偵測時 do_shortcode 出錯（例外或正則錯誤），沒辦法確認這段會執行哪些短代碼';
+		return __( '實際執行偵測時 do_shortcode 出錯（例外或正則錯誤），沒辦法確認這段會執行哪些短代碼', 'ys-mcp' );
 	}
 
 	/**
@@ -2564,12 +2605,12 @@ final class YSShortcodeGuard {
 		}
 		if ( isset( self::$names[ $tag ] ) || self::TEMPLATE === $tag ) {
 			if ( $first ) {
-				$why = isset( self::$names[ $tag ] ) ? self::$names[ $tag ] : self::template_problem( is_array( $attr ) ? $attr : [], (int) self::$probe['user'] );
+				$why = isset( self::$names[ $tag ] ) ? self::why( $tag, '' ) : self::template_problem( is_array( $attr ) ? $attr : [], (int) self::$probe['user'] );
 				if ( null !== $why ) {
 					self::probe_hit(
 						$tag . '|' . md5( (string) wp_json_encode( [ $attr, $m[5] ?? null ] ) ),
 						$tag,
-						$why . '（實際執行偵測：照 WordPress 執行短代碼時會被執行）',
+						sprintf( /* translators: %s: 原因 */ __( '%s（實際執行偵測：照 WordPress 執行短代碼時會被執行）', 'ys-mcp' ), $why ),
 						(string) ( $m[0] ?? '[' . $tag . ']' )
 					);
 				}
@@ -2608,7 +2649,7 @@ final class YSShortcodeGuard {
 				self::probe_hit(
 					'!' . $tag . '|' . md5( (string) wp_json_encode( [ $attr, $content ] ) ),
 					'?',
-					'實際執行偵測時短代碼 [' . $tag . '] 出錯（' . get_class( $e ) . '），沒辦法確認它的輸出會接出什麼',
+					sprintf( /* translators: 1: 短代碼名稱 2: 錯誤類型 */ __( '實際執行偵測時短代碼 [%1$s] 出錯（%2$s），沒辦法確認它的輸出會接出什麼', 'ys-mcp' ), $tag, get_class( $e ) ),
 					(string) ( $m[0] ?? '[' . $tag . ']' )
 				);
 			}
@@ -2850,7 +2891,12 @@ final class YSShortcodeGuard {
 		if ( [] !== $legacy ) {
 			$only_url   = [] === array_filter( $legacy, static fn( array $f ): bool => self::URL_TAG !== $f['tag'] );
 			$only_ctx   = [] === array_filter( $legacy, static fn( array $f ): bool => self::CONTEXT_TAG !== $f['tag'] );
-			$warnings[] = $field . ( $only_url ? '：既有網址的帳號密碼段或主機有方括號' : ( $only_ctx ? '：既有內容有 Interactivity API 的 data-wp-context' : '：既有內容含會讀資料的短代碼' ) ) . '（沒有變動，這次照收、沒有拿掉）：' . self::listing( $legacy ) . '。';
+			$format     = $only_url
+				? /* translators: 1: 欄位 2: 清單 */ __( '%1$s：既有網址的帳號密碼段或主機有方括號（沒有變動，這次照收、沒有拿掉）：%2$s。', 'ys-mcp' )
+				: ( $only_ctx
+					? /* translators: 1: 欄位 2: 清單 */ __( '%1$s：既有內容有 Interactivity API 的 data-wp-context（沒有變動，這次照收、沒有拿掉）：%2$s。', 'ys-mcp' )
+					: /* translators: 1: 欄位 2: 清單 */ __( '%1$s：既有內容含會讀資料的短代碼（沒有變動，這次照收、沒有拿掉）：%2$s。', 'ys-mcp' ) );
+			$warnings[] = sprintf( $format, $field, self::listing( $legacy ) );
 		}
 		if ( [] === $fresh ) {
 			return $warnings;
@@ -2880,12 +2926,28 @@ final class YSShortcodeGuard {
 		$blocks  = [] !== array_filter( $fresh, static fn( array $f ): bool => 0 === strpos( $f['tag'], 'wp:' ) );
 		$urls    = [] !== array_filter( $fresh, static fn( array $f ): bool => self::URL_TAG === $f['tag'] );
 		$context = [] !== array_filter( $fresh, static fn( array $f ): bool => self::CONTEXT_TAG === $f['tag'] );
+		if ( $blocks ) {
+			/* translators: 1: 欄位 2: 清單 */
+			$format = __( '%1$s 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：%2$s。', 'ys-mcp' );
+		} elseif ( $urls ) {
+			/* translators: 1: 欄位 2: 清單 */
+			$format = __( '%1$s 有會讀資料的短代碼或帳號密碼段、主機有方括號的網址，沒有寫入：%2$s。', 'ys-mcp' );
+		} else {
+			$format = $context
+				? /* translators: 1: 欄位 2: 清單 */ __( '%1$s 有會讀資料的短代碼或 Interactivity API 的 data-wp-context，沒有寫入：%2$s。', 'ys-mcp' )
+				: /* translators: 1: 欄位 2: 清單 */ __( '%1$s 有會讀資料的短代碼，沒有寫入：%2$s。', 'ys-mcp' );
+		}
 		return new \WP_Error(
 			self::CODE,
-			$field . ( $blocks ? ' 有會讀資料的短代碼或 JetEngine 區塊，沒有寫入：' : ( $urls ? ' 有會讀資料的短代碼或帳號密碼段、主機有方括號的網址，沒有寫入：' : ( $context ? ' 有會讀資料的短代碼或 Interactivity API 的 data-wp-context，沒有寫入：' : ' 有會讀資料的短代碼，沒有寫入：' ) ) ) . self::listing( $fresh ) . '。' . self::rule()
-				. ( $blocks ? 'JetEngine 的 Gutenberg 區塊（jet-engine/…）也不收新的：請用 Elementor 工具或 JetEngine 工具；頁面上原本就有、沒改屬性的照收。' : '' )
-				. ( $urls ? '網址的帳號密碼段與主機不能有 [ ]、%5B、%5D（IPv6 位址除外），用 esc_url 會刪的字元（" ^ { } ` 換行）拆開也一樣：esc_url 只會把路徑之後的方括號換成 %5B %5D。' : '' )
-				. ( $context ? 'HTML 屬性 data-wp-context（Interactivity API 的資料）不收新的：核心區塊都是輸出時才加，不用寫進內容；HTML 屬性的值會解開實體（含 &#x5B;）再檢查。' : '' ),
+			YSAdminUi::sentences(
+				[
+					sprintf( $format, $field, self::listing( $fresh ) ),
+					self::rule(),
+					$blocks ? __( 'JetEngine 的 Gutenberg 區塊（jet-engine/…）也不收新的：請用 Elementor 工具或 JetEngine 工具；頁面上原本就有、沒改屬性的照收。', 'ys-mcp' ) : '',
+					$urls ? __( '網址的帳號密碼段與主機不能有 [ ]、%5B、%5D（IPv6 位址除外），用 esc_url 會刪的字元（" ^ { } ` 換行）拆開也一樣：esc_url 只會把路徑之後的方括號換成 %5B %5D。', 'ys-mcp' ) : '',
+					$context ? __( 'HTML 屬性 data-wp-context（Interactivity API 的資料）不收新的：核心區塊都是輸出時才加，不用寫進內容；HTML 屬性的值會解開實體（含 &#x5B;）再檢查。', 'ys-mcp' ) : '',
+				]
+			),
 			[ 'details' => $details ]
 		);
 	}
@@ -2901,6 +2963,7 @@ final class YSShortcodeGuard {
 			$seen[ $f['sig'] ] = self::describe_one( $f );
 		}
 		$list = array_values( $seen );
-		return implode( '；', array_slice( $list, 0, self::MAX_LIST ) ) . ( count( $list ) > self::MAX_LIST ? '…（共 ' . count( $list ) . ' 個）' : '' );
+		$text = implode( __( '；', 'ys-mcp' ), array_slice( $list, 0, self::MAX_LIST ) );
+		return count( $list ) > self::MAX_LIST ? sprintf( /* translators: 1: 清單 2: 總數 */ __( '%1$s…（共 %2$s 個）', 'ys-mcp' ), $text, count( $list ) ) : $text;
 	}
 }

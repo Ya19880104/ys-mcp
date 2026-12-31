@@ -240,14 +240,14 @@ final class YSRankMathAuthorTools {
 		$plan = self::plan( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => '作者彙整頁 SEO 設定（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( '作者彙整頁 SEO 設定（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
 		}
 		$user = $plan['user'];
 		$rows = [
-			[ 'label' => '作者', 'value' => '#' . $user->ID . '（' . $user->display_name . '）' ],
+			[ 'label' => __( '作者', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 使用者 ID 2: 顯示名稱 */ __( '%1$s（%2$s）', 'ys-mcp' ), '#' . $user->ID, $user->display_name ) ],
 		];
 		foreach ( $plan['changes'] as $field => $value ) {
 			$row = [
@@ -260,7 +260,7 @@ final class YSRankMathAuthorTools {
 			$rows[] = $row;
 		}
 		return [
-			'summary'  => '修改 ' . $user->display_name . ' 的作者彙整頁 SEO 設定',
+			'summary'  => sprintf( /* translators: %s: 作者 */ __( '修改 %s 的作者彙整頁 SEO 設定', 'ys-mcp' ), $user->display_name ),
 			'rows'     => $rows,
 			'warnings' => $plan['warn'],
 		];
@@ -293,7 +293,7 @@ final class YSRankMathAuthorTools {
 				return new \WP_Error( 'ys_mcp_rm_readback_failed', $field . ' 寫入後讀回不一致（可能被其他外掛改寫），已還原。' );
 			}
 		}
-		YSCachePurger::on_site_wide( '作者頁 SEO' );
+		YSCachePurger::on_site_wide( __( '作者頁 SEO', 'ys-mcp' ) );
 		$sitemap = array_intersect( array_keys( $changes ), self::APPROVAL_FIELDS ) ? self::invalidate_sitemap() : false;
 		$before  = [];
 		$now     = [];
@@ -362,7 +362,7 @@ final class YSRankMathAuthorTools {
 			}
 			$soft = [ 'title' => 60, 'description' => 160 ][ $field ] ?? 0;
 			if ( $soft > 0 && mb_strlen( $value ) > $soft ) {
-				$warn[] = 'too_long：' . $field . ' 有 ' . mb_strlen( $value ) . ' 字，超過建議的 ' . $soft . ' 字（中文約一半），搜尋結果可能被截斷。';
+				$warn[] = sprintf( /* translators: 1: 欄位 2: 現在幾字 3: 建議幾字 */ __( 'too_long：%1$s 有 %2$s 字，超過建議的 %3$s 字（中文約一半），搜尋結果可能被截斷。', 'ys-mcp' ), $field, mb_strlen( $value ), $soft );
 			}
 			$changes[ $field ] = $value;
 		}
@@ -397,7 +397,7 @@ final class YSRankMathAuthorTools {
 				return new \WP_Error( 'ys_mcp_rm_empty', 'robots 是空的；要回到作者彙整設定或全站設定請用 reset: ["robots"]。' );
 			}
 			if ( in_array( 'noindex', $robots, true ) ) {
-				$warn[] = 'noindex：這位作者的彙整頁會從搜尋引擎消失，要恢復得等重新收錄。';
+				$warn[] = __( 'noindex：這位作者的彙整頁會從搜尋引擎消失，要恢復得等重新收錄。', 'ys-mcp' );
 			}
 			$changes['robots'] = $robots;
 		}
@@ -424,7 +424,7 @@ final class YSRankMathAuthorTools {
 				return new \WP_Error( 'ys_mcp_rm_empty', 'canonical_url 是空的；要清掉請用 reset: ["canonical_url"]。' );
 			}
 			if ( untrailingslashit( $canonical ) !== untrailingslashit( $link ) ) {
-				$warn[] = 'canonical 指向別頁：這位作者彙整頁的排名會轉給 ' . $canonical . '。';
+				$warn[] = sprintf( /* translators: %s: 網址 */ __( 'canonical 指向別頁：這位作者彙整頁的排名會轉給 %s。', 'ys-mcp' ), $canonical );
 			}
 			$changes['canonical_url'] = $canonical;
 		}
@@ -440,11 +440,11 @@ final class YSRankMathAuthorTools {
 		if ( [] !== ( $changes['advanced_robots'] ?? [] ) ) {
 			$robots = self::robots_info( $changes['robots'] ?? $meta['robots'] )['value'];
 			if ( in_array( 'noindex', $robots, true ) || in_array( 'nosnippet', $robots, true ) ) {
-				$warn[] = 'advanced_robots：這位作者彙整頁的 robots 有 noindex 或 nosnippet，Rank Math 不會輸出 max-snippet 這類進階設定。';
+				$warn[] = __( 'advanced_robots：這位作者彙整頁的 robots 有 noindex 或 nosnippet，Rank Math 不會輸出 max-snippet 這類進階設定。', 'ys-mcp' );
 			}
 		}
 		if ( 0 === (int) count_user_posts( $id, 'post', true ) ) {
-			$warn[] = 'no_posts：這位使用者沒有已發布的文章，作者彙整頁目前是 404，設定要等有文章才看得到。';
+			$warn[] = __( 'no_posts：這位使用者沒有已發布的文章，作者彙整頁目前是 404，設定要等有文章才看得到。', 'ys-mcp' );
 		}
 		return [
 			'user'    => $user,
@@ -612,7 +612,7 @@ final class YSRankMathAuthorTools {
 	private static function show( $value ): string {
 		if ( is_array( $value ) ) {
 			if ( [] === $value ) {
-				return '（作者彙整設定／全站）';
+				return __( '（作者彙整設定／全站）', 'ys-mcp' );
 			}
 			$parts = [];
 			foreach ( $value as $key => $item ) {
@@ -621,6 +621,6 @@ final class YSRankMathAuthorTools {
 			return implode( ', ', $parts );
 		}
 		$value = (string) $value;
-		return '' === $value ? '（模板）' : mb_substr( $value, 0, 200 );
+		return '' === $value ? __( '（模板）', 'ys-mcp' ) : mb_substr( $value, 0, 200 );
 	}
 }

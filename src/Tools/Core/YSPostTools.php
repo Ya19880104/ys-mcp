@@ -1140,18 +1140,18 @@ final class YSPostTools {
 	}
 
 	/**
-	 * 狀態中文。
+	 * 狀態的顯示名稱（1.8.0 起跟著目前語言）。
 	 *
 	 * @param string $status 狀態。
 	 */
 	public static function status_label( string $status ): string {
 		$labels = [
-			'draft'   => '草稿',
-			'pending' => '待審',
-			'private' => '私密',
-			'publish' => '已發佈',
-			'future'  => '排程',
-			'trash'   => '垃圾桶',
+			'draft'   => __( '草稿', 'ys-mcp' ),
+			'pending' => __( '待審', 'ys-mcp' ),
+			'private' => __( '私密', 'ys-mcp' ),
+			'publish' => __( '已發佈', 'ys-mcp' ),
+			'future'  => __( '排程', 'ys-mcp' ),
+			'trash'   => __( '垃圾桶', 'ys-mcp' ),
 		];
 		return $labels[ $status ] ?? $status;
 	}

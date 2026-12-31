@@ -26,6 +26,7 @@
 
 namespace YangSheep\MCP\Tools\Blocksy;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Security\YSCanonicalJson;
 use YangSheep\MCP\Security\YSHtmlGuard;
 use YangSheep\MCP\Security\YSSecretMasker;
@@ -811,7 +812,7 @@ final class YSBlocksyWhitelist {
 	 * @param \WP_Error $error 錯誤。
 	 */
 	private static function guard_message( \WP_Error $error ): string {
-		return (string) preg_replace( '/。+$/u', '', mb_substr( (string) $error->get_error_message(), 0, 200 ) );
+		return (string) preg_replace( '/。+$/u', '', mb_substr( (string) $error->get_error_message(), 0, YSApprovalPreview::room( 200 ) ) );
 	}
 
 	/**

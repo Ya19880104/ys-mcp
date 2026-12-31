@@ -12,6 +12,7 @@
 namespace YangSheep\MCP\Tools\YSCart;
 
 use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\I18n\YSI18n;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -137,16 +138,16 @@ final class YSCartPromotionActive {
 		$read              = YSCartPromotionUse::reader( [], [], $fields, [] );
 		$list              = self::rows( $kind, $fields, $read );
 		[ $time, $starts ] = YSCartPromotionWhen::lines( $fields, $to, $now );
-		$time              = array_merge( $time, '' === $also || $own ? [] : [ YSCartPromotionWhen::ALSO . "：{$also}" ] );
+		$time              = array_merge( $time, '' === $also || $own ? [] : [ YSCartPromotionWhen::also() . YSI18n::colon() . $also ] );
 		$used              = (float) YSCartForm::scalar( $row['used_count'] ?? 0 );
 		$out               = [];
 		foreach ( self::LINES[ $kind ] ?? [] as $label => $one ) {
 			if ( self::TIME === $one ) {
-				$out[] = [ 'label' => '生效時間', 'value' => implode( "\n", $time ) ];
-				$out   = array_merge( $out, $own ? [ [ 'label' => YSCartPromotionWhen::ALSO, 'value' => $also ] ] : [] );
+				$out[] = [ 'label' => __( '生效時間', 'ys-mcp' ), 'value' => implode( "\n", $time ) ];
+				$out   = array_merge( $out, $own ? [ [ 'label' => YSCartPromotionWhen::also(), 'value' => $also ] ] : [] );
 			} elseif ( self::LAYER === $one ) {
 				$text = YSCartPromotionLayers::text( $fields[ YSCartPromotionLayers::FIELD ] ?? [] );
-				$out  = array_merge( $out, '' === $text ? [] : [ [ 'label' => '套用溫層', 'value' => $text ] ] );
+				$out  = array_merge( $out, '' === $text ? [] : [ [ 'label' => __( '套用溫層', 'ys-mcp' ), 'value' => $text ] ] );
 			} elseif ( self::ROWS === $one ) {
 				$out = array_merge( $out, 'addon_campaign' === $kind ? self::few( $list, $read ) : array_values( $list ) );
 			} else {
@@ -159,7 +160,7 @@ final class YSCartPromotionActive {
 				$line = self::line( $kind, is_string( $label ) ? $label : '', (array) $one, $fields, $read, $used );
 				$none = '適用範圍' === $label ? YSCartPromotionUse::unpicked( $fields ) : '';
 				if ( '' !== $none && [] !== $line ) {
-					$line[0]['value'] .= "\n沒有選{$none}，不會生效";
+					$line[0]['value'] .= "\n" . sprintf( /* translators: %s: 商品、分類或品牌 */ __( '沒有選%s，不會生效', 'ys-mcp' ), $none );
 				}
 				$out = array_merge( $out, $line );
 			}
@@ -167,23 +168,24 @@ final class YSCartPromotionActive {
 		$titles = array_column( array_map( null, array_keys( $list ), array_column( $list, 'label' ) ), 1, 0 );
 		$danger = $to ? self::danger( $kind, $fields, $read, $titles ) : [];
 		return [
-			'rows'   => array_merge( $out, array_map( static fn( string $text ): array => [ 'label' => '高風險', 'value' => $text, 'tone' => 'danger' ], $danger ) ),
+			'rows'   => array_merge( $out, array_map( static fn( string $text ): array => [ 'label' => __( '高風險', 'ys-mcp' ), 'value' => $text, 'tone' => 'danger' ], $danger ) ),
 			'danger' => $danger,
 			'starts' => $starts,
-			'seen'   => YSCartPromotionSame::of( $all, $titles ),
+			'seen'   => YSCartPromotionSame::of( $all, self::titles( $kind, $fields ) ), // 記中文原文，執行前跟當下的比（1.8.0）。
 			'turns'  => YSCartPromotionSeen::kept( $turns ),
 		];
 	}
 
 	/**
 	 * 每一條規則、每個加價購商品叫什麼：rules[0] => 第 1 條規則「滿 $500」。這個類型用不到的不算。
+	 * 記在核准單上、執行前比對用的，一律是中文原文（1.8.0）。
 	 *
 	 * @param string                              $kind   種類。
 	 * @param array<string, array<string, mixed>> $fields YSCartPromotionRow::fields()。
 	 * @return array<string, string>
 	 */
 	public static function titles( string $kind, array $fields ): array {
-		return array_map( static fn( array $one ): string => $one['label'], self::rows( $kind, $fields, YSCartPromotionUse::reader( [], [], $fields, [] ) ) );
+		return array_map( static fn( array $one ): string => $one['label'], self::rows( $kind, $fields, YSCartPromotionUse::reader( [], [], $fields, [] ), true ) );
 	}
 
 	/**
@@ -209,8 +211,10 @@ final class YSCartPromotionActive {
 		}
 		$on    = array_filter( $rest, static fn( string $row ): bool => YSCartPromotionText::is_on( $read( "{$row}[is_active]" ) ?? '1' ) );
 		$price = array_map( static fn( string $row ): float => (float) YSCartForm::scalar( $read( "{$row}[addon_price]" ) ?? 0 ), $on );
-		$least = [] === $price ? '都是關的' : '加價購價格最低 ' . YSCartPromotionText::money( min( $price ) );
-		return array_merge( $out, [ [ 'label' => '其他加價購商品', 'value' => '其餘 ' . count( $rest ) . " 件沒有列在這裡（{$least}），要看全部請開後台的加價購活動。" ] ] );
+		$text  = [] === $price
+			? sprintf( /* translators: %d: 幾件 */ __( '其餘 %d 件沒有列在這裡（都是關的），要看全部請開後台的加價購活動。', 'ys-mcp' ), count( $rest ) )
+			: sprintf( /* translators: 1: 幾件 2: 金額 */ __( '其餘 %1$d 件沒有列在這裡（加價購價格最低 %2$s），要看全部請開後台的加價購活動。', 'ys-mcp' ), count( $rest ), YSCartPromotionText::money( min( $price ) ) );
+		return array_merge( $out, [ [ 'label' => __( '其他加價購商品', 'ys-mcp' ), 'value' => $text ] ] );
 	}
 
 	/**
@@ -221,15 +225,15 @@ final class YSCartPromotionActive {
 	 */
 	public static function notes( array $starts ): array {
 		$say = [
-			self::NOW   => '啟用後立刻影響顧客結帳金額。',
-			self::LATER => '還沒到開始時間，到了會自動生效，不用再核准一次。',
-			self::NEVER => '啟用後顧客也用不到，原因寫在「生效時間」；要用的話請先改好再啟用。',
+			self::NOW   => __( '啟用後立刻影響顧客結帳金額。', 'ys-mcp' ),
+			self::LATER => __( '還沒到開始時間，到了會自動生效，不用再核准一次。', 'ys-mcp' ),
+			self::NEVER => __( '啟用後顧客也用不到，原因寫在「生效時間」；要用的話請先改好再啟用。', 'ys-mcp' ),
 		];
 		$out = [];
 		foreach ( $say as $when => $text ) {
 			$ids = array_keys( $starts, $when, true );
 			if ( [] !== $ids ) {
-				$out[] = ( count( $ids ) === count( $starts ) ? '' : '#' . implode( '、#', $ids ) . '：' ) . $text;
+				$out[] = ( count( $ids ) === count( $starts ) ? '' : '#' . implode( __( '、', 'ys-mcp' ) . '#', $ids ) . YSI18n::colon() ) . $text;
 			}
 		}
 		return $out;
@@ -248,7 +252,7 @@ final class YSCartPromotionActive {
 		$out = [];
 		foreach ( $all as $rows ) {
 			$head  = array_shift( $rows );
-			$lines = array_map( static fn( array $one ): string => ltrim( $one['label'], '　' ) . '：' . str_replace( "\n", '；', $one['value'] ), $rows );
+			$lines = array_map( static fn( array $one ): string => preg_replace( '/^　+/u', '', $one['label'] ) . YSI18n::colon() . str_replace( "\n", __( '；', 'ys-mcp' ), $one['value'] ), $rows ); // ltrim() 是一個位元組一個位元組拿，日文假名會被切壞。
 			$out[] = [ 'value' => implode( "\n", array_merge( [ $head['value'] ], $lines ) ), 'tone' => in_array( 'danger', array_column( $rows, 'tone' ), true ) ? 'danger' : ( $head['tone'] ?? '' ) ] + $head;
 		}
 		return $out;
@@ -269,6 +273,7 @@ final class YSCartPromotionActive {
 		$names  = array_filter( (array) $one[0], static fn( string $name ): bool => isset( $fields[ $name ] ) && null === YSCartPromotionUse::missing( $kind, $name, $read, $fields ) );
 		$out    = [];
 		$inside = [];
+		$shown  = YSCartPromotionTexts::of( $label );
 		foreach ( $names as $name ) {
 			$text = self::say( $kind, $name, $fields[ $name ], $read );
 			if ( '' === $text || ( 'apply_scope' === $name && [] !== array_filter( $names, static fn( string $other ): bool => 1 === preg_match( '/^apply_.*\[\]$/D', $other ) && [] !== $read( $other ) ) ) ) {
@@ -277,18 +282,18 @@ final class YSCartPromotionActive {
 			$title = $fields[ $name ]['label'];
 			if ( 'checkbox' === $fields[ $name ]['kind'] ) {
 				$text = '' === $label ? $text : $title;
-			} elseif ( ! in_array( $label, [ '', $title ], true ) ) {
-				$text = "{$title}：{$text}";
+			} elseif ( ! in_array( $shown, [ '', $title ], true ) ) {
+				$text = $title . YSI18n::colon() . $text;
 			}
-			$out[] = $text . ( 'max_uses' === $name && $used > 0 ? '（已經用了 ' . number_format( $used ) . ' 次）' : '' );
+			$out[] = 'max_uses' === $name && $used > 0 ? sprintf( /* translators: 1: 使用次數的上限 2: 已經用了幾次 */ __( '%1$s（已經用了 %2$s 次）', 'ys-mcp' ), $text, number_format( $used ) ) : $text;
 			if ( in_array( $name, self::INSIDE, true ) ) {
 				$inside[] = $title;
 			} elseif ( self::BRAND === $name && [] !== $inside ) {
-				$out[] = '兩個都符合才適用：是' . implode( '或', $inside ) . "，而且是{$title}";
+				$out[] = sprintf( /* translators: 1: 指定商品或指定分類 2: 指定品牌 */ __( '兩個都符合才適用：是%1$s，而且是%2$s', 'ys-mcp' ), implode( __( '或', 'ys-mcp' ), $inside ), $title );
 			}
 		}
-		$text = [] !== $out ? implode( "\n", $out ) : ( [] !== $names ? (string) ( $one[1] ?? '' ) : '' );
-		return '' === $text ? [] : [ [ 'label' => '' !== $label ? $label : $fields[ reset( $names ) ]['label'], 'value' => $text ] ];
+		$text = [] !== $out ? implode( "\n", $out ) : ( [] !== $names ? YSCartPromotionTexts::of( (string) ( $one[1] ?? '' ) ) : '' );
+		return '' === $text ? [] : [ [ 'label' => '' !== $label ? $shown : $fields[ reset( $names ) ]['label'], 'value' => $text ] ];
 	}
 
 	/**
@@ -297,9 +302,10 @@ final class YSCartPromotionActive {
 	 * @param string                              $kind   種類。
 	 * @param array<string, array<string, mixed>> $fields 欄位。
 	 * @param callable                            $read   function( 欄位名 ): 值。
+	 * @param bool                                $plain  1.8.0：true＝列名一律用中文原文（titles() 用）。
 	 * @return array<string, array{label: string, value: string}> rules[0] => 那一列。
 	 */
-	private static function rows( string $kind, array $fields, callable $read ): array {
+	private static function rows( string $kind, array $fields, callable $read, bool $plain = false ): array {
 		$all = [];
 		foreach ( $fields as $name => $m ) {
 			if ( 1 === preg_match( YSCartPromotionMap::CELL, (string) $name, $hit ) && null === YSCartPromotionUse::missing( $kind, (string) $name, $read, $fields ) ) {
@@ -311,15 +317,15 @@ final class YSCartPromotionActive {
 			foreach ( $rows as $i => $cells ) {
 				$lines = [];
 				foreach ( $cells as $cell => [ $name, $m ] ) {
-					$text = '[is_active]' !== $cell ? self::say( $kind, $name, $m, $read ) : ( YSCartPromotionText::is_on( $m['value'] ) ? '' : '關' ); // 加價購商品有開是當然的，沒開才說。
+					$text = '[is_active]' !== $cell ? self::say( $kind, $name, $m, $read ) : ( YSCartPromotionText::is_on( $m['value'] ) ? '' : __( '關', 'ys-mcp' ) ); // 加價購商品有開是當然的，沒開才說。
 					if ( '' !== $text ) {
-						$lines[] = "{$m['label']}：{$text}";
+						$lines[] = $m['label'] . YSI18n::colon() . $text;
 					}
 				}
 				if ( [] !== $lines ) {
 					$about                 = array_map( static fn( array $one ): array => $one[1], $cells );
-					$name                  = YSCartPromotionForm::row_name( $base, array_map( static fn( array $m ) => $m['value'], $about ), $about );
-					$out[ "{$base}[{$i}]" ] = [ 'label' => YSCartPromotionForm::row_title( $base, (int) $i, $name ), 'value' => implode( "\n", $lines ) ];
+					$name                  = YSCartPromotionForm::row_name( $base, array_map( static fn( array $m ) => $m['value'], $about ), $about, $plain );
+					$out[ "{$base}[{$i}]" ] = [ 'label' => YSCartPromotionForm::row_title( $base, (int) $i, $name, $plain ), 'value' => implode( "\n", $lines ) ];
 				}
 			}
 		}
@@ -341,10 +347,11 @@ final class YSCartPromotionActive {
 			return '';
 		}
 		if ( YSCartPromotionRow::is_zero( $value ) ) {
-			return '0000-00-00，YS CART 當成已經過期';
+			return __( '0000-00-00，YS CART 當成已經過期', 'ys-mcp' );
 		}
 		$total = is_array( $value ) ? count( $value ) : 0;
-		return YSCartPromotionText::value( $kind, $name, $m, $total > self::MAX_IDS ? array_slice( $value, 0, self::MAX_IDS ) : $value, $read ) . ( $total > self::MAX_IDS ? "，一共 {$total} 個" : '' );
+		$text  = YSCartPromotionText::value( $kind, $name, $m, $total > self::MAX_IDS ? array_slice( $value, 0, self::MAX_IDS ) : $value, $read );
+		return $total > self::MAX_IDS ? sprintf( /* translators: 1: 前幾個 2: 一共幾個 */ __( '%1$s，一共 %2$d 個', 'ys-mcp' ), $text, $total ) : $text;
 	}
 
 	/**
@@ -366,9 +373,10 @@ final class YSCartPromotionActive {
 			}
 			$how   = YSCartPromotionMap::format( $kind, $name, $read );
 			$value = (float) $m['value'];
-			$what  = ( '' === $row ? '' : ( $titles[ $row ] ?? '' ) . '的' ) . $m['label'] . ' ' . YSCartPromotionText::value( $kind, $name, $m, $m['value'], $read );
+			$what  = $m['label'] . ' ' . YSCartPromotionText::value( $kind, $name, $m, $m['value'], $read );
+			$what  = '' === $row ? $what : sprintf( /* translators: 1: 哪一列 2: 欄位名稱 */ __( '%1$s的%2$s', 'ys-mcp' ), $titles[ $row ] ?? '', $what );
 			if ( 'percent' === $how && $value >= 100 ) {
-				$out[] = "{$what}：等於免費。";
+				$out[] = sprintf( /* translators: %s: 折扣的名稱與數字 */ __( '%s：等於免費。', 'ys-mcp' ), $what );
 			}
 			if ( 'money' !== $how ) {
 				continue;
@@ -376,22 +384,22 @@ final class YSCartPromotionActive {
 			$floor = '' === $row ? 'min_amount' : "{$row}[threshold_amount]";
 			$least = isset( $fields[ $floor ] ) && null === YSCartPromotionUse::missing( $kind, $floor, $read, $fields ) ? (float) YSCartForm::scalar( $read( $floor ) ) : 0.0;
 			if ( $value >= self::BIG ) {
-				$out[] = "{$what}，一次折 " . YSCartPromotionText::money( self::BIG ) . ' 以上。';
+				$out[] = sprintf( /* translators: 1: 折扣的名稱與數字 2: 金額 */ __( '%1$s，一次折 %2$s 以上。', 'ys-mcp' ), $what, YSCartPromotionText::money( self::BIG ) );
 			}
 			if ( $least > 0 && $value >= $least ) {
-				$out[] = "{$what}，大於等於門檻 " . YSCartPromotionText::money( $least ) . '：剛好達門檻的訂單幾乎不用付錢。';
+				$out[] = sprintf( /* translators: 1: 折扣的名稱與數字 2: 門檻的金額 */ __( '%1$s，大於等於門檻 %2$s：剛好達門檻的訂單幾乎不用付錢。', 'ys-mcp' ), $what, YSCartPromotionText::money( $least ) );
 			}
 		}
 		$has = static fn( string $name ): bool => ! YSCartPromotionUse::is_blank( $read( $name ) );
 		if ( 'credit_campaign' === $kind ) {
-			$out[] = '購物金加碼活動會直接發放購物金（等同現金折抵），啟用期間每筆符合的訂單都會發。';
+			$out[] = __( '購物金加碼活動會直接發放購物金（等同現金折抵），啟用期間每筆符合的訂單都會發。', 'ys-mcp' );
 		} elseif ( 'credit_rule' === $kind ) {
-			$out[] = 'register' === $read( 'trigger' ) ? '註冊送購物金：任何人註冊帳號就能領，容易被大量註冊套利。' : '購物金事件規則會自動發放購物金（等同現金折抵）給每個符合條件的會員。';
+			$out[] = 'register' === $read( 'trigger' ) ? __( '註冊送購物金：任何人註冊帳號就能領，容易被大量註冊套利。', 'ys-mcp' ) : __( '購物金事件規則會自動發放購物金（等同現金折抵）給每個符合條件的會員。', 'ys-mcp' );
 		} elseif ( 'member_tier' === $kind ) {
 			$out = array_merge(
 				$out,
-				$has( 'birthday_credit' ) || $has( 'order_credit_percent' ) ? [ '會員等級帶生日購物金或訂單購物金回饋：啟用後會自動發放購物金給這個等級的會員。' ] : [],
-				$has( 'is_default' ) && $has( 'default_discount_percent' ) ? [ '預設等級帶全站折扣：所有會員（含新註冊）都會打折。' ] : []
+				$has( 'birthday_credit' ) || $has( 'order_credit_percent' ) ? [ __( '會員等級帶生日購物金或訂單購物金回饋：啟用後會自動發放購物金給這個等級的會員。', 'ys-mcp' ) ] : [],
+				$has( 'is_default' ) && $has( 'default_discount_percent' ) ? [ __( '預設等級帶全站折扣：所有會員（含新註冊）都會打折。', 'ys-mcp' ) ] : []
 			);
 		}
 		return $out;

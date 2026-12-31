@@ -43,6 +43,36 @@ final class YSToolScope {
 		'all'     => '所有工具，包含網站設定、外掛主題、使用者、之後新增的工具。',
 	];
 
+	/**
+	 * 1.8.0：預設組合的名稱（目前畫面的語言；不管目前可不可用，可用的看 presets()）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function preset_labels(): array {
+		return [
+			'read'    => __( '唯讀', 'ys-mcp' ),
+			'content' => __( '內容編輯', 'ys-mcp' ),
+			'seo'     => 'SEO',
+			'store'   => __( '商店管理', 'ys-mcp' ),
+			'all'     => __( '全部', 'ys-mcp' ),
+		];
+	}
+
+	/**
+	 * 1.8.0：預設組合的說明（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function preset_hints(): array {
+		return [
+			'read'    => __( '所有只讀資料的工具（文章、設定、訂單清單等），不改任何東西；含訂單、表單填寫等個資，綁定帳號看得到的都讀得到。', 'ys-mcp' ),
+			'content' => __( '唯讀＋文章、頁面、分類標籤、媒體、區塊、選單、留言，以及 GreenShift、Elementor、多語、YS 元件、結構化內容的工具。', 'ys-mcp' ),
+			'seo'     => __( '唯讀＋Rank Math SEO 的工具＋修改文章。', 'ys-mcp' ),
+			'store'   => __( '唯讀＋WooCommerce 與 YS CART 的工具（商品、訂單、優惠等），含 WooCommerce 官方 abilities 的寫入。', 'ys-mcp' ),
+			'all'     => __( '所有工具，包含網站設定、外掛主題、使用者、之後新增的工具。', 'ys-mcp' ),
+		];
+	}
+
 	/** 工具家族。 */
 	public const FAMILY_CONTENT = 'content';
 	public const FAMILY_SEO     = 'seo';
@@ -145,7 +175,7 @@ final class YSToolScope {
 	 * @return array<string, string> slug => 名稱。
 	 */
 	public static function presets(): array {
-		$out = self::PRESETS;
+		$out = self::preset_labels();
 		if ( ! self::store_available() ) {
 			unset( $out['store'] );
 		}
@@ -437,7 +467,7 @@ final class YSToolScope {
 	 * @return array{caps: string[], reasons: array<string, string>, unusable: array<string, string>, usable: string[], third_party: string[]}
 	 */
 	public static function caps_for( array $names ): array {
-		$reasons  = [ 'read' => '基本能力（角色「AI 助理」本來就有）' ];
+		$reasons  = [ 'read' => __( '基本能力（角色「AI 助理」本來就有）', 'ys-mcp' ) ];
 		$unusable = [];
 		$usable   = [];
 		$third    = [];
@@ -460,39 +490,39 @@ final class YSToolScope {
 			$risk = YSAbilityPolicy::risk( $ability );
 			$tool = YSAbilityPolicy::tool_name( $name );
 			if ( '' !== $cap && self::is_forbidden_cap( $cap ) ) {
-				$unusable[ $name ] = "需要 {$cap}，專用帳號不給這個能力";
+				$unusable[ $name ] = sprintf( /* translators: %s: 能力 */ __( '需要 %s，專用帳號不給這個能力', 'ys-mcp' ), $cap );
 				continue;
 			}
 			if ( $own && '' === $cap ) {
-				$unusable[ $name ] = '工具沒有宣告需要的能力，專用帳號不給';
+				$unusable[ $name ] = __( '工具沒有宣告需要的能力，專用帳號不給', 'ys-mcp' );
 				continue;
 			}
 			// 第三方工具沒宣告 meta.ys_capability：不知道它的 permission_callback 要什麼，專用帳號只有白名單能力，
 			// 實際呼叫多半會被它自己的權限檢查擋下（例：WordPress 核心的 core/get-site-info、core/get-environment-info）。
 			// 不授權、不算進可用數（少數剛好用得到的也一樣，要用請改綁一般帳號或請工具宣告能力）。
 			if ( ! $own && '' === $cap ) {
-				$unusable[ $name ] = '第三方工具沒有宣告需要的能力（meta.ys_capability），專用帳號不給；要用請改用「指定權限 MCP」綁一般帳號';
+				$unusable[ $name ] = __( '第三方工具沒有宣告需要的能力（meta.ys_capability），專用帳號不給；要用請改用「指定權限 MCP」綁一般帳號', 'ys-mcp' );
 				continue;
 			}
 			if ( ! $own && '' !== $cap && ! in_array( $cap, $white, true ) ) {
-				$unusable[ $name ] = "第三方工具宣告的能力 {$cap} 不在專用帳號的能力白名單裡";
+				$unusable[ $name ] = sprintf( /* translators: %s: 能力 */ __( '第三方工具宣告的能力 %s 不在專用帳號的能力白名單裡', 'ys-mcp' ), $cap );
 				continue;
 			}
 			if ( YSAbilityPolicy::RISK_READ === $risk ) {
 				$readers[ $name ] = [ $cap, $own, $tool ];
 				continue;
 			}
-			$label = YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ? '破壞性' : '寫入';
-			$add( $cap, "{$tool}（{$label}）要用" );
+			$label = YSAbilityPolicy::risk_label( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ? $risk : YSAbilityPolicy::RISK_WRITE );
+			$add( $cap, sprintf( /* translators: 1: 工具 2: 風險 */ __( '%1$s（%2$s）要用', 'ys-mcp' ), $tool, $label ) );
 			if ( $own ) {
 				foreach ( self::CAP_EXTRAS[ $cap ] ?? [] as $extra ) {
-					$add( $extra, "{$tool}（{$label}）處理別人、已發佈或私人的內容要用" );
+					$add( $extra, sprintf( /* translators: 1: 工具 2: 風險 */ __( '%1$s（%2$s）處理別人、已發佈或私人的內容要用', 'ys-mcp' ), $tool, $label ) );
 				}
 				foreach ( self::WRITE_EXTRAS[ $cap ] ?? [] as $extra ) {
 					if ( 0 === strpos( $extra, 'delete_' ) && YSAbilityPolicy::RISK_DESTRUCTIVE !== $risk ) {
 						continue;
 					}
-					$add( $extra, "{$tool}（{$label}）發佈、分類標籤、上傳或刪除要用" );
+					$add( $extra, sprintf( /* translators: 1: 工具 2: 風險 */ __( '%1$s（%2$s）發佈、分類標籤、上傳或刪除要用', 'ys-mcp' ), $tool, $label ) );
 				}
 			}
 			$usable[] = $name;
@@ -503,14 +533,14 @@ final class YSToolScope {
 		// 第二輪：唯讀工具（只給讀取類能力；一般能力要寫入工具已經給了才用得到）。
 		foreach ( $readers as $name => [ $cap, $own, $tool ] ) {
 			if ( '' !== $cap && ! self::is_read_cap( $cap ) && ! isset( $reasons[ $cap ] ) ) {
-				$unusable[ $name ] = "唯讀範圍只給 read／read_private_* 類能力；這個工具要 {$cap}，範圍裡沒有用到 {$cap} 的寫入工具";
+				$unusable[ $name ] = sprintf( /* translators: 1: 能力 */ __( '唯讀範圍只給 read／read_private_* 類能力；這個工具要 %1$s，範圍裡沒有用到 %1$s 的寫入工具', 'ys-mcp' ), $cap );
 				continue;
 			}
-			$add( $cap, "{$tool}（讀取）要用" );
+			$add( $cap, sprintf( /* translators: 1: 工具 2: 風險 */ __( '%1$s（%2$s）要用', 'ys-mcp' ), $tool, YSAbilityPolicy::risk_label( YSAbilityPolicy::RISK_READ ) ) );
 			if ( $own ) {
 				foreach ( self::CAP_EXTRAS[ $cap ] ?? [] as $extra ) {
 					if ( self::is_read_cap( $extra ) ) {
-						$add( $extra, "{$tool}（讀取）讀私人內容要用" );
+						$add( $extra, sprintf( /* translators: 1: 工具 2: 風險 */ __( '%1$s（%2$s）讀私人內容要用', 'ys-mcp' ), $tool, YSAbilityPolicy::risk_label( YSAbilityPolicy::RISK_READ ) ) );
 					}
 				}
 			}
@@ -537,15 +567,20 @@ final class YSToolScope {
 	 * @param array<string, mixed> $scope 範圍。
 	 */
 	public static function summary( array $scope ): string {
-		$parts = [];
+		$parts  = [];
+		$labels = self::preset_labels();
 		foreach ( (array) ( $scope['presets'] ?? [] ) as $slug ) {
-			$parts[] = self::PRESETS[ $slug ] ?? (string) $slug;
+			$parts[] = $labels[ $slug ] ?? (string) $slug;
 		}
-		$text  = [] === $parts ? '' : implode( '、', $parts );
+		$text  = [] === $parts ? '' : implode( __( '、', 'ys-mcp' ), $parts );
 		$tools = count( (array) ( $scope['tools'] ?? [] ) );
 		if ( $tools > 0 ) {
-			$text .= ( '' === $text ? '' : '＋' ) . $tools . ' 個工具';
+			$text = '' === $text
+				/* translators: %s: 工具數量 */
+				? sprintf( __( '%s 個工具', 'ys-mcp' ), $tools )
+				/* translators: 1: 預設組合名稱 2: 另外勾的工具數量 */
+				: sprintf( __( '%1$s＋%2$s 個工具', 'ys-mcp' ), $text, $tools );
 		}
-		return '' === $text ? '（沒有任何工具）' : $text;
+		return '' === $text ? __( '（沒有任何工具）', 'ys-mcp' ) : $text;
 	}
 }

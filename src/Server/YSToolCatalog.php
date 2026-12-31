@@ -12,6 +12,7 @@ namespace YangSheep\MCP\Server;
 
 use YangSheep\MCP\Approvals\YSPreBackup;
 use YangSheep\MCP\Auth\YSRequestContext;
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Policy\YSApprovalRules;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSPackRegistry;
@@ -98,54 +99,51 @@ final class YSToolCatalog {
 	 */
 	public static function to_tool( \WP_Ability $ability, string $mode, string $risk ): array {
 		$description = (string) $ability->get_description();
-		$resend      = '核准後用完全相同的參數再呼叫一次並加上 ' . self::APPROVAL_ARG . '。）';
+		$steps       = sprintf( YSI18n::ai( '需要時第一次呼叫會建立核准單並回傳單號；核准後用完全相同的參數再呼叫一次並加上 %s。' ), self::APPROVAL_ARG );
+		$destructive = YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ? YSI18n::ai( '破壞性操作，執行前請先向使用者確認。' ) : '';
 		// 授權存「自動」的破壞性工具：先請 AI 向使用者確認（要核准的工具由核准把關，不另外提醒）。
-		$confirm = YSAbilityPolicy::RISK_DESTRUCTIVE === $risk && YSAbilityPolicy::MODE_APPROVAL !== $mode ? '破壞性操作，執行前請先向使用者確認。' : '';
+		$confirm = YSAbilityPolicy::MODE_APPROVAL !== $mode ? $destructive : '';
 		// 1.4.0：綁定帳號的核准規則是「不用核准（直接執行）」：永遠要核准以外的工具照實寫（直接執行；依輸入算破壞性時照樣要網站管理員核准）。
 		$rule_none = ! YSAbilityPolicy::is_always_approval( $ability ) && YSApprovalRules::skips_approval( YSRequestContext::user_id() );
 		if ( $rule_none ) {
-			$confirm      = YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ? '破壞性操作，執行前請先向使用者確認。' : '';
-			$description .= "\n\n（" . $confirm . '依網站的核准規則，這個帳號的呼叫不用核准、直接執行（不會建立核准單）。';
+			$note = [ $destructive, YSI18n::ai( '依網站的核准規則，這個帳號的呼叫不用核准、直接執行（不會建立核准單）。' ) ];
 			if ( null !== YSAbilityPolicy::risk_when( $ability ) ) {
-				$known        = YSAbilityPolicy::known_risk_applies( $ability ) ? YSAbilityPolicy::known_risk_note( $ability->get_name() ) : '';
-				$description .= '例外：' . ( '' !== $known ? $known : '依這次呼叫的內容算破壞性操作時，一定要網站管理員核准。' ) . '需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
+				$known  = YSAbilityPolicy::known_risk_applies( $ability ) ? YSAbilityPolicy::known_risk_note( $ability->get_name() ) : '';
+				$note[] = sprintf( YSI18n::ai( '例外：%s' ), '' !== $known ? $known : YSI18n::ai( '依這次呼叫的內容算破壞性操作時，一定要網站管理員核准。' ) );
+				$note[] = $steps;
 			} elseif ( YSPreBackup::plan( $ability, $risk )['required'] ) {
-				$description .= '執行前網站會先用 UpdraftPlus 備份資料庫：備份還在跑時回 approval_backup_running 與核准單號（系統已代為核准），稍等用完全相同的參數加上 ' . self::APPROVAL_ARG . ' 重送。）';
-			} else {
-				$description .= '）';
+				$note[] = sprintf( YSI18n::ai( '執行前網站會先用 UpdraftPlus 備份資料庫：備份還在跑時回 approval_backup_running 與核准單號（系統已代為核准），稍等用完全相同的參數加上 %s 重送。' ), self::APPROVAL_ARG );
 			}
+			$description .= self::note( $note );
 		} elseif ( YSAbilityPolicy::is_dynamic( $ability ) ) {
-			$description .= "\n\n（每一次呼叫是否需要核准由網站管理員對該路由的授權決定：需要時第一次呼叫會建立核准單並回傳單號；" . $resend;
+			$description .= self::note( [ YSI18n::ai( '每一次呼叫是否需要核准由網站管理員對該路由的授權決定：' ), $steps ] );
 		} elseif ( YSAbilityPolicy::is_always_approval( $ability ) ) {
 			// 0.4.0-beta.1：先判「永遠要核准」。它的生效模式一律是 approval（effective_mode），排在 MODE_APPROVAL 後面這句永遠到不了。
-			$description .= "\n\n（這個工具一律需要網站管理員核准：第一次呼叫會建立核准單並回傳單號；管理員核准後，用完全相同的參數再呼叫一次並加上 " . self::APPROVAL_ARG . '。）';
+			$description .= self::note( [ sprintf( YSI18n::ai( '這個工具一律需要網站管理員核准：第一次呼叫會建立核准單並回傳單號；管理員核准後，用完全相同的參數再呼叫一次並加上 %s。' ), self::APPROVAL_ARG ) ] );
 		} elseif ( YSAbilityPolicy::MODE_APPROVAL === $mode ) {
-			$description .= "\n\n（這個工具需要網站管理員核准：第一次呼叫會建立核准單並回傳單號；管理員核准後，用完全相同的參數再呼叫一次並加上 " . self::APPROVAL_ARG . '。）';
+			$description .= self::note( [ sprintf( YSI18n::ai( '這個工具需要網站管理員核准：第一次呼叫會建立核准單並回傳單號；管理員核准後，用完全相同的參數再呼叫一次並加上 %s。' ), self::APPROVAL_ARG ) ] );
 		} elseif ( null !== YSAbilityPolicy::approval_when( $ability ) ) {
 			// 條件核准：哪些情況要核准寫在工具自己的說明裡（已發佈的文章、商品上架、改 robots…），這裡只講流程。
 			// 0.4.0-beta.1：已知的官方 ability（說明不是我們寫的）把條件寫出來。
 			$known        = YSAbilityPolicy::known_approval_note( $ability->get_name() );
-			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況一定要網站管理員核准（見上面的說明）：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
+			$description .= self::note( [ $confirm, '' !== $known ? $known : YSI18n::ai( '這個工具依這次呼叫的內容，有些情況一定要網站管理員核准（見上面的說明）：' ), $steps ] );
 		} elseif ( null !== YSAbilityPolicy::risk_when( $ability ) ) {
 			// 1.2.0：依輸入升級風險（Elementor 刪元素、替換子元素、改全站區塊…）：條件寫出來（說明不是我們寫的）。
 			$known        = YSAbilityPolicy::known_risk_applies( $ability ) ? YSAbilityPolicy::known_risk_note( $ability->get_name() ) : '';
-			$description .= "\n\n（" . $confirm . ( '' !== $known ? $known . '需要時' : '這個工具依這次呼叫的內容，有些情況算破壞性操作、一定要網站管理員核准：需要時' ) . '第一次呼叫會建立核准單並回傳單號；' . $resend;
+			$description .= self::note( [ $confirm, '' !== $known ? $known : YSI18n::ai( '這個工具依這次呼叫的內容，有些情況算破壞性操作、一定要網站管理員核准：' ), $steps ] );
 		} elseif ( YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ) {
 			// 授權存「自動」，但綁定帳號依核准規則不能自己核准時，執行時照樣要核准（YSToolCaller::approval_locked）。
-			$description .= "\n\n（" . $confirm . '依網站的核准規則，也可能需要網站管理員核准：需要時第一次呼叫會建立核准單並回傳單號；' . $resend;
+			$description .= self::note( [ $confirm, YSI18n::ai( '依網站的核准規則，也可能需要網站管理員核准：' ), $steps ] );
 		}
 		// 1.2.0 審查 S1：annotations 跟說明對不上、YS MCP 照說明調嚴的工具（RISK_OVERRIDES），原因寫出來。
-		$override = YSAbilityPolicy::risk_override_note( $ability->get_name() );
-		if ( '' !== $override ) {
-			$description .= "\n\n（" . $override . '）';
-		}
+		$description .= self::note( [ YSAbilityPolicy::risk_override_note( $ability->get_name() ) ] );
 		// 1.2.0 審查 S2：授權設要核准的工具也可能依輸入只限網站管理員核准（例：update-page-settings 改頁首）。永遠要核准的本來就只限管理員。
 		if ( ! $rule_none && YSAbilityPolicy::MODE_APPROVAL === $mode && ! YSAbilityPolicy::is_dynamic( $ability ) && ! YSAbilityPolicy::is_always_approval( $ability ) && YSAbilityPolicy::known_risk_applies( $ability ) ) {
-			$description .= "\n\n（" . YSAbilityPolicy::known_risk_note( $ability->get_name() ) . '）';
+			$description .= self::note( [ YSAbilityPolicy::known_risk_note( $ability->get_name() ) ] );
 		}
 		if ( self::has_combinators( $ability->get_input_schema() ) ) {
 			// 0.4.0-beta.1：最上層的 oneOf／anyOf／allOf 攤平了（input_schema()），提醒 AI 不是每個組合都收。
-			$description .= "\n\n（參數依類型有不同組合，inputSchema 列的是全部可能的參數；伺服器照原本的規則檢查，不合的組合會回錯誤。）";
+			$description .= self::note( [ YSI18n::ai( '參數依類型有不同組合，inputSchema 列的是全部可能的參數；伺服器照原本的規則檢查，不合的組合會回錯誤。' ) ] );
 		}
 		return [
 			'name'        => YSAbilityPolicy::tool_name( $ability->get_name() ),
@@ -154,6 +152,16 @@ final class YSToolCatalog {
 			'inputSchema' => self::input_schema( $ability, $mode ),
 			'annotations' => YSAbilityPolicy::mcp_annotations( $ability ),
 		];
+	}
+
+	/**
+	 * 接在工具說明後面的附註：空一行、整段放在括號裡（1.8.0；全部是空的就不加）。
+	 *
+	 * @param string[] $sentences 句子（給 AI 的語言）。
+	 */
+	private static function note( array $sentences ): string {
+		$text = YSI18n::ai_sentences( $sentences );
+		return '' === $text ? '' : "\n\n" . sprintf( YSI18n::ai( '（%s）' ), $text );
 	}
 
 	/**
@@ -210,7 +218,7 @@ final class YSToolCatalog {
 		if ( self::may_need_approval( $ability, $mode ) ) {
 			$out['properties'][ self::APPROVAL_ARG ] = [
 				'type'        => 'integer',
-				'description' => '管理員核准後重送時帶上核准單號；第一次呼叫不要帶。',
+				'description' => YSI18n::ai( '管理員核准後重送時帶上核准單號；第一次呼叫不要帶。' ),
 			];
 		}
 		return self::normalize_maps( $out );

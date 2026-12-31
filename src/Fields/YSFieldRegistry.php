@@ -373,7 +373,7 @@ final class YSFieldRegistry {
 		if ( [] !== $done ) {
 			// 1.4.6：寫入後清快取。文章欄位另外由 YSCachePurger 的 meta hook 記到；分類、使用者與設定頁（1.4.7）的欄位會印在
 			// 彙整頁、作者欄、頁首頁尾等多處，清整站。
-			$wide = [ 'term' => '分類欄位', 'user' => '使用者欄位', 'option' => '設定頁欄位' ];
+			$wide = [ 'term' => __( '分類欄位', 'ys-mcp' ), 'user' => __( '使用者欄位', 'ys-mcp' ), 'option' => __( '設定頁欄位', 'ys-mcp' ) ];
 			if ( 'post' === $object_type ) {
 				YSCachePurger::on_post( (int) $object_id );
 			} elseif ( isset( $wide[ $object_type ] ) ) {

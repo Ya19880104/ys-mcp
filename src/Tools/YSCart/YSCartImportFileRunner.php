@@ -259,7 +259,7 @@ final class YSCartImportFileRunner extends YSImportFileRows {
 		$out = [
 			'action'     => (string) $res['result'],
 			'product_id' => $res['product_id'],
-			'errors'     => null === $res['error'] ? [] : [ (string) preg_replace( '/^第 \d+ 列：/u', '', (string) $res['error'] ) ],
+			'errors'     => null === $res['error'] ? [] : [ (string) $res['error'] ],
 			'warnings'   => array_values( array_unique( array_map( 'strval', array_merge( (array) $item['notes'], $res['warnings'], array_filter( $rest ) ) ) ) ),
 		] + $this->failed( $item, [] );
 		foreach ( [ 'written', 'partially_written', 'failed_step', 'stock_applied' ] as $key ) {

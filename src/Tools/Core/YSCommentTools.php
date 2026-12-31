@@ -400,14 +400,14 @@ final class YSCommentTools {
 			]
 		);
 		return [
-			'summary'  => '永久刪除留言 #' . (int) $comment->comment_ID . '（' . wp_get_comment_status( $comment ) . '）',
+			'summary'  => sprintf( /* translators: 1: 編號 2: 狀態 */ __( '永久刪除留言 #%1$s（%2$s）', 'ys-mcp' ), (int) $comment->comment_ID, wp_get_comment_status( $comment ) ),
 			'rows'     => [
-				[ 'label' => '留言', 'value' => '#' . (int) $comment->comment_ID . '，' . $comment->comment_author . '，' . $comment->comment_date, 'tone' => 'danger' ],
-				[ 'label' => '所屬內容', 'value' => '#' . (int) $comment->comment_post_ID . '「' . get_the_title( (int) $comment->comment_post_ID ) . '」' ],
-				[ 'label' => '內容', 'value' => YSContentWriter::text_preview( (string) $comment->comment_content, 300 ) ],
-				[ 'label' => '回覆', 'value' => $replies . ' 則（會改掛到上一層）', 'tone' => $replies > 0 ? 'warning' : 'normal' ],
+				[ 'label' => __( '留言', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 留言者 3: 時間 */ __( '#%1$s，%2$s，%3$s', 'ys-mcp' ), (int) $comment->comment_ID, $comment->comment_author, $comment->comment_date ), 'tone' => 'danger' ],
+				[ 'label' => __( '所屬內容', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 標題 */ __( '#%1$s「%2$s」', 'ys-mcp' ), (int) $comment->comment_post_ID, get_the_title( (int) $comment->comment_post_ID ) ) ],
+				[ 'label' => __( '內容', 'ys-mcp' ), 'value' => YSContentWriter::text_preview( (string) $comment->comment_content, 300 ) ],
+				[ 'label' => __( '回覆', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 則（會改掛到上一層）', 'ys-mcp' ), $replies ), 'tone' => $replies > 0 ? 'warning' : 'normal' ],
 			],
-			'warnings' => [ '永久刪除無法復原。' ],
+			'warnings' => [ __( '永久刪除無法復原。', 'ys-mcp' ) ],
 		];
 	}
 

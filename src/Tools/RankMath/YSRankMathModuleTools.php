@@ -17,6 +17,7 @@
 
 namespace YangSheep\MCP\Tools\RankMath;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Tools\YSCachePurger;
 use YangSheep\MCP\Tools\YSPermission;
 
@@ -206,38 +207,38 @@ final class YSRankMathModuleTools {
 		$plan = self::plan( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => 'Rank Math 模組開關（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( 'Rank Math 模組開關（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
-				'warnings' => [ mb_substr( $plan->get_error_message(), 0, 500 ) ],
+				'warnings' => [ mb_substr( $plan->get_error_message(), 0, YSApprovalPreview::room( YSApprovalPreview::MAX_WARNING ) ) ],
 			];
 		}
 		$rows = [
 			[
-				'label' => '模組',
-				'value' => $plan['module'] . '（' . $plan['title'] . '）',
+				'label' => __( '模組', 'ys-mcp' ),
+				'value' => sprintf( /* translators: 1: 模組代稱 2: 模組名稱 */ __( '%1$s（%2$s）', 'ys-mcp' ), $plan['module'], $plan['title'] ),
 			],
 			[
-				'label' => '狀態',
-				'value' => ( $plan['enable'] ? '關 → 開' : '開 → 關' ),
+				'label' => __( '狀態', 'ys-mcp' ),
+				'value' => ( $plan['enable'] ? __( '關 → 開', 'ys-mcp' ) : __( '開 → 關', 'ys-mcp' ) ),
 				'tone'  => $plan['tone'],
 			],
 		];
 		if ( [] !== $plan['tables'] ) {
 			$rows[] = [
-				'label' => '資料表',
-				'value' => '開啟時 Rank Math 會建立（已存在就不動）：' . implode( '、', $plan['tables'] ),
+				'label' => __( '資料表', 'ys-mcp' ),
+				'value' => sprintf( /* translators: %s: 資料表清單 */ __( '開啟時 Rank Math 會建立（已存在就不動）：%s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $plan['tables'] ) ),
 			];
 		}
 		if ( $plan['rewrite'] ) {
 			$rows[] = [
-				'label' => '網址規則',
-				'value' => '照 Rank Math 的做法清掉網址規則，下一次載入重建。',
+				'label' => __( '網址規則', 'ys-mcp' ),
+				'value' => __( '照 Rank Math 的做法清掉網址規則，下一次載入重建。', 'ys-mcp' ),
 			];
 		}
 		return [
-			'summary'  => mb_substr( ( $plan['enable'] ? '開啟' : '關閉' ) . ' Rank Math 模組「' . $plan['title'] . '」（' . $plan['module'] . '）', 0, 200 ),
+			'summary'  => mb_substr( sprintf( $plan['enable'] ? /* translators: 1: 模組名稱 2: 模組代稱 */ __( '開啟 Rank Math 模組「%1$s」（%2$s）', 'ys-mcp' ) : /* translators: 1: 模組名稱 2: 模組代稱 */ __( '關閉 Rank Math 模組「%1$s」（%2$s）', 'ys-mcp' ), $plan['title'], $plan['module'] ), 0, YSApprovalPreview::room( YSApprovalPreview::MAX_SUMMARY ) ),
 			'rows'     => $rows,
-			'warnings' => array_map( static fn( string $w ): string => mb_substr( $w, 0, 500 ), $plan['warn'] ),
+			'warnings' => array_map( static fn( string $w ): string => mb_substr( $w, 0, YSApprovalPreview::room( YSApprovalPreview::MAX_WARNING ) ), $plan['warn'] ),
 		];
 	}
 
@@ -269,7 +270,7 @@ final class YSRankMathModuleTools {
 			delete_option( 'rewrite_rules' );
 		}
 		do_action( 'rank_math/module_changed', $module, $state );
-		YSCachePurger::on_site_wide( 'Rank Math 模組' );
+		YSCachePurger::on_site_wide( __( 'Rank Math 模組', 'ys-mcp' ) );
 		$tables = [];
 		if ( $plan['enable'] && [] !== $plan['tables'] && class_exists( '\RankMath\Helpers\DB' ) && method_exists( '\RankMath\Helpers\DB', 'check_table_exists' ) ) {
 			foreach ( $plan['tables'] as $table ) {
@@ -335,23 +336,23 @@ final class YSRankMathModuleTools {
 				}
 			}
 			if ( 'instant-indexing' === $slug ) {
-				$warn[] = 'external_ping：Instant Indexing 開啟後，Rank Math 會在文章發布、更新、刪除時自動通知外部搜尋引擎（IndexNow：Bing、Yandex 等），並產生一把 IndexNow 金鑰。';
+				$warn[] = __( 'external_ping：Instant Indexing 開啟後，Rank Math 會在文章發布、更新、刪除時自動通知外部搜尋引擎（IndexNow：Bing、Yandex 等），並產生一把 IndexNow 金鑰。', 'ys-mcp' );
 				$tone   = 'danger';
 			}
 			if ( 'llms-txt' === $slug ) {
-				$warn[] = 'llms_txt：開啟後網站會多一個公開的 /llms.txt，列出文章與分類給 AI 看（內容在 rankmath-settings-get group=llms_txt 設定）。';
+				$warn[] = __( 'llms_txt：開啟後網站會多一個公開的 /llms.txt，列出文章與分類給 AI 看（內容在 rankmath-settings-get group=llms_txt 設定）。', 'ys-mcp' );
 			}
 		} else {
 			$off = [
-				'sitemap'      => 'sitemap_off：網站地圖（/sitemap_index.xml）會消失，搜尋引擎抓不到網站地圖。',
-				'redirections' => 'redirections_off：Rank Math 的轉址全部停止生效（資料保留，重新開啟就恢復）。',
-				'404-monitor'  => '404_off：停止記錄 404（既有紀錄保留）。',
-				'rich-snippet' => 'schema_off：結構化資料（Schema）停止輸出，可能失去搜尋結果的複合式摘要。',
-				'local-seo'    => 'local_off：在地商家與組織的結構化資料停止輸出。',
-				'link-counter' => 'link_counter_off：停止計算內部與外部連結數。',
-				'image-seo'    => 'image_seo_off：停止自動補圖片 alt、title。',
-				'llms-txt'     => 'llms_off：/llms.txt 會消失。',
-				'woocommerce'  => 'woocommerce_off：Rank Math 的 WooCommerce SEO 設定（網址、結構化資料）停止生效，商品網址可能改變。',
+				'sitemap'      => __( 'sitemap_off：網站地圖（/sitemap_index.xml）會消失，搜尋引擎抓不到網站地圖。', 'ys-mcp' ),
+				'redirections' => __( 'redirections_off：Rank Math 的轉址全部停止生效（資料保留，重新開啟就恢復）。', 'ys-mcp' ),
+				'404-monitor'  => __( '404_off：停止記錄 404（既有紀錄保留）。', 'ys-mcp' ),
+				'rich-snippet' => __( 'schema_off：結構化資料（Schema）停止輸出，可能失去搜尋結果的複合式摘要。', 'ys-mcp' ),
+				'local-seo'    => __( 'local_off：在地商家與組織的結構化資料停止輸出。', 'ys-mcp' ),
+				'link-counter' => __( 'link_counter_off：停止計算內部與外部連結數。', 'ys-mcp' ),
+				'image-seo'    => __( 'image_seo_off：停止自動補圖片 alt、title。', 'ys-mcp' ),
+				'llms-txt'     => __( 'llms_off：/llms.txt 會消失。', 'ys-mcp' ),
+				'woocommerce'  => __( 'woocommerce_off：Rank Math 的 WooCommerce SEO 設定（網址、結構化資料）停止生效，商品網址可能改變。', 'ys-mcp' ),
 			];
 			if ( isset( $off[ $slug ] ) ) {
 				$warn[] = $off[ $slug ];

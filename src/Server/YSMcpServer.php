@@ -12,6 +12,7 @@ namespace YangSheep\MCP\Server;
 
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Guides\YSGuideRepository;
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Tools\Modules\YSModuleMemory;
 use YangSheep\MCP\Tools\Modules\YSModuleRegistry;
 use YangSheep\MCP\Tools\Skills\YSSkillRepository;
@@ -110,15 +111,21 @@ final class YSMcpServer {
 			],
 			'serverInfo'      => [
 				'name'    => 'ys-mcp',
-				'title'   => 'YS MCP（' . wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ) . '）',
+				'title'   => sprintf( YSI18n::ai( 'YS MCP（%s）' ), wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ) ),
 				'version' => YS_MCP_VERSION,
 			],
-			'instructions'    => '這是 WordPress 網站「' . wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ) . '」的 YS MCP 伺服器，目前連線的代理是「' . YSRequestContext::agent_name() . '」。'
-				. '開始前先讀 site-overview 指引（prompts、resources 或工具 ys-mcp__guide-get 都可以）。'
-				. YSGuideRepository::starter_instructions( YSRequestContext::grants() )
-				. '只能使用 tools/list 列出的工具；需要核准的工具第一次呼叫會回傳核准單號，等管理員核准後用相同參數加上 _ys_approval_id 重送。'
-				. '破壞性操作執行前先向使用者確認。'
-				. self::backup_instructions()
+			'instructions'    => YSI18n::ai_sentences(
+				[
+					sprintf( YSI18n::ai( '這是 WordPress 網站「%1$s」的 YS MCP 伺服器，目前連線的代理是「%2$s」。' ), wp_specialchars_decode( (string) get_bloginfo( 'name' ), ENT_QUOTES ), YSRequestContext::agent_name() ),
+					YSI18n::ai( '開始前先讀 site-overview 指引（prompts、resources 或工具 ys-mcp__guide-get 都可以）。' ),
+					YSGuideRepository::starter_instructions( YSRequestContext::grants() ),
+					YSI18n::ai( '只能使用 tools/list 列出的工具；需要核准的工具第一次呼叫會回傳核准單號，等管理員核准後用相同參數加上 _ys_approval_id 重送。' ),
+					YSI18n::ai( '破壞性操作執行前先向使用者確認。' ),
+					self::backup_instructions(),
+					// 1.8.0：工具執行時的訊息只有中文，非中文網站請 AI 用使用者的語言轉述。
+					'zh' === YSI18n::ai_language() ? '' : YSI18n::ai( '工具執行時的訊息可能是繁體中文，請一律用使用者的語言回覆。' ),
+				]
+			)
 				. self::modules_instructions()
 				. self::skills_instructions(),
 		];
@@ -132,8 +139,11 @@ final class YSMcpServer {
 			if ( ! \YangSheep\MCP\Tools\UpdraftPlus\YSUpdraftEnv::active() ) {
 				return '';
 			}
-			return '做大量或破壞性修改前，可以先叫 ' . \YangSheep\MCP\Tools\YSAbilityPolicy::tool_name( 'ys-mcp/updraftplus-backup-db' ) . ' 用 UpdraftPlus 備份資料庫（要有授權，預設要核准），用 '
-				. \YangSheep\MCP\Tools\YSAbilityPolicy::tool_name( 'ys-mcp/updraftplus-job-status' ) . ' 查到完成再開始改。';
+			return sprintf(
+				YSI18n::ai( '做大量或破壞性修改前，可以先叫 %1$s 用 UpdraftPlus 備份資料庫（要有授權，預設要核准），用 %2$s 查到完成再開始改。' ),
+				\YangSheep\MCP\Tools\YSAbilityPolicy::tool_name( 'ys-mcp/updraftplus-backup-db' ),
+				\YangSheep\MCP\Tools\YSAbilityPolicy::tool_name( 'ys-mcp/updraftplus-job-status' )
+			);
 		} catch ( \Throwable $e ) {
 			return '';
 		}

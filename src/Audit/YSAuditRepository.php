@@ -10,6 +10,7 @@
 
 namespace YangSheep\MCP\Audit;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Database\YSTableMaker;
 use YangSheep\MCP\Security\YSErrorSanitizer;
 use YangSheep\MCP\Security\YSSecretMasker;
@@ -30,6 +31,20 @@ final class YSAuditRepository {
 		self::RESULT_PENDING => '待核准',
 		self::RESULT_ERROR   => '錯誤',
 	];
+
+	/**
+	 * 1.8.0：結果的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function result_labels(): array {
+		return [
+			self::RESULT_SUCCESS => __( '成功', 'ys-mcp' ),
+			self::RESULT_DENIED  => YSAdminUi::pick( __( '拒絕|結果', 'ys-mcp' ) ),
+			self::RESULT_PENDING => __( '待核准', 'ys-mcp' ),
+			self::RESULT_ERROR   => __( '錯誤', 'ys-mcp' ),
+		];
+	}
 
 	/** 輸入摘要最長幾個字元。 */
 	private const SUMMARY_MAX = 2000;

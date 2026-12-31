@@ -202,6 +202,29 @@ final class YSModuleRegistrations {
 		'css_missing'          => '提醒：宣告的樣式類別在模組的 .css 檔裡找不到（註冊照收）',
 	];
 
+	/**
+	 * 1.8.0：註冊問題的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function error_labels(): array {
+		return [
+			'owner_unknown'        => __( '看不出是誰在註冊', 'ys-mcp' ),
+			'builtin'              => __( '內建產品不走註冊點', 'ys-mcp' ),
+			'slug_mismatch'        => __( '代稱不是自己的', 'ys-mcp' ),
+			'duplicate'            => __( '重複註冊', 'ys-mcp' ),
+			'contract_missing'     => __( '沒寫契約版本', 'ys-mcp' ),
+			'contract_unsupported' => __( '契約版本不支援', 'ys-mcp' ),
+			'unknown_key'          => __( '不認得的鍵', 'ys-mcp' ),
+			'exception'            => __( '模組的註冊程式執行時出錯', 'ys-mcp' ),
+			'late'                 => __( '收集結束後才註冊', 'ys-mcp' ),
+			'slug_collision'       => __( '代稱跟站上別的外掛、mu-plugin 或佈景撞名', 'ys-mcp' ),
+			'inactive_copy'        => __( '提醒：站上有同一外掛的停用副本（註冊照收）', 'ys-mcp' ),
+			'truncated'            => __( '提醒：文字超過上限，只收前段（註冊照收）', 'ys-mcp' ),
+			'css_missing'          => __( '提醒：宣告的樣式類別在模組的 .css 檔裡找不到（註冊照收）', 'ys-mcp' ),
+		];
+	}
+
 	/** 只是提醒、不算註冊問題的代碼（後台「註冊問題」的數字不算它們；last030 停用副本、0.3.0-beta.2 文字截斷、0.3.0-beta.4 樣式類別找不到 CSS）。 */
 	public const NOTICE_CODES = [ 'inactive_copy', 'truncated', 'css_missing' ];
 
@@ -253,7 +276,7 @@ final class YSModuleRegistrations {
 			static function ( string $file, int $line, string $slug, array $args ): bool {
 				if ( ! self::$collecting ) {
 					$owner = YSModuleOwnership::owner_of_file( $file );
-					self::error( null !== $owner ? $owner['slug'] : self::safe_slug( $slug ), 'late', 'YS MCP 收集註冊之後才呼叫 module()（請在 ys_mcp_register 的回呼裡直接呼叫）', YSModuleOwnership::relative( $file ) );
+					self::error( null !== $owner ? $owner['slug'] : self::safe_slug( $slug ), 'late', __( 'YS MCP 收集註冊之後才呼叫 module()（請在 ys_mcp_register 的回呼裡直接呼叫）', 'ys-mcp' ), YSModuleOwnership::relative( $file ) );
 					return false;
 				}
 				return self::receive( $file, $line, $slug, $args );
@@ -279,7 +302,7 @@ final class YSModuleRegistrations {
 							$file  = self::callback_file( $function );
 							$owner = '' !== $file ? YSModuleOwnership::owner_of_file( $file ) : null;
 							// 訊息先換掉主機絕對路徑再截長度（sec030；error() 也會再換一次）。
-							self::error( null !== $owner ? $owner['slug'] : '', 'exception', get_class( $e ) . '：' . mb_substr( YSModuleOwnership::scrub_paths( wp_strip_all_tags( $e->getMessage() ) ), 0, 300 ), '' !== $file ? YSModuleOwnership::relative( $file ) : '' );
+							self::error( null !== $owner ? $owner['slug'] : '', 'exception', sprintf( /* translators: 1: 錯誤類型 2: 錯誤訊息 */ __( '%1$s：%2$s', 'ys-mcp' ), get_class( $e ), mb_substr( YSModuleOwnership::scrub_paths( wp_strip_all_tags( $e->getMessage() ) ), 0, 300 ) ), '' !== $file ? YSModuleOwnership::relative( $file ) : '' );
 						}
 					}
 				}
@@ -451,7 +474,7 @@ final class YSModuleRegistrations {
 			$result['rejected'][] = [
 				'section' => 'module',
 				'item'    => '*',
-				'reason'  => '驗證時發生例外（' . get_class( $e ) . '），整個註冊不採用',
+				'reason'  => sprintf( /* translators: %s: 錯誤類型 */ __( '驗證時發生例外（%s），整個註冊不採用', 'ys-mcp' ), get_class( $e ) ),
 			];
 		} finally {
 			unset( self::$validating[ $slug ] );
@@ -956,40 +979,40 @@ final class YSModuleRegistrations {
 		$owner  = YSModuleOwnership::owner_of_file( $file );
 		$source = YSModuleOwnership::relative( $file ) . ( $line > 0 ? ':' . $line : '' );
 		if ( null === $owner ) {
-			self::error( self::safe_slug( $given ), 'owner_unknown', '呼叫位置不在外掛、mu-plugins 或目前佈景（子主題）裡，看不出是誰在註冊', $source );
+			self::error( self::safe_slug( $given ), 'owner_unknown', __( '呼叫位置不在外掛、mu-plugins 或目前佈景（子主題）裡，看不出是誰在註冊', 'ys-mcp' ), $source );
 			return false;
 		}
 		$who = $owner['slug'];
 		if ( self::is_builtin( $who ) ) {
-			self::error( $who, 'builtin', 'YS CART、YS MENU、YS CACHE、YS MCP、Hub 等內建產品有自己的工具包，不走註冊點', $source );
+			self::error( $who, 'builtin', __( 'YS CART、YS MENU、YS CACHE、YS MCP、Hub 等內建產品有自己的工具包，不走註冊點', 'ys-mcp' ), $source );
 			return false;
 		}
 		if ( $given !== $who ) {
-			self::error( $who, 'slug_mismatch', '代稱「' . self::safe_slug( $given ) . '」不是呼叫位置的「' . $who . '」（只能註冊自己）', $source );
+			self::error( $who, 'slug_mismatch', sprintf( /* translators: 1: 寫的代稱 2: 呼叫位置的代稱 */ __( '代稱「%1$s」不是呼叫位置的「%2$s」（只能註冊自己）', 'ys-mcp' ), self::safe_slug( $given ), $who ), $source );
 			return false;
 		}
 		// 代稱撞名（sec030）：站上有同代稱但身分不同的外掛資料夾、單檔外掛、mu-plugin 或佈景 → 分不清是誰，整筆拒收。
 		$others = array_values( array_diff( YSModuleOwnership::identities_of( $who ), [ $owner['id'] ] ) );
 		if ( [] !== $others ) {
-			self::error( $who, 'slug_collision', '代稱「' . $who . '」同時是 ' . implode( '、', array_merge( [ $owner['id'] ], $others ) ) . '（站上有同名的外掛、mu-plugin 或佈景），分不清是誰在註冊；請改資料夾或檔名讓代稱不重複', $source );
+			self::error( $who, 'slug_collision', sprintf( /* translators: 1: 代稱 2: 身分清單 */ __( '代稱「%1$s」同時是 %2$s（站上有同名的外掛、mu-plugin 或佈景），分不清是誰在註冊；請改資料夾或檔名讓代稱不重複', 'ys-mcp' ), $who, implode( __( '、', 'ys-mcp' ), array_merge( [ $owner['id'] ], $others ) ) ), $source );
 			return false;
 		}
 		if ( isset( self::$calls[ $who ] ) ) {
-			self::error( $who, 'duplicate', '同一個模組註冊了兩次，只收第一次', $source );
+			self::error( $who, 'duplicate', __( '同一個模組註冊了兩次，只收第一次', 'ys-mcp' ), $source );
 			return false;
 		}
 		$contract = $args['contract'] ?? null;
 		if ( ! is_int( $contract ) ) {
-			self::error( $who, 'contract_missing', 'contract 要寫整數（目前支援 ' . self::CONTRACT . '）', $source );
+			self::error( $who, 'contract_missing', sprintf( /* translators: %s: 契約版本 */ __( 'contract 要寫整數（目前支援 %s）', 'ys-mcp' ), self::CONTRACT ), $source );
 			return false;
 		}
 		if ( $contract < 1 || $contract > self::CONTRACT ) {
-			self::error( $who, 'contract_unsupported', '契約版本 ' . $contract . ' 不支援（這版 YS MCP 支援到 ' . self::CONTRACT . '）', $source );
+			self::error( $who, 'contract_unsupported', sprintf( /* translators: 1: 寫的版本 2: 支援到的版本 */ __( '契約版本 %1$s 不支援（這版 YS MCP 支援到 %2$s）', 'ys-mcp' ), $contract, self::CONTRACT ), $source );
 			return false;
 		}
 		foreach ( array_keys( $args ) as $key ) {
 			if ( ! in_array( $key, self::KEYS, true ) ) {
-				self::error( $who, 'unknown_key', '不認得的鍵「' . mb_substr( (string) $key, 0, 40 ) . '」（沒有採用）', $source );
+				self::error( $who, 'unknown_key', sprintf( /* translators: %s: 鍵 */ __( '不認得的鍵「%s」（沒有採用）', 'ys-mcp' ), mb_substr( (string) $key, 0, 40 ) ), $source );
 			}
 		}
 		[ $main, $head ]     = self::main_file( $owner, $file );
@@ -1103,7 +1126,7 @@ final class YSModuleRegistrations {
 			$hit = array_intersect( self::table_names( (string) $name ), $result['closed_tables'] );
 			if ( [] !== $hit ) {
 				unset( $tables[ $name ] );
-				$reject( 'tables', (string) reset( $hit ), '也列在 closed_tables（永不開放的表），以不開放為準' );
+				$reject( 'tables', (string) reset( $hit ), __( '也列在 closed_tables（永不開放的表），以不開放為準', 'ys-mcp' ) );
 			}
 		}
 		$result['tables']         = self::check_tables( $tables, $product, $own, $reject, $cut );
@@ -1228,7 +1251,7 @@ final class YSModuleRegistrations {
 				continue;
 			}
 			foreach ( $tokens as $token ) {
-				$add( (string) $token, $plugin . '（產品型外掛）' );
+				$add( (string) $token, sprintf( /* translators: %s: 外掛代稱 */ __( '%s（產品型外掛）', 'ys-mcp' ), $plugin ) );
 			}
 		}
 		foreach ( $plugins as $basename => $data ) {
@@ -1248,15 +1271,15 @@ final class YSModuleRegistrations {
 				continue;
 			}
 			foreach ( (array) ( $row['tokens'] ?? [] ) as $token ) {
-				$add( (string) $token, (string) ( $row['label'] ?? $other_id ) . '（主檔的識別字）' );
+				$add( (string) $token, sprintf( /* translators: %s: 外掛 */ __( '%s（主檔的識別字）', 'ys-mcp' ), (string) ( $row['label'] ?? $other_id ) ) );
 			}
 		}
 		foreach ( YSModuleCoreNames::THIRD_PARTY as $token ) {
-			$add( $token, '常見第三方外掛', 2 );
+			$add( $token, __( '常見第三方外掛', 'ys-mcp' ), 2 );
 		}
 		foreach ( array_unique( [ (string) get_stylesheet(), (string) get_template() ] ) as $theme ) {
 			if ( '' !== $theme && YSModuleOwnership::identity( 'theme', 'theme-' . $theme, '' ) !== $id ) {
-				$add( $theme, '佈景 ' . $theme );
+				$add( $theme, sprintf( /* translators: %s: 佈景代稱 */ __( '佈景 %s', 'ys-mcp' ), $theme ) );
 			}
 		}
 		foreach ( YSModuleDetector::modules() as $other => $info ) {
@@ -1273,10 +1296,10 @@ final class YSModuleRegistrations {
 			if ( $other === $slug ) {
 				continue;
 			}
-			$add( 0 === strpos( (string) $other, 'theme-' ) ? substr( (string) $other, 6 ) : (string) $other, $other . '（註冊）' );
+			$add( 0 === strpos( (string) $other, 'theme-' ) ? substr( (string) $other, 6 ) : (string) $other, sprintf( /* translators: %s: 模組代稱 */ __( '%s（註冊）', 'ys-mcp' ), $other ) );
 			foreach ( is_array( $call['args']['prefixes'] ?? null ) ? $call['args']['prefixes'] : [] as $raw ) {
 				if ( is_string( $raw ) ) {
-					$add( $raw, $other . '（註冊）' );
+					$add( $raw, sprintf( /* translators: %s: 模組代稱 */ __( '%s（註冊）', 'ys-mcp' ), $other ) );
 				}
 			}
 		}
@@ -1319,7 +1342,7 @@ final class YSModuleRegistrations {
 				self::error(
 					(string) $call['slug'],
 					'inactive_copy',
-					'停用中的外掛 ' . $name . ' 跟這個模組的主檔識別字與 Text Domain 完全相同（看起來是舊版或備份的副本），它的識別字沒有當成別人的；不用了請刪掉，啟用它之前也要先停用其中一個',
+					sprintf( /* translators: %s: 外掛代稱 */ __( '停用中的外掛 %s 跟這個模組的主檔識別字與 Text Domain 完全相同（看起來是舊版或備份的副本），它的識別字沒有當成別人的；不用了請刪掉，啟用它之前也要先停用其中一個', 'ys-mcp' ), $name ),
 					(string) $call['source'],
 					true
 				);
@@ -1365,17 +1388,17 @@ final class YSModuleRegistrations {
 		}
 		$declared = $call['args']['prefixes'] ?? [];
 		if ( ! is_array( $declared ) ) {
-			$reject( 'prefixes', '*', '要是字串陣列，沒有採用' );
+			$reject( 'prefixes', '*', __( '要是字串陣列，沒有採用', 'ys-mcp' ) );
 			$declared = [];
 		}
 		$count = 0;
 		foreach ( $declared as $raw ) {
 			if ( ! is_string( $raw ) ) {
-				$reject( 'prefixes', is_scalar( $raw ) ? (string) $raw : gettype( $raw ), '要是字串' );
+				$reject( 'prefixes', is_scalar( $raw ) ? (string) $raw : gettype( $raw ), __( '要是字串', 'ys-mcp' ) );
 				continue;
 			}
 			if ( ++$count > self::LIMITS['prefixes'] ) {
-				$reject( 'prefixes', $raw, '超過 ' . self::LIMITS['prefixes'] . ' 個，沒有採用' );
+				$reject( 'prefixes', $raw, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['prefixes'] ) );
 				continue;
 			}
 			$cands[] = [ $raw, false ];
@@ -1394,7 +1417,7 @@ final class YSModuleRegistrations {
 			$seen[ $key ] = true;
 			$why = self::prefix_problem( $token, $foreign );
 			if ( '' !== $why ) {
-				$reject( 'prefixes', $item, ( $identity ? '身分前綴' : '前綴' ) . $why );
+				$reject( 'prefixes', $item, sprintf( $identity ? /* translators: %s: 原因 */ __( '身分前綴%s', 'ys-mcp' ) : /* translators: %s: 原因 */ __( '前綴%s', 'ys-mcp' ), $why ) );
 				continue;
 			}
 			// 宣告的前綴（不是代稱、Text Domain）要是模組原始碼自己定義的識別字（sec030）：define 的常數、類別、函式名稱
@@ -1404,7 +1427,7 @@ final class YSModuleRegistrations {
 					$mine = array_fill_keys( YSModuleRegistry::identifiers_of( (string) $call['slug'], (string) $call['dir'], (string) $call['file'] ), true );
 				}
 				if ( ! isset( $mine[ $token ] ) ) {
-					$reject( 'prefixes', $item, '前綴不是這個模組原始碼自己定義的識別字（define 的常數、類別、函式名稱，取前 1～' . YSModuleSource::IDENTIFIER_SEGMENTS . ' 段；例：YS_PB_VERSION → ys_pb）' );
+					$reject( 'prefixes', $item, sprintf( /* translators: %s: 段數 */ __( '前綴不是這個模組原始碼自己定義的識別字（define 的常數、類別、函式名稱，取前 1～%s 段；例：YS_PB_VERSION → ys_pb）', 'ys-mcp' ), YSModuleSource::IDENTIFIER_SEGMENTS ) );
 					continue;
 				}
 			}
@@ -1421,22 +1444,22 @@ final class YSModuleRegistrations {
 	 */
 	private static function prefix_problem( string $token, array $foreign ): string {
 		if ( strlen( $token ) < self::MIN_PREFIX || strlen( $token ) > 64 || ! preg_match( '/^[a-z][a-z0-9_]*$/', $token ) ) {
-			return '要 ' . self::MIN_PREFIX . '～64 字、小寫英數與底線、字母開頭';
+			return sprintf( /* translators: %s: 最少幾個字 */ __( '要 %s～64 字、小寫英數與底線、字母開頭', 'ys-mcp' ), self::MIN_PREFIX );
 		}
 		if ( YSModuleSource::is_stop( $token ) || 'yangsheep' === $token ) {
-			return '太廣（通用字或別的產品的名稱）';
+			return __( '太廣（通用字或別的產品的名稱）', 'ys-mcp' );
 		}
 		if ( YSOptionGuard::is_write_blocked( $token . '_x', true ) ) {
-			return '在 YS MCP 保護清單裡（核心、金流物流、YS MCP／Hub／YS CART／YS MENU…），註冊也解不開';
+			return __( '在 YS MCP 保護清單裡（核心、金流物流、YS MCP／Hub／YS CART／YS MENU…），註冊也解不開', 'ys-mcp' );
 		}
 		$core = YSModuleCoreNames::prefix_problem( $token );
 		if ( '' !== $core ) {
-			return $core . '，註冊也解不開';
+			return sprintf( /* translators: %s: 原因 */ __( '%s，註冊也解不開', 'ys-mcp' ), $core );
 		}
 		foreach ( $foreign as $other => $label ) {
 			$other = (string) $other;
 			if ( $token === $other || 0 === strpos( $token, $other . '_' ) ) {
-				return '跟「' . $label . '」的識別字 ' . $other . ' 重疊';
+				return sprintf( /* translators: 1: 外掛或模組 2: 識別字 */ __( '跟「%1$s」的識別字 %2$s 重疊', 'ys-mcp' ), $label, $other );
 			}
 		}
 		return '';
@@ -1453,7 +1476,7 @@ final class YSModuleRegistrations {
 		$name = strtolower( $name );
 		$own  = YSModuleSource::owns_name( $name, $prefixes );
 		if ( 0 === $own ) {
-			return [] === $prefixes ? '這個模組沒有可用的前綴（見 prefixes 的拒收原因）' : '不是這個模組的前綴（' . implode( '、', array_map( static fn( $p ) => $p . '_', $prefixes ) ) . '）開頭';
+			return [] === $prefixes ? __( '這個模組沒有可用的前綴（見 prefixes 的拒收原因）', 'ys-mcp' ) : sprintf( /* translators: %s: 前綴清單 */ __( '不是這個模組的前綴（%s）開頭', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_map( static fn( $p ) => $p . '_', $prefixes ) ) );
 		}
 		$best = 0;
 		$who  = '';
@@ -1464,7 +1487,7 @@ final class YSModuleRegistrations {
 				$who  = $label;
 			}
 		}
-		return $best >= $own ? '名稱也符合「' . $who . '」的識別字，歸屬不明確' : '';
+		return $best >= $own ? sprintf( /* translators: %s: 外掛或模組 */ __( '名稱也符合「%s」的識別字，歸屬不明確', 'ys-mcp' ), $who ) : '';
 	}
 
 	/**
@@ -1477,36 +1500,36 @@ final class YSModuleRegistrations {
 	 */
 	private static function check_post_types( string $id, $raw, callable $reject ): array {
 		if ( ! is_array( $raw ) ) {
-			$reject( 'post_types', '*', '要是文章類型名稱的陣列，沒有採用' );
+			$reject( 'post_types', '*', __( '要是文章類型名稱的陣列，沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$out = [];
 		foreach ( array_values( $raw ) as $i => $type ) {
 			$item = is_scalar( $type ) ? (string) $type : gettype( $type );
 			if ( ! is_string( $type ) || ! preg_match( '/^[a-z0-9_\-]{1,20}$/', $type ) ) {
-				$reject( 'post_types', '' !== $item ? $item : '#' . $i, '要是文章類型名稱（小寫英數、底線、連字號，1～20 字）' );
+				$reject( 'post_types', '' !== $item ? $item : '#' . $i, __( '要是文章類型名稱（小寫英數、底線、連字號，1～20 字）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( count( $out ) >= self::LIMITS['post_types'] ) {
-				$reject( 'post_types', $type, '超過 ' . self::LIMITS['post_types'] . ' 個，沒有採用' );
+				$reject( 'post_types', $type, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['post_types'] ) );
 				continue;
 			}
 			$object = get_post_type_object( $type );
 			if ( ! $object instanceof \WP_Post_Type ) {
-				$reject( 'post_types', $type, '沒有註冊這個文章類型' );
+				$reject( 'post_types', $type, __( '沒有註冊這個文章類型', 'ys-mcp' ) );
 				continue;
 			}
 			if ( YSPostTools::is_transaction_type( $type ) ) {
-				$reject( 'post_types', $type, '交易類型（訂單、優惠券、訂閱或 YS CART），註冊也解不開' );
+				$reject( 'post_types', $type, __( '交易類型（訂單、優惠券、訂閱或 YS CART），註冊也解不開', 'ys-mcp' ) );
 				continue;
 			}
 			$owner = YSModuleOwnership::post_type_owner( $type );
 			if ( null === $owner || $owner['id'] !== $id ) {
-				$reject( 'post_types', $type, null === $owner ? '看不出是誰註冊的（要在 init 用 register_post_type 註冊）' : '是「' . $owner['id'] . '」註冊的，不是這個模組的' );
+				$reject( 'post_types', $type, null === $owner ? __( '看不出是誰註冊的（要在 init 用 register_post_type 註冊）', 'ys-mcp' ) : sprintf( /* translators: %s: 外掛或佈景的識別 */ __( '是「%s」註冊的，不是這個模組的', 'ys-mcp' ), $owner['id'] ) );
 				continue;
 			}
 			if ( $object->public || $object->publicly_queryable ) {
-				$reject( 'post_types', $type, '公開的類型本來就開放給文章工具，不用宣告' );
+				$reject( 'post_types', $type, __( '公開的類型本來就開放給文章工具，不用宣告', 'ys-mcp' ) );
 				continue;
 			}
 			$out[ $type ] = $type;
@@ -1530,7 +1553,7 @@ final class YSModuleRegistrations {
 	private static function check_models( string $slug, string $id, string $name, $raw, callable $own, callable $reject, ?callable $cut = null ): array {
 		$cut = $cut ?? static function (): void {};
 		if ( ! is_array( $raw ) ) {
-			$reject( 'content_models', '*', '要是陣列：模型代稱 => 宣告，沒有採用' );
+			$reject( 'content_models', '*', __( '要是陣列：模型代稱 => 宣告，沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$earlier = [];
@@ -1546,46 +1569,46 @@ final class YSModuleRegistrations {
 		foreach ( $raw as $model => $decl ) {
 			$model = (string) $model;
 			if ( ! preg_match( '/^[a-z0-9][a-z0-9_\-]{0,39}$/', $model ) ) {
-				$reject( 'content_models', $model, '模型代稱只收小寫英數、底線與連字號（1～40 字）' );
+				$reject( 'content_models', $model, __( '模型代稱只收小寫英數、底線與連字號（1～40 字）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( ! is_array( $decl ) ) {
-				$reject( 'content_models', $model, '宣告要是陣列' );
+				$reject( 'content_models', $model, __( '宣告要是陣列', 'ys-mcp' ) );
 				continue;
 			}
 			if ( count( $out ) >= self::LIMITS['content_models'] ) {
-				$reject( 'content_models', $model, '超過 ' . self::LIMITS['content_models'] . ' 個，沒有採用' );
+				$reject( 'content_models', $model, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['content_models'] ) );
 				continue;
 			}
 			if ( isset( $earlier[ $model ] ) ) {
-				$reject( 'content_models', $model, '模型代稱已經由「' . $earlier[ $model ] . '」註冊' );
+				$reject( 'content_models', $model, sprintf( /* translators: %s: 模組代稱 */ __( '模型代稱已經由「%s」註冊', 'ys-mcp' ), $earlier[ $model ] ) );
 				continue;
 			}
 			$meta = is_string( $decl['meta_key'] ?? null ) ? trim( (string) $decl['meta_key'] ) : '';
 			if ( '' === $meta ) {
-				$reject( 'content_models', $model, '要寫 meta_key' );
+				$reject( 'content_models', $model, __( '要寫 meta_key', 'ys-mcp' ) );
 				continue;
 			}
 			$why = $own( ltrim( $meta, '_' ) );
 			if ( '' !== $why ) {
-				$reject( 'content_models', $model, 'meta_key「' . mb_substr( $meta, 0, 80 ) . '」' . $why );
+				$reject( 'content_models', $model, sprintf( /* translators: 1: 鍵 2: 原因 */ __( 'meta_key「%1$s」%2$s', 'ys-mcp' ), mb_substr( $meta, 0, 80 ), $why ) );
 				continue;
 			}
 			$types = [];
 			foreach ( (array) ( $decl['post_types'] ?? [] ) as $type ) {
 				if ( ! is_string( $type ) || '' === $type ) {
-					$reject( 'content_models', $model . '.?', '文章類型要是字串' );
+					$reject( 'content_models', $model . '.?', __( '文章類型要是字串', 'ys-mcp' ) );
 					continue;
 				}
 				$owner = YSModuleOwnership::post_type_owner( $type );
 				if ( in_array( $type, [ 'post', 'page' ], true ) || ( null !== $owner && $owner['id'] === $id ) ) {
 					$types[ $type ] = $type;
 				} else {
-					$reject( 'content_models', $model . '.' . mb_substr( $type, 0, 40 ), null === $owner ? '只能用自己註冊的文章類型或 post、page（看不出這個類型是誰註冊的）' : '只能用自己註冊的文章類型或 post、page（這是「' . $owner['id'] . '」的）' );
+					$reject( 'content_models', $model . '.' . mb_substr( $type, 0, 40 ), null === $owner ? __( '只能用自己註冊的文章類型或 post、page（看不出這個類型是誰註冊的）', 'ys-mcp' ) : sprintf( /* translators: %s: 外掛或佈景的識別 */ __( '只能用自己註冊的文章類型或 post、page（這是「%s」的）', 'ys-mcp' ), $owner['id'] ) );
 				}
 			}
 			if ( [] === $types ) {
-				$reject( 'content_models', $model, '沒有可以用的文章類型' );
+				$reject( 'content_models', $model, __( '沒有可以用的文章類型', 'ys-mcp' ) );
 				continue;
 			}
 			$decl['post_types'] = array_values( $types );
@@ -1621,22 +1644,22 @@ final class YSModuleRegistrations {
 	private static function check_options( $raw, string $product, callable $own, callable $reject, ?callable $cut = null ): array {
 		$cut = $cut ?? static function (): void {};
 		if ( ! is_array( $raw ) ) {
-			$reject( 'options', '*', '要是陣列：option 名稱 => 宣告（writable、schema、description），沒有採用' );
+			$reject( 'options', '*', __( '要是陣列：option 名稱 => 宣告（writable、schema、description），沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$out = [];
 		foreach ( $raw as $name => $decl ) {
 			$name = (string) $name;
 			if ( ! preg_match( '/^[A-Za-z0-9_\-\.:]{1,191}$/', $name ) ) {
-				$reject( 'options', $name, 'option 名稱格式不對' );
+				$reject( 'options', $name, __( 'option 名稱格式不對', 'ys-mcp' ) );
 				continue;
 			}
 			if ( ! is_array( $decl ) ) {
-				$reject( 'options', $name, '宣告要是陣列（writable、schema、description）' );
+				$reject( 'options', $name, __( '宣告要是陣列（writable、schema、description）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( count( $out ) >= self::LIMITS['options'] ) {
-				$reject( 'options', $name, '超過 ' . self::LIMITS['options'] . ' 個，沒有採用' );
+				$reject( 'options', $name, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['options'] ) );
 				continue;
 			}
 			$why = $own( $name );
@@ -1645,11 +1668,11 @@ final class YSModuleRegistrations {
 				continue;
 			}
 			if ( YSOptionGuard::is_write_blocked( $name, true ) ) {
-				$reject( 'options', $name, '在 YS MCP 保護清單裡（核心、金流物流、YS MCP／Hub／YS CART／YS MENU…），註冊也解不開' );
+				$reject( 'options', $name, __( '在 YS MCP 保護清單裡（核心、金流物流、YS MCP／Hub／YS CART／YS MENU…），註冊也解不開', 'ys-mcp' ) );
 				continue;
 			}
 			if ( YSModuleCoreNames::is_core_option( $name ) ) {
-				$reject( 'options', $name, 'WordPress 核心的 option，註冊也解不開' );
+				$reject( 'options', $name, __( 'WordPress 核心的 option，註冊也解不開', 'ys-mcp' ) );
 				continue;
 			}
 			$schema = null;
@@ -1657,30 +1680,30 @@ final class YSModuleRegistrations {
 				if ( is_array( $decl['schema'] ) && 'object' === ( $decl['schema']['type'] ?? null ) && is_array( $decl['schema']['properties'] ?? null ) && [] !== $decl['schema']['properties'] ) {
 					$schema = $decl['schema'];
 				} else {
-					$reject( 'options', $name, 'schema 要是 type=object、properties 列出鍵的 JSON Schema（沒有採用）' );
+					$reject( 'options', $name, __( 'schema 要是 type=object、properties 列出鍵的 JSON Schema（沒有採用）', 'ys-mcp' ) );
 				}
 			}
 			$writable = true === ( $decl['writable'] ?? false );
 			$reason   = '';
 			if ( $writable && '' !== $product ) {
 				$writable = false;
-				$reason   = '產品型外掛的設定一律不能用 MCP 修改';
+				$reason   = __( '產品型外掛的設定一律不能用 MCP 修改', 'ys-mcp' );
 			} elseif ( $writable && ( YSSecretMasker::is_secret_option( $name ) || YSSecretMasker::is_secret_name( $name ) ) ) {
 				$writable = false;
-				$reason   = '名稱像密碼、金鑰或 token';
+				$reason   = __( '名稱像密碼、金鑰或 token', 'ys-mcp' );
 			} elseif ( $writable && null === $schema ) {
 				$writable = false;
-				$reason   = '可改的設定要附 schema（type=object，properties 列出可以改的鍵）';
+				$reason   = __( '可改的設定要附 schema（type=object，properties 列出可以改的鍵）', 'ys-mcp' );
 			}
 			if ( '' !== $reason ) {
-				$reject( 'options', $name, $reason . '，降為唯讀' );
+				$reject( 'options', $name, sprintf( /* translators: %s: 原因 */ __( '%s，降為唯讀', 'ys-mcp' ), $reason ) );
 			}
 			$cut( 'options.' . $name . '.description', $decl['description'] ?? '', 500 );
 			$out[ $name ] = [
 				'writable'    => $writable,
 				'schema'      => $schema,
 				'description' => self::text( $decl['description'] ?? '', 500 ),
-				'reason'      => $writable ? '' : ( '' !== $reason ? $reason : '模組宣告為唯讀' ),
+				'reason'      => $writable ? '' : ( '' !== $reason ? $reason : __( '模組宣告為唯讀', 'ys-mcp' ) ),
 			];
 		}
 		return $out;
@@ -1700,7 +1723,7 @@ final class YSModuleRegistrations {
 		global $wpdb;
 		$cut = $cut ?? static function (): void {};
 		if ( ! is_array( $raw ) ) {
-			$reject( 'tables', '*', '要是陣列：資料表名（不含資料表前綴）=> 宣告（columns、pii、description），沒有採用' );
+			$reject( 'tables', '*', __( '要是陣列：資料表名（不含資料表前綴）=> 宣告（columns、pii、description），沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$prefix = strtolower( $wpdb->prefix );
@@ -1710,27 +1733,27 @@ final class YSModuleRegistrations {
 			$name = strtolower( (string) $name );
 			$bare = '' !== $prefix && 0 === strpos( $name, $prefix ) && strlen( $name ) > strlen( $prefix ) ? substr( $name, strlen( $prefix ) ) : $name;
 			if ( ! preg_match( '/^[a-z0-9_]{1,64}$/', $bare ) ) {
-				$reject( 'tables', $name, '資料表名只收小寫英數與底線' );
+				$reject( 'tables', $name, __( '資料表名只收小寫英數與底線', 'ys-mcp' ) );
 				continue;
 			}
 			if ( ! is_array( $decl ) ) {
-				$reject( 'tables', $bare, '宣告要是陣列（columns、pii、description）' );
+				$reject( 'tables', $bare, __( '宣告要是陣列（columns、pii、description）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( '' !== $product ) {
-				$reject( 'tables', $bare, '產品型外掛的資料表不開放查詢（跟設定、REST 寫入一致）' );
+				$reject( 'tables', $bare, __( '產品型外掛的資料表不開放查詢（跟設定、REST 寫入一致）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( count( $out ) >= self::LIMITS['tables'] ) {
-				$reject( 'tables', $bare, '超過 ' . self::LIMITS['tables'] . ' 個，沒有採用' );
+				$reject( 'tables', $bare, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['tables'] ) );
 				continue;
 			}
 			if ( in_array( $bare, $core, true ) || ( is_multisite() && preg_match( '/^\d+_/', $bare ) ) ) {
-				$reject( 'tables', $bare, 'WordPress 核心資料表，註冊也解不開' );
+				$reject( 'tables', $bare, __( 'WordPress 核心資料表，註冊也解不開', 'ys-mcp' ) );
 				continue;
 			}
 			if ( 0 === strpos( $bare, 'ys_mcp_' ) ) {
-				$reject( 'tables', $bare, 'YS MCP 自己的資料表，註冊也解不開' );
+				$reject( 'tables', $bare, __( 'YS MCP 自己的資料表，註冊也解不開', 'ys-mcp' ) );
 				continue;
 			}
 			$why = $own( $bare );
@@ -1741,7 +1764,7 @@ final class YSModuleRegistrations {
 			$full = $wpdb->prefix . $bare;
 			// lower_case_table_names=1＋前綴有大寫時 SHOW TABLES 回小寫：比對不分大小寫，鍵仍用前綴＋表名（tail030）。
 			if ( ! YSModuleTableQuery::safe_identifier( $full ) || ! YSTableMaker::same_table_name( (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $full ) ) ), $full ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-				$reject( 'tables', $bare, '資料表不存在' );
+				$reject( 'tables', $bare, __( '資料表不存在', 'ys-mcp' ) );
 				continue;
 			}
 			$actual = array_map( 'strval', (array) $wpdb->get_col( 'SHOW COLUMNS FROM `' . $full . '`' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名已驗過格式而且存在。
@@ -1752,13 +1775,13 @@ final class YSModuleRegistrations {
 					if ( is_string( $column ) && in_array( $column, $actual, true ) ) {
 						$columns[ $column ] = $column;
 					} else {
-						$reject( 'tables', $bare . '.' . ( is_scalar( $column ) ? mb_substr( (string) $column, 0, 64 ) : '?' ), '欄位不存在（白名單只收真的欄位）' );
+						$reject( 'tables', $bare . '.' . ( is_scalar( $column ) ? mb_substr( (string) $column, 0, 64 ) : '?' ), __( '欄位不存在（白名單只收真的欄位）', 'ys-mcp' ) );
 					}
 				}
 				// 照資料表的欄位順序。
 				$columns = array_values( array_intersect( $actual, $columns ) );
 				if ( [] === $columns ) {
-					$reject( 'tables', $bare, '欄位白名單沒有任何存在的欄位，整張表不採用' );
+					$reject( 'tables', $bare, __( '欄位白名單沒有任何存在的欄位，整張表不採用', 'ys-mcp' ) );
 					continue;
 				}
 			}
@@ -1768,7 +1791,7 @@ final class YSModuleRegistrations {
 				if ( is_string( $column ) && in_array( $column, $visible, true ) ) {
 					$pii[ $column ] = $column;
 				} else {
-					$reject( 'tables', $bare . '.pii.' . ( is_scalar( $column ) ? mb_substr( (string) $column, 0, 64 ) : '?' ), '個資欄位要是看得到的欄位' );
+					$reject( 'tables', $bare . '.pii.' . ( is_scalar( $column ) ? mb_substr( (string) $column, 0, 64 ) : '?' ), __( '個資欄位要是看得到的欄位', 'ys-mcp' ) );
 				}
 			}
 			$cut( 'tables.' . $bare . '.description', $decl['description'] ?? '', 500 );
@@ -1842,7 +1865,7 @@ final class YSModuleRegistrations {
 	 */
 	private static function check_closed_tables( $raw, array $prefixes, callable $reject ): array {
 		if ( ! is_array( $raw ) ) {
-			$reject( 'closed_tables', '*', '要是資料表名的陣列，沒有採用' );
+			$reject( 'closed_tables', '*', __( '要是資料表名的陣列，沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$out = [];
@@ -1850,11 +1873,11 @@ final class YSModuleRegistrations {
 			$names = is_string( $name ) ? self::table_names( $name ) : [];
 			$mine  = array_filter( $names, static fn( string $one ): bool => YSModuleSource::owns_name( $one, $prefixes ) > 0 );
 			if ( [] === $names ) {
-				$reject( 'closed_tables', is_string( $name ) ? $name : gettype( $name ), '資料表名只收英數與底線' );
+				$reject( 'closed_tables', is_string( $name ) ? $name : gettype( $name ), __( '資料表名只收英數與底線', 'ys-mcp' ) );
 			} elseif ( [] === $mine ) {
-				$reject( 'closed_tables', $name, [] === $prefixes ? '這個模組沒有可用的前綴' : '不是這個模組的前綴（' . implode( '、', array_map( static fn( string $p ): string => $p . '_', $prefixes ) ) . '）開頭；只能宣告自己的表' );
+				$reject( 'closed_tables', $name, [] === $prefixes ? __( '這個模組沒有可用的前綴', 'ys-mcp' ) : sprintf( /* translators: %s: 前綴清單 */ __( '不是這個模組的前綴（%s）開頭；只能宣告自己的表', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_map( static fn( string $p ): string => $p . '_', $prefixes ) ) ) );
 			} elseif ( count( $out ) >= self::LIMITS['closed_tables'] ) {
-				$reject( 'closed_tables', $name, '超過 ' . self::LIMITS['closed_tables'] . ' 個，沒有採用' );
+				$reject( 'closed_tables', $name, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['closed_tables'] ) );
 			} else {
 				$out[] = (string) reset( $mine );
 			}
@@ -1873,51 +1896,51 @@ final class YSModuleRegistrations {
 	 */
 	private static function check_abilities( string $id, $raw, callable $own, callable $reject ): array {
 		if ( ! is_array( $raw ) ) {
-			$reject( 'abilities', '*', '要是陣列：ability 名稱 => 宣告（approval），沒有採用' );
+			$reject( 'abilities', '*', __( '要是陣列：ability 名稱 => 宣告（approval），沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$out = [];
 		foreach ( $raw as $name => $decl ) {
 			$name = (string) $name;
 			if ( ! preg_match( '#^[a-z0-9-]+/[a-z0-9-]+$#', $name ) ) {
-				$reject( 'abilities', $name, 'ability 名稱要是「命名空間/名稱」（小寫英數與連字號）' );
+				$reject( 'abilities', $name, __( 'ability 名稱要是「命名空間/名稱」（小寫英數與連字號）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( YSAbilityPolicy::is_own( $name ) ) {
-				$reject( 'abilities', $name, 'YS MCP 自己的工具，註冊也解不開' );
+				$reject( 'abilities', $name, __( 'YS MCP 自己的工具，註冊也解不開', 'ys-mcp' ) );
 				continue;
 			}
 			if ( ! is_array( $decl ) ) {
-				$reject( 'abilities', $name, '宣告要是陣列（approval）' );
+				$reject( 'abilities', $name, __( '宣告要是陣列（approval）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( count( $out ) >= self::LIMITS['abilities'] ) {
-				$reject( 'abilities', $name, '超過 ' . self::LIMITS['abilities'] . ' 個，沒有採用' );
+				$reject( 'abilities', $name, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['abilities'] ) );
 				continue;
 			}
 			$why = $own( YSModuleSource::normalize( (string) strtok( $name, '/' ) ) );
 			if ( '' !== $why ) {
-				$reject( 'abilities', $name, '命名空間' . $why );
+				$reject( 'abilities', $name, sprintf( /* translators: %s: 原因 */ __( '命名空間%s', 'ys-mcp' ), $why ) );
 				continue;
 			}
 			$ability = function_exists( 'wp_has_ability' ) && wp_has_ability( $name ) ? wp_get_ability( $name ) : null;
 			if ( ! $ability instanceof \WP_Ability ) {
-				$reject( 'abilities', $name, '還沒有註冊（請在 wp_abilities_api_init 用 wp_register_ability 註冊）' );
+				$reject( 'abilities', $name, __( '還沒有註冊（請在 wp_abilities_api_init 用 wp_register_ability 註冊）', 'ys-mcp' ) );
 				continue;
 			}
 			$file  = self::callback_file( self::execute_callback( $ability ) );
 			$owner = '' !== $file ? YSModuleOwnership::owner_of_file( $file ) : null;
 			if ( null === $owner || $owner['id'] !== $id ) {
-				$reject( 'abilities', $name, '執行回呼不在這個模組的資料夾裡' . ( null !== $owner ? '（在「' . $owner['id'] . '」）' : '' ) );
+				$reject( 'abilities', $name, null !== $owner ? sprintf( /* translators: %s: 外掛或佈景的識別 */ __( '執行回呼不在這個模組的資料夾裡（在「%s」）', 'ys-mcp' ), $owner['id'] ) : __( '執行回呼不在這個模組的資料夾裡', 'ys-mcp' ) );
 				continue;
 			}
 			$risk     = YSAbilityPolicy::risk( $ability );
 			$approval = $decl['approval'] ?? '';
 			if ( '' !== $approval && ! in_array( $approval, self::APPROVALS, true ) ) {
-				$reject( 'abilities', $name, 'approval 只能是 always、approval 或 auto（沒有採用）' );
+				$reject( 'abilities', $name, __( 'approval 只能是 always、approval 或 auto（沒有採用）', 'ys-mcp' ) );
 				$approval = '';
 			} elseif ( 'auto' === $approval && YSAbilityPolicy::RISK_DESTRUCTIVE === $risk ) {
-				$reject( 'abilities', $name, '破壞性的工具不能宣告免核准（auto），照樣預設要核准' );
+				$reject( 'abilities', $name, __( '破壞性的工具不能宣告免核准（auto），照樣預設要核准', 'ys-mcp' ) );
 				$approval = '';
 			}
 			$out[ $name ] = [
@@ -1986,11 +2009,11 @@ final class YSModuleRegistrations {
 	 */
 	private static function style_name_problem( string $name, array $prefixes, callable $own, array $taken, array $class_prefixes = [] ): string {
 		if ( ! preg_match( self::STYLE_CLASS_PATTERN, $name ) ) {
-			return '格式不對（小寫英數、底線與連字號，字母開頭，1～81 字；BEM 的 -- 與 __ 可以用）';
+			return __( '格式不對（小寫英數、底線與連字號，字母開頭，1～81 字；BEM 的 -- 與 __ 可以用）', 'ys-mcp' );
 		}
 		foreach ( self::STYLE_RESERVED as $reserved ) {
 			if ( 0 === strpos( $name, $reserved ) ) {
-				return '用了保留的開頭「' . $reserved . '」（GreenShift、WordPress 或主題自己的類別），註冊也解不開';
+				return sprintf( /* translators: %s: 開頭 */ __( '用了保留的開頭「%s」（GreenShift、WordPress 或主題自己的類別），註冊也解不開', 'ys-mcp' ), $reserved );
 			}
 		}
 		$starts = static function ( array $list ) use ( $name ): bool {
@@ -2004,7 +2027,7 @@ final class YSModuleRegistrations {
 		$by_class = $starts( $class_prefixes );
 		if ( ! $by_class && ! $starts( $prefixes ) ) {
 			$all = array_values( array_unique( array_merge( $prefixes, $class_prefixes ) ) );
-			return [] === $all ? '這個模組沒有可用的前綴（見 prefixes 的拒收原因）' : '不是這個模組的前綴（' . implode( '、', $all ) . '）開頭';
+			return [] === $all ? __( '這個模組沒有可用的前綴（見 prefixes 的拒收原因）', 'ys-mcp' ) : sprintf( /* translators: %s: 前綴清單 */ __( '不是這個模組的前綴（%s）開頭', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $all ) );
 		}
 		if ( ! $by_class ) {
 			$why = (string) $own( str_replace( '-', '_', $name ) );
@@ -2013,7 +2036,7 @@ final class YSModuleRegistrations {
 			}
 		}
 		if ( isset( $taken[ $name ] ) ) {
-			return '已經由「' . $taken[ $name ] . '」宣告（先註冊的模組優先）';
+			return sprintf( /* translators: %s: 模組代稱 */ __( '已經由「%s」宣告（先註冊的模組優先）', 'ys-mcp' ), $taken[ $name ] );
 		}
 		return '';
 	}
@@ -2035,22 +2058,22 @@ final class YSModuleRegistrations {
 	private static function check_style_classes( array $prefixes, $raw, callable $own, array $taken, callable $reject, ?callable $cut = null, array $class_prefixes = [] ): array {
 		$cut = $cut ?? static function (): void {};
 		if ( ! is_array( $raw ) ) {
-			$reject( 'style_classes', '*', '要是陣列：類別名 => 宣告（description 必填；group、parent、modifiers、example 選填），沒有採用' );
+			$reject( 'style_classes', '*', __( '要是陣列：類別名 => 宣告（description 必填；group、parent、modifiers、example 選填），沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$out = [];
 		foreach ( $raw as $name => $decl ) {
 			$name = (string) $name;
 			if ( ! preg_match( self::STYLE_CLASS_PATTERN, $name ) ) {
-				$reject( 'style_classes', $name, '類別名格式不對（小寫英數、底線與連字號，字母開頭，1～81 字；BEM 的 -- 與 __ 可以用）' );
+				$reject( 'style_classes', $name, __( '類別名格式不對（小寫英數、底線與連字號，字母開頭，1～81 字；BEM 的 -- 與 __ 可以用）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( ! is_array( $decl ) ) {
-				$reject( 'style_classes', $name, '宣告要是陣列（description 必填；group、parent、modifiers、example 選填）' );
+				$reject( 'style_classes', $name, __( '宣告要是陣列（description 必填；group、parent、modifiers、example 選填）', 'ys-mcp' ) );
 				continue;
 			}
 			if ( count( $out ) >= self::LIMITS['style_classes'] ) {
-				$reject( 'style_classes', $name, '超過 ' . self::LIMITS['style_classes'] . ' 個，沒有採用' );
+				$reject( 'style_classes', $name, sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['style_classes'] ) );
 				continue;
 			}
 			$why = self::style_name_problem( $name, $prefixes, $own, $taken, $class_prefixes );
@@ -2060,7 +2083,7 @@ final class YSModuleRegistrations {
 			}
 			$description = self::text( $decl['description'] ?? '', self::STYLE_TEXT['description'] );
 			if ( '' === $description ) {
-				$reject( 'style_classes', $name, '要寫 description（純文字：這個類別是什麼、用在哪裡）' );
+				$reject( 'style_classes', $name, __( '要寫 description（純文字：這個類別是什麼、用在哪裡）', 'ys-mcp' ) );
 				continue;
 			}
 			$cut( 'style_classes.' . $name . '.description', $decl['description'], self::STYLE_TEXT['description'] );
@@ -2073,7 +2096,7 @@ final class YSModuleRegistrations {
 			];
 			foreach ( array_keys( $decl ) as $field ) {
 				if ( ! in_array( $field, self::STYLE_FIELDS, true ) ) {
-					$reject( 'style_classes', $name . '.' . mb_substr( (string) $field, 0, 40 ), '不認得的欄位（只收 ' . implode( '、', self::STYLE_FIELDS ) . '；樣式寫在模組自己的 CSS），沒有採用' );
+					$reject( 'style_classes', $name . '.' . mb_substr( (string) $field, 0, 40 ), sprintf( /* translators: %s: 欄位清單 */ __( '不認得的欄位（只收 %s；樣式寫在模組自己的 CSS），沒有採用', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), self::STYLE_FIELDS ) ) );
 				}
 			}
 			$group = $decl['group'] ?? null;
@@ -2084,41 +2107,45 @@ final class YSModuleRegistrations {
 					$cut( 'style_classes.' . $name . '.group', $group, self::STYLE_TEXT['group'] );
 					$item['group'] = self::text( $group, self::STYLE_TEXT['group'] );
 				} else {
-					$reject( 'style_classes', $name . '.group', 'group 要是字串（純文字的分組名，例 card、title、卡片；最多 ' . self::STYLE_TEXT['group'] . ' 字），這一欄沒有採用' );
+					$reject( 'style_classes', $name . '.group', sprintf( /* translators: %s: 字數 */ __( 'group 要是字串（純文字的分組名，例 card、title、卡片；最多 %s 字），這一欄沒有採用', 'ys-mcp' ), self::STYLE_TEXT['group'] ) );
 				}
 			}
 			$parent = $decl['parent'] ?? null;
 			if ( null !== $parent && '' !== $parent ) {
-				$problem = ! is_string( $parent ) ? '要是類別名字串' : ( $parent === $name ? '不能是自己' : self::style_name_problem( $parent, $prefixes, $own, [], $class_prefixes ) );
-				if ( '' === $problem ) {
-					$item['parent'] = $parent;
+				$problem = ! is_string( $parent ) || $parent === $name ? '' : self::style_name_problem( $parent, $prefixes, $own, [], $class_prefixes );
+				if ( ! is_string( $parent ) ) {
+					$reject( 'style_classes', $name . '.parent', __( 'parent要是類別名字串，這一欄沒有採用', 'ys-mcp' ) );
+				} elseif ( $parent === $name ) {
+					$reject( 'style_classes', $name . '.parent', sprintf( /* translators: %s: 類別名 */ __( 'parent「%s」不能是自己，這一欄沒有採用', 'ys-mcp' ), mb_substr( $parent, 0, 80 ) ) );
+				} elseif ( '' !== $problem ) {
+					$reject( 'style_classes', $name . '.parent', sprintf( /* translators: 1: 類別名 2: 原因 */ __( 'parent「%1$s」%2$s，這一欄沒有採用', 'ys-mcp' ), mb_substr( $parent, 0, 80 ), $problem ) );
 				} else {
-					$reject( 'style_classes', $name . '.parent', 'parent' . ( is_string( $parent ) ? '「' . mb_substr( $parent, 0, 80 ) . '」' : '' ) . $problem . '，這一欄沒有採用' );
+					$item['parent'] = $parent;
 				}
 			}
 			if ( array_key_exists( 'modifiers', $decl ) && null !== $decl['modifiers'] ) {
 				if ( ! is_array( $decl['modifiers'] ) ) {
-					$reject( 'style_classes', $name . '.modifiers', '要是修飾類別名的字串陣列，這一欄沒有採用' );
+					$reject( 'style_classes', $name . '.modifiers', __( '要是修飾類別名的字串陣列，這一欄沒有採用', 'ys-mcp' ) );
 				} else {
 					foreach ( array_values( $decl['modifiers'] ) as $i => $modifier ) {
 						if ( ! is_string( $modifier ) ) {
-							$reject( 'style_classes', $name . '.modifiers.' . $i, '修飾類別要是字串' );
+							$reject( 'style_classes', $name . '.modifiers.' . $i, __( '修飾類別要是字串', 'ys-mcp' ) );
 							continue;
 						}
 						if ( $modifier === $name ) {
-							$reject( 'style_classes', $name . '.modifiers.' . mb_substr( $modifier, 0, 80 ), '修飾類別跟類別本身同名' );
+							$reject( 'style_classes', $name . '.modifiers.' . mb_substr( $modifier, 0, 80 ), __( '修飾類別跟類別本身同名', 'ys-mcp' ) );
 							continue;
 						}
 						if ( in_array( $modifier, $item['modifiers'], true ) ) {
 							continue; // 同一個列了兩次：只收一次。
 						}
 						if ( count( $item['modifiers'] ) >= self::LIMITS['style_modifiers'] ) {
-							$reject( 'style_classes', $name . '.modifiers.' . mb_substr( $modifier, 0, 80 ), '每個類別最多 ' . self::LIMITS['style_modifiers'] . ' 個修飾類別，沒有採用' );
+							$reject( 'style_classes', $name . '.modifiers.' . mb_substr( $modifier, 0, 80 ), sprintf( /* translators: %s: 上限幾個 */ __( '每個類別最多 %s 個修飾類別，沒有採用', 'ys-mcp' ), self::LIMITS['style_modifiers'] ) );
 							continue;
 						}
 						$problem = self::style_name_problem( $modifier, $prefixes, $own, $taken, $class_prefixes );
 						if ( '' !== $problem ) {
-							$reject( 'style_classes', $name . '.modifiers.' . mb_substr( $modifier, 0, 80 ), '修飾類別' . $problem );
+							$reject( 'style_classes', $name . '.modifiers.' . mb_substr( $modifier, 0, 80 ), sprintf( /* translators: %s: 原因 */ __( '修飾類別%s', 'ys-mcp' ), $problem ) );
 							continue;
 						}
 						$item['modifiers'][] = $modifier;
@@ -2132,7 +2159,7 @@ final class YSModuleRegistrations {
 					$cut( 'style_classes.' . $name . '.example', $example, self::STYLE_TEXT['example'] );
 					$item['example'] = self::text( $example, self::STYLE_TEXT['example'] );
 				} else {
-					$reject( 'style_classes', $name . '.example', '要是字串（一段區塊標記範例），這一欄沒有採用' );
+					$reject( 'style_classes', $name . '.example', __( '要是字串（一段區塊標記範例），這一欄沒有採用', 'ys-mcp' ) );
 				}
 			}
 			$out[ $name ] = $item;
@@ -2195,9 +2222,14 @@ final class YSModuleRegistrations {
 			self::error(
 				(string) $call['slug'],
 				'css_missing',
-				'style_classes 有 ' . count( $result['missing'] ) . ' 個類別名在模組資料夾的 .css 檔裡找不到：' . implode( '、', $list ) . ( count( $result['missing'] ) > count( $list ) ? '…' : '' )
-					. '（看了 ' . (int) $result['files'] . ' 個 .css 檔' . ( $result['partial'] ? '；檔案太多或太大，沒有全部看完' : '' ) . '）。'
-					. '樣式寫在別的地方（PHP 輸出、主題、外部 CSS）可以不管；不然請確認類別名有沒有打錯。註冊照收。',
+				sprintf(
+					$result['partial']
+						? /* translators: 1: 個數 2: 類別名清單 3: 檔案數 */ __( 'style_classes 有 %1$s 個類別名在模組資料夾的 .css 檔裡找不到：%2$s（看了 %3$s 個 .css 檔；檔案太多或太大，沒有全部看完）。樣式寫在別的地方（PHP 輸出、主題、外部 CSS）可以不管；不然請確認類別名有沒有打錯。註冊照收。', 'ys-mcp' )
+						: /* translators: 1: 個數 2: 類別名清單 3: 檔案數 */ __( 'style_classes 有 %1$s 個類別名在模組資料夾的 .css 檔裡找不到：%2$s（看了 %3$s 個 .css 檔）。樣式寫在別的地方（PHP 輸出、主題、外部 CSS）可以不管；不然請確認類別名有沒有打錯。註冊照收。', 'ys-mcp' ),
+					count( $result['missing'] ),
+					implode( __( '、', 'ys-mcp' ), $list ) . ( count( $result['missing'] ) > count( $list ) ? '…' : '' ),
+					(int) $result['files']
+				),
 				(string) $call['source'],
 				true
 			);
@@ -2257,24 +2289,50 @@ final class YSModuleRegistrations {
 	 */
 	public static function class_prefix_problem( string $value, array $style_prefixes = [] ): string {
 		if ( ! preg_match( self::CLASS_PREFIX_PATTERN, $value ) ) {
-			return '格式不對（小寫英數、字母開頭、2～31 字，最後接一個連字號，中間不能再有連字號；例 acme-）';
+			return __( '格式不對（小寫英數、字母開頭、2～31 字，最後接一個連字號，中間不能再有連字號；例 acme-）', 'ys-mcp' );
 		}
 		foreach ( self::STYLE_RESERVED as $reserved ) {
 			if ( 0 === strpos( $value, $reserved ) ) {
-				return '用了保留的開頭「' . $reserved . '」（GreenShift、WordPress 或主題自己的類別），註冊也解不開';
+				return sprintf( /* translators: %s: 開頭 */ __( '用了保留的開頭「%s」（GreenShift、WordPress 或主題自己的類別），註冊也解不開', 'ys-mcp' ), $reserved );
 			}
 		}
 		$token = substr( $value, 0, -1 );
 		foreach ( self::CLASS_PREFIX_UTILITY as $label => $tokens ) {
 			if ( in_array( $token, $tokens, true ) ) {
-				return '「' . $value . '」是' . ( preg_match( '/^[A-Za-z]/', (string) $label ) ? ' ' : '' ) . $label . '的前綴，站上的主題或外掛很可能也在用，分不出是不是模組的設計類別，註冊也解不開；'
-					. '請改用模組自己的前綴（身分前綴或 prefixes 推出來的，例 ' . ( 'ys' === $token ? 'ys-acme-' : 'ys-' . $token . '-' ) . '）';
+				// 英數開頭的說明前面空一格（照原文判斷）。
+				return sprintf(
+					preg_match( '/^[A-Za-z]/', (string) $label )
+						? /* translators: 1: 前綴 2: 誰在用 3: 建議的前綴 */ __( '「%1$s」是 %2$s的前綴，站上的主題或外掛很可能也在用，分不出是不是模組的設計類別，註冊也解不開；請改用模組自己的前綴（身分前綴或 prefixes 推出來的，例 %3$s）', 'ys-mcp' )
+						: /* translators: 1: 前綴 2: 誰在用 3: 建議的前綴 */ __( '「%1$s」是%2$s的前綴，站上的主題或外掛很可能也在用，分不出是不是模組的設計類別，註冊也解不開；請改用模組自己的前綴（身分前綴或 prefixes 推出來的，例 %3$s）', 'ys-mcp' ),
+					$value,
+					self::class_prefix_utility_labels()[ $label ],
+					'ys' === $token ? 'ys-acme-' : 'ys-' . $token . '-'
+				);
 			}
 		}
 		if ( in_array( $value, $style_prefixes, true ) ) {
-			return '已經是這個模組的樣式前綴（身分前綴或 prefixes 推出來的），不用另外宣告';
+			return __( '已經是這個模組的樣式前綴（身分前綴或 prefixes 推出來的），不用另外宣告', 'ys-mcp' );
 		}
 		return '';
+	}
+
+	/**
+	 * CLASS_PREFIX_UTILITY 的說明，照目前語言（1.8.0）：原文 => 顯示文字。
+	 *
+	 * @return array<string, string>
+	 */
+	private static function class_prefix_utility_labels(): array {
+		return [
+			'Bootstrap／Tailwind 的間距工具類（margin、padding、gap）' => __( 'Bootstrap／Tailwind 的間距工具類（margin、padding、gap）', 'ys-mcp' ),
+			'Bootstrap／Tailwind 的版面工具類（格線、flex、定位、顯示）' => __( 'Bootstrap／Tailwind 的版面工具類（格線、flex、定位、顯示）', 'ys-mcp' ),
+			'Bootstrap／Tailwind 的尺寸工具類' => __( 'Bootstrap／Tailwind 的尺寸工具類', 'ys-mcp' ),
+			'Bootstrap／Tailwind 的文字工具類' => __( 'Bootstrap／Tailwind 的文字工具類', 'ys-mcp' ),
+			'Bootstrap／Tailwind 的顏色、邊框、陰影與效果工具類' => __( 'Bootstrap／Tailwind 的顏色、邊框、陰影與效果工具類', 'ys-mcp' ),
+			'Bootstrap 的元件類別' => __( 'Bootstrap 的元件類別', 'ys-mcp' ),
+			'圖示字型（Font Awesome、Bootstrap Icons、Dashicons、Elementor…）' => __( '圖示字型（Font Awesome、Bootstrap Icons、Dashicons、Elementor…）', 'ys-mcp' ),
+			'WordPress 核心與佈景慣用的類別' => __( 'WordPress 核心與佈景慣用的類別', 'ys-mcp' ),
+			'GreenShift 全域類別（1.7.2 以前 AI 建的都用 ys-）' => __( 'GreenShift 全域類別（1.7.2 以前 AI 建的都用 ys-）', 'ys-mcp' ),
+		];
 	}
 
 	/**
@@ -2295,14 +2353,14 @@ final class YSModuleRegistrations {
 	 */
 	private static function check_class_prefixes( array $call, array $style_prefixes, $raw, callable $reject ): array {
 		if ( ! is_array( $raw ) ) {
-			$reject( 'class_prefixes', '*', '要是字串陣列（例 [ \'acme-\' ]），沒有採用' );
+			$reject( 'class_prefixes', '*', __( '要是字串陣列（例 [ \'acme-\' ]），沒有採用', 'ys-mcp' ) );
 			return [];
 		}
 		$cands = [];
 		$seen  = [];
 		foreach ( array_values( $raw ) as $i => $value ) {
 			if ( ! is_string( $value ) ) {
-				$reject( 'class_prefixes', is_scalar( $value ) ? (string) $value : '#' . $i, '要是字串' );
+				$reject( 'class_prefixes', is_scalar( $value ) ? (string) $value : '#' . $i, __( '要是字串', 'ys-mcp' ) );
 				continue;
 			}
 			if ( isset( $seen[ $value ] ) ) {
@@ -2310,7 +2368,7 @@ final class YSModuleRegistrations {
 			}
 			$seen[ $value ] = true;
 			if ( count( $seen ) > self::LIMITS['class_prefixes'] ) {
-				$reject( 'class_prefixes', mb_substr( $value, 0, 80 ), '超過 ' . self::LIMITS['class_prefixes'] . ' 個，沒有採用' );
+				$reject( 'class_prefixes', mb_substr( $value, 0, 80 ), sprintf( /* translators: %s: 上限幾個 */ __( '超過 %s 個，沒有採用', 'ys-mcp' ), self::LIMITS['class_prefixes'] ) );
 				continue;
 			}
 			$why = self::class_prefix_problem( $value, $style_prefixes );
@@ -2332,18 +2390,18 @@ final class YSModuleRegistrations {
 		foreach ( $cands as $value ) {
 			foreach ( $before as $taken => $who ) {
 				if ( $overlap( $value, (string) $taken ) ) {
-					$reject( 'class_prefixes', $value, ( $value === (string) $taken ? '已經由模組「' . $who . '」宣告' : '跟模組「' . $who . '」宣告的類別前綴 ' . $taken . ' 重疊' ) . '（先註冊的模組優先）' );
+					$reject( 'class_prefixes', $value, $value === (string) $taken ? sprintf( /* translators: %s: 模組代稱 */ __( '已經由模組「%s」宣告（先註冊的模組優先）', 'ys-mcp' ), $who ) : sprintf( /* translators: 1: 模組代稱 2: 前綴 */ __( '跟模組「%1$s」宣告的類別前綴 %2$s 重疊（先註冊的模組優先）', 'ys-mcp' ), $who, $taken ) );
 					continue 2;
 				}
 			}
 			foreach ( $styles as $taken => [ $who, $from ] ) {
 				if ( $overlap( $value, (string) $taken ) ) {
-					$reject( 'class_prefixes', $value, '跟模組「' . $who . '」的樣式前綴 ' . $taken . ' 重疊（' . ( 'prefixes' === $from ? '它宣告的 prefixes 推出來的，' : '' ) . '它的樣式類別用這個開頭）' );
+					$reject( 'class_prefixes', $value, sprintf( 'prefixes' === $from ? /* translators: 1: 模組代稱 2: 前綴 */ __( '跟模組「%1$s」的樣式前綴 %2$s 重疊（它宣告的 prefixes 推出來的，它的樣式類別用這個開頭）', 'ys-mcp' ) : /* translators: 1: 模組代稱 2: 前綴 */ __( '跟模組「%1$s」的樣式前綴 %2$s 重疊（它的樣式類別用這個開頭）', 'ys-mcp' ), $who, $taken ) );
 					continue 2;
 				}
 			}
 			if ( null === $scan ) {
-				$reject( 'class_prefixes', $value, '這個模組是單檔（沒有自己的資料夾），看不到它的 .css 檔，沒辦法確認這個前綴是它的' );
+				$reject( 'class_prefixes', $value, __( '這個模組是單檔（沒有自己的資料夾），看不到它的 .css 檔，沒辦法確認這個前綴是它的', 'ys-mcp' ) );
 				continue;
 			}
 			$own = $scan['own'][ $value ] ?? null;
@@ -2351,8 +2409,13 @@ final class YSModuleRegistrations {
 				$reject(
 					'class_prefixes',
 					$value,
-					'模組資料夾的 .css 檔裡找不到用這個前綴的類別選擇器（.' . $value . '…；看了 ' . (int) ( $scan['own_files'] ?? 0 ) . ' 個 .css 檔'
-						. ( ! empty( $scan['own_partial'] ) ? '，檔案太多或太大，沒有全部看完' : '' ) . '；註解、字串、url() 裡的不算）'
+					sprintf(
+						! empty( $scan['own_partial'] )
+							? /* translators: 1: 前綴 2: 檔案數 */ __( '模組資料夾的 .css 檔裡找不到用這個前綴的類別選擇器（.%1$s…；看了 %2$s 個 .css 檔，檔案太多或太大，沒有全部看完；註解、字串、url() 裡的不算）', 'ys-mcp' )
+							: /* translators: 1: 前綴 2: 檔案數 */ __( '模組資料夾的 .css 檔裡找不到用這個前綴的類別選擇器（.%1$s…；看了 %2$s 個 .css 檔；註解、字串、url() 裡的不算）', 'ys-mcp' ),
+						$value,
+						(int) ( $scan['own_files'] ?? 0 )
+					)
 				);
 				continue;
 			}
@@ -2361,8 +2424,11 @@ final class YSModuleRegistrations {
 				$reject(
 					'class_prefixes',
 					$value,
-					'站上其他啟用中的外掛、mu-plugin 或佈景的 .css 也用這個前綴：' . self::class_prefix_hit_text( $hits, (int) ( $scan['other_roots'][ $value ] ?? count( $hits ) ) )
-						. '。分不清是誰的樣式，拒收；請改用模組自己的前綴（身分前綴或 prefixes 推出來的）'
+					sprintf(
+						/* translators: %s: 撞到的地方 */
+						__( '站上其他啟用中的外掛、mu-plugin 或佈景的 .css 也用這個前綴：%s。分不清是誰的樣式，拒收；請改用模組自己的前綴（身分前綴或 prefixes 推出來的）', 'ys-mcp' ),
+						self::class_prefix_hit_text( $hits, (int) ( $scan['other_roots'][ $value ] ?? count( $hits ) ) )
+					)
 				);
 				continue;
 			}
@@ -2384,9 +2450,31 @@ final class YSModuleRegistrations {
 	private static function class_prefix_hit_text( array $hits, int $roots ): string {
 		$parts = [];
 		foreach ( array_slice( $hits, 0, 3 ) as $hit ) {
-			$parts[] = (string) ( $hit['who'] ?? '' ) . '（' . (string) ( $hit['file'] ?? '' ) . ' 的 .' . (string) ( $hit['class'] ?? '' ) . '）';
+			$parts[] = sprintf( /* translators: 1: 外掛或佈景 2: 檔案 3: 類別名 */ __( '%1$s（%2$s 的 .%3$s）', 'ys-mcp' ), self::class_prefix_root_label( (string) ( $hit['who'] ?? '' ) ), (string) ( $hit['file'] ?? '' ), (string) ( $hit['class'] ?? '' ) );
 		}
-		return implode( '、', $parts ) . ( $roots > count( $parts ) ? '…共 ' . $roots . ' 個外掛或佈景' : '' );
+		$text = implode( __( '、', 'ys-mcp' ), $parts );
+		return $roots > count( $parts ) ? sprintf( /* translators: 1: 清單 2: 總數 */ __( '%1$s…共 %2$s 個外掛或佈景', 'ys-mcp' ), $text, $roots ) : $text;
+	}
+
+	/**
+	 * class_prefix_roots() 的 label 照目前語言的寫法（1.8.0）。label 會進掃描的簽章與快取，一律存原文，顯示時才經過這裡。
+	 *
+	 * @param string $label 原文（外掛 X、佈景 X、父佈景 X、mu-plugins 根目錄）。
+	 */
+	private static function class_prefix_root_label( string $label ): string {
+		if ( 'mu-plugins 根目錄' === $label ) {
+			return __( 'mu-plugins 根目錄', 'ys-mcp' );
+		}
+		[ $kind, $name ] = explode( ' ', $label, 2 ) + [ '', '' ];
+		switch ( $kind ) {
+			case '外掛':
+				return sprintf( /* translators: %s: 外掛代稱 */ __( '外掛 %s', 'ys-mcp' ), $name );
+			case '佈景':
+				return sprintf( /* translators: %s: 佈景代稱 */ __( '佈景 %s', 'ys-mcp' ), $name );
+			case '父佈景':
+				return sprintf( /* translators: %s: 佈景代稱 */ __( '父佈景 %s', 'ys-mcp' ), $name );
+		}
+		return $label;
 	}
 
 	/**
@@ -2913,19 +3001,19 @@ final class YSModuleRegistrations {
 			switch ( $key ) {
 				case 'block_docs':
 					$good = is_array( $value ) && [] === array_filter( $value, static fn( $v ) => ! is_string( $v ) );
-					$hint = '要是「區塊名 => 說明文字」';
+					$hint = __( '要是「區塊名 => 說明文字」（沒有採用）', 'ys-mcp' );
 					break;
 				case 'examples':
 				case 'operations':
 					$good = is_array( $value ) && [] === array_filter( $value, static fn( $v ) => ! is_array( $v ) );
-					$hint = '要是陣列的陣列';
+					$hint = __( '要是陣列的陣列（沒有採用）', 'ys-mcp' );
 					break;
 				default:
 					$good = is_string( $value );
-					$hint = '要是字串';
+					$hint = __( '要是字串（沒有採用）', 'ys-mcp' );
 			}
 			if ( ! $good ) {
-				$reject( 'docs', $key, $hint . '（沒有採用）' );
+				$reject( 'docs', $key, $hint );
 				continue;
 			}
 			$ok[ $key ] = $value;
@@ -3019,8 +3107,8 @@ final class YSModuleRegistrations {
 	private static function cut_message( string $field, int $length, int $max, bool $items ): string {
 		$field = mb_substr( $field, 0, 160 );
 		return $items
-			? $field . ' 有 ' . $length . ' 個，超過上限 ' . $max . ' 個，只收前 ' . $max . ' 個'
-			: $field . ' 有 ' . $length . ' 字，超過上限 ' . $max . ' 字，只收前 ' . $max . ' 字（請縮短；長的說明可以寫成模組根目錄 ys-mcp-skills/ 裡的檔案）';
+			? sprintf( /* translators: 1: 欄位 2: 個數 3: 上限 */ __( '%1$s 有 %2$s 個，超過上限 %3$s 個，只收前 %3$s 個', 'ys-mcp' ), $field, $length, $max )
+			: sprintf( /* translators: 1: 欄位 2: 字數 3: 上限 */ __( '%1$s 有 %2$s 字，超過上限 %3$s 字，只收前 %3$s 字（請縮短；長的說明可以寫成模組根目錄 ys-mcp-skills/ 裡的檔案）', 'ys-mcp' ), $field, $length, $max );
 	}
 
 	/**

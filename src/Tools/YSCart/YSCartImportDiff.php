@@ -7,7 +7,7 @@
  * - was：每個要改的格子現在網站上的內容；背景寫入之前再讀一次比，不一樣就不寫（now()）。
  * - changes：改前 → 改後（給人看）；errors：不合格的原因；notes：要讓店家知道、但不影響匯入的事。
  * - price：會改價格；publish：會上架；skip：整件不處理的原因（在垃圾桶裡）。
- * - marks：核准單要另外列出來的（YSCartImportFileTools::MARKS）。
+ * - marks：核准單要另外列出來的（YSCartImportFileTools::mark_texts()）。
  *
  * 規則照 YS CART 3.0.6 自己的匯入（YSProductImportUpdater）：
  * - 貨號、代碼、名稱是網站原值被試算表改過的寫法（10-12 變成 10月12日、00123 變成 123）→ 保留原值，其他格照寫。
@@ -88,12 +88,12 @@ final class YSCartImportDiff {
 			return $this->out;
 		}
 		if ( 'id' === $item['by'] && ! $this->looks_same( $item, $product ) ) {
-			$this->out['errors'][] = "檔案裡的名稱、代碼、貨號跟網站上的商品 #{$product['id']}「{$product['now']['title']}」都不同，可能是別的網站的檔案，沒有匯入。是別的網站匯出的檔案請改用 match_by: sku；真的是同一件商品，請分兩次改，不要一次全改。";
+			$this->out['errors'][] = sprintf( /* translators: 1: 商品 ID 2: 商品名稱；match_by 是參數名 */ __( '檔案裡的名稱、代碼、貨號跟網站上的商品 #%1$s「%2$s」都不同，可能是別的網站的檔案，沒有匯入。是別的網站匯出的檔案請改用 match_by: sku；真的是同一件商品，請分兩次改，不要一次全改。', 'ys-mcp' ), $product['id'], $product['now']['title'] );
 			return $this->out;
 		}
 		$managed = in_array( $product['type'], [ 'variable', 'subscription' ], true );
 		if ( ! $managed && [] !== $item['variants'] ) {
-			$this->out['errors'][] = "網站上的商品 #{$product['id']} 沒有規格，檔案裡卻有規格。一般商品不能用匯入改成多規格，請到後台修改。";
+			$this->out['errors'][] = sprintf( /* translators: %s: 商品 ID */ __( '網站上的商品 #%s 沒有規格，檔案裡卻有規格。一般商品不能用匯入改成多規格，請到後台修改。', 'ys-mcp' ), $product['id'] );
 			return $this->out;
 		}
 		if ( ! $managed && 'kit' !== $product['type'] ) {
@@ -101,20 +101,21 @@ final class YSCartImportDiff {
 		}
 		foreach ( YSCartImportColumns::PRODUCT as $field => $spec ) {
 			if ( isset( $item['cells'][ $field ] ) ) {
+				$spec[1] = YSCartImportColumns::product_name( $field ); // 1.8.0：目前畫面的語言。
 				$this->product_field( $field, $spec, $item, $product, $managed );
 			}
 		}
 		$this->variants( $item, $product );
-		$this->check_sale( $this->out['row'], $product['now'], '' );
+		$this->check_sale( $this->out['row'], $product['now'], null );
 		if ( [] !== $this->out['row'] ) {
 			$this->out        = YSCartImportNew::mark_free( $this->out, $this->freed( $product ) );
 			$this->out['row'] = [ 'product_id' => $product['id'] ] + $this->out['row'];
 			$form             = [] !== array_diff_key( $this->out['row'], array_flip( self::OFF_FORM ) );
 			if ( $form && $this->has_hours( $product ) ) {
-				$this->out['notes'][] = '這件商品的特價期間有設定到幾點，存檔後會變成整天（YS CART 的商品表單只存日期）。';
+				$this->out['notes'][] = __( '這件商品的特價期間有設定到幾點，存檔後會變成整天（YS CART 的商品表單只存日期）。', 'ys-mcp' );
 			}
 			if ( $form && ! isset( $this->out['row']['status'] ) && ! YSCartProductForm::has_status( $product['status'] ) ) {
-				$this->out['errors'][] = '這件商品的' . YSCartProductForm::status_text( $product['status'] ) . '請把檔案裡這件商品的「狀態」填成「草稿」或「已發佈」（自己的表格填在商品那一列，不是規格列），或先用 yscart-product-status-update 改狀態，再匯入一次。';
+				$this->out['errors'][] = sprintf( /* translators: %s: 狀態不能存的說明（完整的一句） */ __( '這件商品的%s請把檔案裡這件商品的「狀態」填成「草稿」或「已發佈」（自己的表格填在商品那一列，不是規格列），或先用 yscart-product-status-update 改狀態，再匯入一次。', 'ys-mcp' ), YSCartProductForm::status_text( $product['status'] ) );
 			}
 		}
 		return $this->out;
@@ -161,7 +162,7 @@ final class YSCartImportDiff {
 		if ( 'stock_qty' === $field ) {
 			foreach ( $item['more'][ $field ] ?? [] as [ $line, $other ] ) {
 				if ( YSImportCell::int( $other ) !== YSImportCell::int( $item['cells'][ $field ] ) ) {
-					$this->out['errors'][] = "「{$spec[1]}」第 {$item['line']} 行是「{$item['cells'][ $field ]}」、第 {$line} 行是「{$other}」，同一件商品要填一樣的。";
+					$this->out['errors'][] = sprintf( /* translators: 1: 欄位名稱 2: 行號 3: 內容 4: 行號 5: 內容 */ __( '「%1$s」第 %2$s 行是「%3$s」、第 %4$s 行是「%5$s」，同一件商品要填一樣的。', 'ys-mcp' ), $spec[1], $item['line'], $item['cells'][ $field ], $line, $other );
 					return;
 				}
 			}
@@ -170,11 +171,11 @@ final class YSCartImportDiff {
 				return;
 			}
 			if ( $managed ) {
-				$this->out['errors'][] = "「{$spec[1]}」改成 {$want}：有規格的商品，庫存在各規格上，請改「規格庫存」。";
+				$this->out['errors'][] = sprintf( /* translators: 1: 欄位名稱 2: 要改成多少 */ __( '「%1$s」改成 %2$s：有規格的商品，庫存在各規格上，請改「規格庫存」。', 'ys-mcp' ), $spec[1], $want );
 				return;
 			}
 			$this->out['was']['stock_qty'] = self::now( $product, 'stock_qty' );
-			$this->change( $spec[1], '-1' === $now ? '不管理' : $now, -1 === $want ? '不管理' : (string) $want );
+			$this->change( $spec[1], '-1' === $now ? __( '不管理', 'ys-mcp' ) : $now, -1 === $want ? __( '不管理', 'ys-mcp' ) : (string) $want );
 			if ( -1 === $want ) {
 				$this->out['row']['manage_stock'] = false;
 			} elseif ( -1 === (int) $now ) {
@@ -197,16 +198,16 @@ final class YSCartImportDiff {
 		}
 		[ $want ] = $got;
 		if ( ( $managed || 'kit' === $product['type'] ) && in_array( $field, self::PRICES, true ) ) {
-			$this->out['notes']['unsold'] = 'kit' === $product['type'] ? '組合商品賣的是套組價，商品本身的售價沒有匯入。' : '有規格的商品賣的是規格的售價，商品本身的售價沒有匯入；要改價請改規格那幾欄。';
+			$this->out['notes']['unsold'] = 'kit' === $product['type'] ? __( '組合商品賣的是套組價，商品本身的售價沒有匯入。', 'ys-mcp' ) : __( '有規格的商品賣的是規格的售價，商品本身的售價沒有匯入；要改價請改規格那幾欄。', 'ys-mcp' );
 			return;
 		}
 		if ( 'type' === $field ) {
-			$this->out['errors'][] = '「類型」改成 ' . YSCartImportCell::label( (string) $want ) . '：商品類型不能用匯入修改，請到後台修改。';
+			$this->out['errors'][] = sprintf( /* translators: %s: 類型 */ __( '「類型」改成 %s：商品類型不能用匯入修改，請到後台修改。', 'ys-mcp' ), YSCartImportCell::label( (string) $want ) );
 			return;
 		}
 		if ( 'status' === $field ) {
 			if ( ! in_array( $want, [ 'publish', 'draft' ], true ) ) {
-				$this->out['errors'][] = 'trash' === $want ? '「狀態」是已刪除：匯入不會刪除商品，請到後台刪除。' : '「狀態」改成' . YSCartImportCell::label( (string) $want ) . '：匯入只能改成「已發佈」或「草稿」，請到後台修改。';
+				$this->out['errors'][] = 'trash' === $want ? __( '「狀態」是已刪除：匯入不會刪除商品，請到後台刪除。', 'ys-mcp' ) : sprintf( /* translators: %s: 狀態 */ __( '「狀態」改成%s：匯入只能改成「已發佈」或「草稿」，請到後台修改。', 'ys-mcp' ), YSCartImportCell::label( (string) $want ) );
 				return;
 			}
 			$this->out['publish'] = 'publish' === $want;
@@ -240,11 +241,15 @@ final class YSCartImportDiff {
 			}
 			if ( in_array( $kind, [ 'code', 'slug' ], true ) ) {
 				if ( '' !== $now && YSCartImportCell::sheet_form_of( $cell, $now ) ) {
-					$this->out['notes'][ 'kept' . $label ] = "「{$label}」檔案裡是「{$cell}」，是試算表把「" . rawurldecode( $now ) . '」改掉的寫法，保留網站上原本的。';
+					$this->out['notes'][ 'kept' . $label ] = sprintf( /* translators: 1: 欄位名稱 2: 檔案裡的 3: 網站上的 */ __( '「%1$s」檔案裡是「%2$s」，是試算表把「%3$s」改掉的寫法，保留網站上原本的。', 'ys-mcp' ), $label, $cell, rawurldecode( $now ) );
 					continue;
 				}
 				if ( 'title' !== $field && self::sheet_made( $cell ) ) {
-					$this->out['errors'][] = "「{$label}」是「{$cell}」，看起來被試算表改過" . ( '' === $now ? '' : '（網站上是「' . rawurldecode( $now ) . '」）' ) . '。請把那一欄設成文字格式再填一次。';
+					$this->out['errors'][] = '' === $now
+						/* translators: 1: 欄位名稱 2: 那一格的內容 */
+						? sprintf( __( '「%1$s」是「%2$s」，看起來被試算表改過。請把那一欄設成文字格式再填一次。', 'ys-mcp' ), $label, $cell )
+						/* translators: 1: 欄位名稱 2: 那一格的內容 3: 網站上的 */
+						: sprintf( __( '「%1$s」是「%2$s」，看起來被試算表改過（網站上是「%3$s」）。請把那一欄設成文字格式再填一次。', 'ys-mcp' ), $label, $cell, rawurldecode( $now ) );
 					continue;
 				}
 			}
@@ -258,7 +263,7 @@ final class YSCartImportDiff {
 				continue; // 特價 0 而網站上沒有特價之類的：一樣是沒有。
 			}
 			if ( null !== $want && $want[0] !== $value ) {
-				$this->out['errors'][] = "「{$label}」第 {$first[0]} 行是「{$first[1]}」、第 {$line} 行是「{$cell}」，同一件商品要填一樣的。";
+				$this->out['errors'][] = sprintf( /* translators: 1: 欄位名稱 2: 行號 3: 內容 4: 行號 5: 內容 */ __( '「%1$s」第 %2$s 行是「%3$s」、第 %4$s 行是「%5$s」，同一件商品要填一樣的。', 'ys-mcp' ), $label, $first[0], $first[1], $line, $cell );
 				return null;
 			}
 			$first = $first ?: [ $line, $cell ];
@@ -282,7 +287,7 @@ final class YSCartImportDiff {
 		}
 		$want = YSImportCell::int( $cell );
 		if ( null === $want || $want < -1 || $want > YSCartProductTools::STOCK_QUANTITY_MAX ) {
-			$this->out['errors'][] = "「{$label}」是「{$cell}」：請填 0 以上的整數，或 -1（不管理庫存）。";
+			$this->out['errors'][] = sprintf( /* translators: 1: 欄位名稱 2: 那一格的內容 */ __( '「%1$s」是「%2$s」：請填 0 以上的整數，或 -1（不管理庫存）。', 'ys-mcp' ), $label, $cell );
 			return null;
 		}
 		$was = YSImportCell::int( $cells['stock_was'] ?? '' );
@@ -294,7 +299,7 @@ final class YSCartImportDiff {
 			return null;
 		}
 		if ( null !== $was && $was !== $now ) {
-			$this->out['notes'][] = "「{$label}」匯出時是 {$was}，現在是 {$now}（可能有人下單），會改成檔案裡的 {$want}。";
+			$this->out['notes'][] = sprintf( /* translators: 1: 欄位名稱 2: 匯出時 3: 現在 4: 檔案裡 */ __( '「%1$s」匯出時是 %2$s，現在是 %3$s（可能有人下單），會改成檔案裡的 %4$s。', 'ys-mcp' ), $label, $was, $now, $want );
 		}
 		return $want;
 	}
@@ -319,7 +324,7 @@ final class YSCartImportDiff {
 				continue;
 			}
 			if ( isset( $used[ $id ] ) ) {
-				$this->out['errors'][] = "第 {$used[ $id ]} 行和第 {$row['line']} 行是同一個規格（#{$id}「{$product['variants'][ $id ]['label']}」），請只留一行。";
+				$this->out['errors'][] = sprintf( /* translators: 1: 行號 2: 行號 3: 規格 ID 4: 規格名稱 */ __( '第 %1$s 行和第 %2$s 行是同一個規格（#%3$s「%4$s」），請只留一行。', 'ys-mcp' ), $used[ $id ], $row['line'], $id, $product['variants'][ $id ]['label'] );
 				continue;
 			}
 			$used[ $id ] = $row['line'];
@@ -327,7 +332,7 @@ final class YSCartImportDiff {
 		}
 		$have = count( array_filter( $product['variants'], static fn( array $v ): bool => '1' === $v['is_active'] ) ) + count( $this->out['row']['variant_changes']['add'] ?? [] );
 		if ( isset( $this->out['row']['variant_changes'] ) && $have > YSCartImportNew::MAX_VARIANTS ) {
-			$this->out['errors'][] = "這件商品有 {$have} 個規格，超過 " . YSCartImportNew::MAX_VARIANTS . ' 個的不能用匯入改規格，請到後台修改。';
+			$this->out['errors'][] = sprintf( /* translators: 1: 幾個規格 2: 上限 */ __( '這件商品有 %1$s 個規格，超過 %2$s 個的不能用匯入改規格，請到後台修改。', 'ys-mcp' ), $have, YSCartImportNew::MAX_VARIANTS );
 		}
 	}
 
@@ -345,7 +350,7 @@ final class YSCartImportDiff {
 			if ( isset( $product['variants'][ $row['id'] ] ) ) {
 				return $row['id'];
 			}
-			$this->out['errors'][] = "第 {$row['line']} 行：商品 #{$product['id']} 沒有規格 #{$row['id']}。";
+			$this->out['errors'][] = sprintf( /* translators: 1: 行號 2: 商品 ID 3: 規格 ID */ __( '第 %1$s 行：商品 #%2$s 沒有規格 #%3$s。', 'ys-mcp' ), $row['line'], $product['id'], $row['id'] );
 			return null;
 		}
 		$by_sku = [];
@@ -362,14 +367,22 @@ final class YSCartImportDiff {
 				$by_tag[] = $id;
 			}
 		}
-		foreach ( [ "貨號「{$sku}」" => $by_sku, '屬性「' . implode( '、', $row['attrs'] ) . '」' => $by_map, "規格標籤「{$label}」" => $by_tag ] as $how => $ids ) {
+		$ways = [
+			/* translators: %s: 貨號 */
+			[ __( '貨號「%s」', 'ys-mcp' ), $sku, $by_sku ],
+			/* translators: %s: 屬性的值 */
+			[ __( '屬性「%s」', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $row['attrs'] ), $by_map ],
+			/* translators: %s: 規格標籤 */
+			[ __( '規格標籤「%s」', 'ys-mcp' ), $label, $by_tag ],
+		];
+		foreach ( $ways as [ $how, $what, $ids ] ) {
 			if ( count( $ids ) > 1 ) {
-				$this->out['errors'][] = "第 {$row['line']} 行：{$how}在網站上對到 " . count( $ids ) . ' 個規格（#' . implode( '、#', $ids ) . '），請改用規格 ID。';
+				$this->out['errors'][] = sprintf( /* translators: 1: 行號 2: 用什麼對的 3: 幾個 4: 規格 ID 清單 */ __( '第 %1$s 行：%2$s在網站上對到 %3$s 個規格（#%4$s），請改用規格 ID。', 'ys-mcp' ), $row['line'], sprintf( $how, $what ), count( $ids ), implode( __( '、', 'ys-mcp' ) . '#', $ids ) );
 				return null;
 			}
 			if ( 1 === count( $ids ) ) {
 				if ( [] !== $row['attrs'] && ! in_array( $ids[0], $by_map, true ) ) {
-					$this->out['errors'][] = "第 {$row['line']} 行：{$how}在網站上是「{$product['variants'][ $ids[0] ]['label']}」，跟檔案裡的「" . implode( '、', $row['attrs'] ) . '」不同。規格的屬性不能用匯入修改，請到後台修改。';
+					$this->out['errors'][] = sprintf( /* translators: 1: 行號 2: 用什麼對的 3: 網站上的規格 4: 檔案裡的屬性 */ __( '第 %1$s 行：%2$s在網站上是「%3$s」，跟檔案裡的「%4$s」不同。規格的屬性不能用匯入修改，請到後台修改。', 'ys-mcp' ), $row['line'], sprintf( $how, $what ), $product['variants'][ $ids[0] ]['label'], implode( __( '、', 'ys-mcp' ), $row['attrs'] ) );
 					return null;
 				}
 				return $ids[0];
@@ -378,7 +391,11 @@ final class YSCartImportDiff {
 		if ( [] !== $row['attrs'] ) {
 			return 0;
 		}
-		$this->out['errors'][] = "第 {$row['line']} 行：看不出是網站上的哪一個規格（" . ( '' !== $sku ? "沒有貨號是「{$sku}」的規格" : '沒有規格 ID、規格貨號，也沒有屬性' ) . '）。這種檔案不能新增規格；要新增請用 format: custom，並填每個屬性的值。';
+		$this->out['errors'][] = '' !== $sku
+			/* translators: 1: 行號 2: 貨號 */
+			? sprintf( __( '第 %1$s 行：看不出是網站上的哪一個規格（沒有貨號是「%2$s」的規格）。這種檔案不能新增規格；要新增請用 format: custom，並填每個屬性的值。', 'ys-mcp' ), $row['line'], $sku )
+			/* translators: %s: 行號 */
+			: sprintf( __( '第 %s 行：看不出是網站上的哪一個規格（沒有規格 ID、規格貨號，也沒有屬性）。這種檔案不能新增規格；要新增請用 format: custom，並填每個屬性的值。', 'ys-mcp' ), $row['line'] );
 		return null;
 	}
 
@@ -392,21 +409,30 @@ final class YSCartImportDiff {
 	private function update_variant( int $id, array $row, array $product ): void {
 		$now    = $product['variants'][ $id ];
 		$row    = $this->sale( $row, $now['price'] );
-		$name   = "規格『{$now['label']}』";
+		$label  = $now['label'];
 		$before = count( $this->out['errors'] );
 		$set    = [];
-		$stock  = $this->stock( $row['cells'], (int) $now['stock_qty'], $name . '庫存', 'variant' );
+		$qty    = YSCartImportColumns::of_variant( $label, 'stock_qty' );
+		$stock  = $this->stock( $row['cells'], (int) $now['stock_qty'], $qty, 'variant' );
 		foreach ( YSCartImportColumns::VARIANT as $field => $spec ) {
 			if ( 'stock_qty' === $field || ! isset( $row['cells'][ $field ] ) ) {
 				continue;
 			}
-			$spec[1] = $name . str_replace( '規格', '', $spec[1] );
+			$spec[1] = YSCartImportColumns::of_variant( $label, $field );
 			$got     = $this->field( $field, $spec, [ [ $row['line'], $row['cells'][ $field ] ] ], $now[ $field ] );
 			if ( null === $got ) {
 				continue;
 			}
 			if ( 'label' === $field || 'is_active' === $field ) {
-				$this->out['errors'][] = "「{$spec[1]}」改成" . $this->value->show( $spec[0], $got[0] ) . '：' . ( 'label' === $field ? '規格的名稱' : '規格要不要啟用' ) . '不能用匯入修改，請到後台修改。';
+				$this->out['errors'][] = sprintf(
+					'label' === $field
+						/* translators: 1: 欄位名稱 2: 要改成什麼 */
+						? __( '「%1$s」改成%2$s：規格的名稱不能用匯入修改，請到後台修改。', 'ys-mcp' )
+						/* translators: 1: 欄位名稱 2: 要改成什麼 */
+						: __( '「%1$s」改成%2$s：規格要不要啟用不能用匯入修改，請到後台修改。', 'ys-mcp' ),
+					$spec[1],
+					$this->value->show( $spec[0], $got[0] )
+				);
 				continue;
 			}
 			$set[ $field ] = $got[0];
@@ -414,20 +440,27 @@ final class YSCartImportDiff {
 			$this->change( $spec[1], $this->value->show( $spec[0], $now[ $field ] ), $this->value->show( $spec[0], $got[0] ) );
 		}
 		if ( ( [] !== $set || null !== $stock ) && '1' !== $now['is_active'] ) {
-			$this->out['errors'][] = "{$name}在網站上是停用的，不能用匯入修改，請到後台修改。";
+			$this->out['errors'][] = sprintf( /* translators: %s: 規格名稱 */ __( '規格『%s』在網站上是停用的，不能用匯入修改，請到後台修改。', 'ys-mcp' ), $label );
 		}
 		if ( [] !== $set && 'variable' !== $product['type'] ) {
-			$this->out['errors'][] = "{$name}：訂閱商品的規格除了庫存以外不能用匯入修改，請到後台修改。";
+			$this->out['errors'][] = sprintf( /* translators: %s: 規格名稱 */ __( '規格『%s』：訂閱商品的規格除了庫存以外不能用匯入修改，請到後台修改。', 'ys-mcp' ), $label );
 		}
 		if ( null !== $stock && ( -1 === $stock || '-1' === $now['stock_qty'] ) ) {
-			$this->out['errors'][] = "「{$name}庫存」" . ( -1 === $stock ? '改成不管理庫存' : '現在是不管理庫存（-1）' ) . '：規格要不要管理庫存不能用匯入修改，請到後台修改。';
+			$this->out['errors'][] = sprintf(
+				-1 === $stock
+					/* translators: %s: 欄位名稱 */
+					? __( '「%s」改成不管理庫存：規格要不要管理庫存不能用匯入修改，請到後台修改。', 'ys-mcp' )
+					/* translators: %s: 欄位名稱 */
+					: __( '「%s」現在是不管理庫存（-1）：規格要不要管理庫存不能用匯入修改，請到後台修改。', 'ys-mcp' ),
+				$qty
+			);
 		}
 		if ( $before !== count( $this->out['errors'] ) ) {
 			return;
 		}
 		if ( null !== $stock ) {
 			$this->out['was'][ "v{$id}.stock_qty" ] = $now['stock_qty'];
-			$this->change( $name . '庫存', $now['stock_qty'], (string) $stock );
+			$this->change( $qty, $now['stock_qty'], (string) $stock );
 			$this->out['row']['stock'][] = [
 				'variant_id'     => $id,
 				'mode'           => 'set',
@@ -436,7 +469,7 @@ final class YSCartImportDiff {
 			];
 		}
 		if ( [] !== $set ) {
-			$this->check_sale( $set, $now, $name );
+			$this->check_sale( $set, $now, $label );
 			$this->out['price'] = $this->out['price'] || [] !== array_intersect( self::PRICES, array_keys( $set ) );
 			$this->out['row']['variant_changes']['update'][] = [ 'variant_id' => $id ] + $set + [ 'expected_price' => $now['price'] ];
 		}
@@ -452,13 +485,17 @@ final class YSCartImportDiff {
 		$name  = implode( ' / ', $row['attrs'] );
 		$names = array_keys( [] === $product['variants'] ? $row['attrs'] : self::attributes( reset( $product['variants'] ) ) );
 		if ( 'variable' !== $product['type'] || [] !== array_merge( array_diff( $names, array_keys( $row['attrs'] ) ), array_diff( array_keys( $row['attrs'] ), $names ) ) ) {
-			$this->out['errors'][] = "第 {$row['line']} 行：網站上沒有規格「{$name}」，" . ( 'variable' !== $product['type'] ? '訂閱商品不能用匯入新增規格' : '新增規格要填齊這件商品的每個屬性（' . implode( '、', $names ) . '）' ) . '。';
+			$this->out['errors'][] = 'variable' !== $product['type']
+				/* translators: 1: 行號 2: 規格名稱 */
+				? sprintf( __( '第 %1$s 行：網站上沒有規格「%2$s」，訂閱商品不能用匯入新增規格。', 'ys-mcp' ), $row['line'], $name )
+				/* translators: 1: 行號 2: 規格名稱 3: 屬性名稱 */
+				: sprintf( __( '第 %1$s 行：網站上沒有規格「%2$s」，新增規格要填齊這件商品的每個屬性（%3$s）。', 'ys-mcp' ), $row['line'], $name, implode( __( '、', 'ys-mcp' ), $names ) );
 			return;
 		}
 		foreach ( $row['attrs'] as $attr => $cell ) {
 			foreach ( array_unique( array_column( array_map( [ self::class, 'attributes' ], $product['variants'] ), $attr ) ) as $have ) {
 				if ( YSCartImportCell::sheet_form_of( $cell, $have ) ) {
-					$this->out['errors'][] = "第 {$row['line']} 行：「{$attr}」是「{$cell}」，是試算表把「{$have}」改掉的寫法。請把那一欄設成文字格式再填一次。";
+					$this->out['errors'][] = sprintf( /* translators: 1: 行號 2: 屬性名稱 3: 檔案裡的 4: 網站上的 */ __( '第 %1$s 行：「%2$s」是「%3$s」，是試算表把「%4$s」改掉的寫法。請把那一欄設成文字格式再填一次。', 'ys-mcp' ), $row['line'], $attr, $cell, $have );
 					return;
 				}
 			}
@@ -467,12 +504,12 @@ final class YSCartImportDiff {
 		if ( null !== $new ) {
 			$path = '+' . wp_json_encode( $row['attrs'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 			if ( array_key_exists( $path, $this->out['was'] ) ) {
-				$this->out['errors'][] = "第 {$row['line']} 行：新規格「{$name}」在檔案裡有兩行，請只留一行。";
+				$this->out['errors'][] = sprintf( /* translators: 1: 行號 2: 規格名稱 */ __( '第 %1$s 行：新規格「%2$s」在檔案裡有兩行，請只留一行。', 'ys-mcp' ), $row['line'], $name );
 				return;
 			}
 			$this->out['was'][ $path ] = null; // 現在還沒有這個規格。
 			$this->out['row']['variant_changes']['add'][] = $new;
-			$this->change( '新增規格', '', $name . '（' . YSCartImportNew::variant_text( $new ) . '）' );
+			$this->change( __( '新增規格', 'ys-mcp' ), '', sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $name, YSCartImportNew::variant_text( $new ) ) );
 		}
 	}
 
@@ -592,12 +629,16 @@ final class YSCartImportDiff {
 	 *
 	 * @param array<string, mixed>  $set  要改的。
 	 * @param array<string, string> $now  網站上的。
-	 * @param string                $name 哪一個規格（商品是空字串）。
+	 * @param string|null           $variant 哪一個規格（商品是 null）。
 	 */
-	private function check_sale( array $set, array $now, string $name ): void {
+	private function check_sale( array $set, array $now, ?string $variant ): void {
 		$late = YSCartSalePeriod::reversed( $set, $now );
 		if ( '' !== $late ) {
-			$this->out['errors'][] = ( '' === $name ? '商品' : $name ) . "的{$late}。請把兩個日期改好再匯入一次。";
+			$this->out['errors'][] = null === $variant
+				/* translators: %s: 特價開始比特價結束晚的說明 */
+				? sprintf( __( '商品的%s。請把兩個日期改好再匯入一次。', 'ys-mcp' ), $late )
+				/* translators: 1: 規格名稱 2: 特價開始比特價結束晚的說明 */
+				: sprintf( __( '規格『%1$s』的%2$s。請把兩個日期改好再匯入一次。', 'ys-mcp' ), $variant, $late );
 		}
 		if ( [] === array_intersect_key( $set, [ 'price' => 1, 'sale_price' => 1 ] ) ) {
 			return;
@@ -605,7 +646,13 @@ final class YSCartImportDiff {
 		$price = (string) ( array_key_exists( 'price', $set ) ? $set['price'] : $now['price'] );
 		$sale  = (string) ( array_key_exists( 'sale_price', $set ) ? $set['sale_price'] : $now['sale_price'] );
 		if ( '' !== $sale && '' !== $price && (float) $sale > (float) $price ) {
-			$this->out['errors'][] = "{$name}特價 " . $this->value->show( 'price', $sale ) . ' 比售價 ' . $this->value->show( 'price', $price ) . ' 高。';
+			$sale                  = $this->value->show( 'price', $sale );
+			$price                 = $this->value->show( 'price', $price );
+			$this->out['errors'][] = null === $variant
+				/* translators: 1: 特價 2: 售價 */
+				? sprintf( __( '特價 %1$s 比售價 %2$s 高。', 'ys-mcp' ), $sale, $price )
+				/* translators: 1: 規格名稱 2: 特價 3: 售價 */
+				: sprintf( __( '規格『%1$s』特價 %2$s 比售價 %3$s 高。', 'ys-mcp' ), $variant, $sale, $price );
 		}
 	}
 
@@ -617,6 +664,6 @@ final class YSCartImportDiff {
 	 * @param string $to    改後。
 	 */
 	private function change( string $label, string $from, string $to ): void {
-		$this->out['changes'][] = $label . '：' . ( '' === $from ? '' : $from . ' → ' ) . $to;
+		$this->out['changes'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $label, ( '' === $from ? '' : $from . ' → ' ) . $to );
 	}
 }

@@ -9,6 +9,7 @@ namespace YangSheep\MCP\Tools\Core;
 
 use YangSheep\MCP\Auth\YSRequestContext;
 use YangSheep\MCP\Guides\YSGuideRepository;
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Server\YSToolCatalog;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCachePurger;
@@ -32,7 +33,7 @@ final class YSSiteTools {
 		foreach ( YSPackRegistry::active_packs() as $slug => $pack ) {
 			$packs[] = [
 				'slug'  => (string) $slug,
-				'label' => $pack->label(),
+				'label' => YSI18n::label( $pack->label() ),
 			];
 		}
 
@@ -44,7 +45,7 @@ final class YSSiteTools {
 				'name'       => YSAbilityPolicy::tool_name( $ability->get_name() ),
 				'title'      => (string) $ability->get_label(),
 				'risk'       => $entry['risk'],
-				'risk_label' => YSAbilityPolicy::RISK_LABELS[ $entry['risk'] ] ?? $entry['risk'],
+				'risk_label' => YSAbilityPolicy::risk_label( (string) $entry['risk'] ),
 				'mode'       => $entry['mode'],
 			];
 		}

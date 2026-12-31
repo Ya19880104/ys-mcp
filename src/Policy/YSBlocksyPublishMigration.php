@@ -89,9 +89,9 @@ final class YSBlocksyPublishMigration {
 				'ability'    => '',
 				'result'     => YSAuditRepository::RESULT_SUCCESS,
 				'error_code' => self::EVENT,
-				'message'    => self::MESSAGE . '：' . ( $changed > 0
-					? $changed . ' 個連線的 ' . self::ABILITY . ' 授權由「要核准」改成「自動」（要核准的話可以在授權表改回）。'
-					: '這個站沒有連線把 ' . self::ABILITY . ' 設成要核准，沒有改任何授權。' ),
+				'message'    => $changed > 0
+					? sprintf( /* translators: 1: 幾個連線 2: 工具 */ __( '1.4.0：Blocksy 發布改為預設自動（依使用者要求）：%1$s 個連線的 %2$s 授權由「要核准」改成「自動」（要核准的話可以在授權表改回）。', 'ys-mcp' ), $changed, self::ABILITY )
+					: sprintf( /* translators: %s: 工具 */ __( '1.4.0：Blocksy 發布改為預設自動（依使用者要求）：這個站沒有連線把 %s 設成要核准，沒有改任何授權。', 'ys-mcp' ), self::ABILITY ),
 			]
 		);
 		return true;

@@ -53,9 +53,6 @@ final class YSModuleMemory {
 	/** 後台顯示多久以內的「AI 連線沒收到」（秒）：之後都沒有再發生就不提了。 */
 	private const SHOW = 604800;
 
-	/** 後台寫的原因：請管理員轉給開發者的話（後面接哪一種頁面）。 */
-	private const TELL = '請把這段文字轉給模組的開發者：註冊程式要在每個請求都執行，不能只在';
-
 	/** @var array<string, array<string, mixed>>|null 這個請求讀到的紀錄（身分 => 一筆）；null＝還沒讀。 */
 	private static ?array $rows = null;
 
@@ -207,7 +204,7 @@ final class YSModuleMemory {
 		$error = self::error_of( $slug );
 		$known = null !== $row || [] !== array_filter( $rows, static fn( array $one ): bool => $slug === $one['slug'] && 0 === $one['released'] );
 		if ( '' !== $error ) {
-			return $error;
+			return YSModuleRegistrations::ERROR_LABELS[ $error ];
 		}
 		return $known ? '這次連線沒有收到它的註冊；後台頁面收得到的話，是註冊程式只在後台頁面執行，要改成每個請求都執行' : '';
 	}
@@ -398,13 +395,13 @@ final class YSModuleMemory {
 		$rows = self::rows();
 		$row  = self::admin_rows()[ $id ] ?? null;
 		if ( null === $rows || null === $row || $step !== $row['step'] ) {
-			return new \WP_Error( 'ys_mcp_module_release', null === $rows ? '讀不到模組註冊的紀錄，沒有變更，請再試一次。' : '這個模組的狀態已經變了，沒有變更。請重新整理這一頁再看。' );
+			return new \WP_Error( 'ys_mcp_module_release', null === $rows ? __( '讀不到模組註冊的紀錄，沒有變更，請再試一次。', 'ys-mcp' ) : __( '這個模組的狀態已經變了，沒有變更。請重新整理這一頁再看。', 'ys-mcp' ) );
 		}
 		$new  = array_replace( $rows[ $id ] ?? self::clean( $row ), [ 'released' => 1, 'missed' => 0, 'time' => time() ], 'clear' === $step ? [ 'closed' => [], 'tools' => [] ] : [] );
 		$keep = array_diff_key( $rows, [ $id => 1 ] );
 		// 模組已經不在站上，也沒有要留著的限制：不用再記。
 		$gone = [] === $new['closed'] && ! in_array( 'always', (array) $new['tools'], true ) && ! in_array( $id, YSModuleOwnership::identities_of( $row['slug'] ), true );
-		return self::save( $gone ? $keep : [ $id => $new ] + $keep ) ? true : new \WP_Error( 'ys_mcp_module_release', '沒有存進資料庫，請再試一次。' );
+		return self::save( $gone ? $keep : [ $id => $new ] + $keep ) ? true : new \WP_Error( 'ys_mcp_module_release', __( '沒有存進資料庫，請再試一次。', 'ys-mcp' ) );
 	}
 
 	/* ───────────── 內部 ───────────── */
@@ -511,14 +508,15 @@ final class YSModuleMemory {
 	}
 
 	/**
-	 * 這個請求裡，這個模組的註冊為什麼沒有收下（空字串＝沒有這種錯誤）。
+	 * 這個請求裡，這個模組的註冊為什麼沒有收下：錯誤代碼（空字串＝沒有這種錯誤）。
+	 * 1.8.0：回代碼不回文字；回給 AI 的用 ERROR_LABELS（中文），後台顯示的用 error_labels()。
 	 *
 	 * @param string $slug 代稱。
 	 */
 	private static function error_of( string $slug ): string {
 		foreach ( YSModuleRegistrations::errors() as $error ) {
 			if ( $slug === $error['slug'] && in_array( $error['code'], self::LOST_CODES, true ) ) {
-				return YSModuleRegistrations::ERROR_LABELS[ $error['code'] ];
+				return (string) $error['code'];
 			}
 		}
 		return '';
@@ -533,12 +531,12 @@ final class YSModuleMemory {
 	private static function why( string $id, string $slug ): string {
 		$error = self::error_of( $slug );
 		if ( '' !== $error ) {
-			return $error . '（詳細說明在下面的「註冊問題」）';
+			return sprintf( /* translators: %s: 註冊問題的名稱 */ __( '%s（詳細說明在下面的「註冊問題」）', 'ys-mcp' ), YSModuleRegistrations::error_labels()[ $error ] );
 		}
 		if ( self::id_of( $slug ) === $id ) {
-			return '這次沒有收到它的註冊。' . self::TELL . '某些頁面';
+			return __( '這次沒有收到它的註冊。請把這段文字轉給模組的開發者：註冊程式要在每個請求都執行，不能只在某些頁面', 'ys-mcp' );
 		}
-		return in_array( $id, YSModuleOwnership::identities_of( $slug ), true ) ? '模組沒有啟用，或不在模組清單' : '模組已經不在站上';
+		return in_array( $id, YSModuleOwnership::identities_of( $slug ), true ) ? __( '模組沒有啟用，或不在模組清單', 'ys-mcp' ) : __( '模組已經不在站上', 'ys-mcp' );
 	}
 
 	/**
@@ -548,8 +546,8 @@ final class YSModuleMemory {
 	 */
 	private static function why_ai( array $row ): string {
 		if ( 1 === $row['released'] ) {
-			return '後台收得到它的註冊，AI 連線還沒有收到。AI 下次連線收到之後，就恢復照註冊，並從這裡消失；AI 連過了還列在這裡的話，' . self::TELL . '後台頁面';
+			return __( '後台收得到它的註冊，AI 連線還沒有收到。AI 下次連線收到之後，就恢復照註冊，並從這裡消失；AI 連過了還列在這裡的話，請把這段文字轉給模組的開發者：註冊程式要在每個請求都執行，不能只在後台頁面', 'ys-mcp' );
 		}
-		return 'AI 連線時沒有註冊到（' . wp_date( 'Y-m-d H:i', $row['missed'] ) . '），後台收得到。' . self::TELL . '後台頁面。改好之後，下一次 AI 連線收到就會從這裡消失';
+		return sprintf( /* translators: %s: 時間 */ __( 'AI 連線時沒有註冊到（%s），後台收得到。請把這段文字轉給模組的開發者：註冊程式要在每個請求都執行，不能只在後台頁面。改好之後，下一次 AI 連線收到就會從這裡消失', 'ys-mcp' ), wp_date( 'Y-m-d H:i', $row['missed'] ) );
 	}
 }

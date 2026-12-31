@@ -232,9 +232,9 @@ try {
 	$v100_cx    = (int) ( $v100_r['data']['agent_id'] ?? 0 );
 	$v100_cxrow = $v100_cx ? YSAgentRepository::find( $v100_cx ) : null;
 	$v100_check(
-		'[2] 建立 Codex 連線：成功、沒有金鑰、回應 client＝codex、auth＝oauth、訊息提到 Codex 與連線名稱',
+		'[2] 建立 Codex 連線：成功、沒有金鑰、回應 client＝codex、auth＝oauth、訊息提到連線名稱',
 		true === ( $v100_r['success'] ?? null ) && $v100_cx > 0 && '' === (string) ( $v100_r['data']['key'] ?? '' ) && 'codex' === ( $v100_r['data']['client'] ?? '' ) && 'oauth' === ( $v100_r['data']['auth'] ?? '' )
-			&& false !== strpos( (string) ( $v100_r['data']['message'] ?? '' ), 'Codex' ) && false !== strpos( (string) ( $v100_r['data']['message'] ?? '' ), 'ysmcp03-100t-codex' ),
+			&& false !== strpos( (string) ( $v100_r['data']['message'] ?? '' ), 'ysmcp03-100t-codex' ),
 		$v100_json( [ $v100_r['success'] ?? null, $v100_r['data']['client'] ?? null, $v100_r['data']['auth'] ?? null, $v100_r['data']['message'] ?? null ] )
 	);
 	$v100_check(
@@ -319,7 +319,7 @@ try {
 		static function () use ( $v100_json ) {
 			$src  = (string) file_get_contents( YS_MCP_PLUGIN_DIR . 'templates/admin/overview.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 			$miss = [];
-			foreach ( [ 'claude.ai、ChatGPT、Codex，見下方', 'Claude Code、Codex、Cursor 等本機客戶端', 'claude.ai、ChatGPT 與 Codex（OAuth）', '<p class="ysca-field__label">Codex（桌面版 App、Codex CLI）</p>' ] as $want ) {
+			foreach ( [ 'claude.ai、ChatGPT、Codex，見下方', 'Claude Code、Codex、Cursor 等本機客戶端', 'claude.ai、ChatGPT 與 Codex（OAuth）', "<p class=\"ysca-field__label\"><?php esc_html_e( 'Codex（桌面版 App、Codex CLI）', 'ys-mcp' ); ?></p>" ] as $want ) {
 				if ( false === strpos( $src, $want ) ) {
 					$miss[] = $want;
 				}

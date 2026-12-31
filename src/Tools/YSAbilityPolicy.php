@@ -15,6 +15,8 @@
 
 namespace YangSheep\MCP\Tools;
 
+use YangSheep\MCP\I18n\YSI18n;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSAbilityPolicy {
@@ -144,6 +146,28 @@ final class YSAbilityPolicy {
 		self::RISK_WRITE       => '寫入',
 		self::RISK_DESTRUCTIVE => '破壞性',
 	];
+
+	/**
+	 * 1.8.0：風險的顯示文字（目前畫面的語言）。RISK_LABELS 只當原文與「認不認得」的判斷用。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function risk_labels(): array {
+		return [
+			self::RISK_READ        => __( '讀取', 'ys-mcp' ),
+			self::RISK_WRITE       => __( '寫入', 'ys-mcp' ),
+			self::RISK_DESTRUCTIVE => __( '破壞性', 'ys-mcp' ),
+		];
+	}
+
+	/**
+	 * 1.8.0：一種風險的顯示文字（不認得的原樣）。
+	 *
+	 * @param string $risk 風險。
+	 */
+	public static function risk_label( string $risk ): string {
+		return self::risk_labels()[ $risk ] ?? $risk;
+	}
 
 	/**
 	 * 這個名稱是不是本外掛的 ability。
@@ -284,7 +308,7 @@ final class YSAbilityPolicy {
 	 * @param string $name ability 名稱。
 	 */
 	public static function known_approval_note( string $name ): string {
-		return self::KNOWN_APPROVAL_NOTES[ $name ] ?? '';
+		return isset( self::KNOWN_APPROVAL_NOTES[ $name ] ) ? YSI18n::ai( self::KNOWN_APPROVAL_NOTES[ $name ] ) : '';
 	}
 
 	/**
@@ -426,7 +450,7 @@ final class YSAbilityPolicy {
 	 * @param string $name ability 名稱。
 	 */
 	public static function risk_override_note( string $name ): string {
-		return (string) ( self::RISK_OVERRIDES[ $name ]['why'] ?? '' );
+		return isset( self::RISK_OVERRIDES[ $name ] ) ? YSI18n::ai( self::RISK_OVERRIDES[ $name ]['why'] ) : '';
 	}
 
 	/**
@@ -533,9 +557,9 @@ final class YSAbilityPolicy {
 	 */
 	public static function known_risk_note( string $name ): string {
 		if ( isset( self::KNOWN_RISK_NOTES[ $name ] ) ) {
-			return self::KNOWN_RISK_NOTES[ $name ];
+			return YSI18n::ai( self::KNOWN_RISK_NOTES[ $name ] );
 		}
-		return \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::is_official( $name ) ? self::ELEMENTOR_SITE_PART_NOTE : '';
+		return \YangSheep\MCP\Tools\Elementor\YSElementorOfficial::is_official( $name ) ? YSI18n::ai( self::ELEMENTOR_SITE_PART_NOTE ) : '';
 	}
 
 	/**

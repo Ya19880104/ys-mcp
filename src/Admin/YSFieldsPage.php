@@ -90,10 +90,10 @@ final class YSFieldsPage {
 	 */
 	public static function save( string $object_type, string $subtype, array $input ) {
 		if ( ! in_array( $object_type, YSOpenFieldList::OBJECT_TYPES, true ) || ! YSFieldAccess::subtype_open( $object_type, $subtype ) ) {
-			return new \WP_Error( 'ys_mcp_open_fields_object', '這種內容不能開放欄位（訂單等交易資料、不公開或不存在的類型），沒有儲存。' );
+			return new \WP_Error( 'ys_mcp_open_fields_object', __( '這種內容不能開放欄位（訂單等交易資料、不公開或不存在的類型），沒有儲存。', 'ys-mcp' ) );
 		}
 		if ( count( $input ) > self::SAVE_MAX ) {
-			return new \WP_Error( 'ys_mcp_open_fields_many', '一次最多存 ' . self::SAVE_MAX . ' 個欄位，沒有儲存；請重新整理頁面，一頁一頁存。' );
+			return new \WP_Error( 'ys_mcp_open_fields_many', sprintf( /* translators: %s: 數量 */ __( '一次最多存 %s 個欄位，沒有儲存；請重新整理頁面，一頁一頁存。', 'ys-mcp' ), number_format_i18n( self::SAVE_MAX ) ) );
 		}
 		$now     = YSOpenFieldList::rows( $object_type, $subtype );
 		$changes = [];
@@ -126,21 +126,21 @@ final class YSFieldsPage {
 				$subtype
 			);
 			if ( is_wp_error( $check ) ) {
-				return new \WP_Error( $check->get_error_code(), $check->get_error_message() . '這次都沒有儲存，改好再按一次。' );
+				return new \WP_Error( $check->get_error_code(), YSAdminUi::sentences( [ $check->get_error_message(), __( '這次都沒有儲存，改好再按一次。', 'ys-mcp' ) ] ) );
 			}
 			if ( ! isset( $now[ $key ] ) || array_intersect_key( $now[ $key ], $check ) != $check ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- 鍵的順序不同也算一樣
 				$changes[ $key ] = $check;
 			}
 		}
 		if ( [] === $changes ) {
-			return '沒有變更。';
+			return __( '沒有變更。', 'ys-mcp' );
 		}
 		$saved = YSOpenFieldList::save( $object_type, $subtype, $changes );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
 		self::audit( self::object_label( $object_type, $subtype ), $now, $changes );
-		return '已儲存。';
+		return __( '已儲存。', 'ys-mcp' );
 	}
 
 	/**
@@ -151,10 +151,18 @@ final class YSFieldsPage {
 	private static function objects(): array {
 		$count = array_count_values( array_map( static fn( array $row ): string => $row['object_type'] . ':' . $row['subtype'], YSOpenFieldList::all() ) );
 		$out   = [];
-		foreach ( [ '內容' => [ 'post', YSFieldAccess::post_types() ], '分類' => [ 'term', YSFieldAccess::taxonomies() ], '會員' => [ 'user', [ '' ] ] ] as $group => [ $type, $names ] ) {
+		$kinds = [
+			YSAdminUi::pick( __( '內容|類型', 'ys-mcp' ) ) => [ 'post', YSFieldAccess::post_types() ],
+			__( '分類', 'ys-mcp' ) => [ 'term', YSFieldAccess::taxonomies() ],
+			__( '會員', 'ys-mcp' ) => [ 'user', [ '' ] ],
+		];
+		foreach ( $kinds as $group => [ $type, $names ] ) {
 			foreach ( $names as $name ) {
-				$id                   = $type . ':' . $name;
-				$out[ $group ][ $id ] = self::object_label( $type, (string) $name ) . ( isset( $count[ $id ] ) ? '・已開放 ' . $count[ $id ] : '' );
+				$id    = $type . ':' . $name;
+				$label = self::object_label( $type, (string) $name );
+
+				/* translators: 1: 內容類型名稱 2: 已開放的欄位數量 */
+				$out[ $group ][ $id ] = isset( $count[ $id ] ) ? sprintf( __( '%1$s・已開放 %2$s', 'ys-mcp' ), $label, number_format_i18n( $count[ $id ] ) ) : $label;
 			}
 		}
 		return $out;
@@ -163,11 +171,12 @@ final class YSFieldsPage {
 	/** 內容類型的名稱（同名的類型看得出差別：後面加代稱）。 */
 	private static function object_label( string $object_type, string $subtype ): string {
 		if ( 'user' === $object_type ) {
-			return '使用者';
+			return YSAdminUi::pick( __( '使用者|類型', 'ys-mcp' ) );
 		}
 		$object = 'term' === $object_type ? get_taxonomy( $subtype ) : get_post_type_object( $subtype );
 		$label  = $object ? (string) $object->label : '';
-		return ( '' !== $label ? $label : $subtype ) . '（' . $subtype . '）';
+		/* translators: 1: 內容類型名稱 2: 代稱 */
+		return sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), '' !== $label ? $label : $subtype, $subtype );
 	}
 
 	/**
@@ -210,7 +219,7 @@ final class YSFieldsPage {
 	 */
 	private static function row( string $key, string $subtype, ?array $found, ?array $open, string $source ): array {
 		$why   = YSOpenFieldRules::blocked( $key, $subtype );
-		$why   = '' === $why && ! empty( $found['secret'] ) ? '裡面存的是金鑰。' : $why;
+		$why   = '' === $why && ! empty( $found['secret'] ) ? __( '裡面存的是金鑰。', 'ys-mcp' ) : $why;
 		$state = '' !== $why ? 'blocked' : ( '' !== $source ? 'source' : ( null !== $open ? 'open' : 'free' ) );
 		$pii   = YSModulePii::is_pii_name( $key );
 		$guess = self::guess( $key, (array) ( $found['values'] ?? [] ) );
@@ -263,11 +272,11 @@ final class YSFieldsPage {
 	 */
 	private static function sample( ?array $found ): string {
 		if ( ! empty( $found['structure'] ) ) {
-			return '陣列或整包資料';
+			return __( '陣列或整包資料', 'ys-mcp' );
 		}
 		$values = array_filter( array_map( 'strval', array_keys( (array) ( $found['values'] ?? [] ) ) ), 'strlen' );
 		if ( [] === $values ) {
-			return null === $found ? '' : '空白';
+			return null === $found ? '' : __( '空白', 'ys-mcp' );
 		}
 		$text = trim( (string) preg_replace( '/\s+/u', ' ', (string) reset( $values ) ) );
 		return mb_strlen( $text ) > self::SAMPLE_CHARS ? mb_substr( $text, 0, self::SAMPLE_CHARS ) . '…' : $text;
@@ -294,11 +303,11 @@ final class YSFieldsPage {
 		$out = [];
 		foreach ( YSFieldRegistry::meta_owners( $object_type, $subtype ) as $key => $provider ) {
 			$names = [
-				'meta'      => '外掛已註冊',
+				'meta'      => __( '外掛已註冊', 'ys-mcp' ),
 				'acf'       => 'ACF',
 				'jetengine' => 'JetEngine',
 			];
-			$out[ strtolower( (string) $key ) ] = $names[ $provider ] ?? ( 0 === strpos( $provider, 'module:' ) ? '模組 ' . substr( $provider, 7 ) : $provider );
+			$out[ strtolower( (string) $key ) ] = $names[ $provider ] ?? ( 0 === strpos( $provider, 'module:' ) ? sprintf( /* translators: %s: 模組代稱 */ __( '模組 %s', 'ys-mcp' ), substr( $provider, 7 ) ) : $provider );
 		}
 		return $out;
 	}
@@ -311,14 +320,30 @@ final class YSFieldsPage {
 	 * @param array<int|string, array<string, mixed>|null> $changes 變更；null＝關掉。
 	 */
 	private static function audit( string $where, array $before, array $changes ): void {
-		$list = [];
+		$access = YSOpenFieldRules::access_labels();
+		$list   = [];
 		foreach ( $changes as $key => $row ) {
-			$what            = null === $row ? '關閉' : ( isset( $before[ $key ] ) ? '修改' : '開放' );
-			$list[ $what ][] = null === $row ? (string) $key : $key . '（' . YSOpenFieldRules::ACCESS[ $row['access'] ] . '）';
+			$what = null === $row ? 'off' : ( isset( $before[ $key ] ) ? 'edit' : 'open' );
+
+			/* translators: 1: 欄位的鍵 2: AI 可以做什麼（只讀、可讀可改） */
+			$list[ $what ][] = null === $row ? (string) $key : sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $key, $access[ $row['access'] ] );
 		}
-		$parts = [];
+		$formats = [
+			/* translators: %s: 欄位清單 */
+			'off'  => __( '關閉 %s', 'ys-mcp' ),
+			/* translators: %s: 欄位清單 */
+			'edit' => __( '修改 %s', 'ys-mcp' ),
+			/* translators: %s: 欄位清單 */
+			'open' => __( '開放 %s', 'ys-mcp' ),
+		];
+		$parts   = [];
 		foreach ( $list as $what => $keys ) {
-			$parts[] = $what . ' ' . implode( '、', array_slice( $keys, 0, self::LIST_MAX ) ) . ( count( $keys ) > self::LIST_MAX ? ' 等 ' . count( $keys ) . ' 個' : '' );
+			$names = implode( __( '、', 'ys-mcp' ), array_slice( $keys, 0, self::LIST_MAX ) );
+			if ( count( $keys ) > self::LIST_MAX ) {
+				/* translators: 1: 前幾個項目 2: 總共幾個 */
+				$names = sprintf( __( '%1$s 等 %2$s 個', 'ys-mcp' ), $names, number_format_i18n( count( $keys ) ) );
+			}
+			$parts[] = sprintf( $formats[ $what ], $names );
 		}
 		$actor = get_current_user_id();
 		YSAuditRepository::record(
@@ -328,7 +353,13 @@ final class YSFieldsPage {
 				'ability'    => '',
 				'result'     => YSAuditRepository::RESULT_SUCCESS,
 				'error_code' => self::EVENT,
-				'message'    => YSAgentAudit::actor_label( $actor, YSAgentAudit::VIA_ADMIN ) . '改了給 AI 用的自訂欄位，' . $where . '：' . implode( '；', $parts ) . '。',
+				'message'    => sprintf(
+					/* translators: 1: 操作者 2: 內容類型 3: 改了哪些欄位 */
+					__( '%1$s改了給 AI 用的自訂欄位，%2$s：%3$s。', 'ys-mcp' ),
+					YSAgentAudit::actor_label( $actor, YSAgentAudit::VIA_ADMIN ),
+					$where,
+					implode( __( '；', 'ys-mcp' ), $parts )
+				),
 				'ip'         => YSIpMatcher::client_ip(),
 			]
 		);

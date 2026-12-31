@@ -157,28 +157,30 @@ final class YSRankMathSettingsSchema {
 
 	/**
 	 * 分組：代稱 => [label, option（titles／general／sitemap）, module（要開的 Rank Math 模組，空＝不用）, note]。
+	 * 1.8.0：label 會列在核准單的「分組」，照畫面語言翻譯；note 與各欄位的 label、choices 只由 rankmath-settings-get 回給 AI
+	 * （核准單上的欄位用設定的鍵），不翻。
 	 *
 	 * @return array<string, array{label: string, option: string, module: string, note: string}>
 	 */
 	public static function groups(): array {
 		return [
-			'general_meta'    => self::g( '全站預設：robots、進階 robots、分隔符號（%sep%）、標題大寫、預設分享圖、X 卡片類型', 'titles' ),
-			'homepage'        => self::g( '首頁（「最新文章」首頁）的標題、描述、robots、Facebook 分享', 'titles', '', '只用在「設定 → 閱讀」選「最新文章」的首頁；首頁是靜態頁面時改那一頁的 SEO（rankmath-post-seo-update）。' ),
-			'archives'        => self::g( '作者彙整、日期彙整、搜尋結果、404 頁的標題、描述、robots', 'titles' ),
-			'post_types'      => self::g( '文章類型模板（每個類型：標題、描述、彙整頁、預設結構化資料、robots、主要分類…）', 'titles', '', '鍵是 pt_{類型}_…；給 post_type 只看一個類型。' ),
-			'taxonomies'      => self::g( '分類法模板（每個分類法：標題、描述、robots、SEO 欄位開關）', 'titles', '', '鍵是 tax_{分類法}_…；給 taxonomy 只看一個分類法。' ),
-			'knowledge_graph' => self::g( '知識圖譜：個人或組織、網站名稱、替代名稱、名稱、Logo、網址', 'titles' ),
-			'local_seo'       => self::g( '在地商家：描述、Email、電話、地址、商家類型、營業時間、電話清單、價位、其他資訊、關於／聯絡頁、座標', 'titles', 'local-seo' ),
-			'social'          => self::g( '社群帳號：Facebook 粉絲專頁、作者、App ID、X 帳號、其他個人檔案', 'titles' ),
-			'breadcrumbs'     => self::g( '麵包屑', 'general' ),
-			'links'           => self::g( '連結：去掉分類前綴、附件轉址、外部連結 nofollow 與新視窗', 'general' ),
-			'images'          => self::g( '圖片 SEO：自動補 alt、title', 'general', 'image-seo' ),
-			'webmaster'       => self::g( '網站驗證碼：Google、Bing、Baidu、Yandex、Pinterest、Norton、自訂 meta', 'general' ),
-			'robots_txt'      => self::g( 'robots.txt 內容（Rank Math 產生的虛擬 robots.txt）', 'general', '', '網站根目錄有實體 robots.txt、網站設成不讓搜尋引擎索引、或站上禁止編輯檔案時，Rank Math 不套用也不給改。' ),
-			'llms_txt'        => self::g( 'llms.txt：收哪些文章類型與分類法、每類幾筆、摘要、額外內容', 'general', 'llms-txt' ),
-			'sitemap'         => self::g( '網站地圖：每頁筆數、圖片、排除、HTML 網站地圖、作者、各文章類型與分類法', 'sitemap', 'sitemap' ),
-			'woocommerce'     => self::g( 'WooCommerce SEO：網址去掉 product／product-category、generator、商店頁結構化資料、品牌分類法', 'general', 'woocommerce' ),
-			'others'          => self::g( '其他：無頭模式（headless）、前台 SEO 分數徽章、RSS 前後文字', 'general' ),
+			'general_meta'    => self::g( __( '全站預設：robots、進階 robots、分隔符號（%sep%）、標題大寫、預設分享圖、X 卡片類型', 'ys-mcp' ), 'titles' ),
+			'homepage'        => self::g( __( '首頁（「最新文章」首頁）的標題、描述、robots、Facebook 分享', 'ys-mcp' ), 'titles', '', '只用在「設定 → 閱讀」選「最新文章」的首頁；首頁是靜態頁面時改那一頁的 SEO（rankmath-post-seo-update）。' ),
+			'archives'        => self::g( __( '作者彙整、日期彙整、搜尋結果、404 頁的標題、描述、robots', 'ys-mcp' ), 'titles' ),
+			'post_types'      => self::g( __( '文章類型模板（每個類型：標題、描述、彙整頁、預設結構化資料、robots、主要分類…）', 'ys-mcp' ), 'titles', '', '鍵是 pt_{類型}_…；給 post_type 只看一個類型。' ),
+			'taxonomies'      => self::g( __( '分類法模板（每個分類法：標題、描述、robots、SEO 欄位開關）', 'ys-mcp' ), 'titles', '', '鍵是 tax_{分類法}_…；給 taxonomy 只看一個分類法。' ),
+			'knowledge_graph' => self::g( __( '知識圖譜：個人或組織、網站名稱、替代名稱、名稱、Logo、網址', 'ys-mcp' ), 'titles' ),
+			'local_seo'       => self::g( __( '在地商家：描述、Email、電話、地址、商家類型、營業時間、電話清單、價位、其他資訊、關於／聯絡頁、座標', 'ys-mcp' ), 'titles', 'local-seo' ),
+			'social'          => self::g( __( '社群帳號：Facebook 粉絲專頁、作者、App ID、X 帳號、其他個人檔案', 'ys-mcp' ), 'titles' ),
+			'breadcrumbs'     => self::g( __( '麵包屑', 'ys-mcp' ), 'general' ),
+			'links'           => self::g( __( '連結：去掉分類前綴、附件轉址、外部連結 nofollow 與新視窗', 'ys-mcp' ), 'general' ),
+			'images'          => self::g( __( '圖片 SEO：自動補 alt、title', 'ys-mcp' ), 'general', 'image-seo' ),
+			'webmaster'       => self::g( __( '網站驗證碼：Google、Bing、Baidu、Yandex、Pinterest、Norton、自訂 meta', 'ys-mcp' ), 'general' ),
+			'robots_txt'      => self::g( __( 'robots.txt 內容（Rank Math 產生的虛擬 robots.txt）', 'ys-mcp' ), 'general', '', '網站根目錄有實體 robots.txt、網站設成不讓搜尋引擎索引、或站上禁止編輯檔案時，Rank Math 不套用也不給改。' ),
+			'llms_txt'        => self::g( __( 'llms.txt：收哪些文章類型與分類法、每類幾筆、摘要、額外內容', 'ys-mcp' ), 'general', 'llms-txt' ),
+			'sitemap'         => self::g( __( '網站地圖：每頁筆數、圖片、排除、HTML 網站地圖、作者、各文章類型與分類法', 'ys-mcp' ), 'sitemap', 'sitemap' ),
+			'woocommerce'     => self::g( __( 'WooCommerce SEO：網址去掉 product／product-category、generator、商店頁結構化資料、品牌分類法', 'ys-mcp' ), 'general', 'woocommerce' ),
+			'others'          => self::g( __( '其他：無頭模式（headless）、前台 SEO 分數徽章、RSS 前後文字', 'ys-mcp' ), 'general' ),
 		];
 	}
 

@@ -451,14 +451,14 @@ final class YSTermWriteTools {
 			]
 		);
 		$rows     = [
-			[ 'label' => '刪除', 'value' => $tax->labels->singular_name . ' #' . $term->term_id . '「' . $term->name . '」（' . $term->slug . '）', 'tone' => 'danger' ],
-			[ 'label' => '使用中的內容', 'value' => (int) $term->count . ' 篇（內容不會刪，只是不再屬於它）', 'tone' => $term->count > 0 ? 'warning' : 'normal' ],
+			[ 'label' => __( '刪除', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 分類法名稱 2: 編號 3: 名稱 4: 代稱 */ __( '%1$s #%2$s「%3$s」（%4$s）', 'ys-mcp' ), $tax->labels->singular_name, $term->term_id, $term->name, $term->slug ), 'tone' => 'danger' ],
+			[ 'label' => __( '使用中的內容', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 篇數 */ __( '%s 篇（內容不會刪，只是不再屬於它）', 'ys-mcp' ), (int) $term->count ), 'tone' => $term->count > 0 ? 'warning' : 'normal' ],
 		];
 		if ( is_array( $children ) && [] !== $children ) {
-			$rows[] = [ 'label' => '子項目（改掛上一層）', 'value' => implode( '、', $children ), 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '子項目（改掛上一層）', 'ys-mcp' ), 'value' => implode( __( '、', 'ys-mcp' ), $children ), 'tone' => 'warning' ];
 		}
 		return [
-			'summary'  => '刪除' . $tax->labels->singular_name . '「' . mb_substr( $term->name, 0, 60 ) . '」（' . (int) $term->count . ' 篇使用中）',
+			'summary'  => sprintf( /* translators: 1: 分類法名稱 2: 名稱 3: 篇數 */ __( '刪除%1$s「%2$s」（%3$s 篇使用中）', 'ys-mcp' ), $tax->labels->singular_name, mb_substr( $term->name, 0, 60 ), (int) $term->count ),
 			'rows'     => $rows,
 			'warnings' => [],
 		];

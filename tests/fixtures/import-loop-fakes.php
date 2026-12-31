@@ -276,10 +276,6 @@ namespace {
 		unset( $f );
 		return $t;
 	}
-	function __( $t, $d = '' ) {
-		unset( $d );
-		return $t;
-	}
 	function get_post_type( $id ) {
 		return isset( YSLoopWorld::$files[ (int) $id ] ) ? 'attachment' : false;
 	}
@@ -527,19 +523,25 @@ namespace YangSheep\MCP\Tools\WooCommerce\Import {
 		public static function describe_fingerprint( string $fp ): string {
 			return $fp;
 		}
+		public static function dup_text( array $dup, ?array $lines = null ): string {
+			return null === $lines ? 'SKU 跟第 ' . ( $dup[2] + 1 ) . ' 列一樣' : 'SKU 跟第 ' . (int) ( $lines[ $dup[2] ] ?? 0 ) . ' 行一樣';
+		}
 		public static function match_only( array $rows, array $opts ): array {
 			unset( $opts );
 			$seen = [];
 			$errs = [];
+			$dup  = [];
 			foreach ( array_values( $rows ) as $i => $r ) {
 				$sku = (string) ( $r['sku'] ?? '' );
 				if ( '' !== $sku && isset( $seen[ $sku ] ) ) {
-					$errs[ $i ] = 'SKU 跟第 ' . $seen[ $sku ] . ' 列一樣';
+					$dup[ $i ]  = [ 'sku', $sku, $seen[ $sku ] - 1, '' ];
+					$errs[ $i ] = self::dup_text( $dup[ $i ] );
 				}
 				$seen[ $sku ] = $i + 1;
 			}
 			return [
 				'errors' => $errs,
+				'dup'    => $dup,
 				'counts' => [ 'create' => count( $rows ) - count( $errs ), 'update' => 0, 'skip' => 0, 'error' => count( $errs ) ],
 				'live'   => 0,
 				'fp'     => array_map( static fn( $r ): string => 'fp-' . ( $r['sku'] ?? '' ), array_values( $rows ) ),

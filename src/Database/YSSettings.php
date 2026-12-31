@@ -296,7 +296,9 @@ final class YSSettings {
 		}
 		return new \WP_Error(
 			'ys_mcp_settings_protected',
-			'「允許的回呼主機」、「動態客戶端註冊」與「允許經 MCP 寫入原始 HTML」只有' . ( is_multisite() ? '超級管理員' : '具備完整管理員權限（' . implode( '、', self::PROTECTED_CAPS ) . '）的帳號' ) . '能改；這次沒有儲存任何設定。'
+			is_multisite()
+				? __( '「允許的回呼主機」、「動態客戶端註冊」與「允許經 MCP 寫入原始 HTML」只有超級管理員能改；這次沒有儲存任何設定。', 'ys-mcp' )
+				: sprintf( /* translators: %s: 能力清單 */ __( '「允許的回呼主機」、「動態客戶端註冊」與「允許經 MCP 寫入原始 HTML」只有具備完整管理員權限（%s）的帳號能改；這次沒有儲存任何設定。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), self::PROTECTED_CAPS ) )
 		);
 	}
 

@@ -123,7 +123,7 @@ final class YSGsCssValidator {
 		}
 
 		if ( 'local' === $kind && in_array( $class, (array) ( $ctx['global_names'] ?? [] ), true ) ) {
-			$warnings[] = self::item( 'local_hits_global', $path, '.' . $class . ' 是全域類別，全站都會變？請改用 greenshift-class-upsert，或另取一個本頁 local 類別名。' );
+			$warnings[] = self::item( 'local_hits_global', $path, sprintf( /* translators: %s: 類別 */ __( '.%s 是全域類別，全站都會變？請改用 greenshift-class-upsert，或另取一個本頁 local 類別名。', 'ys-mcp' ), $class ) );
 		}
 		return [
 			'errors'   => $errors,
@@ -194,14 +194,13 @@ final class YSGsCssValidator {
 			$masked = self::mask_vars( $value, $chains );
 			foreach ( $chains as $chain ) {
 				if ( $chain['palette'] && ! $chain['literal'] ) {
-					$warnings[] = self::item( 'palette_no_fallback', $path, $prop . ' 的調色盤變數少了 hex 保底，請寫成 var(--wp--preset--color--palette-color-N, var(--theme-palette-color-N, #hex))。' );
+					$warnings[] = self::item( 'palette_no_fallback', $path, sprintf( /* translators: %s: CSS 屬性 */ __( '%s 的調色盤變數少了 hex 保底，請寫成 var(--wp--preset--color--palette-color-N, var(--theme-palette-color-N, #hex))。', 'ys-mcp' ), $prop ) );
 				}
 			}
 			$lenient_shadow = in_array( $prop, [ 'box-shadow', 'text-shadow' ], true ) || false !== stripos( $value, 'gradient(' );
 			foreach ( self::literals( $masked, $lenient_shadow ) as $literal ) {
-				$message = $prop . ' 寫死了顏色 ' . $literal . '，請改用調色盤變數';
-				$suggest = self::suggest( $literal, $palette );
-				$message .= '' !== $suggest ? '，例：' . $suggest . '。' : '（先呼叫 greenshift-palette-get）。';
+				$suggest    = self::suggest( $literal, $palette );
+				$message    = '' !== $suggest ? sprintf( /* translators: 1: CSS 屬性 2: 顏色 3: 建議的寫法 */ __( '%1$s 寫死了顏色 %2$s，請改用調色盤變數，例：%3$s。', 'ys-mcp' ), $prop, $literal, $suggest ) : sprintf( /* translators: 1: CSS 屬性 2: 顏色 */ __( '%1$s 寫死了顏色 %2$s，請改用調色盤變數（先呼叫 greenshift-palette-get）。', 'ys-mcp' ), $prop, $literal );
 				$warnings[] = self::item( 'hardcoded_color', $path, $message );
 			}
 		}

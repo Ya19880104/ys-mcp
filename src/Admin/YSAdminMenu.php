@@ -40,9 +40,6 @@ final class YSAdminMenu {
 	/** 頁面 slug。 */
 	public const PAGE_SLUG = 'ys-mcp';
 
-	/** 選單與頁面名稱。 */
-	public const TITLE = 'MCP 系統設定';
-
 	/** YS 工具箱頂層 slug（hub-client 建立）。 */
 	public const TOOLBOX_SLUG = 'ys-toolbox';
 
@@ -52,7 +49,7 @@ final class YSAdminMenu {
 	/** AJAX nonce action。 */
 	public const NONCE_ACTION = 'ys_mcp_admin';
 
-	/** 分頁。 */
+	/** 分頁（代稱 => 原文；畫面用 tab_labels()）。 */
 	public const TABS = [
 		'overview'    => '總覽',
 		'policy'      => '存取政策',
@@ -73,6 +70,11 @@ final class YSAdminMenu {
 	/** 設定範例裡金鑰的預留字。 */
 	public const KEY_PLACEHOLDER = 'ysmcp_你的金鑰';
 
+	/** 設定範例裡金鑰的預留字，照目前畫面的語言（1.8.0）。 */
+	public static function key_placeholder(): string {
+		return __( 'ysmcp_你的金鑰', 'ys-mcp' );
+	}
+
 	/**
 	 * 走 OAuth 的用戶端與它們的回呼網址（只用來判斷「允許的回呼主機」有沒有擋到；主機比對不看埠）。
 	 * codex：Codex（桌面版 App、CLI）登入時在使用者電腦上開本機埠接回呼，redirect_uri 是 http://127.0.0.1:<隨機埠>/callback。
@@ -89,6 +91,32 @@ final class YSAdminMenu {
 	/** 本頁的 hook suffix。 */
 	private static string $hook = '';
 
+	/** 選單與頁面名稱（1.8.0：照目前畫面的語言）。 */
+	public static function title(): string {
+		return __( 'MCP 系統設定', 'ys-mcp' );
+	}
+
+	/**
+	 * 分頁名稱（1.8.0：照目前畫面的語言；鍵與順序同 TABS）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function tab_labels(): array {
+		return [
+			'overview'       => __( '總覽', 'ys-mcp' ),
+			'policy'         => __( '存取政策', 'ys-mcp' ),
+			'rules'          => __( '核准規則', 'ys-mcp' ),
+			'connections'    => __( '全站連線', 'ys-mcp' ),
+			'quick'          => __( '快速建立', 'ys-mcp' ),
+			'audit'          => __( '稽核紀錄', 'ys-mcp' ),
+			'skills'         => 'SKILLS',
+			'modules'        => __( '模組註冊', 'ys-mcp' ),
+			'fields'         => __( '自訂欄位', 'ys-mcp' ),
+			'settings'       => __( 'OAuth 與進階設定', 'ys-mcp' ),
+			'console-access' => __( '主控台存取', 'ys-mcp' ),
+		];
+	}
+
 	/**
 	 * 工具箱首頁的卡片。
 	 *
@@ -99,7 +127,7 @@ final class YSAdminMenu {
 		$plugins                   = is_array( $plugins ) ? $plugins : [];
 		$plugins[ self::PAGE_SLUG ] = [
 			'name'        => 'YS MCP',
-			'description' => '讓 AI 客戶端（Claude、ChatGPT、Codex、Cursor）透過代理金鑰或 OAuth 連線操作網站：存取政策決定誰能用、各自的權限上限，破壞性操作要核准、每次呼叫都有稽核紀錄。',
+			'description' => __( '讓 AI 客戶端（Claude、ChatGPT、Codex、Cursor）透過代理金鑰或 OAuth 連線操作網站：存取政策決定誰能用、各自的權限上限，破壞性操作要核准、每次呼叫都有稽核紀錄。', 'ys-mcp' ),
 			'icon'        => 'dashicons-rest-api',
 			'url'         => self::url(),
 		];
@@ -117,10 +145,10 @@ final class YSAdminMenu {
 			}
 		}
 		if ( $toolbox ) {
-			self::$hook = (string) add_submenu_page( self::TOOLBOX_SLUG, self::TITLE, self::TITLE, self::CAPABILITY, self::PAGE_SLUG, [ self::class, 'render' ] );
+			self::$hook = (string) add_submenu_page( self::TOOLBOX_SLUG, self::title(), self::title(), self::CAPABILITY, self::PAGE_SLUG, [ self::class, 'render' ] );
 			return;
 		}
-		self::$hook = (string) add_menu_page( self::TITLE, self::TITLE, self::CAPABILITY, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-rest-api', 57 );
+		self::$hook = (string) add_menu_page( self::title(), self::title(), self::CAPABILITY, self::PAGE_SLUG, [ self::class, 'render' ], 'dashicons-rest-api', 57 );
 	}
 
 	/**
@@ -171,22 +199,21 @@ final class YSAdminMenu {
 				'nonce'    => wp_create_nonce( $nonce_action ),
 				'endpoint' => YSMcpController::endpoint_url(),
 				'serverId' => self::server_id(),
+				'strings'  => (object) \YangSheep\MCP\I18n\YSI18n::script_strings(),
 				'i18n'     => [
-					'saving'   => '處理中…',
-					'saved'    => '已儲存。',
-					'failed'   => '操作失敗，請重新整理後再試。',
-					'copied'   => '已複製',
-					'copy'     => '複製',
-					'confirm'  => '確定要這樣做嗎？',
-					'loading'  => '讀取中…',
-					'expand'   => '展開',
-					'collapse' => '收合',
-					'more'     => '更多資料',
-					'unsaved'  => '還沒儲存',
-					'leave'    => '有修改還沒儲存，換過去就不見了。確定要換？',
-					'noResult' => '沒有符合的使用者。',
-					'remove'   => '移除',
-					'keyClose' => '金鑰還沒複製。關掉這個視窗後就看不到了，只能重新產生。確定關閉？',
+					'saving'   => __( '處理中…', 'ys-mcp' ),
+					'saved'    => __( '已儲存。', 'ys-mcp' ),
+					'failed'   => __( '操作失敗，請重新整理後再試。', 'ys-mcp' ),
+					'copy'     => __( '複製', 'ys-mcp' ),
+					'confirm'  => __( '確定要這樣做嗎？', 'ys-mcp' ),
+					'loading'  => __( '讀取中…', 'ys-mcp' ),
+					'expand'   => __( '展開', 'ys-mcp' ),
+					'collapse' => __( '收合', 'ys-mcp' ),
+					'more'     => __( '更多資料', 'ys-mcp' ),
+					'unsaved'  => __( '還沒儲存', 'ys-mcp' ),
+					'leave'    => __( '有修改還沒儲存，換過去就不見了。確定要換？', 'ys-mcp' ),
+					'noResult' => __( '沒有符合的使用者。', 'ys-mcp' ),
+					'remove'   => __( '移除', 'ys-mcp' ),
 				],
 			]
 		);
@@ -219,7 +246,7 @@ final class YSAdminMenu {
 	 * @return array<string, string>
 	 */
 	public static function tabs(): array {
-		$tabs = self::TABS;
+		$tabs = self::tab_labels();
 		if ( ! YSQuickCreate::enabled() ) {
 			unset( $tabs['quick'] );
 		}
@@ -239,11 +266,11 @@ final class YSAdminMenu {
 			$tab = 'overview';
 		}
 
-		echo self::page_open( self::TITLE, '管理誰可以用 MCP、各自的權限上限與核准規則，以及全站的連線與稽核紀錄。核准單統一在「MCP 主控台 → 核准單」核准；個人的連線由各人在「連線 AI 助理」自己管理。', 'YS 工具箱' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
+		echo self::page_open( self::title(), __( '管理誰可以用 MCP、各自的權限上限與核准規則，以及全站的連線與稽核紀錄。核准單統一在「MCP 主控台 → 核准單」核准；個人的連線由各人在「連線 AI 助理」自己管理。', 'ys-mcp' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 已 escape
 		echo self::tabs_nav( $tab, $tabs ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- tabs_nav 已 escape
 
 		if ( ! function_exists( 'wp_register_ability' ) ) {
-			echo '<div class="ys-admin-note ys-admin-note--error"><p>這個網站的 WordPress 沒有 Abilities API（需要 6.9 以上），YS MCP 的工具無法註冊。請先升級 WordPress。</p></div>';
+			echo '<div class="ys-admin-note ys-admin-note--error"><p>' . esc_html__( '這個網站的 WordPress 沒有 Abilities API（需要 6.9 以上），YS MCP 的工具無法註冊。請先升級 WordPress。', 'ys-mcp' ) . '</p></div>';
 		}
 
 		$data     = self::data_for( $tab );
@@ -275,9 +302,10 @@ final class YSAdminMenu {
 	 *
 	 * @param string $title      標題。
 	 * @param string $desc       說明。
-	 * @param string $breadcrumb 頁首小字。
+	 * @param string $breadcrumb 頁首小字（空＝YS 工具箱）。
 	 */
-	public static function page_open( string $title, string $desc, string $breadcrumb = 'YS 工具箱' ): string {
+	public static function page_open( string $title, string $desc, string $breadcrumb = '' ): string {
+		$breadcrumb = '' === $breadcrumb ? __( 'YS 工具箱', 'ys-mcp' ) : $breadcrumb;
 		return '<div class="wrap ysca-native-wrap ys-admin-page ys-mcp-page">'
 			. '<div class="ysca-page-head ysca-page-head--native"><div>'
 			. '<p class="ysca-page-head__breadcrumb ysca-page-head__breadcrumb--native">' . esc_html( $breadcrumb ) . '</p>'
@@ -302,7 +330,7 @@ final class YSAdminMenu {
 	 */
 	public static function tabs_nav( string $active, array $tabs, string $page = self::PAGE_SLUG, int $pending = -1, string $approvals_tab = 'approvals' ): string {
 		$pending = $pending < 0 ? YSApprovalRepository::count_pending() : $pending;
-		$out     = '<nav class="ysca-tabs ysca-tabs--navigation ys-mcp-tabs" aria-label="' . esc_attr( self::PAGE_SLUG === $page ? 'MCP 系統設定分頁' : '連線 AI 助理分頁' ) . '">';
+		$out     = '<nav class="ysca-tabs ysca-tabs--navigation ys-mcp-tabs" aria-label="' . esc_attr( self::PAGE_SLUG === $page ? __( 'MCP 系統設定分頁', 'ys-mcp' ) : __( '連線 AI 助理分頁', 'ys-mcp' ) ) . '">';
 		foreach ( $tabs as $key => $label ) {
 			$on    = $active === $key;
 			$badge = $approvals_tab === $key && $pending > 0 ? ' <span class="ysca-badge ysca-badge--warning">' . esc_html( (string) $pending ) . '</span>' : '';
@@ -452,14 +480,23 @@ final class YSAdminMenu {
 		return [];
 	}
 
-	/** 全站的代理：狀態篩選（1.2.2）。 */
-	public const AGENT_STATUS_FILTERS = [
-		''         => '全部',
-		'active'   => '啟用中',
-		'expired'  => '已到期',
-		'disabled' => '停用',
-		'revoked'  => '已撤銷',
-	];
+	/** 全站的代理：狀態篩選（1.2.2；空字串＝全部，名稱用 agent_status_filters()）。 */
+	private const AGENT_STATUS_FILTERS = [ '', 'active', 'expired', 'disabled', 'revoked' ];
+
+	/**
+	 * 狀態篩選的名稱（1.8.0：照目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function agent_status_filters(): array {
+		return [
+			''         => __( '全部', 'ys-mcp' ),
+			'active'   => __( '啟用中', 'ys-mcp' ),
+			'expired'  => __( '已到期', 'ys-mcp' ),
+			'disabled' => YSAdminUi::pick( __( '停用|狀態', 'ys-mcp' ) ),
+			'revoked'  => __( '已撤銷', 'ys-mcp' ),
+		];
+	}
 
 	/** 批次操作一次最多幾個代理（1.2.2）。 */
 	public const BULK_MAX = 200;
@@ -479,14 +516,14 @@ final class YSAdminMenu {
 			'user_id' => isset( $query['user_id'] ) && is_scalar( $query['user_id'] ) ? absint( $query['user_id'] ) : 0,
 			'q'       => mb_substr( $str( 'q' ), 0, 100 ),
 		];
-		if ( ! isset( self::AGENT_STATUS_FILTERS[ $filters['status'] ] ) ) {
+		if ( ! in_array( $filters['status'], self::AGENT_STATUS_FILTERS, true ) ) {
 			$filters['status'] = '';
 		}
 		$uids = array_values( array_unique( array_filter( array_map( static fn( array $row ): int => (int) $row['user_id'], $all ) ) ) );
 		if ( [] !== $uids && function_exists( 'cache_users' ) ) {
 			cache_users( $uids );
 		}
-		$counts = array_fill_keys( array_keys( self::AGENT_STATUS_FILTERS ), 0 );
+		$counts = array_fill_keys( self::AGENT_STATUS_FILTERS, 0 );
 		$owners = [];
 		$rows   = [];
 		foreach ( $all as $row ) {
@@ -494,7 +531,7 @@ final class YSAdminMenu {
 			$uid       = (int) $row['user_id'];
 			$user      = $uid > 0 ? get_userdata( $uid ) : false;
 			if ( $uid > 0 && ! isset( $owners[ $uid ] ) ) {
-				$owners[ $uid ] = $user ? (string) $user->user_login : '#' . $uid . '（帳號已刪除）';
+				$owners[ $uid ] = $user ? (string) $user->user_login : sprintf( /* translators: %s: 帳號編號 */ __( '#%s（帳號已刪除）', 'ys-mcp' ), $uid );
 			}
 			// 狀態按鈕上的數字：照搜尋與帳號篩選算，不照狀態篩選。
 			if ( $filters['user_id'] > 0 && $filters['user_id'] !== $uid ) {
@@ -651,10 +688,10 @@ final class YSAdminMenu {
 				$reason     = '';
 				if ( ! $can_pick ) {
 					if ( $beyond ) {
-						$reason = '超出你的權限上限';
+						$reason = __( '超出你的權限上限', 'ys-mcp' );
 					} else {
 						$cap    = YSAbilityPolicy::general_capability( $ability );
-						$reason = '' !== $cap ? '你的帳號沒有「' . $cap . '」權限' : '你的帳號沒有這個工具要的權限';
+						$reason = '' !== $cap ? sprintf( /* translators: %s: WordPress 能力代碼 */ __( '你的帳號沒有「%s」權限', 'ys-mcp' ), $cap ) : __( '你的帳號沒有這個工具要的權限', 'ys-mcp' );
 					}
 				}
 				$out[ (string) $cat ][] = [
@@ -772,7 +809,19 @@ final class YSAdminMenu {
 	 */
 	public static function user_label( int $user_id ): string {
 		$user = get_userdata( $user_id );
-		return $user ? $user->display_name . '（' . $user->user_login . '）' : '（帳號 #' . $user_id . ' 已刪除）';
+		/* translators: %s: 帳號編號 */
+		return $user ? self::account_name( (string) $user->display_name, (string) $user->user_login ) : sprintf( __( '（帳號 #%s 已刪除）', 'ys-mcp' ), $user_id );
+	}
+
+	/**
+	 * 「顯示名稱（登入名）」。
+	 *
+	 * @param string $display 顯示名稱。
+	 * @param string $login   登入名。
+	 */
+	public static function account_name( string $display, string $login ): string {
+		/* translators: 1: 顯示名稱 2: 登入名 */
+		return sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $display, $login );
 	}
 
 	/**
@@ -791,7 +840,7 @@ final class YSAdminMenu {
 		);
 		$out = [];
 		foreach ( $users as $user ) {
-			$out[ (int) $user->ID ] = $user->display_name . '（' . $user->user_login . '）';
+			$out[ (int) $user->ID ] = self::account_name( (string) $user->display_name, (string) $user->user_login );
 		}
 		return $out;
 	}
@@ -846,12 +895,12 @@ final class YSAdminMenu {
 		$status  = (string) $agent['status'];
 		$expired = ! empty( $agent['expires_at'] ) && strtotime( $agent['expires_at'] . ' UTC' ) <= time();
 		if ( YSAgentRepository::STATUS_ACTIVE === $status && $expired ) {
-			return '<span class="ysca-badge ysca-badge--warning">已到期</span>';
+			return '<span class="ysca-badge ysca-badge--warning">' . esc_html__( '已到期', 'ys-mcp' ) . '</span>';
 		}
 		$map = [
-			YSAgentRepository::STATUS_ACTIVE   => [ 'ysca-badge--success', '啟用' ],
-			YSAgentRepository::STATUS_DISABLED => [ 'ysca-badge--neutral', '停用' ],
-			YSAgentRepository::STATUS_REVOKED  => [ 'ysca-badge--danger', '已撤銷' ],
+			YSAgentRepository::STATUS_ACTIVE   => [ 'ysca-badge--success', YSAdminUi::pick( __( '啟用|狀態', 'ys-mcp' ) ) ],
+			YSAgentRepository::STATUS_DISABLED => [ 'ysca-badge--neutral', YSAdminUi::pick( __( '停用|狀態', 'ys-mcp' ) ) ],
+			YSAgentRepository::STATUS_REVOKED  => [ 'ysca-badge--danger', __( '已撤銷', 'ys-mcp' ) ],
 		];
 		[ $class, $label ] = $map[ $status ] ?? [ 'ysca-badge--neutral', $status ];
 		return '<span class="ysca-badge ' . esc_attr( $class ) . '">' . esc_html( $label ) . '</span>';
@@ -864,8 +913,8 @@ final class YSAdminMenu {
 	 */
 	public static function policy_badge( bool $allowed ): string {
 		return $allowed
-			? '<span class="ysca-badge ysca-badge--success">已允許</span>'
-			: '<span class="ysca-badge ysca-badge--danger">不在政策</span>';
+			? '<span class="ysca-badge ysca-badge--success">' . esc_html__( '已允許', 'ys-mcp' ) . '</span>'
+			: '<span class="ysca-badge ysca-badge--danger">' . esc_html__( '不在政策', 'ys-mcp' ) . '</span>';
 	}
 
 	/**
@@ -879,7 +928,7 @@ final class YSAdminMenu {
 			YSAbilityPolicy::RISK_WRITE       => 'ysca-badge--warning',
 			YSAbilityPolicy::RISK_DESTRUCTIVE => 'ysca-badge--danger',
 		];
-		return '<span class="ysca-badge ' . esc_attr( $map[ $risk ] ?? 'ysca-badge--neutral' ) . '">' . esc_html( YSAbilityPolicy::RISK_LABELS[ $risk ] ?? $risk ) . '</span>';
+		return '<span class="ysca-badge ' . esc_attr( $map[ $risk ] ?? 'ysca-badge--neutral' ) . '">' . esc_html( YSAbilityPolicy::risk_label( $risk ) ) . '</span>';
 	}
 
 	/** 1.2.0：授權頁工具說明的摘要行數與字數上限（超過就收起來、可展開看全文）。 */
@@ -915,11 +964,11 @@ final class YSAdminMenu {
 	 */
 	public static function approval_badge( string $status ): string {
 		$map = [
-			YSApprovalRepository::STATUS_PENDING  => [ 'ysca-badge--warning', '待核准' ],
-			YSApprovalRepository::STATUS_APPROVED => [ 'ysca-badge--info', '已核准、待使用' ],
-			YSApprovalRepository::STATUS_REJECTED => [ 'ysca-badge--danger', '已拒絕' ],
-			YSApprovalRepository::STATUS_CONSUMED => [ 'ysca-badge--success', '已使用' ],
-			YSApprovalRepository::STATUS_EXPIRED  => [ 'ysca-badge--neutral', '已過期' ],
+			YSApprovalRepository::STATUS_PENDING  => [ 'ysca-badge--warning', __( '待核准', 'ys-mcp' ) ],
+			YSApprovalRepository::STATUS_APPROVED => [ 'ysca-badge--info', __( '已核准、待使用', 'ys-mcp' ) ],
+			YSApprovalRepository::STATUS_REJECTED => [ 'ysca-badge--danger', __( '已拒絕', 'ys-mcp' ) ],
+			YSApprovalRepository::STATUS_CONSUMED => [ 'ysca-badge--success', __( '已使用', 'ys-mcp' ) ],
+			YSApprovalRepository::STATUS_EXPIRED  => [ 'ysca-badge--neutral', __( '已過期', 'ys-mcp' ) ],
 		];
 		[ $class, $label ] = $map[ $status ] ?? [ 'ysca-badge--neutral', $status ];
 		return '<span class="ysca-badge ' . esc_attr( $class ) . '">' . esc_html( $label ) . '</span>';
@@ -938,12 +987,12 @@ final class YSAdminMenu {
 		$preview  = YSApprovalRepository::strip_markers( $preview );
 		$out      = YSApprovalPreview::render_html( YSApprovalPreview::decode( isset( $row['human_preview'] ) ? (string) $row['human_preview'] : null ) );
 		// 1.2.2：提醒一律一般文字（列表那列與頁首已有紅色標示），不用帶色的說明框。
-		$out .= '<p class="ys-mcp-detail__label">完整參數（' . esc_html( size_format( strlen( $preview ), strlen( $preview ) >= KB_IN_BYTES ? 1 : 0 ) ) . '）</p>';
+		$out .= '<p class="ys-mcp-detail__label">' . esc_html( sprintf( /* translators: %s: 大小 */ __( '完整參數（%s）', 'ys-mcp' ), size_format( strlen( $preview ), strlen( $preview ) >= KB_IN_BYTES ? 1 : 0 ) ) ) . '</p>';
 		if ( ! $complete ) {
-			$out .= '<p class="ys-mcp-detail__note">參數太長、太深或太多，下面的完整參數有部分沒辦法顯示（被截斷或整段遮蔽）。看不到完整內容就不要核准。</p>';
+			$out .= '<p class="ys-mcp-detail__note">' . esc_html__( '參數太長、太深或太多，下面的完整參數有部分沒辦法顯示（被截斷或整段遮蔽）。看不到完整內容就不要核准。', 'ys-mcp' ) . '</p>';
 		}
 		if ( $masked ) {
-			$out .= '<p class="ys-mcp-detail__note">內容有遮蔽：下面的完整參數有部分換成了 <code>[ys-mcp-masked: …]</code>（像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串），你看不到原文。核准前先確認被遮蔽的是什麼值（例如問這張單綁定帳號的使用者）；確認不了就不要核准。</p>';
+			$out .= '<p class="ys-mcp-detail__note">' . YSAdminUi::html( __( '內容有遮蔽：下面的完整參數有部分換成了 <code>[ys-mcp-masked: …]</code>（像密碼、金鑰、權杖的欄位，或看起來是序列化資料卻解不開的字串），你看不到原文。核准前先確認被遮蔽的是什麼值（例如問這張單綁定帳號的使用者）；確認不了就不要核准。', 'ys-mcp' ) ) . '</p>';
 		}
 		$out .= '<pre class="ys-mcp-pre">' . YSApprovalPreview::esc_literal( $preview ) . '</pre>';
 		return $out;
@@ -961,7 +1010,7 @@ final class YSAdminMenu {
 			YSAuditRepository::RESULT_PENDING => 'ysca-badge--warning',
 			YSAuditRepository::RESULT_ERROR   => 'ysca-badge--danger',
 		];
-		return '<span class="ysca-badge ' . esc_attr( $map[ $result ] ?? 'ysca-badge--neutral' ) . '">' . esc_html( YSAuditRepository::RESULTS[ $result ] ?? $result ) . '</span>';
+		return '<span class="ysca-badge ' . esc_attr( $map[ $result ] ?? 'ysca-badge--neutral' ) . '">' . esc_html( YSAuditRepository::result_labels()[ $result ] ?? $result ) . '</span>';
 	}
 
 	/**
@@ -986,11 +1035,11 @@ final class YSAdminMenu {
 				'format'    => '',
 				'current'   => $page,
 				'total'     => $pages,
-				'prev_text' => '‹ 上一頁',
-				'next_text' => '下一頁 ›',
+				'prev_text' => __( '‹ 上一頁', 'ys-mcp' ),
+				'next_text' => __( '下一頁 ›', 'ys-mcp' ),
 			]
 		);
-		return '<div class="ys-mcp-pagination tablenav"><div class="tablenav-pages"><span class="displaying-num">共 ' . esc_html( number_format_i18n( $total ) ) . ' 筆</span> ' . wp_kses_post( (string) $links ) . '</div></div>';
+		return '<div class="ys-mcp-pagination tablenav"><div class="tablenav-pages"><span class="displaying-num">' . esc_html( sprintf( /* translators: %s: 筆數 */ __( '共 %s 筆', 'ys-mcp' ), number_format_i18n( $total ) ) ) . '</span> ' . wp_kses_post( (string) $links ) . '</div></div>';
 	}
 
 	/**
@@ -1009,7 +1058,7 @@ final class YSAdminMenu {
 				$hosts[ $host ] = true;
 			}
 		}
-		return implode( '、', array_keys( $hosts ) );
+		return implode( __( '、', 'ys-mcp' ), array_keys( $hosts ) );
 	}
 
 	/**
@@ -1017,8 +1066,8 @@ final class YSAdminMenu {
 	 *
 	 * @param string $key 金鑰（沒有時用預留字）。
 	 */
-	public static function claude_command( string $key = self::KEY_PLACEHOLDER ): string {
-		$key = '' !== $key ? $key : self::KEY_PLACEHOLDER;
+	public static function claude_command( string $key = '' ): string {
+		$key = '' !== $key ? $key : self::key_placeholder();
 		return 'claude mcp add --transport http ' . self::server_id() . ' ' . self::shell_url() . ' --header "Authorization: Bearer ' . $key . '"';
 	}
 
@@ -1091,8 +1140,8 @@ final class YSAdminMenu {
 	 *
 	 * @param string $key 金鑰（沒有時用預留字）。
 	 */
-	public static function json_config( string $key = self::KEY_PLACEHOLDER ): string {
-		$key = '' !== $key ? $key : self::KEY_PLACEHOLDER;
+	public static function json_config( string $key = '' ): string {
+		$key = '' !== $key ? $key : self::key_placeholder();
 		return self::pretty_json(
 			[
 				'mcpServers' => [
@@ -1122,7 +1171,7 @@ final class YSAdminMenu {
 	 * @return array<string, string>
 	 */
 	public static function client_snippets( string $key = '' ): array {
-		$key  = '' !== $key ? $key : self::KEY_PLACEHOLDER;
+		$key  = '' !== $key ? $key : self::key_placeholder();
 		$id   = self::server_id();
 		$url  = YSMcpController::endpoint_url();
 		$auth = [ 'Authorization' => 'Bearer ' . $key ];
@@ -1173,7 +1222,7 @@ final class YSAdminMenu {
 			'settings_url'     => current_user_can( self::CAPABILITY ) ? self::url( 'settings' ) : '',
 			'connections_url'  => YSConnectPage::url( 'connections' ),
 			'approvals_url'    => YSApprovalRoute::uses_console( get_current_user_id() ) ? YSConsolePage::url( 'approvals' ) : YSConnectPage::url( 'approvals' ),
-			'approvals_label'  => YSApprovalRoute::uses_console( get_current_user_id() ) ? 'MCP 主控台 → 核准單' : '我的核准單',
+			'approvals_label'  => YSApprovalRoute::uses_console( get_current_user_id() ) ? __( 'MCP 主控台 → 核准單', 'ys-mcp' ) : __( '我的核准單', 'ys-mcp' ),
 			'approvals_own'    => YSApprovalRoute::decides_own( get_current_user_id() ),
 		];
 	}
@@ -1192,9 +1241,9 @@ final class YSAdminMenu {
 			return [ 'revoked', '—' ];
 		}
 		if ( YSAgentRepository::is_keyless( $agent ) ) {
-			return [ 'keyless', '不用金鑰（OAuth）' ];
+			return [ 'keyless', __( '不用金鑰（OAuth）', 'ys-mcp' ) ];
 		}
-		return [ 'void', '金鑰已作廢，請重新產生' ];
+		return [ 'void', __( '金鑰已作廢，請重新產生', 'ys-mcp' ) ];
 	}
 
 	/**

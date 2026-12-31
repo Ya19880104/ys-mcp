@@ -31,6 +31,22 @@ final class YSCartPromotionMap {
 		'addon_items'  => [ '第 %d 個加價購商品', '新增一個加價購商品' ],
 	];
 
+	/**
+	 * ROWS 換成目前畫面的語言（1.8.0，核准單用；ROWS 是記下來、比對用的中文原文）。
+	 *
+	 * @return array<string, array{0: string, 1: string}>
+	 */
+	public static function row_labels(): array {
+		$step = [ /* translators: %d: 第幾階 */ __( '第 %d 階', 'ys-mcp' ), __( '新增一階', 'ys-mcp' ) ];
+		return [
+			'rules'        => [ /* translators: %d: 第幾條 */ __( '第 %d 條規則', 'ys-mcp' ), __( '新增一條規則', 'ys-mcp' ) ],
+			'bxgy_rules'   => $step,
+			'nth_tiers'    => $step,
+			'cross_groups' => [ /* translators: %d: 第幾組 */ __( '第 %d 組', 'ys-mcp' ), __( '新增一組', 'ys-mcp' ) ],
+			'addon_items'  => [ /* translators: %d: 第幾個 */ __( '第 %d 個加價購商品', 'ys-mcp' ), __( '新增一個加價購商品', 'ys-mcp' ) ],
+		];
+	}
+
 	/** 一列裡的一格：[1] 前綴、[2] 編號、[3] 後面那一段。 */
 	public const CELL = '/^(rules|bxgy_rules|nth_tiers|cross_groups|addon_items)\[([^\[\]]+)\]((?:\[[^\[\]]*\])+)$/D';
 

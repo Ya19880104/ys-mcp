@@ -78,15 +78,15 @@ final class YSSheetHeader {
 		$say = [];
 		foreach ( array_slice( self::twice( $header ), 0, 10, true ) as $name => $cols ) {
 			$hide  = null !== $mask && [] !== array_filter( $cols, static fn( int $c ): bool => $mask->hides( $line, $c ) );
-			$say[] = $hide ? implode( '、', array_map( [ YSSheetRef::class, 'letters' ], array_slice( $cols, 0, 10 ) ) ) . ' 欄（內容已遮蔽）' : '「' . mb_substr( (string) $name, 0, 60 ) . '」';
+			$say[] = $hide ? sprintf( /* translators: %s: 欄的代號 */ __( '%s 欄（內容已遮蔽）', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_map( [ YSSheetRef::class, 'letters' ], array_slice( $cols, 0, 10 ) ) ) ) : sprintf( __( '「%s」', 'ys-mcp' ), mb_substr( (string) $name, 0, 60 ) );
 		}
 		if ( [] !== $say ) {
-			$notes->say( '欄名重複：' . implode( '、', $say ) . '；請改成不同的名稱，不然會分不出是哪一欄。' );
+			$notes->say( sprintf( /* translators: %s: 欄名 */ __( '欄名重複：%s；請改成不同的名稱，不然會分不出是哪一欄。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $say ) ) );
 		}
 		$blank = array_filter( $used, static fn( int $c ): bool => '' === ( $header[ $c ] ?? '' ) );
 		sort( $blank );
 		if ( [] !== $blank ) {
-			$notes->say( '有資料但第 ' . $line . ' 列沒有欄名的欄：' . implode( '、', array_map( [ YSSheetRef::class, 'letters' ], array_slice( $blank, 0, 10 ) ) ) . ( count( $blank ) > 10 ? '…' : '' ) . '。' );
+			$notes->say( sprintf( /* translators: 1: 列號 2: 欄的代號 */ __( '有資料但第 %1$s 列沒有欄名的欄：%2$s。', 'ys-mcp' ), $line, implode( __( '、', 'ys-mcp' ), array_map( [ YSSheetRef::class, 'letters' ], array_slice( $blank, 0, 10 ) ) ) . ( count( $blank ) > 10 ? '…' : '' ) ) );
 		}
 	}
 }

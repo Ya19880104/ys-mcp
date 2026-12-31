@@ -293,14 +293,14 @@ final class YSRankMathTermTools {
 		$plan = self::plan( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => '分類項目 SEO 設定（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( '分類項目 SEO 設定（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
 		}
 		$term = $plan['term'];
 		$rows = [
-			[ 'label' => '分類項目', 'value' => $term->taxonomy . ' #' . $term->term_id . '（' . $term->name . '）' ],
+			[ 'label' => __( '分類項目', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 分類法與 ID 2: 名稱 */ __( '%1$s（%2$s）', 'ys-mcp' ), $term->taxonomy . ' #' . $term->term_id, $term->name ) ],
 		];
 		foreach ( $plan['changes'] as $field => $value ) {
 			$before = $plan['meta'][ $field ];
@@ -311,7 +311,7 @@ final class YSRankMathTermTools {
 			];
 		}
 		return [
-			'summary'  => '修改 ' . $term->name . ' 的 Rank Math SEO 設定',
+			'summary'  => sprintf( /* translators: %s: 分類項目 */ __( '修改 %s 的 Rank Math SEO 設定', 'ys-mcp' ), $term->name ),
 			'rows'     => array_map( static fn( array $row ): array => array_filter( $row, static fn( $v ) => null !== $v ), $rows ),
 			'warnings' => $plan['warn'],
 		];
@@ -346,7 +346,7 @@ final class YSRankMathTermTools {
 				return new \WP_Error( 'ys_mcp_rm_readback_failed', $field . ' 寫入後讀回不一致（可能被其他外掛改寫），已還原。' );
 			}
 		}
-		YSCachePurger::on_site_wide( '分類項目 SEO' );
+		YSCachePurger::on_site_wide( __( '分類項目 SEO', 'ys-mcp' ) );
 		$sitemap = array_intersect( array_keys( $changes ), self::APPROVAL_FIELDS ) ? self::invalidate_sitemap( $term->taxonomy ) : false;
 		$before  = [];
 		$now     = [];
@@ -415,7 +415,7 @@ final class YSRankMathTermTools {
 			}
 			$soft = 'title' === $field ? 60 : 160;
 			if ( mb_strlen( $value ) > $soft ) {
-				$warn[] = 'too_long：' . $field . ' 有 ' . mb_strlen( $value ) . ' 字，超過建議的 ' . $soft . ' 字（中文約一半），搜尋結果可能被截斷。';
+				$warn[] = sprintf( /* translators: 1: 欄位 2: 現在幾字 3: 建議幾字 */ __( 'too_long：%1$s 有 %2$s 字，超過建議的 %3$s 字（中文約一半），搜尋結果可能被截斷。', 'ys-mcp' ), $field, mb_strlen( $value ), $soft );
 			}
 			$changes[ $field ] = $value;
 		}
@@ -450,7 +450,7 @@ final class YSRankMathTermTools {
 				return new \WP_Error( 'ys_mcp_rm_empty', 'robots 是空的；要回到分類法模板或全站設定請用 reset: ["robots"]。' );
 			}
 			if ( in_array( 'noindex', $robots, true ) ) {
-				$warn[] = 'noindex：這個分類的彙整頁會從搜尋引擎消失，要恢復得等重新收錄。';
+				$warn[] = __( 'noindex：這個分類的彙整頁會從搜尋引擎消失，要恢復得等重新收錄。', 'ys-mcp' );
 			}
 			$changes['robots'] = $robots;
 		}
@@ -467,7 +467,7 @@ final class YSRankMathTermTools {
 			}
 			$link = get_term_link( $term );
 			if ( is_string( $link ) && untrailingslashit( $canonical ) !== untrailingslashit( $link ) ) {
-				$warn[] = 'canonical 指向別頁：這個分類彙整頁的排名會轉給 ' . $canonical . '。';
+				$warn[] = sprintf( /* translators: %s: 網址 */ __( 'canonical 指向別頁：這個分類彙整頁的排名會轉給 %s。', 'ys-mcp' ), $canonical );
 			}
 			$changes['canonical_url'] = $canonical;
 		}
@@ -505,7 +505,7 @@ final class YSRankMathTermTools {
 			// Rank Math 只在 index 而且沒有 nosnippet 時輸出進階 robots（frontend/paper/class-paper.php advanced_robots）。
 			$robots = self::robots_info( $changes['robots'] ?? $meta['robots'], $term->taxonomy )['value'];
 			if ( in_array( 'noindex', $robots, true ) || in_array( 'nosnippet', $robots, true ) ) {
-				$warn[] = 'advanced_robots：這個項目的 robots 有 noindex 或 nosnippet，Rank Math 不會輸出 max-snippet 這類進階設定。';
+				$warn[] = __( 'advanced_robots：這個項目的 robots 有 noindex 或 nosnippet，Rank Math 不會輸出 max-snippet 這類進階設定。', 'ys-mcp' );
 			}
 		}
 		return [
@@ -684,7 +684,7 @@ final class YSRankMathTermTools {
 	private static function show( $value ): string {
 		if ( is_array( $value ) ) {
 			if ( [] === $value ) {
-				return '（模板／全站）';
+				return __( '（模板／全站）', 'ys-mcp' );
 			}
 			$parts = [];
 			foreach ( $value as $key => $item ) {
@@ -694,6 +694,6 @@ final class YSRankMathTermTools {
 			return implode( ', ', $parts );
 		}
 		$value = (string) $value;
-		return '' === $value ? '（模板）' : mb_substr( $value, 0, 200 );
+		return '' === $value ? __( '（模板）', 'ys-mcp' ) : mb_substr( $value, 0, 200 );
 	}
 }

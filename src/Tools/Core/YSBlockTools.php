@@ -23,6 +23,7 @@
 
 namespace YangSheep\MCP\Tools\Core;
 
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Security\YSCanonicalJson;
 use YangSheep\MCP\Security\YSHtmlGuard;
 use YangSheep\MCP\Tools\GreenShift\YSGsBlockText;
@@ -633,17 +634,17 @@ final class YSBlockTools {
 		$sub    = YSGsBlockText::count( [ $target ] ) - 1;
 		$text   = YSContentWriter::text_preview( substr( $plan['old_content'], (int) $target['start'], (int) $target['end'] - (int) $target['start'] ), 300 );
 		$rows   = [
-			[ 'label' => '內容', 'value' => '#' . $post->ID . '「' . $post->post_title . '」（' . $post->post_status . '）' ],
-			[ 'label' => '刪除的區塊', 'value' => $target['path'] . '：' . $target['name'], 'tone' => 'danger' ],
-			[ 'label' => '連同子區塊', 'value' => $sub . ' 個', 'tone' => $sub > 0 ? 'warning' : 'normal' ],
+			[ 'label' => __( '內容', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 標題 3: 狀態 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), $post->ID, $post->post_title, $post->post_status ) ],
+			[ 'label' => __( '刪除的區塊', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 區塊位置 2: 區塊名 */ __( '%1$s：%2$s', 'ys-mcp' ), $target['path'], $target['name'] ), 'tone' => 'danger' ],
+			[ 'label' => __( '連同子區塊', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個', 'ys-mcp' ), $sub ), 'tone' => $sub > 0 ? 'warning' : 'normal' ],
 		];
 		if ( '' !== $text ) {
-			$rows[] = [ 'label' => '會消失的文字', 'value' => $text ];
+			$rows[] = [ 'label' => __( '會消失的文字', 'ys-mcp' ), 'value' => $text ];
 		}
 		return [
-			'summary'  => '#' . $post->ID . '：刪除區塊 ' . $target['path'] . '（' . $target['name'] . '）與 ' . $sub . ' 個子區塊',
+			'summary'  => sprintf( /* translators: 1: 文章編號 2: 區塊位置 3: 區塊名 4: 子區塊數量 */ __( '#%1$s：刪除區塊 %2$s（%3$s）與 %4$s 個子區塊', 'ys-mcp' ), $post->ID, $target['path'], $target['name'], $sub ),
 			'rows'     => $rows,
-			'warnings' => 'publish' === $post->post_status ? [ '這篇已發佈，核准後前台立即生效（可用 revision-restore 還原）。' ] : [],
+			'warnings' => 'publish' === $post->post_status ? [ __( '這篇已發佈，核准後前台立即生效（可用 revision-restore 還原）。', 'ys-mcp' ) ] : [],
 		];
 	}
 
@@ -1339,7 +1340,7 @@ final class YSBlockTools {
 			}
 			if ( ! $node['json_ok'] ) {
 				if ( $same ) {
-					$legacy[] = $node['path'] . ' wp:' . $name . ' 的屬性 JSON 解析失敗';
+					$legacy[] = sprintf( /* translators: 1: 區塊位置 2: 區塊名 */ __( '%1$s wp:%2$s 的屬性 JSON 解析失敗', 'ys-mcp' ), $node['path'], $name );
 				} else {
 					$errors[]  = $node['path'] . ' wp:' . $name . ' 的屬性 JSON 解析失敗';
 					$details[] = self::detail( 'block_json', (string) $node['path'], $name, '屬性 JSON 解析失敗' );
@@ -1436,15 +1437,14 @@ final class YSBlockTools {
 			$warnings[] = self::legacy_warning( $legacy );
 		}
 		if ( [] !== $class_legacy ) {
-			$warnings[] = '舊內容原本就有的類別用了模組保留前綴（這次沒擋，內容照舊）：' . implode( '；', array_map( static fn( $e ) => self::no_period( $e ), array_slice( $class_legacy, 0, 6 ) ) ) . ( count( $class_legacy ) > 6 ? '…' : '' )
-				. '。要清掉：block-update 送新的 className（拿掉這些類別）。';
+			$warnings[] = sprintf( /* translators: %s: 哪些區塊與類別 */ __( '舊內容原本就有的類別用了模組保留前綴（這次沒擋，內容照舊）：%s。要清掉：block-update 送新的 className（拿掉這些類別）。', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), array_map( static fn( $e ) => self::no_period( $e ), array_slice( $class_legacy, 0, 6 ) ) ) . ( count( $class_legacy ) > 6 ? '…' : '' ) );
 		}
 		// 0.4.0-beta.4：模組前台 CSS 的類別手寫在 className（每個區塊一則，最多 6 則）。
 		foreach ( array_slice( $front_warns, 0, 6 ) as $w ) {
 			$warnings[] = $w;
 		}
 		if ( count( $front_warns ) > 6 ) {
-			$warnings[] = '另外還有 ' . ( count( $front_warns ) - 6 ) . ' 個區塊的 className 用了模組前台 CSS 的類別（同上，這次沒擋）。';
+			$warnings[] = sprintf( /* translators: %s: 數量 */ __( '另外還有 %s 個區塊的 className 用了模組前台 CSS 的類別（同上，這次沒擋）。', 'ys-mcp' ), count( $front_warns ) - 6 );
 		}
 		if ( $has_gs && $greenshift ) {
 			$gs = self::greenshift_check( $markup, $names, $kept, $old );
@@ -1462,8 +1462,7 @@ final class YSBlockTools {
 	 * @param string[] $items 不合規的地方（含路徑）。
 	 */
 	private static function legacy_warning( array $items ): string {
-		return '沒有變動的既有區塊不合規（這次沒擋，內容照舊）：' . implode( '；', array_map( static fn( $e ) => self::no_period( $e ), array_slice( $items, 0, 8 ) ) ) . ( count( $items ) > 8 ? '…共 ' . count( $items ) . ' 項' : '' )
-			. '。要清掉：block-update 用 attrs_mode=replace 整份換掉，或把那個鍵設成 null（子鍵用 "x.子鍵": null）。';
+		return sprintf( /* translators: %s: 哪些區塊與原因 */ __( '沒有變動的既有區塊不合規（這次沒擋，內容照舊）：%s。要清掉：block-update 用 attrs_mode=replace 整份換掉，或把那個鍵設成 null（子鍵用 "x.子鍵": null）。', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), array_map( static fn( $e ) => self::no_period( $e ), array_slice( $items, 0, 8 ) ) ) . ( count( $items ) > 8 ? sprintf( /* translators: %s: 總數 */ __( '…共 %s 項', 'ys-mcp' ), count( $items ) ) : '' ) );
 	}
 
 	/**
@@ -1472,7 +1471,8 @@ final class YSBlockTools {
 	 * @param mixed $text 一項錯誤。
 	 */
 	private static function no_period( $text ): string {
-		return (string) preg_replace( '/。+$/u', '', (string) $text );
+		// 1.8.0：英文的句點也去掉；中文、日文照舊只去「。」。
+		return (string) preg_replace( 'en' === YSI18n::current() ? '/(?:。+|(?<!\.)\.)$/u' : '/。+$/u', '', (string) $text );
 	}
 
 	/**
@@ -1531,7 +1531,7 @@ final class YSBlockTools {
 		}
 		$warnings = array_map( static fn( $w ) => (string) ( $w['message'] ?? '' ), $result['warnings'] );
 		if ( [] !== $legacy ) {
-			$warnings[] = '沒有變動的既有 GreenShift 區塊不符合 GreenShift 規則（這次沒擋）：' . implode( '；', array_map( static fn( $e ) => self::no_period( $e ), array_slice( $legacy, 0, 6 ) ) ) . ( count( $legacy ) > 6 ? '…' : '' ) . '。';
+			$warnings[] = sprintf( /* translators: %s: 哪些區塊與原因 */ __( '沒有變動的既有 GreenShift 區塊不符合 GreenShift 規則（這次沒擋）：%s。', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), array_map( static fn( $e ) => self::no_period( $e ), array_slice( $legacy, 0, 6 ) ) ) . ( count( $legacy ) > 6 ? '…' : '' ) );
 		}
 		return $warnings;
 	}
@@ -1578,7 +1578,7 @@ final class YSBlockTools {
 		}
 		$type = class_exists( '\WP_Block_Type_Registry' ) ? \WP_Block_Type_Registry::get_instance()->get_registered( $name ) : null;
 		if ( ! $type instanceof \WP_Block_Type ) {
-			$warnings[] = 'wp:' . $name . ' 沒有在這個網站註冊（前台可能顯示不出來），屬性沒有驗證。';
+			$warnings[] = sprintf( /* translators: %s: 區塊名 */ __( 'wp:%s 沒有在這個網站註冊（前台可能顯示不出來），屬性沒有驗證。', 'ys-mcp' ), $name );
 			return [
 				'errors'   => $errors,
 				'warnings' => $warnings,
@@ -1611,12 +1611,12 @@ final class YSBlockTools {
 					}
 					continue;
 				}
-				$warnings[] = 'wp:' . $name . ' 沒有宣告屬性 ' . $key . '（可能被編輯器忽略）。';
+				$warnings[] = sprintf( /* translators: 1: 區塊名 2: 屬性 */ __( 'wp:%1$s 沒有宣告屬性 %2$s（可能被編輯器忽略）。', 'ys-mcp' ), $name, $key );
 				continue;
 			}
 			$def = (array) $schema[ $key ];
 			if ( isset( $def['source'] ) ) {
-				$warnings[] = 'wp:' . $name . ' 的 ' . $key . ' 取自 HTML（source=' . $def['source'] . '），寫在區塊註解裡不會生效；要改請用 inner_html 或 markup。';
+				$warnings[] = sprintf( /* translators: 1: 區塊名 2: 屬性 3: 來源 */ __( 'wp:%1$s 的 %2$s 取自 HTML（source=%3$s），寫在區塊註解裡不會生效；要改請用 inner_html 或 markup。', 'ys-mcp' ), $name, $key, $def['source'] );
 				continue;
 			}
 			$check = self::attr_schema( $def );
@@ -1625,7 +1625,7 @@ final class YSBlockTools {
 			}
 			$valid = rest_validate_value_from_schema( $attrs[ $key ], $check, $key );
 			if ( is_wp_error( $valid ) ) {
-				$message = 'wp:' . $name . ' 的 ' . $key . '：' . $valid->get_error_message();
+				$message = sprintf( /* translators: 1: 區塊名 2: 屬性 3: 原因 */ __( 'wp:%1$s 的 %2$s：%3$s', 'ys-mcp' ), $name, $key, $valid->get_error_message() );
 				if ( $same ) {
 					$legacy[] = $message;
 				} else {

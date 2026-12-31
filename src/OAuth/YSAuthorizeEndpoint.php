@@ -70,31 +70,31 @@ final class YSAuthorizeEndpoint {
 		// 1. 客戶端與 redirect_uri：不符就停在這裡，不轉址。
 		$client = YSClientRepository::find( $p['client_id'] );
 		if ( ! $client ) {
-			self::fatal( '找不到這個 OAuth 客戶端（client_id 不存在或已被清理）。請回到 AI 客戶端重新連線。' );
+			self::fatal( __( '找不到這個 OAuth 客戶端（client_id 不存在或已被清理）。請回到 AI 客戶端重新連線。', 'ys-mcp' ) );
 		}
 		if ( ! YSClientRepository::has_redirect_uri( $client, $p['redirect_uri'] ) ) {
-			self::fatal( '授權後要回到的網址（redirect_uri）和這個客戶端登錄的不符，為了安全已停止。' );
+			self::fatal( __( '授權後要回到的網址（redirect_uri）和這個客戶端登錄的不符，為了安全已停止。', 'ys-mcp' ) );
 		}
 		if ( ! YSRedirectUriPolicy::host_allowed( $p['redirect_uri'], (string) \YangSheep\MCP\Database\YSSettings::get( 'oauth_redirect_hosts' ) ) ) {
-			self::fatal( '授權後要回到的主機「' . YSRedirectUriPolicy::display_host( $p['redirect_uri'] ) . '」不在這個網站允許的回呼主機清單裡，為了安全已停止。請網站管理員到 YS MCP 設定確認。' );
+			self::fatal( sprintf( /* translators: %s: 主機 */ __( '授權後要回到的主機「%s」不在這個網站允許的回呼主機清單裡，為了安全已停止。請網站管理員到 YS MCP 設定確認。', 'ys-mcp' ), YSRedirectUriPolicy::display_host( $p['redirect_uri'] ) ) );
 		}
 
 		// 2. 參數錯誤也停在錯誤頁、不自動轉址：開放動態註冊時任何人都能登記回呼網址，
 		//    使用者還沒看過同意頁就自動轉走等於開放轉址（RFC 9700 §4.11.2）。正常的客戶端不會送錯這些參數。
 		if ( 'code' !== $p['response_type'] ) {
-			self::fatal( '不支援的 response_type（只支援 code）。請回到 AI 客戶端重新連線。' );
+			self::fatal( __( '不支援的 response_type（只支援 code）。請回到 AI 客戶端重新連線。', 'ys-mcp' ) );
 		}
 		if ( 'S256' !== $p['code_challenge_method'] || ! YSOAuthCrypto::valid_challenge( $p['code_challenge'] ) ) {
-			self::fatal( '這個連線請求沒有使用 PKCE（code_challenge_method 必須是 S256），為了安全已停止。' );
+			self::fatal( __( '這個連線請求沒有使用 PKCE（code_challenge_method 必須是 S256），為了安全已停止。', 'ys-mcp' ) );
 		}
 		if ( '' !== $p['resource'] && ! YSOAuthUrls::accepted_resource( $p['resource'] ) ) {
-			self::fatal( '連線請求的 resource 不是這個網站的 MCP 端點，為了安全已停止。' );
+			self::fatal( __( '連線請求的 resource 不是這個網站的 MCP 端點，為了安全已停止。', 'ys-mcp' ) );
 		}
 
 		// 3. 未登入：先登入再回來。
 		if ( ! is_user_logged_in() ) {
 			if ( $is_post ) {
-				self::fatal( '登入狀態已失效，請回到 AI 客戶端重新連線。', 403 );
+				self::fatal( __( '登入狀態已失效，請回到 AI 客戶端重新連線。', 'ys-mcp' ), 403 );
 			}
 			wp_safe_redirect( wp_login_url( self::self_url( $p ) ) );
 			exit;
@@ -112,7 +112,7 @@ final class YSAuthorizeEndpoint {
 		// 5. 送出決定。
 		$nonce = isset( $_POST[ self::NONCE_FIELD ] ) && is_string( $_POST[ self::NONCE_FIELD ] ) ? sanitize_text_field( wp_unslash( $_POST[ self::NONCE_FIELD ] ) ) : '';
 		if ( ! wp_verify_nonce( $nonce, self::nonce_action( $p ) ) ) {
-			self::fatal( '這個授權頁已過期或不是從本站送出的，請回到 AI 客戶端重新連線。', 403 );
+			self::fatal( __( '這個授權頁已過期或不是從本站送出的，請回到 AI 客戶端重新連線。', 'ys-mcp' ), 403 );
 		}
 		$decision = isset( $_POST['decision'] ) && is_string( $_POST['decision'] ) ? sanitize_key( wp_unslash( $_POST['decision'] ) ) : '';
 		if ( 'approve' !== $decision ) {
@@ -122,10 +122,10 @@ final class YSAuthorizeEndpoint {
 				[
 					'user_id' => (int) $user->ID,
 					'client'  => $client,
-					'message' => '使用者在同意頁按了拒絕',
+					'message' => __( '使用者在同意頁按了拒絕', 'ys-mcp' ),
 				]
 			);
-			self::redirect_error( $p, 'access_denied', '使用者拒絕授權。' );
+			self::redirect_error( $p, 'access_denied', __( '使用者拒絕授權。', 'ys-mcp' ) );
 		}
 
 		$agent_id = isset( $_POST['agent_id'] ) && is_scalar( $_POST['agent_id'] ) ? absint( $_POST['agent_id'] ) : 0;
@@ -138,10 +138,10 @@ final class YSAuthorizeEndpoint {
 					'agent_id' => $agent_id,
 					'user_id'  => (int) $user->ID,
 					'client'   => $client,
-					'message'  => '帳號不在 MCP 存取政策裡，不能授權（' . YSAccessPolicy::DENY_USER . '）',
+					'message'  => sprintf( /* translators: %s: 代碼 */ __( '帳號不在 MCP 存取政策裡，不能授權（%s）', 'ys-mcp' ), YSAccessPolicy::DENY_USER ),
 				]
 			);
-			self::fatal( '你的帳號目前不能使用 MCP（不在網站的 MCP 存取政策裡）。請網站管理員到「YS 工具箱 → MCP 系統設定 → 存取政策」允許你的帳號或角色。', 403 );
+			self::fatal( __( '你的帳號目前不能使用 MCP（不在網站的 MCP 存取政策裡）。請網站管理員到「YS 工具箱 → MCP 系統設定 → 存取政策」允許你的帳號或角色。', 'ys-mcp' ), 403 );
 		}
 		if ( ! isset( $agents[ $agent_id ] ) ) {
 			YSOAuthAudit::record(
@@ -151,10 +151,10 @@ final class YSAuthorizeEndpoint {
 					'agent_id' => $agent_id,
 					'user_id'  => (int) $user->ID,
 					'client'   => $client,
-					'message'  => '選擇的代理不存在、未啟用、已到期或不是綁定這個帳號',
+					'message'  => __( '選擇的代理不存在、未啟用、已到期或不是綁定這個帳號', 'ys-mcp' ),
 				]
 			);
-			self::fatal( '選擇的代理不能用（不存在、未啟用、已到期，或不是綁定你的帳號）。請重新整理授權頁再選一次。', 403 );
+			self::fatal( __( '選擇的代理不能用（不存在、未啟用、已到期，或不是綁定你的帳號）。請重新整理授權頁再選一次。', 'ys-mcp' ), 403 );
 		}
 
 		// 不是內建信任的回呼主機：一定要勾「我確認信任這個網站」。
@@ -162,7 +162,7 @@ final class YSAuthorizeEndpoint {
 		if ( ! $trusted ) {
 			$confirmed = isset( $_POST['trust_site'] ) && is_string( $_POST['trust_site'] ) && '1' === sanitize_text_field( wp_unslash( $_POST['trust_site'] ) );
 			if ( ! $confirmed ) {
-				self::render( $p, $client, $user, $agents, '這個客戶端授權後會回到不常見的網站，請先勾選「我確認信任這個網站」再按允許；不認識這個網站就按拒絕。' );
+				self::render( $p, $client, $user, $agents, __( '這個客戶端授權後會回到不常見的網站，請先勾選「我確認信任這個網站」再按允許；不認識這個網站就按拒絕。', 'ys-mcp' ) );
 				exit;
 			}
 		}
@@ -179,7 +179,7 @@ final class YSAuthorizeEndpoint {
 			]
 		);
 		if ( null === $code ) {
-			self::redirect_error( $p, 'server_error', '授權碼寫入資料庫失敗，這次沒有完成授權。請重新開始授權。' );
+			self::redirect_error( $p, 'server_error', __( '授權碼寫入資料庫失敗，這次沒有完成授權。請重新開始授權。', 'ys-mcp' ) );
 		}
 
 		YSOAuthAudit::record(
@@ -189,7 +189,15 @@ final class YSAuthorizeEndpoint {
 				'agent_id' => $agent_id,
 				'user_id'  => (int) $user->ID,
 				'client'   => $client,
-				'message'  => '已授權連到代理「' . (string) $agents[ $agent_id ]['name'] . '」，回到 ' . YSRedirectUriPolicy::display_host( $p['redirect_uri'] ) . ( $trusted ? '' : '（不是內建信任的回呼主機，使用者已勾選確認信任）' ),
+				'message'  => sprintf(
+					$trusted
+						/* translators: 1: 代理名稱 2: 主機 */
+						? __( '已授權連到代理「%1$s」，回到 %2$s', 'ys-mcp' )
+						/* translators: 1: 代理名稱 2: 主機 */
+						: __( '已授權連到代理「%1$s」，回到 %2$s（不是內建信任的回呼主機，使用者已勾選確認信任）', 'ys-mcp' ),
+					(string) $agents[ $agent_id ]['name'],
+					YSRedirectUriPolicy::display_host( $p['redirect_uri'] )
+				),
 			]
 		);
 
@@ -337,7 +345,7 @@ final class YSAuthorizeEndpoint {
 		$ys_mcp = [
 			'params'       => $p,
 			'client'       => $client,
-			'client_name'  => '' !== (string) $client['client_name'] ? (string) $client['client_name'] : '未命名的客戶端',
+			'client_name'  => '' !== (string) $client['client_name'] ? (string) $client['client_name'] : __( '未命名的客戶端', 'ys-mcp' ),
 			'host'         => YSRedirectUriPolicy::display_host( $p['redirect_uri'] ),
 			'loopback'     => YSRedirectUriPolicy::is_loopback( $p['redirect_uri'] ),
 			'trusted'      => YSRedirectUriPolicy::is_trusted( $p['redirect_uri'] ),

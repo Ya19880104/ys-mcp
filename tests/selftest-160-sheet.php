@@ -45,6 +45,7 @@ final class YSMCP160Fakes {
 
 if ( $sh_alone ) {
 	define( 'ABSPATH', __DIR__ . '/' );
+	require_once __DIR__ . '/fixtures/i18n-stubs.php';
 	error_reporting( E_ALL );
 	set_error_handler(
 		static function ( int $no, string $msg, string $file, int $line ): bool {
@@ -86,10 +87,6 @@ if ( $sh_alone ) {
 	}
 	function wp_json_encode( $v, int $flags = 0 ) {
 		return json_encode( $v, $flags );
-	}
-	function __( string $text, string $domain = '' ): string {
-		unset( $domain );
-		return $text;
 	}
 	function current_user_can( string $cap, ...$args ): bool {
 		unset( $args );

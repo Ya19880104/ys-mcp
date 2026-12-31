@@ -170,14 +170,21 @@ final class YSCartPromotionSchedule {
 			return [];
 		}
 		if ( 'recurring' === $mode ) {
-			$text = array_filter( [ isset( $say['start_at'] ) ? "開始日（{$say['start_at']}）之前不會開始" : '', isset( $say['end_at'] ) ? "到了結束日（{$say['end_at']}）活動就會停止" : '' ] );
-			return [ '這個活動是每月循環，後台編輯頁看不到起訖日；' . implode( '，', $text ) . '。' => array_keys( $say ) ];
+			if ( isset( $say['start_at'], $say['end_at'] ) ) {
+				$text = sprintf( /* translators: 1: 開始日 2: 結束日 */ __( '這個活動是每月循環，後台編輯頁看不到起訖日；開始日（%1$s）之前不會開始，到了結束日（%2$s）活動就會停止。', 'ys-mcp' ), $say['start_at'], $say['end_at'] );
+			} elseif ( isset( $say['start_at'] ) ) {
+				$text = sprintf( /* translators: %s: 開始日 */ __( '這個活動是每月循環，後台編輯頁看不到起訖日；開始日（%s）之前不會開始。', 'ys-mcp' ), $say['start_at'] );
+			} else {
+				$text = sprintf( /* translators: %s: 結束日 */ __( '這個活動是每月循環，後台編輯頁看不到起訖日；到了結束日（%s）活動就會停止。', 'ys-mcp' ), $say['end_at'] );
+			}
+			return [ $text => array_keys( $say ) ];
 		}
 		$kept = array_diff_key( $say, $changes );
 		if ( 'scheduled' !== $mode || 'recurring' !== YSCartForm::scalar( $old( self::MODE ) ?? '' ) || [] === $kept ) {
 			return [];
 		}
-		return [ '限定期間用的是原本就有的時間：' . implode( '、', array_map( static fn( string $name, string $text ): string => $fields[ $name ]['label'] . ' ' . $text, array_keys( $kept ), $kept ) ) . '。' => array_keys( $kept ) ];
+		$list = implode( __( '、', 'ys-mcp' ), array_map( static fn( string $name, string $text ): string => $fields[ $name ]['label'] . ' ' . $text, array_keys( $kept ), $kept ) );
+		return [ sprintf( /* translators: %s: 開始時間、結束時間 */ __( '限定期間用的是原本就有的時間：%s。', 'ys-mcp' ), $list ) => array_keys( $kept ) ];
 	}
 
 	/**

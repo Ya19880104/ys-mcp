@@ -11,6 +11,8 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Admin\YSAdminUi;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSCartImportColumns {
@@ -108,6 +110,86 @@ final class YSCartImportColumns {
 		'cost_price'  => '規格成本',
 		'skip'        => '不匯入',
 	];
+
+	/**
+	 * 1.8.0：商品欄位的顯示名稱（目前畫面的語言；PRODUCT 的第二項）。
+	 *
+	 * @param string $field 欄位。
+	 */
+	public static function product_name( string $field ): string {
+		return match ( $field ) {
+			'title'               => __( '名稱', 'ys-mcp' ),
+			'slug'                => __( '網址代稱', 'ys-mcp' ),
+			'sku'                 => __( '貨號', 'ys-mcp' ),
+			'type'                => __( '類型', 'ys-mcp' ),
+			'status'              => __( '狀態', 'ys-mcp' ),
+			'price'               => __( '售價', 'ys-mcp' ),
+			'sale_price'          => __( '特價', 'ys-mcp' ),
+			'sale_price_from'     => __( '特價開始', 'ys-mcp' ),
+			'sale_price_to'       => __( '特價結束', 'ys-mcp' ),
+			'stock_qty'           => __( '庫存', 'ys-mcp' ),
+			'weight'              => __( '重量', 'ys-mcp' ),
+			'length'              => __( '長度', 'ys-mcp' ),
+			'width'               => __( '寬度', 'ys-mcp' ),
+			'height'              => __( '高度', 'ys-mcp' ),
+			'short_description'   => __( '簡短描述', 'ys-mcp' ),
+			'description'         => __( '描述', 'ys-mcp' ),
+			'category_ids'        => YSAdminUi::pick( __( '分類|商品', 'ys-mcp' ) ),
+			'image'               => __( '主圖', 'ys-mcp' ),
+			'gallery'             => __( '圖庫', 'ys-mcp' ),
+			'seo_title'           => __( 'SEO 標題', 'ys-mcp' ),
+			'seo_description'     => __( 'SEO 描述', 'ys-mcp' ),
+			'og_title'            => __( '分享標題', 'ys-mcp' ),
+			'og_description'      => __( '分享描述', 'ys-mcp' ),
+			'og_image_url'        => __( '分享圖片', 'ys-mcp' ),
+			'robots_directives'   => __( '搜尋引擎指令', 'ys-mcp' ),
+			'is_featured'         => __( '精選', 'ys-mcp' ),
+			'sort_order'          => __( '排序', 'ys-mcp' ),
+			'low_stock_threshold' => __( '低庫存門檻', 'ys-mcp' ),
+			'is_virtual'          => __( '虛擬商品', 'ys-mcp' ),
+			'no_coupon'           => __( '不能用優惠券', 'ys-mcp' ),
+			'no_discount'         => __( '不參加折扣', 'ys-mcp' ),
+			'no_credit'           => __( '不能用購物金', 'ys-mcp' ),
+			default               => $field,
+		};
+	}
+
+	/**
+	 * 1.8.0：規格欄位的顯示名稱（目前畫面的語言；VARIANT 的第二項）。
+	 *
+	 * @param string $field 欄位。
+	 */
+	public static function variant_name( string $field ): string {
+		return match ( $field ) {
+			'label'           => __( '規格標籤', 'ys-mcp' ),
+			'sku'             => __( '規格貨號', 'ys-mcp' ),
+			'price'           => __( '規格售價', 'ys-mcp' ),
+			'sale_price'      => __( '規格特價', 'ys-mcp' ),
+			'sale_price_from' => __( '規格特價開始', 'ys-mcp' ),
+			'sale_price_to'   => __( '規格特價結束', 'ys-mcp' ),
+			'cost_price'      => __( '規格成本', 'ys-mcp' ),
+			'stock_qty'       => __( '規格庫存', 'ys-mcp' ),
+			'weight'          => __( '規格重量', 'ys-mcp' ),
+			'is_active'       => __( '規格啟用', 'ys-mcp' ),
+			default           => $field,
+		};
+	}
+
+	/**
+	 * 1.8.0：某一個規格的某一個欄位，例：規格『紅 / M』售價（目前畫面的語言）。
+	 *
+	 * @param string $label 規格的名稱。
+	 * @param string $field 欄位。
+	 */
+	public static function of_variant( string $label, string $field ): string {
+		$name = match ( $field ) {
+			'label'      => YSAdminUi::pick( __( '標籤|規格', 'ys-mcp' ) ),
+			'cost_price' => __( '成本', 'ys-mcp' ),
+			'is_active'  => YSAdminUi::pick( __( '啟用|狀態', 'ys-mcp' ) ),
+			default      => self::product_name( $field ),
+		};
+		return sprintf( /* translators: 1: 規格名稱 2: 欄位名稱 */ __( '規格『%1$s』%2$s', 'ys-mcp' ), $label, $name );
+	}
 
 	/** custom 可以對的欄位（說明與錯誤訊息用）。 */
 	public static function targets(): string {

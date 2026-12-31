@@ -209,7 +209,7 @@ final class YSCartImportTools {
 		$plan = YSCartImportPlanner::plan( $input, true );
 		$src  = [];
 		foreach ( $plan['sources'] as $s ) {
-			$src = array_merge( $src, YSCartTabTools::source_rows( '第 ' . implode( '、', $s['rows'] ) . ' 列 ' . $s['label'], (string) $s['html'] ) );
+			$src = array_merge( $src, YSCartTabTools::source_rows( sprintf( /* translators: 1: 第幾列（可能好幾個） 2: 哪一個頁籤 */ __( '第 %1$s 列 %2$s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $s['rows'] ), $s['label'] ), (string) $s['html'] ) );
 		}
 		$rows    = [];
 		$counts  = [
@@ -222,26 +222,37 @@ final class YSCartImportTools {
 		foreach ( $plan['rows'] as $r ) {
 			++$counts[ $r['action'] ];
 			$publish += 'publish' === $r['target_status'] ? 1 : 0;
-			$head     = 'create' === $r['action'] ? '新增' : ( 'update' === $r['action'] ? '更新 #' . $r['product_id'] : '略過 #' . $r['product_id'] );
-			$value    = 'skip' === $r['action'] ? '對到既有商品，on_existing=skip，不寫入。' : implode( "\n", $r['changes'] );
+			$head     = match ( $r['action'] ) {
+				/* translators: 1: 第幾列 2: 商品名稱 */
+				'create' => sprintf( __( '第 %1$s 列：新增「%2$s」', 'ys-mcp' ), $r['index'], $r['title'] ),
+				/* translators: 1: 第幾列 2: 商品 ID 3: 商品名稱 */
+				'update' => sprintf( __( '第 %1$s 列：更新 #%2$s「%3$s」', 'ys-mcp' ), $r['index'], $r['product_id'], $r['title'] ),
+				/* translators: 1: 第幾列 2: 商品 ID 3: 商品名稱 */
+				default  => sprintf( __( '第 %1$s 列：略過 #%2$s「%3$s」', 'ys-mcp' ), $r['index'], $r['product_id'], $r['title'] ),
+			};
+			$value    = 'skip' === $r['action'] ? __( '對到既有商品，on_existing=skip，不寫入。', 'ys-mcp' ) : implode( "\n", $r['changes'] );
 			$rows[]   = [
-				'label' => '第 ' . $r['index'] . ' 列：' . $head . '「' . $r['title'] . '」',
-				'value' => mb_strlen( $value ) > 3800 ? mb_substr( $value, 0, 3800 ) . '…（其餘見完整參數）' : $value,
+				'label' => $head,
+				'value' => mb_strlen( $value ) > 3800 ? mb_substr( $value, 0, 3800 ) . __( '…（其餘見完整參數）', 'ys-mcp' ) : $value,
 				'tone'  => 'skip' === $r['action'] ? 'normal' : ( 'publish' === $r['target_status'] || [] !== $r['escalate'] ? 'danger' : 'warning' ),
 			];
 			foreach ( $r['notes'] as $note ) {
-				$notes[] = '第 ' . $r['index'] . ' 列：' . $note;
+				$notes[] = sprintf( /* translators: 1: 第幾列 2: 說明 */ __( '第 %1$s 列：%2$s', 'ys-mcp' ), $r['index'], $note );
 			}
 		}
-		$warnings = [ '逐列執行：一列失敗不影響其他列；已寫入的列不會因為後面的列失敗而還原（結果逐列列出 written、failed_step）。' ];
+		$warnings = [ __( '逐列執行：一列失敗不影響其他列；已寫入的列不會因為後面的列失敗而還原（結果逐列列出 written、failed_step）。', 'ys-mcp' ) ];
 		if ( $plan['admin_only'] ) {
-			$warnings[] = '價格與規格影響顧客付的錢，這張單只限網站管理員核准：' . implode( '、', $plan['admin_only_reasons'] ) . '。';
+			$warnings[] = sprintf( /* translators: %s: 哪幾列改了什麼 */ __( '價格與規格影響顧客付的錢，這張單只限網站管理員核准：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $plan['admin_only_reasons'] ) );
 		}
 		if ( $publish > 0 ) {
-			$warnings[] = '上架後顧客立刻看得到、買得到，會用上面的價格結帳。請確認價格正確再核准。';
+			$warnings[] = __( '上架後顧客立刻看得到、買得到，會用上面的價格結帳。請確認價格正確再核准。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '批次上架 ' . count( $plan['rows'] ) . ' 列：新增 ' . $counts['create'] . '、更新 ' . $counts['update'] . '、略過 ' . $counts['skip'] . ( $publish > 0 ? '；上架 ' . $publish . ' 件' : '' ),
+			'summary'  => $publish > 0
+				/* translators: 1: 幾列 2: 新增幾件 3: 更新幾件 4: 略過幾件 5: 上架幾件 */
+				? sprintf( __( '批次上架 %1$s 列：新增 %2$s、更新 %3$s、略過 %4$s；上架 %5$s 件', 'ys-mcp' ), count( $plan['rows'] ), $counts['create'], $counts['update'], $counts['skip'], $publish )
+				/* translators: 1: 幾列 2: 新增幾件 3: 更新幾件 4: 略過幾件 */
+				: sprintf( __( '批次上架 %1$s 列：新增 %2$s、更新 %3$s、略過 %4$s', 'ys-mcp' ), count( $plan['rows'] ), $counts['create'], $counts['update'], $counts['skip'] ),
 			'rows'     => YSCartTabTools::preview_rows( $src, $rows ),
 			'warnings' => array_merge( $warnings, array_slice( $notes, 0, 15 ) ),
 		];
@@ -283,7 +294,8 @@ final class YSCartImportTools {
 			$details = [];
 			foreach ( $res['results'] as $r ) {
 				$e      = (string) ( $r['error'] ?? '' );
-				$errs[] = ( 0 === mb_strpos( $e, '第 ' ) ? '' : '第 ' . $r['index'] . ' 列：' ) . $e;
+				// 1.8.0：檢查就不合格的（failed、沒有 failed_step）原因已經寫了第幾列；看代碼，不看文字開頭。
+				$errs[] = ( 'failed' === $r['result'] && null === ( $r['failed_step'] ?? null ) ? '' : '第 ' . $r['index'] . ' 列：' ) . $e;
 				// 錯誤回應只留 details（每項最多 8 個純量值）：逐列的結果與已下載進媒體庫的圖片。
 				$details[] = [
 					'index'       => (int) $r['index'],

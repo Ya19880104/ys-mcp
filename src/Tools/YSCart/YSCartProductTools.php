@@ -15,6 +15,7 @@
 namespace YangSheep\MCP\Tools\YSCart;
 
 use YangSheep\Ecommerce\Models\YSProduct;
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Security\YSHtmlGuard;
 use YangSheep\MCP\Tools\YSPermission;
 
@@ -457,39 +458,47 @@ final class YSCartProductTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
-		$rows  = [ [ 'label' => '商品', 'value' => '#' . (int) $plan['product']->id . '「' . (string) $plan['product']->title . '」' ] ];
+		$rows  = [ [ 'label' => __( '商品', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 */ __( '#%1$s「%2$s」', 'ys-mcp' ), (int) $plan['product']->id, (string) $plan['product']->title ) ] ];
 		$parts = [];
 		foreach ( $plan['update'] as $vid => $fields ) {
 			$cur = $plan['current'][ $vid ];
 			foreach ( $fields as $k => $v ) {
 				$rows[] = [
-					'label' => '規格 #' . $vid . '「' . (string) $cur->label . '」' . self::variant_label( $k ),
+					'label' => sprintf( /* translators: 1: 規格 ID 2: 規格名稱 3: 欄位 */ __( '規格 #%1$s「%2$s」 %3$s', 'ys-mcp' ), $vid, (string) $cur->label, self::variant_label( $k ) ),
 					'value' => YSCartFormOps::show( $cur->{$k} ?? null ) . ' → ' . YSCartFormOps::show( $v ),
 					'tone'  => 'warning',
 				];
 			}
-			$parts[] = '改規格 #' . $vid;
+			$parts[] = sprintf( /* translators: %s: 規格 ID */ __( '改規格 #%s', 'ys-mcp' ), $vid );
 		}
 		foreach ( $plan['add'] as $i => $v ) {
 			$rows[]  = [
-				'label' => '新增規格',
-				'value' => self::attr_text( (array) $v['attributes'] ) . '：' . ( in_array( $i, $plan['same_price'], true ) ? '價格同商品 ' : '價格 ' ) . YSCartFormOps::show( $v['price'] ?? null ) . '、特價 ' . YSCartFormOps::show( $v['sale_price'] ?? null ) . YSCartImportNew::period( $v ) . '、庫存 ' . YSCartFormOps::show( $v['stock_qty'] ?? -1 ) . YSCartImportNew::extras( $v ),
+				'label' => __( '新增規格', 'ys-mcp' ),
+				'value' => sprintf(
+					/* translators: 1: 屬性組合 2: 價格 3: 特價（後面可能接期間） 4: 庫存 5: 重量、成本（可能是空的） */
+					in_array( $i, $plan['same_price'], true ) ? __( '%1$s：價格同商品 %2$s、特價 %3$s、庫存 %4$s%5$s', 'ys-mcp' ) : __( '%1$s：價格 %2$s、特價 %3$s、庫存 %4$s%5$s', 'ys-mcp' ),
+					self::attr_text( (array) $v['attributes'] ),
+					YSCartFormOps::show( $v['price'] ?? null ),
+					YSCartFormOps::show( $v['sale_price'] ?? null ) . YSCartImportNew::period( $v ),
+					YSCartFormOps::show( $v['stock_qty'] ?? -1 ),
+					YSCartImportNew::extras( $v )
+				),
 				'tone'  => 'warning',
 			];
-			$parts[] = '新增 ' . self::attr_text( (array) $v['attributes'] );
+			$parts[] = sprintf( /* translators: %s: 屬性組合 */ __( '新增 %s', 'ys-mcp' ), self::attr_text( (array) $v['attributes'] ) );
 		}
 		foreach ( $plan['delete'] as $vid ) {
 			$rows[]  = [
-				'label' => '刪除規格',
-				'value' => '#' . $vid . '「' . (string) $plan['current'][ $vid ]->label . '」（被訂閱引用時 YS CART 會改成停用保留）',
+				'label' => __( '刪除規格', 'ys-mcp' ),
+				'value' => sprintf( /* translators: 1: 規格 ID 2: 規格名稱 */ __( '#%1$s「%2$s」（被訂閱引用時 YS CART 會改成停用保留）', 'ys-mcp' ), $vid, (string) $plan['current'][ $vid ]->label ),
 				'tone'  => 'danger',
 			];
-			$parts[] = '刪除規格 #' . $vid;
+			$parts[] = sprintf( /* translators: %s: 規格 ID */ __( '刪除規格 #%s', 'ys-mcp' ), $vid );
 		}
 		return [
-			'summary'  => '商品 #' . (int) $plan['product']->id . '：' . implode( '；', $parts ),
+			'summary'  => sprintf( /* translators: 1: 商品 ID 2: 改了什麼 */ __( '商品 #%1$s：%2$s', 'ys-mcp' ), (int) $plan['product']->id, implode( __( '；', 'ys-mcp' ), $parts ) ),
 			'rows'     => $rows,
-			'warnings' => [ '規格價格會直接影響顧客付的錢；刪除規格後，購物車裡的這個規格會失效。' ],
+			'warnings' => [ __( '規格價格會直接影響顧客付的錢；刪除規格後，購物車裡的這個規格會失效。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -759,12 +768,12 @@ final class YSCartProductTools {
 		$status = (string) $input['status'];
 		$rows   = 'publish' === $status
 			? self::publish_preview_rows( $p, 'variable' === (string) ( $p->type ?? '' ) ? self::variant_rows( (int) $p->id ) : [] )
-			: [ [ 'label' => '商品', 'value' => '#' . (int) $p->id . '「' . (string) $p->title . '」' ] ];
-		$rows[] = [ 'label' => '狀態', 'value' => (string) $p->status . ' → ' . $status, 'tone' => 'publish' === $status ? 'danger' : 'warning' ];
+			: [ [ 'label' => __( '商品', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 */ __( '#%1$s「%2$s」', 'ys-mcp' ), (int) $p->id, (string) $p->title ) ] ];
+		$rows[] = [ 'label' => __( '狀態', 'ys-mcp' ), 'value' => (string) $p->status . ' → ' . $status, 'tone' => 'publish' === $status ? 'danger' : 'warning' ];
 		return [
-			'summary'  => ( 'publish' === $status ? '上架' : '改回草稿' ) . '商品 #' . (int) $p->id . '「' . (string) $p->title . '」',
+			'summary'  => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 */ 'publish' === $status ? __( '上架商品 #%1$s「%2$s」', 'ys-mcp' ) : __( '改回草稿商品 #%1$s「%2$s」', 'ys-mcp' ), (int) $p->id, (string) $p->title ),
 			'rows'     => $rows,
-			'warnings' => 'publish' === $status ? [ '上架後顧客立刻看得到、買得到，會用上面的價格結帳。請確認價格正確再核准。' ] : [ '改回草稿後前台看不到、不能買。' ],
+			'warnings' => 'publish' === $status ? [ __( '上架後顧客立刻看得到、買得到，會用上面的價格結帳。請確認價格正確再核准。', 'ys-mcp' ) ] : [ __( '改回草稿後前台看不到、不能買。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -777,25 +786,27 @@ final class YSCartProductTools {
 	 */
 	public static function publish_preview_rows( object $p, array $variants ): array {
 		$rows = [
-			[ 'label' => '商品', 'value' => '#' . (int) ( $p->id ?? 0 ) . '「' . (string) ( $p->title ?? '' ) . '」（' . (string) ( $p->type ?? '' ) . '）' ],
+			[ 'label' => __( '商品', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 3: 商品類型 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), (int) ( $p->id ?? 0 ), (string) ( $p->title ?? '' ), (string) ( $p->type ?? '' ) ) ],
 		];
 		$sale = (string) ( $p->sale_price ?? '' );
-		$span = trim( (string) ( $p->sale_price_from ?? '' ) . ' ～ ' . (string) ( $p->sale_price_to ?? '' ), ' ～' );
+		$from = (string) ( $p->sale_price_from ?? '' );
+		$to   = (string) ( $p->sale_price_to ?? '' );
+		$span = '' !== $from && '' !== $to ? sprintf( /* translators: 1: 開始 2: 結束 */ __( '%1$s ～ %2$s', 'ys-mcp' ), $from, $to ) : $from . $to;
 		if ( [] === $variants ) {
-			$rows[] = [ 'label' => '價格', 'value' => YSCartFormOps::show( $p->price ?? null ), 'tone' => 'warning' ];
-			$rows[] = [ 'label' => '特價', 'value' => YSCartFormOps::show( '' !== $sale ? $sale : null ) . ( '' !== $sale && '' !== $span ? '（' . $span . '）' : '' ), 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '價格', 'ys-mcp' ), 'value' => YSCartFormOps::show( $p->price ?? null ), 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '特價', 'ys-mcp' ), 'value' => '' !== $sale && '' !== $span ? sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), YSCartFormOps::show( $sale ), $span ) : YSCartFormOps::show( '' !== $sale ? $sale : null ), 'tone' => 'warning' ];
 			return $rows;
 		}
 		foreach ( array_slice( $variants, 0, 50 ) as $v ) {
 			$vsale  = (string) ( $v->sale_price ?? '' );
 			$rows[] = [
-				'label' => '規格 #' . (int) ( $v->id ?? 0 ) . ' ' . (string) ( $v->label ?? '' ),
-				'value' => '價格 ' . YSCartFormOps::show( $v->price ?? null ) . '、特價 ' . YSCartFormOps::show( '' !== $vsale ? $vsale : null ),
+				'label' => sprintf( /* translators: 1: 規格 ID 2: 規格名稱 */ __( '規格 #%1$s %2$s', 'ys-mcp' ), (int) ( $v->id ?? 0 ), (string) ( $v->label ?? '' ) ),
+				'value' => sprintf( /* translators: 1: 價格 2: 特價 */ __( '價格 %1$s、特價 %2$s', 'ys-mcp' ), YSCartFormOps::show( $v->price ?? null ), YSCartFormOps::show( '' !== $vsale ? $vsale : null ) ),
 				'tone'  => 'warning',
 			];
 		}
 		if ( count( $variants ) > 50 ) {
-			$rows[] = [ 'label' => '規格', 'value' => '…共 ' . count( $variants ) . ' 個規格，只列前 50 個', 'tone' => 'warning' ];
+			$rows[] = [ 'label' => __( '規格', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 規格數 */ __( '…共 %s 個規格，只列前 50 個', 'ys-mcp' ), count( $variants ) ), 'tone' => 'warning' ];
 		}
 		return $rows;
 	}
@@ -850,12 +861,12 @@ final class YSCartProductTools {
 		}
 		$p = self::fresh_product( (int) $input['product_id'] );
 		return [
-			'summary'  => '把商品 #' . (int) $p->id . '「' . (string) $p->title . '」丟進垃圾桶（前台立刻下架，可以還原）',
+			'summary'  => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 */ __( '把商品 #%1$s「%2$s」丟進垃圾桶（前台立刻下架，可以還原）', 'ys-mcp' ), (int) $p->id, (string) $p->title ),
 			'rows'     => [
-				[ 'label' => '商品', 'value' => '#' . (int) $p->id . '「' . (string) $p->title . '」' ],
-				[ 'label' => '狀態', 'value' => (string) $p->status . ' → trash', 'tone' => 'danger' ],
+				[ 'label' => __( '商品', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 */ __( '#%1$s「%2$s」', 'ys-mcp' ), (int) $p->id, (string) $p->title ) ],
+				[ 'label' => __( '狀態', 'ys-mcp' ), 'value' => (string) $p->status . ' → trash', 'tone' => 'danger' ],
 			],
-			'warnings' => [ '顧客購物車裡的這個商品會失效。' ],
+			'warnings' => [ __( '顧客購物車裡的這個商品會失效。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -951,9 +962,9 @@ final class YSCartProductTools {
 		}
 		$p = self::fresh_product( (int) $input['product_id'] );
 		return [
-			'summary'  => '永久刪除商品 #' . (int) $p->id . '「' . (string) $p->title . '」（不能復原）',
-			'rows'     => [ [ 'label' => '商品', 'value' => '#' . (int) $p->id . '「' . (string) $p->title . '」（' . (string) $p->type . '）', 'tone' => 'danger' ] ],
-			'warnings' => [ '刪除後商品、規格、屬性、分類關聯都會消失；還被訂閱引用的商品 YS CART 會拒絕刪除。歷史訂單保留自己的品項快照。' ],
+			'summary'  => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 */ __( '永久刪除商品 #%1$s「%2$s」（不能復原）', 'ys-mcp' ), (int) $p->id, (string) $p->title ),
+			'rows'     => [ [ 'label' => __( '商品', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 3: 商品類型 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), (int) $p->id, (string) $p->title, (string) $p->type ), 'tone' => 'danger' ] ],
+			'warnings' => [ __( '刪除後商品、規格、屬性、分類關聯都會消失；還被訂閱引用的商品 YS CART 會拒絕刪除。歷史訂單保留自己的品項快照。', 'ys-mcp' ) ],
 		];
 	}
 
@@ -1042,7 +1053,7 @@ final class YSCartProductTools {
 			}
 			$bad = YSCartWriteTools::description_violations( (string) $changes['description'] );
 			if ( [] !== $bad ) {
-				return new \WP_Error( 'ys_mcp_yscart_description_rejected', '描述裡有不收的內容：' . implode( '、', $bad ) . '。' );
+				return new \WP_Error( 'ys_mcp_yscart_description_rejected', sprintf( /* translators: %s: 不收的內容代號 */ __( '描述裡有不收的內容：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $bad ) ) );
 			}
 			// 1.4.0：會讀資料的短代碼（jet_engine、acf…）：新出現的拒收（修改時原本描述裡就有的照收）。
 			$sc = \YangSheep\MCP\Security\YSShortcodeGuard::check_document( (string) $changes['description'], $before ? (string) ( $before->description ?? '' ) : '', 'description' );
@@ -1827,10 +1838,10 @@ final class YSCartProductTools {
 			return $price;
 		}
 		if ( (float) $base <= 0 ) {
-			return new \WP_Error( 'ys_mcp_yscart_price_required', "規格「{$name}」沒有給 price，也沒有商品的價格可以用（商品沒有價格、是 0，或小數位數不合這個商店的幣別）；照空白送出，YS CART 會存成 0 元。請給 price（真的要 0 元請寫明 0）。" );
+			return new \WP_Error( 'ys_mcp_yscart_price_required', sprintf( /* translators: %s: 規格名稱 */ __( '規格「%s」沒有給 price，也沒有商品的價格可以用（商品沒有價格、是 0，或小數位數不合這個商店的幣別）；照空白送出，YS CART 會存成 0 元。請給 price（真的要 0 元請寫明 0）。', 'ys-mcp' ), $name ) );
 		}
 		if ( '' !== $sale && (float) $sale > (float) $base ) {
-			return new \WP_Error( 'ys_mcp_yscart_price_required', "規格「{$name}」的特價 {$sale} 比商品的價格 {$base} 高，又沒有給 price。請一起給 price。" );
+			return new \WP_Error( 'ys_mcp_yscart_price_required', sprintf( /* translators: 1: 規格名稱 2: 特價 3: 商品的價格 */ __( '規格「%1$s」的特價 %2$s 比商品的價格 %3$s 高，又沒有給 price。請一起給 price。', 'ys-mcp' ), $name, $sale, $base ) );
 		}
 		return $base;
 	}
@@ -2036,21 +2047,21 @@ final class YSCartProductTools {
 	}
 
 	/**
-	 * 規格欄位的中文。
+	 * 規格欄位的顯示名稱（1.8.0 起是目前畫面的語言）。
 	 *
 	 * @param string $k 欄位。
 	 */
 	private static function variant_label( string $k ): string {
 		$map = [
-			'price'           => ' 價格',
-			'sale_price'      => ' 特價',
-			'cost_price'      => ' 成本',
-			'sku'             => ' SKU',
-			'sale_price_from' => ' 特價開始',
-			'sale_price_to'   => ' 特價結束',
-			'weight'          => ' 重量',
+			'price'           => __( '價格', 'ys-mcp' ),
+			'sale_price'      => __( '特價', 'ys-mcp' ),
+			'cost_price'      => __( '成本', 'ys-mcp' ),
+			'sku'             => 'SKU',
+			'sale_price_from' => __( '特價開始', 'ys-mcp' ),
+			'sale_price_to'   => __( '特價結束', 'ys-mcp' ),
+			'weight'          => __( '重量', 'ys-mcp' ),
 		];
-		return $map[ $k ] ?? ' ' . $k;
+		return $map[ $k ] ?? $k;
 	}
 
 	/**
@@ -2061,9 +2072,9 @@ final class YSCartProductTools {
 	private static function attr_text( array $map ): string {
 		$parts = [];
 		foreach ( $map as $k => $v ) {
-			$parts[] = $k . '：' . YSCartForm::scalar( $v );
+			$parts[] = $k . YSI18n::colon() . YSCartForm::scalar( $v );
 		}
-		return implode( '／', $parts );
+		return implode( __( '／', 'ys-mcp' ), $parts );
 	}
 
 	/**

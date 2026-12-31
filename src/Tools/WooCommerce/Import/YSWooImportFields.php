@@ -13,6 +13,7 @@
 
 namespace YangSheep\MCP\Tools\WooCommerce\Import;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Fields\YSFieldRegistry;
 use YangSheep\MCP\Fields\YSModuleFieldDecl;
 
@@ -159,7 +160,7 @@ final class YSWooImportFields {
 			}
 		}
 		if ( [] !== $unknown ) {
-			$warnings[] = 'meta 欄位不是這個商品（照預計的分類、類型）看得到的欄位，略過：' . implode( '、', array_slice( $unknown, 0, 20 ) ) . ( count( $unknown ) > 20 ? '…' : '' ) . '。';
+			$warnings[] = sprintf( /* translators: 1: 清單 2: 數量 */ __( 'meta 欄位不是這個商品（照預計的分類、類型）看得到的欄位，略過：%1$s%2$s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_slice( $unknown, 0, 20 ) ), count( $unknown ) > 20 ? '…' : '' );
 		}
 		return $out;
 	}
@@ -237,7 +238,7 @@ final class YSWooImportFields {
 			return $out;
 		}
 		if ( ! self::available() ) {
-			$out['errors'][] = $label . '：這個版本沒有欄位層，不能寫 fields。';
+			$out['errors'][] = sprintf( /* translators: %s: 位置 */ __( '%s：這個版本沒有欄位層，不能寫 fields。', 'ys-mcp' ), $label );
 			return $out;
 		}
 		$ctx  = [
@@ -248,10 +249,10 @@ final class YSWooImportFields {
 		foreach ( (array) ( $prep['errors'] ?? [] ) as $e ) {
 			$name            = is_array( $e ) ? (string) ( $e['name'] ?? '' ) : '';
 			$msg             = is_array( $e ) ? (string) ( $e['message'] ?? '' ) : (string) $e;
-			$out['errors'][] = $label . ( '' !== $name ? '.' . $name : '' ) . '：' . $msg;
+			$out['errors'][] = sprintf( /* translators: 1: 位置 2: 名稱 3: 原因 */ __( '%1$s%2$s：%3$s', 'ys-mcp' ), $label, '' !== $name ? '.' . $name : '', $msg );
 		}
 		foreach ( (array) ( $prep['warnings'] ?? [] ) as $w ) {
-			$out['warnings'][] = $label . '：' . (string) $w;
+			$out['warnings'][] = sprintf( __( '%1$s：%2$s', 'ys-mcp' ), $label, (string) $w );
 		}
 		$out['before'] = (array) ( $prep['before'] ?? [] );
 		$out['after']  = (array) ( $prep['after'] ?? [] );
@@ -260,7 +261,7 @@ final class YSWooImportFields {
 		foreach ( (array) ( $prep['props'] ?? [] ) as $prop => $value ) {
 			$prop = (string) $prop;
 			if ( ! isset( self::PROPS[ $prop ] ) ) {
-				$out['errors'][] = $label . '：欄位的 compute 回傳了不能套到商品的屬性 ' . mb_substr( $prop, 0, 40 ) . '（可用：' . implode( '、', array_keys( self::PROPS ) ) . '）。';
+				$out['errors'][] = sprintf( /* translators: 1: 位置 2: 內容 3: 清單 */ __( '%1$s：欄位的 compute 回傳了不能套到商品的屬性 %2$s（可用：%3$s）。', 'ys-mcp' ), $label, mb_substr( $prop, 0, 40 ), implode( __( '、', 'ys-mcp' ), array_keys( self::PROPS ) ) );
 				continue;
 			}
 			$raw[ $prop ] = $value;
@@ -278,7 +279,7 @@ final class YSWooImportFields {
 			$warnings = [];
 			$props    = self::validate_props( $row, $errors, $warnings );
 			foreach ( $errors as $e ) {
-				$out['errors'][] = $label . '（compute 的結果）：' . $e;
+				$out['errors'][] = sprintf( /* translators: 1: 位置 2: 原因 */ __( '%1$s（compute 的結果）：%2$s', 'ys-mcp' ), $label, $e );
 			}
 			$out['props'] = $props;
 		}
@@ -301,13 +302,14 @@ final class YSWooImportFields {
 		$props = YSWooImportProps::variation( array_diff_key( $row, [ 'tax_status' => true ] ), null, 'props', $e, $warnings );
 		if ( array_key_exists( 'tax_status', $row ) ) {
 			if ( ! in_array( $row['tax_status'], YSWooImportProps::TAX_STATUS, true ) ) {
-				$e[] = 'props.tax_status 只能是 ' . implode( '、', YSWooImportProps::TAX_STATUS ) . '。';
+				$e[] = sprintf( /* translators: %s: 清單 */ __( 'props.tax_status 只能是 %s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), YSWooImportProps::TAX_STATUS ) );
 			} else {
 				$props['tax_status'] = (string) $row['tax_status'];
 			}
 		}
 		// 變體規則裡的「sale_price 要搭配 regular_price」在 compute 只回特價時不適用（原價在商品上），這裡拿掉那條，合併後由呼叫端再查。
-		$errors = array_merge( $errors, array_values( array_filter( $e, static fn( string $m ): bool => false === strpos( $m, '沒有原價時不能只有特價' ) ) ) );
+		$alone  = YSWooImportProps::sale_alone();
+		$errors = array_merge( $errors, array_values( array_filter( $e, static fn( string $m ): bool => false === strpos( $m, $alone ) ) ) );
 		return $props;
 	}
 
@@ -330,7 +332,7 @@ final class YSWooImportFields {
 			$given   = array_key_exists( $prop, $props ) && ( 'row' !== $rule || $own_price || ! in_array( $prop, self::PRICE_PROPS, true ) );
 			$differs = $given && ! self::same_value( $props[ $prop ], $value );
 			if ( $differs ) {
-				$diff[] = $prop . ' ' . self::show( $props[ $prop ] ) . '／' . self::show( $value );
+				$diff[] = sprintf( /* translators: 1: 欄位 2: 內容 3: 內容 */ __( '%1$s %2$s／%3$s', 'ys-mcp' ), $prop, self::show( $props[ $prop ] ), self::show( $value ) );
 			}
 			if ( 'row' === $rule && ( $given || ( $own_price && in_array( $prop, self::PRICE_PROPS, true ) ) ) ) {
 				continue; // 照這一列：算出的不套。
@@ -342,11 +344,11 @@ final class YSWooImportFields {
 		}
 		if ( [] !== $diff ) {
 			$plan['price_conflict'] = true;
-			$text                   = $label . '：這一列給的跟自訂欄位算出的不一樣（這一列／算出）：' . implode( '、', $diff ) . '。';
+			$text                   = sprintf( /* translators: 1: 位置 2: 清單 */ __( '%1$s：這一列給的跟自訂欄位算出的不一樣（這一列／算出）：%2$s。', 'ys-mcp' ), $label, implode( __( '、', 'ys-mcp' ), $diff ) );
 			if ( 'row' === $rule || 'computed' === $rule ) {
-				$plan['notes'][] = $text . ( 'row' === $rule ? '照這一列寫。' : '用算出的寫。' );
+				$plan['notes'][] = YSAdminUi::sentences( [ $text, 'row' === $rule ? __( '照這一列寫。', 'ys-mcp' ) : __( '用算出的寫。', 'ys-mcp' ) ] );
 			} else {
-				$errors[] = $text . '要照這一列給的請加 on_price_conflict: "row"，要用算出的請加 on_price_conflict: "computed"（看不出來就先問使用者要照哪邊）。';
+				$errors[] = YSAdminUi::sentences( [ $text, __( '要照這一列給的請加 on_price_conflict: "row"，要用算出的請加 on_price_conflict: "computed"（看不出來就先問使用者要照哪邊）。', 'ys-mcp' ) ] );
 			}
 		}
 		return $props;
@@ -382,7 +384,7 @@ final class YSWooImportFields {
 	 */
 	private static function show( $v ): string {
 		$v = is_bool( $v ) ? ( $v ? 'true' : 'false' ) : (string) $v;
-		return '' === $v ? '（空白）' : $v;
+		return '' === $v ? __( '（空白）', 'ys-mcp' ) : $v;
 	}
 
 	/**

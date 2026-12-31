@@ -31,6 +31,7 @@
 
 namespace YangSheep\MCP\Tools\RankMath;
 
+use YangSheep\MCP\Approvals\YSApprovalPreview;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSCachePurger;
 use YangSheep\MCP\Tools\YSPermission;
@@ -384,7 +385,7 @@ final class YSRankMathRedirectTools {
 	 * @return array<string, mixed>
 	 */
 	public static function preview_create( $input = null ): array {
-		return self::preview_plan( self::plan( is_array( $input ) ? $input : [], null ), '新增轉址' );
+		return self::preview_plan( self::plan( is_array( $input ) ? $input : [], null ), __( '新增轉址', 'ys-mcp' ) );
 	}
 
 	/**
@@ -416,7 +417,7 @@ final class YSRankMathRedirectTools {
 			\RankMath\Redirections\DB::delete( [ $id ] );
 			return new \WP_Error( 'ys_mcp_rm_readback_failed', '轉址存進去後讀回不一致（可能被其他外掛改寫），已刪掉剛建的這筆（#' . $id . '）。' );
 		}
-		YSCachePurger::on_site_wide( '轉址規則' );
+		YSCachePurger::on_site_wide( __( '轉址規則', 'ys-mcp' ) );
 		$out = [
 			'message'     => '已新增轉址 #' . $id . '。',
 			'redirection' => $row,
@@ -460,7 +461,7 @@ final class YSRankMathRedirectTools {
 	 */
 	public static function preview_update( $input = null ): array {
 		$plan = self::plan_update( is_array( $input ) ? $input : [] );
-		return self::preview_plan( $plan, is_wp_error( $plan ) ? '修改轉址' : '修改轉址 #' . $plan['current']['id'] );
+		return self::preview_plan( $plan, is_wp_error( $plan ) ? __( '修改轉址', 'ys-mcp' ) : sprintf( /* translators: %s: 轉址編號 */ __( '修改轉址 #%s', 'ys-mcp' ), $plan['current']['id'] ) );
 	}
 
 	/**
@@ -485,7 +486,7 @@ final class YSRankMathRedirectTools {
 			self::restore( $plan['raw'] );
 			return new \WP_Error( 'ys_mcp_rm_readback_failed', '轉址 #' . $id . ' 存進去後讀回不一致（可能被其他外掛改寫），已寫回原本的內容。' );
 		}
-		YSCachePurger::on_site_wide( '轉址規則' );
+		YSCachePurger::on_site_wide( __( '轉址規則', 'ys-mcp' ) );
 		$before = [];
 		$after  = [];
 		foreach ( [ 'sources', 'url_to', 'header_code', 'status' ] as $field ) {
@@ -527,7 +528,7 @@ final class YSRankMathRedirectTools {
 		$plan = self::plan_delete( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => '刪除轉址（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( '刪除轉址（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
@@ -535,20 +536,20 @@ final class YSRankMathRedirectTools {
 		$rows = [];
 		foreach ( $plan['rows'] as $row ) {
 			$rows[] = [
-				'label' => '#' . $row['id'] . '（' . $row['status'] . '，用過 ' . $row['hits'] . ' 次）',
+				'label' => sprintf( /* translators: 1: 轉址編號 2: 狀態 3: 次數 */ __( '#%1$s（%2$s，用過 %3$s 次）', 'ys-mcp' ), $row['id'], $row['status'], $row['hits'] ),
 				'value' => self::describe( $row ),
 				'tone'  => $plan['permanent'] ? 'danger' : 'warning',
 			];
 		}
-		$warnings = [ $plan['permanent'] ? '永久刪除：無法復原。' : '移到 Rank Math 垃圾桶：立刻停止轉址，30 天後 Rank Math 自動清掉；30 天內可以用 rankmath-redirects-update 把 status 改 active 救回來。' ];
+		$warnings = [ $plan['permanent'] ? __( '永久刪除：無法復原。', 'ys-mcp' ) : __( '移到 Rank Math 垃圾桶：立刻停止轉址，30 天後 Rank Math 自動清掉；30 天內可以用 rankmath-redirects-update 把 status 改 active 救回來。', 'ys-mcp' ) ];
 		foreach ( $plan['rows'] as $row ) {
 			if ( 301 === $row['header_code'] && 'active' === $row['status'] ) {
-				$warnings[] = '刪掉生效中的 301：舊網址會變回 404，已經收錄或被外部連結的舊網址會失去轉過去的權重。';
+				$warnings[] = __( '刪掉生效中的 301：舊網址會變回 404，已經收錄或被外部連結的舊網址會失去轉過去的權重。', 'ys-mcp' );
 				break;
 			}
 		}
 		return [
-			'summary'  => ( $plan['permanent'] ? '永久刪除' : '把' ) . ' ' . count( $plan['rows'] ) . ' 筆 Rank Math 轉址' . ( $plan['permanent'] ? '' : '移到垃圾桶' ),
+			'summary'  => sprintf( $plan['permanent'] ? /* translators: %s: 幾筆 */ __( '永久刪除 %s 筆 Rank Math 轉址', 'ys-mcp' ) : /* translators: %s: 幾筆 */ __( '把 %s 筆 Rank Math 轉址移到垃圾桶', 'ys-mcp' ), count( $plan['rows'] ) ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];
@@ -586,7 +587,7 @@ final class YSRankMathRedirectTools {
 			}
 			return new \WP_Error( 'ys_mcp_rm_readback_failed', '刪除後讀回不一致（#' . implode( '、#', $left ) . ' 還在）' . ( $plan['permanent'] ? '。' : '，已把狀態寫回原本的。' ) );
 		}
-		YSCachePurger::on_site_wide( '轉址規則' );
+		YSCachePurger::on_site_wide( __( '轉址規則', 'ys-mcp' ) );
 		return [
 			'message'   => ( $plan['permanent'] ? '已永久刪除 ' : '已把 ' ) . count( $ids ) . ' 筆轉址' . ( $plan['permanent'] ? '。' : '移到 Rank Math 垃圾桶。' ),
 			'permanent' => $plan['permanent'],
@@ -706,7 +707,7 @@ final class YSRankMathRedirectTools {
 				return $target;
 			}
 			if ( ! $has_regex && preg_match( '/\$\d/', $target['url'] ) ) {
-				$warn[] = 'no_regex：目標裡有 $1 這類寫法，但沒有 regex 來源，會照字面轉到含 $1 的網址。';
+				$warn[] = __( 'no_regex：目標裡有 $1 這類寫法，但沒有 regex 來源，會照字面轉到含 $1 的網址。', 'ys-mcp' );
 			}
 		}
 
@@ -770,7 +771,13 @@ final class YSRankMathRedirectTools {
 						}
 					}
 				}
-				$warn[] = 'redirect_chain：目標 ' . $target['url'] . ' 本身又被轉址 #' . (int) $other['id'] . ' 轉到 ' . ( '' !== (string) ( $other['url_to'] ?? '' ) ? (string) $other['url_to'] : '（' . (int) ( $other['header_code'] ?? 0 ) . '）' ) . '，訪客會被轉兩次；建議直接指到最後的網址。';
+				$warn[] = sprintf(
+					/* translators: 1: 目標網址 2: 轉址編號 3: 那筆轉到的網址或狀態碼 */
+					__( 'redirect_chain：目標 %1$s 本身又被轉址 #%2$s 轉到 %3$s，訪客會被轉兩次；建議直接指到最後的網址。', 'ys-mcp' ),
+					$target['url'],
+					(int) $other['id'],
+					'' !== (string) ( $other['url_to'] ?? '' ) ? (string) $other['url_to'] : sprintf( /* translators: %s: 狀態碼 */ __( '（%s）', 'ys-mcp' ), (int) ( $other['header_code'] ?? 0 ) )
+				);
 			}
 		}
 
@@ -800,27 +807,27 @@ final class YSRankMathRedirectTools {
 		}
 		if ( $home_hit ) {
 			$approval[] = 'home_source';
-			$warn[]     = 'home_source：有來源會比對到首頁（或首頁的別名網址），首頁可能被轉走。';
+			$warn[]     = __( 'home_source：有來源會比對到首頁（或首頁的別名網址），首頁可能被轉走。', 'ys-mcp' );
 		}
 		// 範圍很廣的來源（contains／start／end 的字很短）：會比對到大量網址，等於把整站轉走。
 		foreach ( $stored as $src ) {
 			if ( in_array( $src['comparison'], [ 'contains', 'start', 'end' ], true ) && mb_strlen( trim( (string) $src['pattern'], '/' ) ) < self::MIN_BROAD_PATTERN ) {
 				$approval[] = 'broad_source';
-				$warn[]     = 'broad_source：來源「' . self::show_pattern( $src ) . '」（' . $src['comparison'] . '）不到 ' . self::MIN_BROAD_PATTERN . ' 個字，會比對到大量網址。';
+				$warn[]     = sprintf( /* translators: 1: 來源 2: 比對方式 3: 幾個字 */ __( 'broad_source：來源「%1$s」（%2$s）不到 %3$s 個字，會比對到大量網址。', 'ys-mcp' ), self::show_pattern( $src ), $src['comparison'], self::MIN_BROAD_PATTERN );
 				break;
 			}
 		}
 		if ( 'internal' === $target['type'] && in_array( $target['uris'][0], self::home_uris(), true ) && '' === ltrim( (string) substr( $target['uris'][1], strlen( $target['uris'][0] ) ), '?' ) ) {
 			$approval[] = 'home_target';
-			$warn[]     = 'soft_404：目標是首頁。Google 會把大量轉到首頁的網址當成「軟 404」；比較好的做法是轉到內容最接近的頁面，真的沒有替代頁就用 410。';
+			$warn[]     = __( 'soft_404：目標是首頁。Google 會把大量轉到首頁的網址當成「軟 404」；比較好的做法是轉到內容最接近的頁面，真的沒有替代頁就用 410。', 'ys-mcp' );
 		}
 		if ( $has_regex ) {
 			$approval[] = 'regex';
-			$warn[]     = 'regex：Rank Math 每個前台請求都會拿 regex 來源比對一次，範圍寫太寬會把不該轉的網址也轉走。';
+			$warn[]     = __( 'regex：Rank Math 每個前台請求都會拿 regex 來源比對一次，範圍寫太寬會把不該轉的網址也轉走。', 'ys-mcp' );
 		}
 		if ( 'external' === $target['type'] ) {
 			$approval[] = 'external_target';
-			$warn[]     = 'external_target：目標是外部網站 ' . $target['host'] . '，訪客會離開本站。';
+			$warn[]     = sprintf( /* translators: %s: 主機 */ __( 'external_target：目標是外部網站 %s，訪客會離開本站。', 'ys-mcp' ), $target['host'] );
 		}
 		foreach ( $stored as $src ) {
 			if ( 'exact' !== $src['comparison'] ) {
@@ -828,11 +835,11 @@ final class YSRankMathRedirectTools {
 			}
 			$post_id = url_to_postid( home_url( '/' . ltrim( (string) $src['pattern'], '/' ) ) );
 			if ( $post_id > 0 && 'publish' === get_post_status( $post_id ) && 'active' === $status ) {
-				$warn[] = 'source_is_live：來源 ' . $src['pattern'] . ' 目前是已發布的「' . wp_strip_all_tags( get_the_title( $post_id ) ) . '」（#' . $post_id . '），轉址生效後訪客看不到這頁。';
+				$warn[] = sprintf( /* translators: 1: 來源 2: 標題 3: ID */ __( 'source_is_live：來源 %1$s 目前是已發布的「%2$s」（#%3$s），轉址生效後訪客看不到這頁。', 'ys-mcp' ), $src['pattern'], wp_strip_all_tags( get_the_title( $post_id ) ), $post_id );
 			}
 		}
 		if ( 'inactive' === $status ) {
-			$warn[] = 'inactive：這筆是停用狀態，前台不會轉。';
+			$warn[] = __( 'inactive：這筆是停用狀態，前台不會轉。', 'ys-mcp' );
 		}
 
 		$expect = [
@@ -1534,7 +1541,7 @@ final class YSRankMathRedirectTools {
 	private static function preview_plan( $plan, string $title ): array {
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => $title . '（輸入有誤，執行時會被拒絕）',
+				'summary'  => sprintf( /* translators: %s: 動作 */ __( '%s（輸入有誤，執行時會被拒絕）', 'ys-mcp' ), $title ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
@@ -1544,15 +1551,15 @@ final class YSRankMathRedirectTools {
 		$rows    = [];
 		$show    = [
 			'sources'     => static fn( $v ): string => implode( "\n", array_map( [ self::class, 'show_source' ], (array) $v ) ),
-			'url_to'      => static fn( $v ): string => '' === (string) $v ? '（不轉址）' : (string) $v,
+			'url_to'      => static fn( $v ): string => '' === (string) $v ? __( '（不轉址）', 'ys-mcp' ) : (string) $v,
 			'header_code' => static fn( $v ): string => (string) $v,
 			'status'      => static fn( $v ): string => (string) $v,
 		];
 		$labels  = [
-			'sources'     => '來源',
-			'url_to'      => '目標',
-			'header_code' => '類型',
-			'status'      => '狀態',
+			'sources'     => __( '來源', 'ys-mcp' ),
+			'url_to'      => __( '目標', 'ys-mcp' ),
+			'header_code' => __( '類型', 'ys-mcp' ),
+			'status'      => __( '狀態', 'ys-mcp' ),
 		];
 		foreach ( $labels as $field => $label ) {
 			$after = $show[ $field ]( $expect[ $field ] );
@@ -1575,31 +1582,31 @@ final class YSRankMathRedirectTools {
 		}
 		if ( 'external' === $plan['target']['type'] ) {
 			$rows[] = [
-				'label' => '目標網站',
-				'value' => '外部：' . $plan['target']['host'],
+				'label' => __( '目標網站', 'ys-mcp' ),
+				'value' => sprintf( /* translators: %s: 主機 */ __( '外部：%s', 'ys-mcp' ), $plan['target']['host'] ),
 				'tone'  => 'warning',
 			];
 		}
 		if ( null !== $plan['from_404'] ) {
 			$rows[] = [
-				'label' => '來自 404 紀錄',
-				'value' => '#' . $plan['from_404']['id'] . '：' . $plan['from_404']['uri'] . '（' . $plan['from_404']['hits'] . ' 次）',
+				'label' => __( '來自 404 紀錄', 'ys-mcp' ),
+				'value' => sprintf( /* translators: 1: 紀錄編號 2: 網址 3: 次數 */ __( '#%1$s：%2$s（%3$s 次）', 'ys-mcp' ), $plan['from_404']['id'], $plan['from_404']['uri'], $plan['from_404']['hits'] ),
 			];
 		}
 		$reasons = [
-			'regex'       => 'regex 來源',
-			'home_source' => '來源會比對到首頁',
-			'home_target' => '目標是首頁',
-			'broad_source'    => '來源範圍很廣',
-			'external_target' => '目標是外部網站',
+			'regex'       => __( 'regex 來源', 'ys-mcp' ),
+			'home_source' => __( '來源會比對到首頁', 'ys-mcp' ),
+			'home_target' => __( '目標是首頁', 'ys-mcp' ),
+			'broad_source'    => __( '來源範圍很廣', 'ys-mcp' ),
+			'external_target' => __( '目標是外部網站', 'ys-mcp' ),
 		];
 		$why     = array_map( static fn( string $k ): string => $reasons[ $k ] ?? $k, $plan['approval'] );
-		$summary = $title . '：' . implode( '、', array_map( [ self::class, 'show_source' ], $expect['sources'] ) );
-		$summary = mb_substr( $summary, 0, 150 ) . ' → ' . ( '' === $expect['url_to'] ? (string) $expect['header_code'] : $expect['url_to'] );
+		$summary = sprintf( /* translators: 1: 動作 2: 來源 */ __( '%1$s：%2$s', 'ys-mcp' ), $title, implode( __( '、', 'ys-mcp' ), array_map( [ self::class, 'show_source' ], $expect['sources'] ) ) );
+		$summary = mb_substr( $summary, 0, YSApprovalPreview::room( 150 ) ) . ' → ' . ( '' === $expect['url_to'] ? (string) $expect['header_code'] : $expect['url_to'] );
 		return [
 			'summary'  => $summary,
 			'rows'     => array_map( static fn( array $row ): array => array_filter( $row, static fn( $v ) => null !== $v ), $rows ),
-			'warnings' => array_merge( [] !== $why ? [ '要核准的原因：' . implode( '、', $why ) . '。' ] : [], $plan['warn'] ),
+			'warnings' => array_merge( [] !== $why ? [ sprintf( /* translators: %s: 原因清單 */ __( '要核准的原因：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $why ) ) ] : [], $plan['warn'] ),
 		];
 	}
 
@@ -1628,7 +1635,7 @@ final class YSRankMathRedirectTools {
 		if ( ! is_array( $src ) ) {
 			return '';
 		}
-		return (string) ( $src['comparison'] ?? 'exact' ) . '：' . (string) ( $src['pattern'] ?? '' ) . ( ! empty( $src['ignore_case'] ) ? '（不分大小寫）' : '' );
+		return sprintf( ! empty( $src['ignore_case'] ) ? /* translators: 1: 比對方式 2: 來源 */ __( '%1$s：%2$s（不分大小寫）', 'ys-mcp' ) : /* translators: 1: 比對方式 2: 來源 */ __( '%1$s：%2$s', 'ys-mcp' ), (string) ( $src['comparison'] ?? 'exact' ), (string) ( $src['pattern'] ?? '' ) );
 	}
 
 	/**
@@ -1647,7 +1654,7 @@ final class YSRankMathRedirectTools {
 	 * @param array<string, mixed> $row present 格式。
 	 */
 	private static function describe( array $row ): string {
-		$from = implode( '、', array_map( [ self::class, 'show_source' ], (array) $row['sources'] ) );
-		return $from . ' → ' . ( '' === $row['url_to'] ? '（' . $row['header_code'] . '）' : $row['url_to'] . '（' . $row['header_code'] . '）' );
+		$from = implode( __( '、', 'ys-mcp' ), array_map( [ self::class, 'show_source' ], (array) $row['sources'] ) );
+		return $from . ' → ' . ( '' === $row['url_to'] ? sprintf( /* translators: %s: 狀態碼 */ __( '（%s）', 'ys-mcp' ), $row['header_code'] ) : sprintf( /* translators: 1: 目標網址 2: 狀態碼 */ __( '%1$s（%2$s）', 'ys-mcp' ), $row['url_to'], $row['header_code'] ) );
 	}
 }

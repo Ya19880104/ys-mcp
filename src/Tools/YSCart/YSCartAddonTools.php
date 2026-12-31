@@ -174,8 +174,9 @@ final class YSCartAddonTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
+		$what = self::action_name( $plan['label'] );
 		$rows = [
-			[ 'label' => '動作', 'value' => $plan['label'] . '（' . $plan['method'] . ' ' . $plan['route'] . '）', 'tone' => 'DELETE' === $plan['method'] ? 'danger' : 'warning' ],
+			[ 'label' => __( '動作', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 動作 2: 路由 */ __( '%1$s（%2$s）', 'ys-mcp' ), $what, $plan['method'] . ' ' . $plan['route'] ), 'tone' => 'DELETE' === $plan['method'] ? 'danger' : 'warning' ],
 		];
 		$current = null;
 		if ( '' !== $plan['read_route'] ) {
@@ -193,23 +194,64 @@ final class YSCartAddonTools {
 				];
 			}
 		} elseif ( is_array( $current ) ) {
-			$rows[] = [ 'label' => '要刪除的資料', 'value' => mb_substr( (string) wp_json_encode( $current, JSON_UNESCAPED_UNICODE ), 0, 600 ), 'tone' => 'danger' ];
+			$rows[] = [ 'label' => __( '要刪除的資料', 'ys-mcp' ), 'value' => mb_substr( (string) wp_json_encode( $current, JSON_UNESCAPED_UNICODE ), 0, 600 ), 'tone' => 'danger' ];
 		}
 		$warnings = [];
 		if ( null === $current && '' !== $plan['read_route'] ) {
-			$warnings[] = '讀不到現值（預覽只能唯讀），核准前請自己確認。';
+			$warnings[] = __( '讀不到現值（預覽只能唯讀），核准前請自己確認。', 'ys-mcp' );
 		}
 		if ( 0 === strpos( $plan['action'], 'affiliate.' ) ) {
-			$warnings[] = '分潤設定與規則會影響之後訂單的佣金計算（已產生的佣金不受影響）。';
+			$warnings[] = __( '分潤設定與規則會影響之後訂單的佣金計算（已產生的佣金不受影響）。', 'ys-mcp' );
 		}
 		if ( 'mt.category_assign' === $plan['action'] ) {
-			$warnings[] = '指派溫層會改變這個分類底下商品可用的付款與運送方式。';
+			$warnings[] = __( '指派溫層會改變這個分類底下商品可用的付款與運送方式。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => $plan['label'] . ( isset( $plan['id'] ) ? ' #' . $plan['id'] : '' ),
+			'summary'  => $what . ( isset( $plan['id'] ) ? ' #' . $plan['id'] : '' ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];
+	}
+
+	/**
+	 * 寫入動作的名稱，目前畫面的語言（核准單用，1.8.0；WRITE 的說明加一個或改一個，這裡也要跟著改）。
+	 *
+	 * @param string $label WRITE 的說明。
+	 */
+	private static function action_name( string $label ): string {
+		return [
+			'改分潤設定' => __( '改分潤設定', 'ys-mcp' ),
+			'新增分潤主' => __( '新增分潤主', 'ys-mcp' ),
+			'改分潤主' => __( '改分潤主', 'ys-mcp' ),
+			'刪除分潤主' => __( '刪除分潤主', 'ys-mcp' ),
+			'新增分潤規則' => __( '新增分潤規則', 'ys-mcp' ),
+			'改分潤規則' => __( '改分潤規則', 'ys-mcp' ),
+			'刪除分潤規則' => __( '刪除分潤規則', 'ys-mcp' ),
+			'新增一頁商店' => __( '新增一頁商店', 'ys-mcp' ),
+			'改一頁商店' => __( '改一頁商店', 'ys-mcp' ),
+			'刪除一頁商店' => __( '刪除一頁商店', 'ys-mcp' ),
+			'設定一頁商店的商品' => __( '設定一頁商店的商品', 'ys-mcp' ),
+			'新增導購頁' => __( '新增導購頁', 'ys-mcp' ),
+			'改導購頁' => __( '改導購頁', 'ys-mcp' ),
+			'刪除導購頁' => __( '刪除導購頁', 'ys-mcp' ),
+			'設定導購頁的商品' => __( '設定導購頁的商品', 'ys-mcp' ),
+			'改智慧搜尋設定' => __( '改智慧搜尋設定', 'ys-mcp' ),
+			'新增熱門關鍵字' => __( '新增熱門關鍵字', 'ys-mcp' ),
+			'改熱門關鍵字' => __( '改熱門關鍵字', 'ys-mcp' ),
+			'刪除熱門關鍵字' => __( '刪除熱門關鍵字', 'ys-mcp' ),
+			'新增內容權限方案' => __( '新增內容權限方案', 'ys-mcp' ),
+			'改內容權限方案' => __( '改內容權限方案', 'ys-mcp' ),
+			'刪除內容權限方案' => __( '刪除內容權限方案', 'ys-mcp' ),
+			'新增方案與商品對應' => __( '新增方案與商品對應', 'ys-mcp' ),
+			'改方案與商品對應' => __( '改方案與商品對應', 'ys-mcp' ),
+			'刪除方案與商品對應' => __( '刪除方案與商品對應', 'ys-mcp' ),
+			'改內容權限規則' => __( '改內容權限規則', 'ys-mcp' ),
+			'手動授權' => __( '手動授權', 'ys-mcp' ),
+			'撤銷授權' => __( '撤銷授權', 'ys-mcp' ),
+			'新增溫層' => __( '新增溫層', 'ys-mcp' ),
+			'改溫層（付款、運送方式）' => __( '改溫層（付款、運送方式）', 'ys-mcp' ),
+			'把分類指派到溫層' => __( '把分類指派到溫層', 'ys-mcp' ),
+		][ $label ] ?? $label;
 	}
 
 	/**
@@ -228,7 +270,7 @@ final class YSCartAddonTools {
 			return YSCartRest::error( $res, $plan['label'] );
 		}
 		YSCartFormOps::log( 'YS MCP add-on 動作：' . $plan['label'], [ 'action' => $plan['action'], 'route' => $plan['route'], 'fields' => array_keys( $plan['body'] ) ] );
-		YSCartPageCache::site( 'add-on：' . $plan['label'] );
+		YSCartPageCache::site( sprintf( /* translators: %s: 動作 */ __( 'add-on：%s', 'ys-mcp' ), self::action_name( $plan['label'] ) ) );
 		return [
 			'action'  => $plan['action'],
 			'data'    => self::clean( $res['data'], false ),
@@ -254,13 +296,13 @@ final class YSCartAddonTools {
 			return $data;
 		}
 		if ( $depth > 6 ) {
-			return '（太深，省略）';
+			return __( '（太深，省略）', 'ys-mcp' );
 		}
 		$out = [];
 		foreach ( $data as $key => $value ) {
 			$k = (string) $key;
 			if ( ! is_int( $key ) && 1 === preg_match( self::SECRET, $k ) ) {
-				$out[ $key ] = ( null === $value || '' === $value ) ? '（未設定）' : '（已設定，不回傳）';
+				$out[ $key ] = ( null === $value || '' === $value ) ? __( '（未設定）', 'ys-mcp' ) : __( '（已設定，不回傳）', 'ys-mcp' );
 				continue;
 			}
 			if ( ! $pii && ! is_int( $key ) && 1 === preg_match( self::PII, $k ) && ( is_scalar( $value ) ) ) {

@@ -182,7 +182,7 @@ final class YSMultilingualWriter {
 	 */
 	private static function mark_pages( array $post_ids, string $original ): void {
 		if ( [] === $post_ids || in_array( self::plain( $original ), self::menu_labels(), true ) ) {
-			YSCachePurger::on_site_wide( '譯文' );
+			YSCachePurger::on_site_wide( __( '譯文', 'ys-mcp' ) );
 			return;
 		}
 		foreach ( array_unique( $post_ids ) as $post_id ) {

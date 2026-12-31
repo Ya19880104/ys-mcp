@@ -764,10 +764,10 @@ final class YSRestTools {
 		$params = YSSecretMasker::mask_value( self::params( $input ) );
 		$json   = (string) wp_json_encode( $params, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 		$rows   = [
-			[ 'label' => '方法', 'value' => $plan['method'], 'tone' => 'DELETE' === $plan['method'] ? 'danger' : 'warning' ],
-			[ 'label' => '路由', 'value' => $plan['template'] ],
-			[ 'label' => '路徑', 'value' => $plan['path'] ],
-			[ 'label' => '參數', 'value' => '[]' === $json || '{}' === $json ? '（無）' : mb_substr( $json, 0, 600 ) . ( mb_strlen( $json ) > 600 ? '…' : '' ) ],
+			[ 'label' => __( '方法', 'ys-mcp' ), 'value' => $plan['method'], 'tone' => 'DELETE' === $plan['method'] ? 'danger' : 'warning' ],
+			[ 'label' => __( '路由', 'ys-mcp' ), 'value' => $plan['template'] ],
+			[ 'label' => __( '路徑', 'ys-mcp' ), 'value' => $plan['path'] ],
+			[ 'label' => __( '參數', 'ys-mcp' ), 'value' => '[]' === $json || '{}' === $json ? __( '（無）', 'ys-mcp' ) : mb_substr( $json, 0, 600 ) . ( mb_strlen( $json ) > 600 ? '…' : '' ) ],
 		];
 		if ( 'DELETE' === $plan['method'] && null !== YSRestRoutes::resolve( 'GET', $plan['path'] ) ) {
 			$run    = YSReadOnlyGuard::run( static fn() => rest_do_request( new \WP_REST_Request( 'GET', $plan['path'] ) ) );
@@ -781,7 +781,7 @@ final class YSRestTools {
 		return [
 			'summary'  => $plan['method'] . ' ' . $plan['path'],
 			'rows'     => $rows,
-			'warnings' => 'DELETE' === $plan['method'] ? [ '刪除類 REST 請求：有些路由會直接永久刪除（例如 force=true），請確認對象。' ] : [],
+			'warnings' => 'DELETE' === $plan['method'] ? [ __( '刪除類 REST 請求：有些路由會直接永久刪除（例如 force=true），請確認對象。', 'ys-mcp' ) ] : [],
 		];
 	}
 
@@ -796,7 +796,7 @@ final class YSRestTools {
 			return [];
 		}
 		$out = [];
-		foreach ( [ 'id' => '對象 ID', 'title' => '標題', 'name' => '名稱', 'slug' => '代稱', 'status' => '狀態', 'type' => '類型' ] as $key => $label ) {
+		foreach ( [ 'id' => __( '對象 ID', 'ys-mcp' ), 'title' => __( '標題', 'ys-mcp' ), 'name' => __( '名稱', 'ys-mcp' ), 'slug' => __( '代稱', 'ys-mcp' ), 'status' => __( '狀態', 'ys-mcp' ), 'type' => __( '類型', 'ys-mcp' ) ] as $key => $label ) {
 			if ( ! array_key_exists( $key, $data ) ) {
 				continue;
 			}

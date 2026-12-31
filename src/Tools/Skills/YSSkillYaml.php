@@ -91,7 +91,7 @@ final class YSSkillYaml {
 			$message = $error instanceof \WP_Error ? $error->get_error_message() : (string) $error;
 			return [
 				'data'  => $data,
-				'error' => '第 ' . $line . ' 行：' . $message,
+				'error' => sprintf( /* translators: 1: 行號 2: 說明 */ __( '第 %1$s 行：%2$s', 'ys-mcp' ), $line, $message ),
 				'code'  => $code,
 				'line'  => $line,
 			];
@@ -103,7 +103,7 @@ final class YSSkillYaml {
 				continue;
 			}
 			if ( preg_match( '/^ *\t/', $raw ) ) {
-				return $fail( $no, self::error( 'yaml_syntax', '縮排不能用 tab，請改用空白。' ) );
+				return $fail( $no, self::error( 'yaml_syntax', __( '縮排不能用 tab，請改用空白。', 'ys-mcp' ) ) );
 			}
 			$indent = strlen( $raw ) - strlen( ltrim( $raw, ' ' ) );
 			$line   = rtrim( (string) substr( $raw, $indent ) );
@@ -130,11 +130,11 @@ final class YSSkillYaml {
 				$sub_ind   = -1;
 				$pair      = self::pair( $line );
 				if ( null === $pair ) {
-					return $fail( $no, self::error( 'yaml_syntax', '要寫成「鍵: 值」（冒號後面要有空白）。' ) );
+					return $fail( $no, self::error( 'yaml_syntax', __( '要寫成「鍵: 值」（冒號後面要有空白）。', 'ys-mcp' ) ) );
 				}
 				[ $key, $rest ] = $pair;
 				if ( array_key_exists( $key, $data ) ) {
-					return $fail( $no, self::error( 'yaml_duplicate_key', '鍵「' . $key . '」重複了。' ) );
+					return $fail( $no, self::error( 'yaml_duplicate_key', sprintf( /* translators: %s: 鍵 */ __( '鍵「%s」重複了。', 'ys-mcp' ), $key ) ) );
 				}
 				if ( '' === self::strip_comment( $rest ) ) {
 					$data[ $key ] = null;
@@ -150,13 +150,13 @@ final class YSSkillYaml {
 			}
 
 			if ( null === $top ) {
-				return $fail( $no, self::error( 'yaml_syntax', '縮排的內容前面沒有可以接的鍵。' ) );
+				return $fail( $no, self::error( 'yaml_syntax', __( '縮排的內容前面沒有可以接的鍵。', 'ys-mcp' ) ) );
 			}
 			if ( -1 === $child_ind ) {
 				$child_ind = $indent;
 			}
 			if ( $indent < $child_ind ) {
-				return $fail( $no, self::error( 'yaml_syntax', '縮排不一致。' ) );
+				return $fail( $no, self::error( 'yaml_syntax', __( '縮排不一致。', 'ys-mcp' ) ) );
 			}
 
 			if ( $indent === $child_ind ) {
@@ -172,7 +172,7 @@ final class YSSkillYaml {
 						continue;
 					}
 					if ( 'map' === $top_kind ) {
-						return $fail( $no, self::error( 'yaml_syntax', '同一個鍵底下不能同時有陣列項目和「鍵: 值」。' ) );
+						return $fail( $no, self::error( 'yaml_syntax', __( '同一個鍵底下不能同時有陣列項目和「鍵: 值」。', 'ys-mcp' ) ) );
 					}
 					$value = self::item_value( $item );
 					if ( is_wp_error( $value ) ) {
@@ -184,17 +184,17 @@ final class YSSkillYaml {
 					continue;
 				}
 				if ( 'list' === $top_kind ) {
-					return $fail( $no, self::error( 'yaml_syntax', '同一個鍵底下不能同時有陣列項目和「鍵: 值」。' ) );
+					return $fail( $no, self::error( 'yaml_syntax', __( '同一個鍵底下不能同時有陣列項目和「鍵: 值」。', 'ys-mcp' ) ) );
 				}
 				$pair = self::pair( $line );
 				if ( null === $pair ) {
-					return $fail( $no, self::error( 'yaml_syntax', '要寫成「鍵: 值」（冒號後面要有空白）。' ) );
+					return $fail( $no, self::error( 'yaml_syntax', __( '要寫成「鍵: 值」（冒號後面要有空白）。', 'ys-mcp' ) ) );
 				}
 				[ $key, $rest ] = $pair;
 				$top_kind       = 'map';
 				$data[ $top ]   = is_array( $data[ $top ] ) ? $data[ $top ] : [];
 				if ( array_key_exists( $key, $data[ $top ] ) ) {
-					return $fail( $no, self::error( 'yaml_duplicate_key', '鍵「' . $top . '.' . $key . '」重複了。' ) );
+					return $fail( $no, self::error( 'yaml_duplicate_key', sprintf( /* translators: %s: 鍵 */ __( '鍵「%s」重複了。', 'ys-mcp' ), $top . '.' . $key ) ) );
 				}
 				$sub     = null;
 				$sub_ind = -1;
@@ -213,13 +213,13 @@ final class YSSkillYaml {
 
 			// 比第一層更深：只能是巢狀物件裡某個鍵的區塊陣列。
 			if ( 'map' !== $top_kind || null === $sub || null === $item ) {
-				return $fail( $no, self::error( 'yaml_unsupported', '最多兩層（例如 applies_to 底下的 blocks 陣列），不支援更深的結構。' ) );
+				return $fail( $no, self::error( 'yaml_unsupported', __( '最多兩層（例如 applies_to 底下的 blocks 陣列），不支援更深的結構。', 'ys-mcp' ) ) );
 			}
 			if ( -1 === $sub_ind ) {
 				$sub_ind = $indent;
 			}
 			if ( $indent !== $sub_ind ) {
-				return $fail( $no, self::error( 'yaml_syntax', '陣列項目的縮排不一致。' ) );
+				return $fail( $no, self::error( 'yaml_syntax', __( '陣列項目的縮排不一致。', 'ys-mcp' ) ) );
 			}
 			$value = self::item_value( $item );
 			if ( is_wp_error( $value ) ) {
@@ -282,7 +282,7 @@ final class YSSkillYaml {
 	private static function item_value( string $item ) {
 		$item = trim( $item );
 		if ( null !== self::pair( $item ) || null !== self::list_item( $item ) || ( '' !== $item && '[' === $item[0] ) ) {
-			return self::error( 'yaml_unsupported', '陣列項目只能是單一值，不支援物件或巢狀陣列。' );
+			return self::error( 'yaml_unsupported', __( '陣列項目只能是單一值，不支援物件或巢狀陣列。', 'ys-mcp' ) );
 		}
 		return self::scalar( $item );
 	}
@@ -336,7 +336,7 @@ final class YSSkillYaml {
 				continue;
 			}
 			if ( '[' === $ch || '{' === $ch ) {
-				return self::error( 'yaml_unsupported', '流式陣列裡不支援巢狀陣列或物件。' );
+				return self::error( 'yaml_unsupported', __( '流式陣列裡不支援巢狀陣列或物件。', 'ys-mcp' ) );
 			}
 			if ( ',' === $ch || ']' === $ch ) {
 				$piece = trim( $buf );
@@ -348,13 +348,13 @@ final class YSSkillYaml {
 					}
 					$out[] = $value;
 				} elseif ( ',' === $ch || [] !== $out ) {
-					return self::error( 'yaml_syntax', '流式陣列裡有空的項目。' );
+					return self::error( 'yaml_syntax', __( '流式陣列裡有空的項目。', 'ys-mcp' ) );
 				}
 				if ( ']' === $ch ) {
 					$done = true;
 					$tail = trim( (string) substr( $text, $i + 1 ) );
 					if ( '' !== $tail && '#' !== $tail[0] ) {
-						return self::error( 'yaml_syntax', '] 後面還有其他內容。' );
+						return self::error( 'yaml_syntax', __( '] 後面還有其他內容。', 'ys-mcp' ) );
 					}
 					break;
 				}
@@ -363,7 +363,7 @@ final class YSSkillYaml {
 			$buf .= $ch;
 		}
 		if ( ! $done ) {
-			return self::error( 'yaml_syntax', '流式陣列沒有用 ] 收尾（只支援寫在同一行）。' );
+			return self::error( 'yaml_syntax', __( '流式陣列沒有用 ] 收尾（只支援寫在同一行）。', 'ys-mcp' ) );
 		}
 		return $out;
 	}
@@ -387,17 +387,17 @@ final class YSSkillYaml {
 			return self::single_quoted( $text );
 		}
 		if ( '{' === $first ) {
-			return self::error( 'yaml_unsupported', '不支援流式物件 {…}，請改成縮排的寫法。' );
+			return self::error( 'yaml_unsupported', __( '不支援流式物件 {…}，請改成縮排的寫法。', 'ys-mcp' ) );
 		}
 		if ( '|' === $first || '>' === $first ) {
-			return self::error( 'yaml_unsupported', '不支援多行字串（| 或 >）；description 要寫在同一行。' );
+			return self::error( 'yaml_unsupported', __( '不支援多行字串（| 或 >）；description 要寫在同一行。', 'ys-mcp' ) );
 		}
 		if ( false !== strpos( '&*!%@`', $first ) ) {
-			return self::error( 'yaml_unsupported', '不支援錨點、參照、標籤與保留字元開頭的值（& * ! % @ `），請加引號。' );
+			return self::error( 'yaml_unsupported', __( '不支援錨點、參照、標籤與保留字元開頭的值（& * ! % @ `），請加引號。', 'ys-mcp' ) );
 		}
 		$plain = self::strip_comment( $text );
 		if ( preg_match( '/:(?:[ \t]|$)/', $plain ) ) {
-			return self::error( 'yaml_syntax', '值裡有「: 」，請用引號把整個值包起來。' );
+			return self::error( 'yaml_syntax', __( '值裡有「: 」，請用引號把整個值包起來。', 'ys-mcp' ) );
 		}
 		if ( in_array( $plain, [ '~', 'null', 'Null', 'NULL' ], true ) ) {
 			return null;
@@ -439,18 +439,18 @@ final class YSSkillYaml {
 					$i   += 4;
 					continue;
 				}
-				return self::error( 'yaml_syntax', '雙引號字串裡有不認得的跳脫 \\' . $next . '。' );
+				return self::error( 'yaml_syntax', sprintf( /* translators: %s: 跳脫字元 */ __( '雙引號字串裡有不認得的跳脫 %s。', 'ys-mcp' ), '\\' . $next ) );
 			}
 			if ( '"' === $ch ) {
 				$tail = trim( (string) substr( $text, $i + 1 ) );
 				if ( '' !== $tail && '#' !== $tail[0] ) {
-					return self::error( 'yaml_syntax', '引號後面還有其他內容。' );
+					return self::error( 'yaml_syntax', __( '引號後面還有其他內容。', 'ys-mcp' ) );
 				}
 				return $out;
 			}
 			$out .= $ch;
 		}
-		return self::error( 'yaml_syntax', '雙引號沒有關上（字串要寫在同一行）。' );
+		return self::error( 'yaml_syntax', __( '雙引號沒有關上（字串要寫在同一行）。', 'ys-mcp' ) );
 	}
 
 	/**
@@ -472,13 +472,13 @@ final class YSSkillYaml {
 				}
 				$tail = trim( (string) substr( $text, $i + 1 ) );
 				if ( '' !== $tail && '#' !== $tail[0] ) {
-					return self::error( 'yaml_syntax', '引號後面還有其他內容。' );
+					return self::error( 'yaml_syntax', __( '引號後面還有其他內容。', 'ys-mcp' ) );
 				}
 				return $out;
 			}
 			$out .= $ch;
 		}
-		return self::error( 'yaml_syntax', '單引號沒有關上（字串要寫在同一行）。' );
+		return self::error( 'yaml_syntax', __( '單引號沒有關上（字串要寫在同一行）。', 'ys-mcp' ) );
 	}
 
 	/**

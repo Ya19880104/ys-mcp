@@ -17,6 +17,7 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Tools\YSCachePurger;
 
 defined( 'ABSPATH' ) || exit;
@@ -41,7 +42,7 @@ final class YSCartPageCache {
 			}
 		}
 		if ( isset( $seen['publish'] ) ) {
-			self::site( '商品' );
+			self::site( __( '商品|清快取', 'ys-mcp' ) );
 			return;
 		}
 		foreach ( array_merge( [], ...array_values( $seen ) ) as $row ) {
@@ -131,7 +132,7 @@ final class YSCartPageCache {
 	private static function pages( object $row ): void {
 		$urls = self::product_urls( $row );
 		if ( [] === $urls ) {
-			self::site( '商品' );
+			self::site( __( '商品|清快取', 'ys-mcp' ) );
 		}
 		foreach ( $urls as $url ) {
 			YSCachePurger::on_url( $url );
@@ -202,7 +203,7 @@ final class YSCartPageCache {
 		if ( 'tabs-update' === $m[2] ) {
 			self::product_page( $id );
 		} elseif ( self::is_visible( $row ) && ( isset( $input['slug'] ) || isset( $input['fields']['slug'] ) ) ) {
-			self::site( '商品' );
+			self::site( __( '商品|清快取', 'ys-mcp' ) );
 		} else {
 			self::product( $id );
 		}
@@ -212,10 +213,10 @@ final class YSCartPageCache {
 	/**
 	 * 每一頁都可能看得到的變更（設定、優惠活動、分類、品牌、物流、全站頁籤）：清整站。
 	 *
-	 * @param string $what 改了什麼（寫在稽核）。
+	 * @param string $what 改了什麼（寫在稽核；目前的語言，可以帶「|」註記）。
 	 */
 	public static function site( string $what ): void {
-		YSCachePurger::on_site_wide( 'YS CART ' . $what );
+		YSCachePurger::on_site_wide( 'YS CART ' . YSAdminUi::pick( $what ) );
 	}
 
 	/**

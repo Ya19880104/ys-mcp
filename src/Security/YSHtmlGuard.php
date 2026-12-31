@@ -60,6 +60,7 @@
 
 namespace YangSheep\MCP\Security;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Database\YSSettings;
 use YangSheep\MCP\Tools\GreenShift\YSGsBlockText;
 
@@ -269,7 +270,7 @@ final class YSHtmlGuard {
 		}
 		$unslashed = wp_unslash( $content );
 		if ( is_string( $unslashed ) && $unslashed !== $content ) {
-			$more = self::check_document( $unslashed, $old, $field . '（拿掉反斜線後）', $raw_ok );
+			$more = self::check_document( $unslashed, $old, sprintf( /* translators: %s: 欄位 */ __( '%s（拿掉反斜線後）', 'ys-mcp' ), $field ), $raw_ok );
 			if ( is_wp_error( $more ) ) {
 				return $more;
 			}
@@ -343,13 +344,13 @@ final class YSHtmlGuard {
 		}
 		return new \WP_Error(
 			self::CODE,
-			$field . ' 有不安全的網址，沒有寫入：' . $field . ' 是 ' . $bad . ' 網址。MCP 寫入一律不收 javascript:／vbscript:／data:text/html 網址。',
+			sprintf( /* translators: 1: 欄位 2: 網址的 scheme */ __( '%1$s 有不安全的網址，沒有寫入：%1$s 是 %2$s 網址。MCP 寫入一律不收 javascript:／vbscript:／data:text/html 網址。', 'ys-mcp' ), $field, $bad ),
 			[
 				'details' => [
 					[
 						'kind'    => 'url',
 						'field'   => $field,
-						'message' => $field . ' 是 ' . $bad . ' 網址',
+						'message' => sprintf( /* translators: 1: 位置 2: 網址的 scheme */ __( '%1$s 是 %2$s 網址', 'ys-mcp' ), $field, $bad ),
 					],
 				],
 			]
@@ -406,7 +407,7 @@ final class YSHtmlGuard {
 			// 0.3.0-beta.11：最上層沒配對的結尾註解也算；種類改叫 blockparse，訊息不帶 PHP 內部的錯誤字串。
 			$why   = $openers->get_error_data();
 			$why   = is_array( $why ) && isset( $why['reason'] ) ? (string) $why['reason'] : '';
-			$out[] = self::finding( 'blockparse', 'blockparse|' . md5( $content ), YSGsBlockText::PARSE_MESSAGE . ( '' !== $why ? '（' . self::snippet( $why, 80 ) . '）' : '' ) . '，檢查不到前台實際輸出的內容' );
+			$out[] = self::finding( 'blockparse', 'blockparse|' . md5( $content ), '' !== $why ? sprintf( /* translators: %s: 原因 */ __( '區塊註解太大或格式異常，無法安全解析（%s），檢查不到前台實際輸出的內容', 'ys-mcp' ), self::snippet( $why, 80 ) ) : __( '區塊註解太大或格式異常，無法安全解析，檢查不到前台實際輸出的內容', 'ys-mcp' ) );
 			return self::capped( $out, 'doc', $content );
 		}
 		if ( $strip !== $content ) {
@@ -462,7 +463,7 @@ final class YSHtmlGuard {
 		// 裡層（巢狀掃描）已經加過的上限發現一定留著，不被截掉。
 		$caps   = array_values( array_filter( $out, static fn( array $f ): bool => 'cap' === $f['kind'] ) );
 		$rest   = array_slice( array_values( array_filter( $out, static fn( array $f ): bool => 'cap' !== $f['kind'] ) ), 0, self::MAX_FINDINGS );
-		$caps[] = self::finding( 'cap', 'cap|' . $scope . '|' . md5( is_string( $whole ) ? $whole : (string) wp_json_encode( $whole ) ), '不安全的 HTML 超過 ' . self::MAX_FINDINGS . ' 處，沒辦法逐一跟舊內容比對（內容有變就整份拒收；請先清掉這些不安全的 HTML）' );
+		$caps[] = self::finding( 'cap', 'cap|' . $scope . '|' . md5( is_string( $whole ) ? $whole : (string) wp_json_encode( $whole ) ), sprintf( /* translators: %s: 上限幾處 */ __( '不安全的 HTML 超過 %s 處，沒辦法逐一跟舊內容比對（內容有變就整份拒收；請先清掉這些不安全的 HTML）', 'ys-mcp' ), self::MAX_FINDINGS ) );
 		return array_merge( $rest, $caps );
 	}
 
@@ -529,7 +530,7 @@ final class YSHtmlGuard {
 				// 0.3.0-beta.11：在 HTML 裡（假註解）還是 svg／math 裡（真的 CDATA）由 contextualize() 加前綴分開。
 				if ( '#cdata-section' === $type || self::cdata_mismatch( $p ) ) {
 					$tail  = substr( $html, self::private_offset( $p, 'token_starts_at', $html ) );
-					$out[] = self::finding( 'tag', 'cdata|' . md5( $tail ), '‹![CDATA[ 的結尾跟 HTML 規則看到的不同（' . self::snippet( $tail, 40 ) . '）：在 svg／math 裡瀏覽器看到的跟檢查器不一樣' );
+					$out[] = self::finding( 'tag', 'cdata|' . md5( $tail ), sprintf( /* translators: %s: 片段 */ __( '‹![CDATA[ 的結尾跟 HTML 規則看到的不同（%s）：在 svg／math 裡瀏覽器看到的跟檢查器不一樣', 'ys-mcp' ), self::snippet( $tail, 40 ) ) );
 					self::mark( $out, $mark, $where, '#comment' );
 				}
 				continue;
@@ -542,7 +543,7 @@ final class YSHtmlGuard {
 			// 不能換個 href、data-* 拿來用）。
 			$sig = md5( $tag . "\0" . (string) wp_json_encode( $sorted ) . "\0" . $text );
 			if ( isset( self::BLOCKED_TAGS[ $tag ] ) ) {
-				$f = self::finding( 'tag', 'tag|' . $tag . '|' . $sig, self::BLOCKED_TAGS[ $tag ] );
+				$f = self::finding( 'tag', 'tag|' . $tag . '|' . $sig, self::blocked_label( $tag ) );
 				if ( in_array( $tag, self::CONTAINERS, true ) ) {
 					$f['at']  = $where();
 					$f['tok'] = $tag;
@@ -556,14 +557,14 @@ final class YSHtmlGuard {
 				}
 			}
 			if ( 'META' === $tag && array_key_exists( 'http-equiv', $attrs ) ) {
-				$out[] = self::finding( 'tag', 'meta|' . $sig, '‹meta http-equiv=' . self::snippet( $attrs['http-equiv'], 20 ) . '›（會轉址或改頁面標頭）' );
+				$out[] = self::finding( 'tag', 'meta|' . $sig, sprintf( /* translators: %s: http-equiv 的值 */ __( '‹meta http-equiv=%s›（會轉址或改頁面標頭）', 'ys-mcp' ), self::snippet( $attrs['http-equiv'], 20 ) ) );
 			}
 			if ( ( 'SET' === $tag || 'ANIMATE' === $tag ) && in_array( strtolower( trim( $attrs['attributename'] ?? '' ) ), [ 'href', 'xlink:href' ], true ) ) {
-				$out[] = self::finding( 'tag', 'anim|' . $sig, $label . ' 改寫連結（attributeName=href）' );
+				$out[] = self::finding( 'tag', 'anim|' . $sig, sprintf( /* translators: %s: 標籤 */ __( '%s 改寫連結（attributeName=href）', 'ys-mcp' ), $label ) );
 			}
 			if ( 'FORM' === $tag && isset( $attrs['action'] ) && self::off_site( $attrs['action'] ) ) {
 				// 送到外站的表單：裡面的欄位也算進鍵（舊的電子報表單裡換成密碼欄位就算新的）。
-				$f        = self::finding( 'attr', 'form|' . $sig, '‹form› 送到外站（action=' . self::snippet( $attrs['action'], 40 ) . '）', 'action' );
+				$f        = self::finding( 'attr', 'form|' . $sig, sprintf( /* translators: %s: 網址 */ __( '‹form› 送到外站（action=%s）', 'ys-mcp' ), self::snippet( $attrs['action'], 40 ) ), 'action' );
 				$f['at']  = $where();
 				$f['tok'] = $tag;
 				$open[]   = [
@@ -573,7 +574,7 @@ final class YSHtmlGuard {
 				];
 			}
 			if ( in_array( $tag, self::RAWTEXT, true ) && self::rawtext_markup( $text, 'TEXTAREA' === $tag || 'TITLE' === $tag ) ) {
-				$out[] = self::finding( 'tag', 'raw|' . $sig, $label . ' 裡有標籤、註解或 CDATA（' . self::snippet( $text, 40 ) . '）：在 svg／math 裡會被當成 HTML，瀏覽器看到的跟檢查器不一樣' );
+				$out[] = self::finding( 'tag', 'raw|' . $sig, sprintf( /* translators: 1: 標籤 2: 片段 */ __( '%1$s 裡有標籤、註解或 CDATA（%2$s）：在 svg／math 裡會被當成 HTML，瀏覽器看到的跟檢查器不一樣', 'ys-mcp' ), $label, self::snippet( $text, 40 ) ) );
 			}
 			foreach ( $attrs as $name => $value ) {
 				$name = (string) $name;
@@ -582,10 +583,10 @@ final class YSHtmlGuard {
 					? 1 === preg_match( '/^on(?:' . self::EVENTS . ')$/', $name ) && '' !== trim( $value )
 					: 1 === preg_match( '/^on[a-z]/', $name );
 				if ( $event ) {
-					$out[] = self::finding( 'on', 'on|' . $name . '|' . $sig, $label . ' 的事件屬性 ' . self::snippet( $name, 30 ), $name );
+					$out[] = self::finding( 'on', 'on|' . $name . '|' . $sig, sprintf( /* translators: 1: 標籤 2: 屬性名 */ __( '%1$s 的事件屬性 %2$s', 'ys-mcp' ), $label, self::snippet( $name, 30 ) ), $name );
 				}
 				if ( 'formaction' === $name && self::off_site( $value ) ) {
-					$out[] = self::finding( 'attr', 'formaction|' . $sig, $label . ' 的 formaction 送到外站（' . self::snippet( $value, 40 ) . '）', $name );
+					$out[] = self::finding( 'attr', 'formaction|' . $sig, sprintf( /* translators: 1: 標籤 2: 網址 */ __( '%1$s 的 formaction 送到外站（%2$s）', 'ys-mcp' ), $label, self::snippet( $value, 40 ) ), $name );
 				}
 				// 0.3.0-beta.10：只看網址類屬性（alt="JavaScript: 入門" 這種文字不擋）。
 				// 0.3.0-beta.11：data-* 與自訂屬性改成排除法（url_attr()）。
@@ -599,12 +600,12 @@ final class YSHtmlGuard {
 					}
 				}
 				if ( '' !== $bad ) {
-					$out[] = self::finding( 'url', 'url|' . $name . '|' . $sig, $label . ' 的 ' . self::snippet( $name, 30 ) . ' 是 ' . $bad . ' 網址', $name );
+					$out[] = self::finding( 'url', 'url|' . $name . '|' . $sig, sprintf( /* translators: 1: 標籤 2: 屬性名 3: 網址的 scheme */ __( '%1$s 的 %2$s 是 %3$s 網址', 'ys-mcp' ), $label, self::snippet( $name, 30 ), $bad ), $name );
 				}
 				if ( 'srcdoc' === $name ) {
-					$out[] = self::finding( 'attr', 'srcdoc|' . $sig, $label . ' 的 srcdoc（內嵌整頁 HTML）', $name );
+					$out[] = self::finding( 'attr', 'srcdoc|' . $sig, sprintf( /* translators: %s: 標籤 */ __( '%s 的 srcdoc（內嵌整頁 HTML）', 'ys-mcp' ), $label ), $name );
 					if ( $depth < self::MAX_DEPTH ) {
-						$out = array_merge( $out, self::nested( $value, $depth, $label . ' 的 srcdoc 裡：', 'srcdoc|' . $sig ) );
+						$out = array_merge( $out, self::nested( $value, $depth, $label, 'srcdoc|' . $sig ) );
 					}
 				}
 				// 屬性值是 JSON（Interactivity API 的 data-wp-context、元件的設定）：裡面的網址、HTML、事件屬性也查
@@ -628,7 +629,7 @@ final class YSHtmlGuard {
 		if ( $p->paused_at_incomplete_token() ) {
 			$at    = self::incomplete_at( $p, $html );
 			$tail  = substr( $html, $at );
-			$f     = self::finding( 'open', 'open|' . md5( $tail ), '沒關好的標籤或註解（' . self::snippet( $tail, 40 ) . '），會把後面頁面的 HTML 吃進來' );
+			$f     = self::finding( 'open', 'open|' . md5( $tail ), sprintf( /* translators: %s: 片段 */ __( '沒關好的標籤或註解（%s），會把後面頁面的 HTML 吃進來', 'ys-mcp' ), self::snippet( $tail, 40 ) ) );
 			$f['at']  = $at;
 			$f['tok'] = '#open';
 			$out[]    = $f;
@@ -724,7 +725,7 @@ final class YSHtmlGuard {
 				$out[ $i ]['key'] = $ctx . $f['key'];
 			}
 			if ( 0 === strpos( $ctx, 'un|' ) ) {
-				$out[ $i ]['what'] .= '（這段前面有 WordPress HTML 解析器不支援的結構，沒辦法確定前台怎麼解析，內容有變就當新的）';
+				$out[ $i ]['what'] = sprintf( /* translators: %s: 說明 */ __( '%s（這段前面有 WordPress HTML 解析器不支援的結構，沒辦法確定前台怎麼解析，內容有變就當新的）', 'ys-mcp' ), $out[ $i ]['what'] );
 			}
 		}
 		return $out;
@@ -1029,7 +1030,7 @@ final class YSHtmlGuard {
 		if ( is_array( $value ) ) {
 			if ( $depth > self::MAX_VALUE_DEPTH ) {
 				// 太深：不往下看，但不能當作沒事（深處的 javascript: 會漏）。鍵含整段的雜湊：沒變才算舊的。
-				return [ self::finding( 'deep', 'deep|' . $scope . '|' . $path . '|' . md5( (string) wp_json_encode( $value ) ), $path . ' 太深（超過 ' . self::MAX_VALUE_DEPTH . ' 層），沒辦法檢查' ) ];
+				return [ self::finding( 'deep', 'deep|' . $scope . '|' . $path . '|' . md5( (string) wp_json_encode( $value ) ), sprintf( /* translators: 1: 位置 2: 上限幾層 */ __( '%1$s 太深（超過 %2$s 層），沒辦法檢查', 'ys-mcp' ), self::path_label( $path ), self::MAX_VALUE_DEPTH ) ) ];
 			}
 			if ( self::$url_depth >= 0 && $depth <= self::$url_depth ) {
 				// 0.3.0-beta.11：check_value() 的 url_depth 以內：清單項目（非 single 的 meta）不沿用上一層的鍵，一律看網址。
@@ -1038,7 +1039,7 @@ final class YSHtmlGuard {
 			$out  = [];
 			$pair = self::event_pair( $value );
 			if ( '' !== $pair ) {
-				$out[] = self::finding( 'on', 'pair|' . $scope . '|' . $path . '|' . $pair . '|' . md5( (string) wp_json_encode( $value ) ), $path . ' 設了事件屬性 ' . $pair, $pair );
+				$out[] = self::finding( 'on', 'pair|' . $scope . '|' . $path . '|' . $pair . '|' . md5( (string) wp_json_encode( $value ) ), sprintf( /* translators: 1: 位置 2: 屬性名 */ __( '%1$s 設了事件屬性 %2$s', 'ys-mcp' ), self::path_label( $path ), $pair ), $pair );
 			}
 			// 0.3.0-beta.10：物件成對寫法（{name: 'href', value: …}）的值用 name 當鍵（name 是 title 時值不看網址；兩個元素的清單不算）。
 			$named = self::pair_name( $value );
@@ -1047,7 +1048,7 @@ final class YSHtmlGuard {
 			foreach ( $value as $k => $sub ) {
 				$at = ( '' === $path ? '' : $path . ( 0 === $depth && false !== strpos( $path, ' ' ) ? ' ' : '.' ) ) . $k;
 				if ( is_string( $k ) && is_string( $sub ) && '' !== trim( $sub ) && preg_match( '/^on(?:' . self::EVENTS . ')$/i', $k ) ) {
-					$out[] = self::finding( 'on', 'evkey|' . $scope . '|' . $at . '|' . md5( $sub ), $at . ' 是事件屬性', strtolower( $k ) );
+					$out[] = self::finding( 'on', 'evkey|' . $scope . '|' . $at . '|' . md5( $sub ), sprintf( /* translators: %s: 位置 */ __( '%s 是事件屬性', 'ys-mcp' ), self::path_label( $at ) ), strtolower( $k ) );
 				}
 				$sub_key = is_string( $k ) ? $k : $key;
 				if ( '' !== $named && is_string( $k ) && in_array( $k, [ 'value', 'val' ], true ) ) {
@@ -1085,7 +1086,7 @@ final class YSHtmlGuard {
 			$bad = self::bad_url( self::decode( $value ) );
 		}
 		if ( '' !== $bad ) {
-			$out[] = self::finding( 'url', 'vurl|' . $scope . '|' . $path . '|' . md5( $value ), $path . ' 是 ' . $bad . ' 網址' );
+			$out[] = self::finding( 'url', 'vurl|' . $scope . '|' . $path . '|' . md5( $value ), sprintf( /* translators: 1: 位置 2: 網址的 scheme */ __( '%1$s 是 %2$s 網址', 'ys-mcp' ), self::path_label( $path ), $bad ) );
 		}
 		if ( false !== strpos( $value, '<' ) ) {
 			// 0.3.0-beta.10：字串裡有區塊標記（小工具 instance.raw.content、REST 參數裡的整篇內容）：整份當內容掃
@@ -1108,7 +1109,7 @@ final class YSHtmlGuard {
 			}
 			foreach ( $found as $f ) {
 				$f['key']  = 'v|' . $scope . '|' . $path . '|' . $f['key'];
-				$f['what'] = $path . ' 的 HTML：' . $f['what'];
+				$f['what'] = sprintf( /* translators: 1: 位置 2: 說明 */ __( '%1$s 的 HTML：%2$s', 'ys-mcp' ), self::path_label( $path ), $f['what'] );
 				$out[]     = self::reset_at( $f );
 			}
 		}
@@ -1133,8 +1134,8 @@ final class YSHtmlGuard {
 				if ( 'data-ys' === $f['attr'] || ! in_array( $f['kind'], [ 'on', 'url', 'open' ], true ) ) {
 					continue;
 				}
-				$what  = 'open' === $f['kind'] ? '逃出來後留下沒關好的屬性，會吃掉後面的 HTML' : $f['what'];
-				$out[] = self::finding( $f['kind'], 'brk|' . $scope . '|' . $path . '|' . $quote . '|' . $f['key'], $path . ' 原樣放進 HTML 屬性會逃出引號：' . $what, $f['attr'] );
+				$what  = 'open' === $f['kind'] ? __( '逃出來後留下沒關好的屬性，會吃掉後面的 HTML', 'ys-mcp' ) : $f['what'];
+				$out[] = self::finding( $f['kind'], 'brk|' . $scope . '|' . $path . '|' . $quote . '|' . $f['key'], sprintf( /* translators: 1: 位置 2: 說明 */ __( '%1$s 原樣放進 HTML 屬性會逃出引號：%2$s', 'ys-mcp' ), self::path_label( $path ), $what ), $f['attr'] );
 			}
 		}
 		return $out;
@@ -1182,7 +1183,7 @@ final class YSHtmlGuard {
 	private static function decide( array $fresh, array $legacy, string $field, bool $raw_ok ) {
 		$warnings = [];
 		if ( [] !== $legacy ) {
-			$warnings[] = $field . '：既有內容含不安全 HTML（沒有變動，這次照收、沒有清掉）：' . self::describe( $legacy, 4 ) . '。';
+			$warnings[] = sprintf( /* translators: 1: 欄位 2: 清單 */ __( '%1$s：既有內容含不安全 HTML（沒有變動，這次照收、沒有清掉）：%2$s。', 'ys-mcp' ), $field, self::describe( $legacy, 4 ) );
 		}
 		if ( [] === $fresh ) {
 			return $warnings;
@@ -1194,30 +1195,29 @@ final class YSHtmlGuard {
 				// 只放行核准單裡記的發現：核准後資料庫的舊內容變了（原本算舊的變成新的）、或核准單是別的理由開的，多出來的照樣拒收。
 				$extra = array_values( array_filter( $fresh, static fn( array $f ): bool => ! isset( self::$approved_keys[ $f['key'] ] ) ) );
 				if ( [] !== $extra ) {
-					return new \WP_Error( self::CODE, $field . ' 有核准單沒有列到的' . self::unsafe_label( $extra ) . '，沒有寫入：' . self::describe( $extra, 4 ) . '。核准之後內容或資料庫變了，請不帶 _ys_approval_id 重送、重新開核准單。', [ 'details' => self::details( $extra, $field ) ] );
+					return new \WP_Error( self::CODE, sprintf( /* translators: 1: 欄位 2: 不安全的 HTML 或網址 3: 清單 */ __( '%1$s 有核准單沒有列到的%2$s，沒有寫入：%3$s。核准之後內容或資料庫變了，請不帶 _ys_approval_id 重送、重新開核准單。', 'ys-mcp' ), $field, self::unsafe_label( $extra ), self::describe( $extra, 4 ) ), [ 'details' => self::details( $extra, $field ) ] );
 				}
-				$warnings[] = $field . '：已核准寫入原始 HTML：' . $items . '。';
+				$warnings[] = sprintf( /* translators: 1: 欄位 2: 清單 */ __( '%1$s：已核准寫入原始 HTML：%2$s。', 'ys-mcp' ), $field, $items );
 				return $warnings;
 			}
 			if ( 'validate' === self::$phase ) {
 				foreach ( $fresh as $f ) {
-					self::$pending[ $f['key'] ] = $field . '：' . self::one( $f );
+					self::$pending[ $f['key'] ] = sprintf( /* translators: 1: 欄位 2: 說明 */ __( '%1$s：%2$s', 'ys-mcp' ), $field, self::one( $f ) );
 				}
-				$warnings[] = $field . '：含不安全的 HTML（允許原始 HTML 已開，這次一定要管理員核准）：' . $items . '。';
+				$warnings[] = sprintf( /* translators: 1: 欄位 2: 清單 */ __( '%1$s：含不安全的 HTML（允許原始 HTML 已開，這次一定要管理員核准）：%2$s。', 'ys-mcp' ), $field, $items );
 				return $warnings;
 			}
-			return new \WP_Error( self::CODE, $field . ' 有' . $label . '：' . $items . '。允許原始 HTML 已開，但這種寫入一定要經過 MCP 的核准流程，沒有寫入。', [ 'details' => self::details( $fresh, $field ) ] );
+			return new \WP_Error( self::CODE, sprintf( /* translators: 1: 欄位 2: 不安全的 HTML 或網址 3: 清單 */ __( '%1$s 有%2$s：%3$s。允許原始 HTML 已開，但這種寫入一定要經過 MCP 的核准流程，沒有寫入。', 'ys-mcp' ), $field, $label, $items ), [ 'details' => self::details( $fresh, $field ) ] );
 		}
 		$hint = $raw_ok && current_user_can( 'unfiltered_html' )
-			? '真的要放（例如管理員自己的追蹤碼），請管理員到「MCP 系統設定」打開「允許有 unfiltered_html 的帳號經 MCP 寫入原始 HTML」，打開後每次都要核准。'
+			? __( '真的要放（例如管理員自己的追蹤碼），請管理員到「MCP 系統設定」打開「允許有 unfiltered_html 的帳號經 MCP 寫入原始 HTML」，打開後每次都要核准。', 'ys-mcp' )
 			: '';
-		$rule = '不安全的網址' === $label
-			? 'MCP 寫入一律不收 javascript:／vbscript:／data:text/html 網址（大小寫混雜、夾空白、實體編碼都算；不看 unfiltered_html）；連結請用 https:／http:、站內相對路徑、mailto:、tel:。'
-			: 'MCP 寫入不收 on* 事件屬性、‹script›、‹iframe›、‹object›、‹embed›、‹base›、‹meta http-equiv›、送到外站的 ‹form›，'
-				. '與 javascript:／vbscript:／data:text/html 網址（不看 unfiltered_html）；嵌入影片請用 core/embed。';
+		$rule = self::only_urls( $fresh )
+			? __( 'MCP 寫入一律不收 javascript:／vbscript:／data:text/html 網址（大小寫混雜、夾空白、實體編碼都算；不看 unfiltered_html）；連結請用 https:／http:、站內相對路徑、mailto:、tel:。', 'ys-mcp' )
+			: __( 'MCP 寫入不收 on* 事件屬性、‹script›、‹iframe›、‹object›、‹embed›、‹base›、‹meta http-equiv›、送到外站的 ‹form›，與 javascript:／vbscript:／data:text/html 網址（不看 unfiltered_html）；嵌入影片請用 core/embed。', 'ys-mcp' );
 		return new \WP_Error(
 			self::CODE,
-			$field . ' 有' . $label . '，沒有寫入：' . $items . '。' . $rule . $hint,
+			YSAdminUi::sentences( [ sprintf( /* translators: 1: 欄位 2: 不安全的 HTML 或網址 3: 清單 */ __( '%1$s 有%2$s，沒有寫入：%3$s。', 'ys-mcp' ), $field, $label, $items ), $rule, $hint ] ),
 			[ 'details' => self::details( $fresh, $field ) ]
 		);
 	}
@@ -1229,15 +1229,21 @@ final class YSHtmlGuard {
 	 * @param array<int, array<string, mixed>> $findings 發現。
 	 */
 	public static function unsafe_label( array $findings ): string {
-		if ( [] === $findings ) {
-			return '不安全的 HTML';
-		}
+		return self::only_urls( $findings ) ? __( '不安全的網址', 'ys-mcp' ) : __( '不安全的 HTML', 'ys-mcp' );
+	}
+
+	/**
+	 * 發現全部是危險網址（kind=url）；沒有發現回 false。
+	 *
+	 * @param array<int, array<string, mixed>> $findings 發現。
+	 */
+	private static function only_urls( array $findings ): bool {
 		foreach ( $findings as $f ) {
 			if ( 'url' !== (string) ( $f['kind'] ?? '' ) ) {
-				return '不安全的 HTML';
+				return false;
 			}
 		}
-		return '不安全的網址';
+		return [] !== $findings;
 	}
 
 	/**
@@ -1270,11 +1276,11 @@ final class YSHtmlGuard {
 			}
 			$node = YSGsBlockText::node_at( $tree, $at );
 			if ( null === $node ) {
-				$findings[ $i ]['where'] = '（區塊外）';
+				$findings[ $i ]['where'] = __( '（區塊外）', 'ys-mcp' );
 				continue;
 			}
 			$joined                  = 0 === strpos( (string) $f['key'], 's|' ) && ! isset( $raw[ substr( (string) $f['key'], 2 ) ] );
-			$findings[ $i ]['where'] = (string) $node['path'] . ' wp:' . (string) $node['name'] . ( $joined ? '（拿掉區塊註解後才看得到，可能跟後面的區塊接起來）' : '' );
+			$findings[ $i ]['where'] = (string) $node['path'] . ' wp:' . (string) $node['name'] . ( $joined ? __( '（拿掉區塊註解後才看得到，可能跟後面的區塊接起來）', 'ys-mcp' ) : '' );
 			$findings[ $i ]['path']  = (string) $node['path'];
 			$findings[ $i ]['block'] = (string) $node['name'];
 		}
@@ -1345,19 +1351,48 @@ final class YSHtmlGuard {
 	}
 
 	/**
+	 * BLOCKED_TAGS 的說明（1.8.0：有中文的翻成目前語言）。
+	 *
+	 * @param string $tag 標籤名（大寫）。
+	 */
+	private static function blocked_label( string $tag ): string {
+		switch ( $tag ) {
+			case 'IFRAME':
+				return __( '‹iframe›（要嵌入影片或外部內容請用 core/embed 區塊）', 'ys-mcp' );
+			case 'BASE':
+				return __( '‹base›（會改掉整頁相對網址的基準）', 'ys-mcp' );
+			case 'NOSCRIPT':
+				return __( '‹noscript›（瀏覽器開著 JS 時內容的解析方式跟檢查器不同）', 'ys-mcp' );
+		}
+		return self::BLOCKED_TAGS[ $tag ];
+	}
+
+	/**
+	 * 位置（scan_value() 的 $path）給人看的寫法（1.8.0）：把程式接上的那幾個字翻成目前語言。
+	 * $path 本身是發現的鍵的一部分（跟舊內容、核准單比對），一律維持原文，只有寫進說明時才經過這裡。
+	 *
+	 * @param string $path 位置。
+	 */
+	private static function path_label( string $path ): string {
+		$path = (string) preg_replace_callback( '/^(wp:\S+) 的屬性/', static fn( array $m ): string => sprintf( /* translators: %s: 區塊名稱 */ __( '%s 的屬性', 'ys-mcp' ), $m[1] ), $path );
+		$path = (string) preg_replace_callback( '/^(‹[\w.-]+›) 的 (.+?)（JSON）/', static fn( array $m ): string => sprintf( /* translators: 1: 標籤 2: 屬性名 */ __( '%1$s 的 %2$s（JSON）', 'ys-mcp' ), $m[1], $m[2] ), $path );
+		return str_replace( [ '（JSON 字串）', '（JSON）' ], [ __( '（JSON 字串）', 'ys-mcp' ), __( '（JSON）', 'ys-mcp' ) ], $path );
+	}
+
+	/**
 	 * srcdoc 裡的 HTML 再掃一次（沒關好的標籤也算）。
 	 *
 	 * @param string $html   內容。
 	 * @param int    $depth  目前層數。
-	 * @param string $prefix 說明前綴。
+	 * @param string $label  標籤（說明用）。
 	 * @param string $key    鍵前綴。
 	 * @return array<int, array<string, string>>
 	 */
-	private static function nested( string $html, int $depth, string $prefix, string $key ): array {
+	private static function nested( string $html, int $depth, string $label, string $key ): array {
 		$out = [];
 		foreach ( self::scan_html( $html, $depth + 1 ) as $f ) {
 			$f['key']  = $key . '|' . $f['key'];
-			$f['what'] = $prefix . $f['what'];
+			$f['what'] = sprintf( /* translators: 1: 標籤 2: 裡面的說明 */ __( '%1$s 的 srcdoc 裡：%2$s', 'ys-mcp' ), $label, $f['what'] );
 			$out[]     = self::reset_at( $f );
 		}
 		return $out;
@@ -1495,7 +1530,7 @@ final class YSHtmlGuard {
 		}
 		$lines = array_keys( $lines );
 		$shown = array_slice( $lines, 0, $max );
-		return implode( '；', $shown ) . ( count( $lines ) > $max ? '…共 ' . count( $lines ) . ' 處' : '' );
+		return implode( __( '；', 'ys-mcp' ), $shown ) . ( count( $lines ) > $max ? sprintf( /* translators: %s: 總共幾處 */ __( '…共 %s 處', 'ys-mcp' ), count( $lines ) ) : '' );
 	}
 
 	/**
@@ -1532,10 +1567,10 @@ final class YSHtmlGuard {
 			$out[] = self::finding( 'tag', 'tag|' . strtoupper( $m[1] ) . '|' . md5( $html ), '‹' . strtolower( $m[1] ) . '›' );
 		}
 		if ( preg_match( '/<[^>]*[\s\/"\']on[a-z]+\s*=/i', $flat ) ) {
-			$out[] = self::finding( 'on', 'on|' . md5( $html ), 'on* 事件屬性' );
+			$out[] = self::finding( 'on', 'on|' . md5( $html ), __( 'on* 事件屬性', 'ys-mcp' ) );
 		}
 		if ( preg_match( '/(javascript|vbscript)\s*:|data:\s*text\/html/i', $flat ) ) {
-			$out[] = self::finding( 'url', 'url|' . md5( $html ), 'javascript:／vbscript:／data:text/html 網址' );
+			$out[] = self::finding( 'url', 'url|' . md5( $html ), __( 'javascript:／vbscript:／data:text/html 網址', 'ys-mcp' ) );
 		}
 		return $out;
 	}

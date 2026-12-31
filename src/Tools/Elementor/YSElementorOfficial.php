@@ -60,6 +60,23 @@ final class YSElementorOfficial {
 	}
 
 	/**
+	 * 全站區塊類型給人看的名稱（1.8.0；SITE_PART_POST_TYPES 的每一項）。
+	 *
+	 * @param string $type  文章類型。
+	 * @param string $label 名稱（不是內建的類型時用這個）。
+	 */
+	private static function part_label( string $type, string $label ): string {
+		return match ( $type ) {
+			'elementor_library'   => __( 'Elementor 範本庫', 'ys-mcp' ),
+			'elementor_component' => __( 'Elementor 元件', 'ys-mcp' ),
+			'e-floating-buttons'  => __( 'Elementor 浮動按鈕', 'ys-mcp' ),
+			'e_global_class'      => __( 'Elementor 全域類別', 'ys-mcp' ),
+			'e_default_style'     => __( 'Elementor 預設樣式', 'ys-mcp' ),
+			default               => $label,
+		};
+	}
+
+	/**
 	 * 這篇是不是全站區塊：是的話回說明（例「Elementor 範本庫（header）」），不是回空字串。
 	 * 修訂版（含自動儲存）先對回原文再判斷（wp_is_post_revision）。
 	 * filter ys_mcp_elementor_site_part_post_types 只能加文章類型（例：Elementor Pro 或其他外掛的全站區塊）。
@@ -88,7 +105,8 @@ final class YSElementorOfficial {
 			return '';
 		}
 		$template = (string) get_post_meta( $post->ID, '_elementor_template_type', true );
-		return $types[ $post->post_type ] . ( '' !== $template ? '（' . sanitize_key( $template ) . '）' : '' );
+		$label    = self::part_label( $post->post_type, $types[ $post->post_type ] );
+		return '' !== $template ? sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $label, sanitize_key( $template ) ) : $label;
 	}
 
 	/**
@@ -118,26 +136,26 @@ final class YSElementorOfficial {
 			foreach ( array_values( is_array( $input['operations'] ?? null ) ? $input['operations'] : [] ) as $i => $op ) {
 				$action = is_array( $op ) && is_string( $op['action'] ?? null ) ? strtolower( trim( $op['action'] ) ) : '';
 				if ( 'delete' === $action ) {
-					return 'operations 第 ' . ( $i + 1 ) . ' 項是 delete（刪除元素）';
+					return sprintf( /* translators: %s: 第幾項 */ __( 'operations 第 %s 項是 delete（刪除元素）', 'ys-mcp' ), $i + 1 );
 				}
 			}
 		}
 		if ( 'elementor/build-composition' === $name ) {
 			$mode = is_string( $input['mode'] ?? null ) ? strtolower( trim( $input['mode'] ) ) : '';
 			if ( 'replace_children' === $mode ) {
-				return 'mode 是 replace_children（先刪掉 parent_id 底下原有的元素）';
+				return __( 'mode 是 replace_children（先刪掉 parent_id 底下原有的元素）', 'ys-mcp' );
 			}
 		}
 		foreach ( self::post_refs( $input ) as $ref ) {
 			$id = self::canonical_id( $ref['raw'] );
 			if ( $id <= 0 ) {
 				// 執行時 id_format_error() 已經先擋；這裡只是純判斷時不放過（只會更嚴）。
-				return $ref['path'] . ' 不是正整數，判斷不了目標是哪一篇';
+				return sprintf( /* translators: %s: 參數 */ __( '%s 不是正整數，判斷不了目標是哪一篇', 'ys-mcp' ), $ref['path'] );
 			}
 			$part = self::site_part( $id );
 			if ( '' !== $part ) {
 				$main = self::main_post_id( $id );
-				return $ref['path'] . ' 的目標 #' . $id . ( $main !== $id ? '（修訂版，原文 #' . $main . '）' : ' ' ) . '是全站區塊（' . $part . '）';
+				return $main !== $id ? sprintf( /* translators: 1: 參數 2: 修訂版 ID 3: 原文 ID 4: 區塊種類 */ __( '%1$s 的目標 #%2$s（修訂版，原文 #%3$s）是全站區塊（%4$s）', 'ys-mcp' ), $ref['path'], $id, $main, $part ) : sprintf( /* translators: 1: 參數 2: ID 3: 區塊種類 */ __( '%1$s 的目標 #%2$s 是全站區塊（%3$s）', 'ys-mcp' ), $ref['path'], $id, $part );
 			}
 		}
 		return '';

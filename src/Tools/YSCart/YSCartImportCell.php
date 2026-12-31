@@ -158,12 +158,26 @@ final class YSCartImportCell {
 	}
 
 	/**
-	 * 狀態或類型的顯示名稱。
+	 * 狀態或類型的顯示名稱（1.8.0 起是目前畫面的語言；TYPES、STATUSES 是認檔案內容用的，不跟著換）。
 	 *
 	 * @param string $code 代號。
 	 */
 	public static function label( string $code ): string {
-		return self::STATUSES[ $code ][0] ?? self::TYPES[ $code ][0] ?? $code;
+		return match ( $code ) {
+			'publish'      => __( '已發佈', 'ys-mcp' ),
+			'draft'        => __( '草稿', 'ys-mcp' ),
+			'hidden'       => __( '隱藏', 'ys-mcp' ),
+			'pending'      => __( '待審核', 'ys-mcp' ),
+			'private'      => __( '私人', 'ys-mcp' ),
+			'trash'        => __( '已刪除', 'ys-mcp' ),
+			'simple'       => __( '一般商品', 'ys-mcp' ),
+			'variable'     => __( '多規格商品', 'ys-mcp' ),
+			'subscription' => __( '訂閱商品', 'ys-mcp' ),
+			'gift'         => __( '贈品', 'ys-mcp' ),
+			'digital'      => __( '數位商品', 'ys-mcp' ),
+			'kit'          => __( '組合商品', 'ys-mcp' ),
+			default        => $code,
+		};
 	}
 
 	/**

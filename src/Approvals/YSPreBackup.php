@@ -61,6 +61,28 @@ final class YSPreBackup {
 	/** 預覽列的標題。 */
 	public const ROW_LABEL = '資料庫備份';
 
+	/** ROW_LABEL 的翻譯（1.8.0）。 */
+	public static function row_label(): string {
+		return __( '資料庫備份', 'ys-mcp' );
+	}
+
+	/**
+	 * 1.8.0：NOTE_* 的翻譯（寫進預覽時用；程式裡比對一律用常數）。不是 NOTE_* 的原樣回傳。
+	 *
+	 * @param string $note NOTE_* 常數。
+	 */
+	public static function note_label( string $note ): string {
+		switch ( $note ) {
+			case self::NOTE_WILL_BACKUP:
+				return __( '核准後會先備份資料庫（UpdraftPlus），完成後才執行。', 'ys-mcp' );
+			case self::NOTE_SUGGEST:
+				return __( '建議核准前先備份資料庫。', 'ys-mcp' );
+			case self::NOTE_BY_RULE:
+				return __( '依核准規則不用核准：系統已代為核准，先備份資料庫（UpdraftPlus），完成後才執行。', 'ys-mcp' );
+		}
+		return $note;
+	}
+
 	/** 重送時最多等幾秒（預設；filter ys_mcp_pre_backup_wait_seconds，0～MAX_WAIT）。 */
 	public const DEFAULT_WAIT = 20;
 
@@ -181,25 +203,25 @@ final class YSPreBackup {
 				return self::state_of( null !== $fresh ? $fresh : $row );
 			}
 			if ( ! self::still_wanted( $fresh ) ) {
-				return self::write( $id, YSApprovalRepository::BACKUP_SKIPPED, '', '執行前備份的設定已關閉，沒有備份。', $only_from );
+				return self::write( $id, YSApprovalRepository::BACKUP_SKIPPED, '', __( '執行前備份的設定已關閉，沒有備份。', 'ys-mcp' ), $only_from );
 			}
 			if ( ! YSUpdraftEnv::active() ) {
-				return self::write( $id, YSApprovalRepository::BACKUP_FAILED, '', 'UpdraftPlus 沒有啟用，無法先備份資料庫。要不備份直接執行，請到 MCP 系統設定關掉「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」。', $only_from );
+				return self::write( $id, YSApprovalRepository::BACKUP_FAILED, '', __( 'UpdraftPlus 沒有啟用，無法先備份資料庫。要不備份直接執行，請到 MCP 系統設定關掉「執行破壞性操作前，先用 UpdraftPlus 備份資料庫」。', 'ys-mcp' ), $only_from );
 			}
 			$minutes = (int) YSSettings::get( 'updraft_reuse_minutes' );
 			$reuse   = YSUpdraftJobs::reusable( $minutes );
 			if ( null !== $reuse ) {
 				$ago = max( 0, (int) floor( ( time() - $reuse['completed_at'] ) / MINUTE_IN_SECONDS ) );
-				return self::write( $id, YSApprovalRepository::BACKUP_REUSED, $reuse['id'], '引用 ' . $ago . ' 分鐘前完成的資料庫備份（UpdraftPlus 工作 ' . $reuse['id'] . '，' . $minutes . ' 分鐘內不重複備份），沒有重新備份。', $only_from );
+				return self::write( $id, YSApprovalRepository::BACKUP_REUSED, $reuse['id'], sprintf( /* translators: 1: 幾分鐘前 2: 工作編號 3: 設定的分鐘數 */ __( '引用 %1$s 分鐘前完成的資料庫備份（UpdraftPlus 工作 %2$s，%3$s 分鐘內不重複備份），沒有重新備份。', 'ys-mcp' ), $ago, $reuse['id'], $minutes ), $only_from );
 			}
 			$flight = YSUpdraftJobs::in_flight();
 			if ( null !== $flight ) {
-				return self::write( $id, YSApprovalRepository::BACKUP_RUNNING, (string) $flight['id'], '等正在跑的資料庫備份（UpdraftPlus 工作 ' . $flight['id'] . '）完成。', $only_from );
+				return self::write( $id, YSApprovalRepository::BACKUP_RUNNING, (string) $flight['id'], sprintf( /* translators: %s: 工作編號 */ __( '等正在跑的資料庫備份（UpdraftPlus 工作 %s）完成。', 'ys-mcp' ), $flight['id'] ), $only_from );
 			}
 			// UpdraftPlus 自己已經在備份資料庫（排程或別人按的）：等那一個，不再疊一個。
 			$theirs = YSUpdraftJobs::follow_running( $id );
 			if ( null !== $theirs ) {
-				return self::write( $id, YSApprovalRepository::BACKUP_RUNNING, (string) $theirs['id'], 'UpdraftPlus 已經有資料庫備份在跑，等它完成（UpdraftPlus 工作 ' . $theirs['id'] . '），不另外備份。', $only_from );
+				return self::write( $id, YSApprovalRepository::BACKUP_RUNNING, (string) $theirs['id'], sprintf( /* translators: %s: 工作編號 */ __( 'UpdraftPlus 已經有資料庫備份在跑，等它完成（UpdraftPlus 工作 %s），不另外備份。', 'ys-mcp' ), $theirs['id'] ), $only_from );
 			}
 			$job = YSUpdraftJobs::dispatch(
 				[
@@ -210,9 +232,9 @@ final class YSPreBackup {
 				]
 			);
 			if ( is_wp_error( $job ) ) {
-				return self::write( $id, YSApprovalRepository::BACKUP_FAILED, '', '沒有開始備份：' . $job->get_error_message(), $only_from );
+				return self::write( $id, YSApprovalRepository::BACKUP_FAILED, '', sprintf( /* translators: %s: 原因 */ __( '沒有開始備份：%s', 'ys-mcp' ), $job->get_error_message() ), $only_from );
 			}
-			return self::write( $id, YSApprovalRepository::BACKUP_RUNNING, (string) $job['job_id'], '已開始備份資料庫（UpdraftPlus 工作 ' . $job['job_id'] . '）。', $only_from );
+			return self::write( $id, YSApprovalRepository::BACKUP_RUNNING, (string) $job['job_id'], sprintf( /* translators: %s: 工作編號 */ __( '已開始備份資料庫（UpdraftPlus 工作 %s）。', 'ys-mcp' ), $job['job_id'] ), $only_from );
 		} finally {
 			YSDbLock::release( $lock );
 		}
@@ -248,12 +270,12 @@ final class YSPreBackup {
 		}
 		$wanted = self::still_wanted( $row );
 		if ( ! $wanted && YSApprovalRepository::BACKUP_FAILED !== $state ) {
-			$done = self::write( $approval_id, YSApprovalRepository::BACKUP_SKIPPED, (string) $row['backup_job'], '執行前備份的設定已關閉，沒有等備份。', [] );
+			$done = self::write( $approval_id, YSApprovalRepository::BACKUP_SKIPPED, (string) $row['backup_job'], __( '執行前備份的設定已關閉，沒有等備份。', 'ys-mcp' ), [] );
 			return $done['note'];
 		}
 		if ( ! $wanted ) {
 			// 失敗後管理員把設定關掉：照設定，不備份直接執行。
-			$done = self::write( $approval_id, YSApprovalRepository::BACKUP_SKIPPED, '', '執行前備份失敗後，管理員關掉了設定，沒有備份。', [] );
+			$done = self::write( $approval_id, YSApprovalRepository::BACKUP_SKIPPED, '', __( '執行前備份失敗後，管理員關掉了設定，沒有備份。', 'ys-mcp' ), [] );
 			return $done['note'];
 		}
 		if ( YSApprovalRepository::BACKUP_FAILED === $state ) {
@@ -325,7 +347,7 @@ final class YSPreBackup {
 		while ( true ) {
 			$row = YSApprovalRepository::find( $approval_id );
 			if ( null === $row ) {
-				return self::failed_error( $approval_id, '找不到核准單。' );
+				return self::failed_error( $approval_id, __( '找不到核准單。', 'ys-mcp' ) );
 			}
 			$state = self::sync( $row );
 			if ( YSApprovalRepository::BACKUP_REQUIRED === $state['state'] ) {
@@ -336,7 +358,7 @@ final class YSPreBackup {
 				return $state['note'];
 			}
 			if ( YSApprovalRepository::BACKUP_RUNNING !== $state['state'] ) {
-				return self::failed_error( $approval_id, '' !== $state['note'] ? $state['note'] : '沒有辦法開始備份。' );
+				return self::failed_error( $approval_id, '' !== $state['note'] ? $state['note'] : __( '沒有辦法開始備份。', 'ys-mcp' ) );
 			}
 			if ( time() >= $deadline ) {
 				break;
@@ -356,10 +378,16 @@ final class YSPreBackup {
 	private static function running_error( int $approval_id, string $job_id ): \WP_Error {
 		$job  = '' !== $job_id ? YSUpdraftJobs::find( $job_id ) : null;
 		$secs = null !== $job && (int) $job['started_at'] > 0 ? time() - (int) $job['started_at'] : 0;
-		$what = '' === $job_id ? '還沒開始' : "UpdraftPlus 工作 {$job_id}" . ( $secs > 0 ? "，已跑 {$secs} 秒" : '，排隊中' );
+		if ( '' === $job_id ) {
+			$what = __( '還沒開始', 'ys-mcp' );
+		} else {
+			$what = $secs > 0
+				? sprintf( /* translators: 1: 工作編號 2: 秒數 */ __( 'UpdraftPlus 工作 %1$s，已跑 %2$s 秒', 'ys-mcp' ), $job_id, $secs )
+				: sprintf( /* translators: %s: 工作編號 */ __( 'UpdraftPlus 工作 %s，排隊中', 'ys-mcp' ), $job_id );
+		}
 		return new \WP_Error(
 			'approval_backup_running',
-			"核准單 #{$approval_id} 已核准，正在先備份資料庫（{$what}）。備份完成後才會執行；請等 30 秒到幾分鐘，再用完全相同的參數（含 _ys_approval_id）重送。核准單還有效，不用重新申請。"
+			sprintf( /* translators: 1: 核准單號 2: 備份的進度 */ __( '核准單 #%1$s 已核准，正在先備份資料庫（%2$s）。備份完成後才會執行；請等 30 秒到幾分鐘，再用完全相同的參數（含 _ys_approval_id）重送。核准單還有效，不用重新申請。', 'ys-mcp' ), $approval_id, $what )
 		);
 	}
 
@@ -377,13 +405,13 @@ final class YSPreBackup {
 		$id  = (int) $row['id'];
 		$rec = '' !== $current['job'] ? YSUpdraftJobs::refresh( $current['job'] ) : null;
 		if ( null === $rec ) {
-			return self::write( $id, YSApprovalRepository::BACKUP_FAILED, $current['job'], '找不到備份工作的紀錄（可能已過期），請按「重試備份」。', [ YSApprovalRepository::BACKUP_RUNNING ] );
+			return self::write( $id, YSApprovalRepository::BACKUP_FAILED, $current['job'], __( '找不到備份工作的紀錄（可能已過期），請按「重試備份」。', 'ys-mcp' ), [ YSApprovalRepository::BACKUP_RUNNING ] );
 		}
 		if ( YSUpdraftJobs::STATE_DONE === $rec['state'] ) {
-			return self::write( $id, YSApprovalRepository::BACKUP_DONE, $current['job'], '執行前已備份資料庫（UpdraftPlus 工作 ' . $current['job'] . '，資料庫 ' . size_format( (int) $rec['db_size'] ) . '，' . YSUpdraftJobs::local( (int) $rec['db_ready_at'] ) . ' 完成）。', [ YSApprovalRepository::BACKUP_RUNNING ] );
+			return self::write( $id, YSApprovalRepository::BACKUP_DONE, $current['job'], sprintf( /* translators: 1: 工作編號 2: 資料庫大小 3: 完成時間 */ __( '執行前已備份資料庫（UpdraftPlus 工作 %1$s，資料庫 %2$s，%3$s 完成）。', 'ys-mcp' ), $current['job'], size_format( (int) $rec['db_size'] ), YSUpdraftJobs::local( (int) $rec['db_ready_at'] ) ), [ YSApprovalRepository::BACKUP_RUNNING ] );
 		}
 		if ( YSUpdraftJobs::STATE_FAILED === $rec['state'] ) {
-			return self::write( $id, YSApprovalRepository::BACKUP_FAILED, $current['job'], '資料庫備份失敗（UpdraftPlus 工作 ' . $current['job'] . '）：' . (string) $rec['error'], [ YSApprovalRepository::BACKUP_RUNNING ] );
+			return self::write( $id, YSApprovalRepository::BACKUP_FAILED, $current['job'], sprintf( /* translators: 1: 工作編號 2: 原因 */ __( '資料庫備份失敗（UpdraftPlus 工作 %1$s）：%2$s', 'ys-mcp' ), $current['job'], (string) $rec['error'] ), [ YSApprovalRepository::BACKUP_RUNNING ] );
 		}
 		return $current;
 	}
@@ -397,10 +425,10 @@ final class YSPreBackup {
 	public static function retry( int $id ) {
 		$row = YSApprovalRepository::find( $id );
 		if ( null === $row || YSApprovalRepository::STATUS_APPROVED !== (string) $row['status'] || YSApprovalRepository::BACKUP_FAILED !== (string) $row['backup_state'] ) {
-			return new \WP_Error( 'ys_mcp_backup_retry_state', '核准單 #' . $id . ' 不是「已核准、備份失敗」的狀態，不用重試。' );
+			return new \WP_Error( 'ys_mcp_backup_retry_state', sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 不是「已核准、備份失敗」的狀態，不用重試。', 'ys-mcp' ), $id ) );
 		}
 		if ( strtotime( (string) $row['expires_at'] . ' UTC' ) <= time() ) {
-			return new \WP_Error( 'ys_mcp_backup_retry_state', '核准單 #' . $id . ' 已過期，請 AI 重新送出申請。' );
+			return new \WP_Error( 'ys_mcp_backup_retry_state', sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已過期，請 AI 重新送出申請。', 'ys-mcp' ), $id ) );
 		}
 		return self::ensure( $row, [ YSApprovalRepository::BACKUP_FAILED ] );
 	}
@@ -418,11 +446,11 @@ final class YSPreBackup {
 		$state = self::state_of( $row );
 		switch ( $state['state'] ) {
 			case YSApprovalRepository::BACKUP_RUNNING:
-				return '執行前會先備份資料庫：' . $state['note'] . '備份完成後 AI 重送才會執行。';
+				return sprintf( /* translators: %s: 備份的說明（一整句） */ __( '執行前會先備份資料庫：%s備份完成後 AI 重送才會執行。', 'ys-mcp' ), $state['note'] );
 			case YSApprovalRepository::BACKUP_REUSED:
-				return '執行前的資料庫備份：' . $state['note'];
+				return sprintf( /* translators: %s: 備份的說明（一整句） */ __( '執行前的資料庫備份：%s', 'ys-mcp' ), $state['note'] );
 			case YSApprovalRepository::BACKUP_FAILED:
-				return '但執行前的資料庫備份沒有開始：' . $state['note'] . '可以在核准單按「重試備份」。';
+				return sprintf( /* translators: %s: 備份的說明（一整句） */ __( '但執行前的資料庫備份沒有開始：%s可以在核准單按「重試備份」。', 'ys-mcp' ), $state['note'] );
 		}
 		return '';
 	}
@@ -447,14 +475,14 @@ final class YSPreBackup {
 		$note = (string) ( $row['backup_note'] ?? '' );
 		switch ( $state ) {
 			case YSApprovalRepository::BACKUP_REQUIRED:
-				return [ 'text' => '核准後會先備份資料庫（UpdraftPlus）', 'tone' => 'info', 'retry' => false ];
+				return [ 'text' => __( '核准後會先備份資料庫（UpdraftPlus）', 'ys-mcp' ), 'tone' => 'info', 'retry' => false ];
 			case YSApprovalRepository::BACKUP_RUNNING:
-				return [ 'text' => '備份資料庫中：' . $note, 'tone' => 'warning', 'retry' => false ];
+				return [ 'text' => sprintf( /* translators: %s: 備份的說明（一整句） */ __( '備份資料庫中：%s', 'ys-mcp' ), $note ), 'tone' => 'warning', 'retry' => false ];
 			case YSApprovalRepository::BACKUP_DONE:
 			case YSApprovalRepository::BACKUP_REUSED:
 				return [ 'text' => $note, 'tone' => 'success', 'retry' => false ];
 			case YSApprovalRepository::BACKUP_FAILED:
-				return [ 'text' => '備份失敗，沒有執行：' . $note, 'tone' => 'danger', 'retry' => $approved ];
+				return [ 'text' => sprintf( /* translators: %s: 備份的說明（一整句） */ __( '備份失敗，沒有執行：%s', 'ys-mcp' ), $note ), 'tone' => 'danger', 'retry' => $approved ];
 			case YSApprovalRepository::BACKUP_SKIPPED:
 				return [ 'text' => $note, 'tone' => 'neutral', 'retry' => false ];
 		}
@@ -515,7 +543,7 @@ final class YSPreBackup {
 	private static function failed_error( int $id, string $note ): \WP_Error {
 		return new \WP_Error(
 			'approval_backup_failed',
-			"核准單 #{$id} 執行前的資料庫備份失敗，所以沒有執行：{$note} 請告訴使用者：到核准單按「重試備份」，備份完成後再用完全相同的參數（含 _ys_approval_id）重送。"
+			sprintf( /* translators: 1: 核准單號 2: 原因（一整句） */ __( '核准單 #%1$s 執行前的資料庫備份失敗，所以沒有執行：%2$s 請告訴使用者：到核准單按「重試備份」，備份完成後再用完全相同的參數（含 _ys_approval_id）重送。', 'ys-mcp' ), $id, $note )
 		);
 	}
 

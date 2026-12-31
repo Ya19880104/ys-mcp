@@ -5,7 +5,7 @@
  * 每個 handler 先 guard()：nonce（ys_mcp_admin）＋manage_options，不過就 403。
  * 動到既有代理或核准單的 handler 再過 YSAgentRepository::can_manage()：操作者要能管理代理（核准單）綁定的帳號，
  * 低權限管理員不能改、停用、撤銷、刪除、授權高權限帳號的代理，也不能核准或拒絕綁在高權限帳號上的核准單。
- * 輸入一律 wp_unslash 後清理；回傳 wp_send_json_success／error（訊息是給管理員看的中文）。
+ * 輸入一律 wp_unslash 後清理；回傳 wp_send_json_success／error（訊息給管理員看，照他的語言）。
  * 金鑰明文只出現在「建立代理」與「重新產生金鑰」的回應裡，不寫進資料庫、transient 或紀錄。
  *
  * @package YangSheep\MCP\Admin
@@ -71,10 +71,10 @@ final class YSAdminAjax {
 	/** nonce＋能力。 */
 	private static function guard(): void {
 		if ( false === check_ajax_referer( YSAdminMenu::NONCE_ACTION, 'nonce', false ) ) {
-			wp_send_json_error( [ 'message' => '頁面已過期，請重新整理後再試。' ], 403 );
+			wp_send_json_error( [ 'message' => __( '頁面已過期，請重新整理後再試。', 'ys-mcp' ) ], 403 );
 		}
 		if ( ! current_user_can( YSAdminMenu::CAPABILITY ) ) {
-			wp_send_json_error( [ 'message' => '權限不足。' ], 403 );
+			wp_send_json_error( [ 'message' => __( '權限不足。', 'ys-mcp' ) ], 403 );
 		}
 	}
 
@@ -164,15 +164,16 @@ final class YSAdminAjax {
 			self::fail( $result );
 		}
 		[ $id, $key ] = $result;
-		self::audit( YSAgentAudit::CREATED, (int) $id, '建立' );
+		self::audit( YSAgentAudit::CREATED, (int) $id, YSAdminUi::pick( __( '建立|稽核', 'ys-mcp' ) ) );
 		self::no_store();
 		wp_send_json_success(
 			[
-				'message'  => '代理已建立。金鑰只顯示這一次，請現在複製保存；下一步替它勾選可以用的工具。',
+				'message'  => __( '代理已建立。', 'ys-mcp' ),
 				'agent_id' => $id,
 				'key'      => $key,
 				'command'  => YSAdminMenu::claude_command( $key ),
 				'snippets' => YSAdminMenu::client_snippets( $key ),
+				'granted'  => 0, // 還沒勾工具：保存畫面會提醒下一步去勾。
 				'next'     => YSAdminMenu::url( 'connections', [ 'agent' => $id ] ),
 			]
 		);
@@ -200,14 +201,14 @@ final class YSAdminAjax {
 		$after = YSAgentRepository::find( $id );
 		$diff  = $before && $after ? YSAgentAudit::update_diff( $before, $after ) : '';
 		if ( '' !== $diff ) {
-			YSAgentAudit::record( YSAgentAudit::UPDATED, $after, get_current_user_id(), YSAgentAudit::VIA_ADMIN, '修改設定（' . $diff . '）' );
+			YSAgentAudit::record( YSAgentAudit::UPDATED, $after, get_current_user_id(), YSAgentAudit::VIA_ADMIN, sprintf( /* translators: %s: 改了哪些欄位 */ __( '修改設定（%s）', 'ys-mcp' ), $diff ) );
 		}
 		$rebound = $before && (int) $before['user_id'] !== self::post_int( 'user_id' );
 		wp_send_json_success(
 			[
 				'message' => $rebound
-					? '已儲存代理設定。代理改綁了使用者：舊金鑰已作廢、OAuth 連線與還沒用掉的核准單都已關閉，請按「重新產生金鑰」。'
-					: '已儲存代理設定。',
+					? __( '已儲存代理設定。代理改綁了使用者：舊金鑰已作廢、OAuth 連線與還沒用掉的核准單都已關閉，請按「重新產生金鑰」。', 'ys-mcp' )
+					: __( '已儲存代理設定。', 'ys-mcp' ),
 			]
 		);
 	}
@@ -224,10 +225,10 @@ final class YSAdminAjax {
 		}
 		if ( $before && (string) $before['status'] !== $status ) {
 			YSAgentRepository::STATUS_ACTIVE === $status
-				? self::audit( YSAgentAudit::ENABLED, (int) $before['id'], '啟用' )
-				: self::audit( YSAgentAudit::DISABLED, (int) $before['id'], '停用（OAuth 連線撤銷、未用掉的核准單關閉）' );
+				? self::audit( YSAgentAudit::ENABLED, (int) $before['id'], YSAdminUi::pick( __( '啟用|稽核', 'ys-mcp' ) ) )
+				: self::audit( YSAgentAudit::DISABLED, (int) $before['id'], __( '停用（OAuth 連線撤銷、未用掉的核准單關閉）', 'ys-mcp' ) );
 		}
-		wp_send_json_success( [ 'message' => YSAgentRepository::STATUS_ACTIVE === $status ? '代理已啟用。' : '代理已停用，金鑰暫時不能用；OAuth 連線已撤銷，要重新授權。' ] );
+		wp_send_json_success( [ 'message' => YSAgentRepository::STATUS_ACTIVE === $status ? __( '代理已啟用。', 'ys-mcp' ) : __( '代理已停用，金鑰暫時不能用；OAuth 連線已撤銷，要重新授權。', 'ys-mcp' ) ] );
 	}
 
 	/** 撤銷。 */
@@ -238,8 +239,8 @@ final class YSAdminAjax {
 		if ( is_wp_error( $result ) ) {
 			self::fail( $result );
 		}
-		self::audit( YSAgentAudit::REVOKED, self::post_int( 'agent_id' ), '撤銷（金鑰與 OAuth 連線永久失效）' );
-		wp_send_json_success( [ 'message' => '代理已撤銷，金鑰與 OAuth 連線永久失效。' ] );
+		self::audit( YSAgentAudit::REVOKED, self::post_int( 'agent_id' ), __( '撤銷（金鑰與 OAuth 連線永久失效）', 'ys-mcp' ) );
+		wp_send_json_success( [ 'message' => __( '代理已撤銷，金鑰與 OAuth 連線永久失效。', 'ys-mcp' ) ] );
 	}
 
 	/** 重新產生金鑰（不用金鑰的代理＝產生金鑰；回傳一次性金鑰與各用戶端設定範例）。 */
@@ -251,11 +252,13 @@ final class YSAdminAjax {
 		if ( is_wp_error( $result ) ) {
 			self::fail( $result );
 		}
-		self::audit( YSAgentAudit::KEY_ROTATED, self::post_int( 'agent_id' ), $keyless ? '產生金鑰（原本只用 OAuth）' : '重新產生金鑰（舊金鑰立刻失效）' );
+		self::audit( YSAgentAudit::KEY_ROTATED, self::post_int( 'agent_id' ), $keyless ? __( '產生金鑰（原本只用 OAuth）', 'ys-mcp' ) : __( '重新產生金鑰（舊金鑰立刻失效）', 'ys-mcp' ) );
 		self::no_store();
 		wp_send_json_success(
 			[
-				'message'  => ( $keyless ? '已產生金鑰。' : '已產生新金鑰，舊金鑰立刻失效。' ) . '金鑰只顯示這一次，請現在複製保存；關掉這個視窗後就看不到了。',
+				'message'  => $keyless
+					? __( '已產生金鑰，原本的 OAuth 連線不受影響。', 'ys-mcp' )
+					: __( '已產生新金鑰，舊金鑰已經失效。用舊金鑰的 AI 都要換成新的。', 'ys-mcp' ),
 				'key'      => $result,
 				'command'  => YSAdminMenu::claude_command( (string) $result ),
 				'snippets' => YSAdminMenu::client_snippets( (string) $result ),
@@ -273,24 +276,53 @@ final class YSAdminAjax {
 			self::fail( $result );
 		}
 		if ( $before ) {
-			YSAgentAudit::record( YSAgentAudit::DELETED, $before, get_current_user_id(), YSAgentAudit::VIA_ADMIN, '刪除（連同授權；稽核紀錄保留）' );
+			YSAgentAudit::record( YSAgentAudit::DELETED, $before, get_current_user_id(), YSAgentAudit::VIA_ADMIN, __( '刪除（連同授權；稽核紀錄保留）', 'ys-mcp' ) );
 		}
 		wp_send_json_success(
 			[
-				'message' => '代理已刪除（稽核紀錄保留）。',
+				'message' => __( '代理已刪除（稽核紀錄保留）。', 'ys-mcp' ),
 				'next'    => YSAdminMenu::url( 'connections' ),
 			]
 		);
 	}
 
 	/** 批次操作的動作（1.2.2）。 */
-	private const BULK_OPS = [
-		'disable'       => '停用',
-		'enable'        => '啟用',
-		'revoke'        => '撤銷',
-		'delete'        => '刪除',
-		'purge_revoked' => '刪除',
-	];
+	private const BULK_OPS = [ 'disable', 'enable', 'revoke', 'delete', 'purge_revoked' ];
+
+	/**
+	 * 批次操作的結果說明：做了幾個、幾個沒有做（1.8.0：每個動作各自整句，翻譯才有正確的語序）。
+	 *
+	 * @param string $op 動作。
+	 * @return array{0: string, 1: string} [已處理（%s＝數量）, 沒處理（%1$s＝數量、%2$s＝名單）]
+	 */
+	private static function bulk_messages( string $op ): array {
+		switch ( $op ) {
+			case 'disable':
+				/* translators: %s: 數量 */
+				$done = __( '已停用 %s 個代理。', 'ys-mcp' );
+				/* translators: 1: 數量 2: 代理名單與原因 */
+				$fail = __( '%1$s 個沒有停用：%2$s。', 'ys-mcp' );
+				break;
+			case 'enable':
+				/* translators: %s: 數量 */
+				$done = __( '已啟用 %s 個代理。', 'ys-mcp' );
+				/* translators: 1: 數量 2: 代理名單與原因 */
+				$fail = __( '%1$s 個沒有啟用：%2$s。', 'ys-mcp' );
+				break;
+			case 'revoke':
+				/* translators: %s: 數量 */
+				$done = __( '已撤銷 %s 個代理。', 'ys-mcp' );
+				/* translators: 1: 數量 2: 代理名單與原因 */
+				$fail = __( '%1$s 個沒有撤銷：%2$s。', 'ys-mcp' );
+				break;
+			default: // delete、purge_revoked。
+				/* translators: %s: 數量 */
+				$done = __( '已刪除 %s 個代理。', 'ys-mcp' );
+				/* translators: 1: 數量 2: 代理名單與原因 */
+				$fail = __( '%1$s 個沒有刪除：%2$s。', 'ys-mcp' );
+		}
+		return [ $done, $fail ];
+	}
 
 	/**
 	 * 批次操作代理（1.2.2）：op＝disable／enable／revoke／delete（agent_ids[]，最多 YSAdminMenu::BULK_MAX 個），
@@ -300,8 +332,8 @@ final class YSAdminAjax {
 	public static function agent_bulk(): void {
 		self::guard();
 		$op = self::post_text( 'op' );
-		if ( ! isset( self::BULK_OPS[ $op ] ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_bulk_op', '請選擇要做的操作。' ) );
+		if ( ! in_array( $op, self::BULK_OPS, true ) ) {
+			self::fail( new \WP_Error( 'ys_mcp_bulk_op', __( '請選擇要做的操作。', 'ys-mcp' ) ) );
 		}
 		if ( 'purge_revoked' === $op ) {
 			$ids = [];
@@ -316,10 +348,10 @@ final class YSAdminAjax {
 			$ids = array_values( array_unique( array_filter( array_map( static fn( $v ): int => is_scalar( $v ) ? absint( $v ) : 0, $raw ) ) ) );
 		}
 		if ( [] === $ids ) {
-			self::fail( new \WP_Error( 'ys_mcp_bulk_empty', 'purge_revoked' === $op ? '沒有已撤銷的代理。' : '請先勾選代理。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_bulk_empty', 'purge_revoked' === $op ? __( '沒有已撤銷的代理。', 'ys-mcp' ) : __( '請先勾選代理。', 'ys-mcp' ) ) );
 		}
 		if ( 'purge_revoked' !== $op && count( $ids ) > YSAdminMenu::BULK_MAX ) {
-			self::fail( new \WP_Error( 'ys_mcp_bulk_many', '一次最多處理 ' . YSAdminMenu::BULK_MAX . ' 個代理。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_bulk_many', sprintf( /* translators: %s: 數量 */ __( '一次最多處理 %s 個代理。', 'ys-mcp' ), number_format_i18n( YSAdminMenu::BULK_MAX ) ) ) );
 		}
 		$actor   = get_current_user_id();
 		$done    = 0;
@@ -328,13 +360,14 @@ final class YSAdminAjax {
 		foreach ( $ids as $id ) {
 			$before = YSAgentRepository::find( $id );
 			if ( ! $before ) {
-				$failed[] = '#' . $id . '（找不到，可能已經刪除）';
+				$failed[] = sprintf( /* translators: %s: 代理編號 */ __( '#%s（找不到，可能已經刪除）', 'ys-mcp' ), $id );
 				continue;
 			}
-			$label = '「' . (string) $before['name'] . '」';
-			$can   = YSAgentRepository::can_manage_agent( $actor, $id );
+			/* translators: 1: 代理名稱 2: 原因 */
+			$why = __( '「%1$s」（%2$s）', 'ys-mcp' );
+			$can = YSAgentRepository::can_manage_agent( $actor, $id );
 			if ( is_wp_error( $can ) ) {
-				$failed[] = $label . '（' . $can->get_error_message() . '）';
+				$failed[] = sprintf( $why, (string) $before['name'], $can->get_error_message() );
 				continue;
 			}
 			$status = (string) $before['status'];
@@ -347,7 +380,7 @@ final class YSAdminAjax {
 					}
 					$result = YSAgentRepository::set_status( $id, YSAgentRepository::STATUS_DISABLED, $actor );
 					if ( true === $result ) {
-						YSAgentAudit::record( YSAgentAudit::DISABLED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, '批次停用（OAuth 連線撤銷、未用掉的核准單關閉）' );
+						YSAgentAudit::record( YSAgentAudit::DISABLED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, __( '批次停用（OAuth 連線撤銷、未用掉的核准單關閉）', 'ys-mcp' ) );
 					}
 					break;
 				case 'enable':
@@ -357,7 +390,7 @@ final class YSAdminAjax {
 					}
 					$result = YSAgentRepository::set_status( $id, YSAgentRepository::STATUS_ACTIVE, $actor );
 					if ( true === $result ) {
-						YSAgentAudit::record( YSAgentAudit::ENABLED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, '批次啟用' );
+						YSAgentAudit::record( YSAgentAudit::ENABLED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, __( '批次啟用', 'ys-mcp' ) );
 					}
 					break;
 				case 'revoke':
@@ -367,33 +400,39 @@ final class YSAdminAjax {
 					}
 					$result = YSAgentRepository::revoke( $id );
 					if ( true === $result ) {
-						YSAgentAudit::record( YSAgentAudit::REVOKED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, '批次撤銷（金鑰與 OAuth 連線永久失效）' );
+						YSAgentAudit::record( YSAgentAudit::REVOKED, YSAgentRepository::find( $id ) ?? $before, $actor, YSAgentAudit::VIA_ADMIN, __( '批次撤銷（金鑰與 OAuth 連線永久失效）', 'ys-mcp' ) );
 					}
 					break;
 				default: // delete、purge_revoked。
 					$result = YSAgentRepository::delete( $id );
 					if ( true === $result ) {
-						YSAgentAudit::record( YSAgentAudit::DELETED, $before, $actor, YSAgentAudit::VIA_ADMIN, '批次刪除（連同授權；稽核紀錄保留）' );
+						YSAgentAudit::record( YSAgentAudit::DELETED, $before, $actor, YSAgentAudit::VIA_ADMIN, __( '批次刪除（連同授權；稽核紀錄保留）', 'ys-mcp' ) );
 					}
 			}
 			if ( is_wp_error( $result ) ) {
-				$failed[] = $label . '（' . $result->get_error_message() . '）';
+				$failed[] = sprintf( $why, (string) $before['name'], $result->get_error_message() );
 				continue;
 			}
 			++$done;
 		}
-		$verb = self::BULK_OPS[ $op ];
-		$msg  = '已' . $verb . ' ' . $done . ' 個代理。';
+		[ $done_text, $fail_text ] = self::bulk_messages( $op );
+
+		$parts = [ sprintf( $done_text, number_format_i18n( $done ) ) ];
 		if ( $skipped > 0 ) {
-			$msg .= $skipped . ' 個原本就是這個狀態，沒有變動。';
+			/* translators: %s: 數量 */
+			$parts[] = sprintf( __( '%s 個原本就是這個狀態，沒有變動。', 'ys-mcp' ), number_format_i18n( $skipped ) );
 		}
 		if ( [] !== $failed ) {
-			$shown = array_slice( $failed, 0, 10 );
-			$msg  .= count( $failed ) . ' 個沒有' . $verb . '：' . implode( '、', $shown ) . ( count( $failed ) > 10 ? ' 等' : '' ) . '。';
+			$list = implode( __( '、', 'ys-mcp' ), array_slice( $failed, 0, 10 ) );
+			if ( count( $failed ) > 10 ) {
+				/* translators: %s: 前面列出的項目，後面還有沒列出來的 */
+				$list = sprintf( __( '%s 等', 'ys-mcp' ), $list );
+			}
+			$parts[] = sprintf( $fail_text, number_format_i18n( count( $failed ) ), $list );
 		}
 		wp_send_json_success(
 			[
-				'message' => $msg,
+				'message' => YSAdminUi::sentences( $parts ),
 				'done'    => $done,
 				'failed'  => count( $failed ),
 			]
@@ -406,11 +445,11 @@ final class YSAdminAjax {
 		$agent_id = self::post_int( 'agent_id' );
 		$agent    = YSAgentRepository::find( $agent_id );
 		if ( ! $agent ) {
-			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) ) );
 		}
 		self::require_manage_agent( $agent_id );
 		if ( YSAgentRepository::STATUS_REVOKED === $agent['status'] ) {
-			self::fail( new \WP_Error( 'ys_mcp_agent_revoked', '已撤銷的代理不能再授權。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_agent_revoked', __( '已撤銷的代理不能再授權。', 'ys-mcp' ) ) );
 		}
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- guard() 已驗
 		$picked = isset( $_POST['grants'] ) && is_array( $_POST['grants'] ) ? array_keys( wp_unslash( $_POST['grants'] ) ) : [];
@@ -444,9 +483,9 @@ final class YSAdminAjax {
 		$now  = YSGrantRepository::for_agent( $agent_id );
 		$diff = YSAgentAudit::grants_diff( $prior, $now );
 		if ( '' !== $diff ) {
-			YSAgentAudit::record( YSAgentAudit::GRANTS, $agent, get_current_user_id(), YSAgentAudit::VIA_ADMIN, '變更工具授權（' . $diff . '）' );
+			YSAgentAudit::record( YSAgentAudit::GRANTS, $agent, get_current_user_id(), YSAgentAudit::VIA_ADMIN, sprintf( /* translators: %s: 前後差異 */ __( '變更工具授權（%s）', 'ys-mcp' ), $diff ) );
 		}
-		wp_send_json_success( [ 'message' => '已儲存授權（' . count( $now ) . ' 個工具）。' ] );
+		wp_send_json_success( [ 'message' => sprintf( /* translators: %s: 工具數量 */ __( '已儲存授權（%s 個工具）。', 'ys-mcp' ), number_format_i18n( count( $now ) ) ) ] );
 	}
 
 	/** 核准／拒絕。 */
@@ -460,16 +499,16 @@ final class YSAdminAjax {
 		$agent_id = self::post_int( 'agent_id' );
 		$agent    = YSAgentRepository::find( $agent_id );
 		if ( ! $agent ) {
-			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) ) );
 		}
 		self::require_manage_agent( $agent_id );
 		if ( YSAgentRepository::STATUS_REVOKED === $agent['status'] ) {
-			self::fail( new \WP_Error( 'ys_mcp_agent_revoked', '已撤銷的代理不能再授權。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_agent_revoked', __( '已撤銷的代理不能再授權。', 'ys-mcp' ) ) );
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- guard() 已驗
 		$raw = isset( $_POST['routes'] ) && is_array( $_POST['routes'] ) ? wp_unslash( $_POST['routes'] ) : [];
 		if ( count( $raw ) > 500 ) {
-			self::fail( new \WP_Error( 'ys_mcp_route_too_many', '一個代理最多授權 500 條路由。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_route_too_many', __( '一個代理最多授權 500 條路由。', 'ys-mcp' ) ) );
 		}
 		$routes = [];
 		$errors = [];
@@ -480,7 +519,7 @@ final class YSAdminAjax {
 				continue;
 			}
 			if ( ! in_array( $mode, [ YSAbilityPolicy::MODE_AUTO, YSAbilityPolicy::MODE_APPROVAL ], true ) || ! preg_match( YSGrantRepository::ROUTE_KEY_PATTERN, $key, $m ) ) {
-				$errors[] = mb_substr( $key, 0, 120 ) . '：格式不對';
+				$errors[] = sprintf( /* translators: %s: REST 路由 */ __( '%s：格式不對', 'ys-mcp' ), mb_substr( $key, 0, 120 ) );
 				continue;
 			}
 			$ok = YSRestRoutes::grantable( $m[1], $m[2] );
@@ -491,7 +530,7 @@ final class YSAdminAjax {
 			$routes[ $key ] = $mode;
 		}
 		if ( [] !== $errors ) {
-			self::fail( new \WP_Error( 'ys_mcp_route_invalid', '沒有儲存：' . implode( '；', array_slice( $errors, 0, 5 ) ) ) );
+			self::fail( new \WP_Error( 'ys_mcp_route_invalid', sprintf( /* translators: %s: 原因，好幾個用分號隔開 */ __( '沒有儲存：%s', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), array_slice( $errors, 0, 5 ) ) ) ) );
 		}
 		$prior = YSGrantRepository::routes_for_agent( $agent_id );
 		foreach ( $prior as $key => $mode ) {
@@ -507,9 +546,9 @@ final class YSAdminAjax {
 		$now  = YSGrantRepository::routes_for_agent( $agent_id );
 		$diff = YSAgentAudit::grants_diff( $prior, $now, true );
 		if ( '' !== $diff ) {
-			YSAgentAudit::record( YSAgentAudit::ROUTES, $agent, get_current_user_id(), YSAgentAudit::VIA_ADMIN, '變更 REST 路由授權（' . $diff . '）' );
+			YSAgentAudit::record( YSAgentAudit::ROUTES, $agent, get_current_user_id(), YSAgentAudit::VIA_ADMIN, sprintf( /* translators: %s: 前後差異 */ __( '變更 REST 路由授權（%s）', 'ys-mcp' ), $diff ) );
 		}
-		wp_send_json_success( [ 'message' => '已儲存 REST 路由授權（' . count( $now ) . ' 條）。' ] );
+		wp_send_json_success( [ 'message' => sprintf( /* translators: %s: 路由數量 */ __( '已儲存 REST 路由授權（%s 條）。', 'ys-mcp' ), number_format_i18n( count( $now ) ) ) ] );
 	}
 
 	public static function approval_decide(): void {
@@ -519,18 +558,18 @@ final class YSAdminAjax {
 		self::require_manage_approval( $id );
 		if ( 'approve' === $decision ) {
 			$ok = YSApprovalRepository::approve( $id, get_current_user_id(), (int) YSSettings::get( 'approval_ttl_hours' ) );
-			$ok ? wp_send_json_success( [ 'message' => '已核准 #' . $id . '。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。' . YSPreBackup::approved_message( $id ) ] )
-				: self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經不是待核准狀態（可能已過期或處理過了）。' ) );
+			$ok ? wp_send_json_success( [ 'message' => YSAdminUi::sentences( [ sprintf( /* translators: %s: 核准單號 */ __( '已核准 #%s。AI 用相同參數加上核准單號重送後就會執行（只能用一次）。', 'ys-mcp' ), $id ), YSPreBackup::approved_message( $id ) ] ) ] )
+				: self::fail( new \WP_Error( 'ys_mcp_approval_state', sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已經不是待核准狀態（可能已過期或處理過了）。', 'ys-mcp' ), $id ) ) );
 		}
 		if ( 'retry_backup' === $decision ) {
 			self::send_retry( $id );
 		}
 		if ( 'reject' === $decision ) {
 			$ok = YSApprovalRepository::reject( $id, get_current_user_id(), mb_substr( self::post_text( 'note' ), 0, 500 ) );
-			$ok ? wp_send_json_success( [ 'message' => '已拒絕 #' . $id . '。' ] )
-				: self::fail( new \WP_Error( 'ys_mcp_approval_state', '核准單 #' . $id . ' 已經處理過了，不能再拒絕。' ) );
+			$ok ? wp_send_json_success( [ 'message' => sprintf( /* translators: %s: 核准單號 */ __( '已拒絕 #%s。', 'ys-mcp' ), $id ) ] )
+				: self::fail( new \WP_Error( 'ys_mcp_approval_state', sprintf( /* translators: %s: 核准單號 */ __( '核准單 #%s 已經處理過了，不能再拒絕。', 'ys-mcp' ), $id ) ) );
 		}
-		self::fail( new \WP_Error( 'ys_mcp_bad_decision', '不認得的動作。' ) );
+		self::fail( new \WP_Error( 'ys_mcp_bad_decision', __( '不認得的動作。', 'ys-mcp' ) ) );
 	}
 
 	/**
@@ -544,9 +583,9 @@ final class YSAdminAjax {
 			wp_send_json_error( [ 'message' => $result->get_error_message() ], 400 );
 		}
 		if ( YSApprovalRepository::BACKUP_FAILED === $result['state'] ) {
-			wp_send_json_error( [ 'message' => '#' . $id . ' 的資料庫備份還是沒有開始：' . $result['note'] ], 400 );
+			wp_send_json_error( [ 'message' => sprintf( /* translators: 1: 核准單號 2: 原因 */ __( '#%1$s 的資料庫備份還是沒有開始：%2$s', 'ys-mcp' ), $id, $result['note'] ) ], 400 );
 		}
-		wp_send_json_success( [ 'message' => '#' . $id . '：' . $result['note'] . '備份完成後 AI 用相同參數重送就會執行。' ] );
+		wp_send_json_success( [ 'message' => YSAdminUi::sentences( [ sprintf( /* translators: 1: 核准單號 2: 備份進度 */ __( '#%1$s：%2$s', 'ys-mcp' ), $id, $result['note'] ), __( '備份完成後 AI 用相同參數重送就會執行。', 'ys-mcp' ) ] ) ] );
 	}
 
 	/**
@@ -557,7 +596,7 @@ final class YSAdminAjax {
 		$id  = self::post_int( 'approval_id' );
 		$row = self::require_manage_approval( $id );
 		if ( null === $row ) {
-			self::fail( new \WP_Error( 'ys_mcp_approval_not_found', '找不到核准單 #' . $id . '。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_approval_not_found', sprintf( /* translators: %s: 核准單號 */ __( '找不到核准單 #%s。', 'ys-mcp' ), $id ) ) );
 		}
 		wp_send_json_success( [ 'html' => YSAdminMenu::approval_detail_html( $row ) ] );
 	}
@@ -572,7 +611,7 @@ final class YSAdminAjax {
 		$family   = self::post_text( 'family' );
 		$agent    = YSAgentRepository::find( $agent_id );
 		if ( ! $agent ) {
-			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', '找不到這個代理。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_agent_not_found', __( '找不到這個代理。', 'ys-mcp' ) ) );
 		}
 		self::require_manage_agent( $agent_id );
 		$client = null;
@@ -588,7 +627,7 @@ final class YSAdminAjax {
 				}
 			}
 			if ( null === $match ) {
-				self::fail( new \WP_Error( 'ys_mcp_oauth_not_found', '找不到這個連線，可能已經失效。請重新整理。' ) );
+				self::fail( new \WP_Error( 'ys_mcp_oauth_not_found', __( '找不到這個連線，可能已經失效。請重新整理。', 'ys-mcp' ) ) );
 			}
 			$client = YSClientRepository::find( (string) $match['client_id'] );
 			$count  = YSTokenRepository::revoke_family_for_agent( $agent_id, $family );
@@ -600,10 +639,10 @@ final class YSAdminAjax {
 				'agent_id' => $agent_id,
 				'user_id'  => get_current_user_id(),
 				'client'   => $client,
-				'message'  => 'all' === $family ? '管理員撤銷這個代理的全部 OAuth 連線' : '管理員撤銷一條 OAuth 連線',
+				'message'  => 'all' === $family ? __( '管理員撤銷這個代理的全部 OAuth 連線', 'ys-mcp' ) : __( '管理員撤銷一條 OAuth 連線', 'ys-mcp' ),
 			]
 		);
-		wp_send_json_success( [ 'message' => 0 < $count ? '已撤銷，客戶端要重新授權才能再連線。' : '沒有需要撤銷的連線。' ] );
+		wp_send_json_success( [ 'message' => 0 < $count ? __( '已撤銷，客戶端要重新授權才能再連線。', 'ys-mcp' ) : __( '沒有需要撤銷的連線。', 'ys-mcp' ) ] );
 	}
 
 	/**
@@ -673,7 +712,7 @@ final class YSAdminAjax {
 		}
 		wp_send_json_success(
 			[
-				'message'  => '已儲存設定。',
+				'message'  => __( '已儲存設定。', 'ys-mcp' ),
 				'settings' => YSSettings::all(),
 			]
 		);
@@ -733,7 +772,7 @@ final class YSAdminAjax {
 		foreach ( $users as $user ) {
 			$out[] = [
 				'id'    => (int) $user->ID,
-				'label' => $user->display_name . '（' . $user->user_login . '）',
+				'label' => YSAdminMenu::account_name( (string) $user->display_name, (string) $user->user_login ),
 			];
 		}
 		wp_send_json_success( [ 'users' => $out ] );
@@ -745,19 +784,23 @@ final class YSAdminAjax {
 		$roles = array_values( array_filter( self::post_list( 'roles' ), static fn( string $r ): bool => (bool) preg_match( '/^[a-z0-9_-]{1,64}$/', $r ) ) );
 		$users = array_values( array_filter( array_map( 'absint', self::post_list( 'users' ) ) ) );
 		if ( count( $roles ) > YSAccessPolicy::MAX_ENTRIES || count( $users ) > YSAccessPolicy::MAX_ENTRIES ) {
-			self::fail( new \WP_Error( 'ys_mcp_policy_too_many', '角色或使用者各最多 ' . YSAccessPolicy::MAX_ENTRIES . ' 筆。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_policy_too_many', sprintf( /* translators: %s: 數量 */ __( '角色或使用者各最多 %s 筆。', 'ys-mcp' ), number_format_i18n( YSAccessPolicy::MAX_ENTRIES ) ) ) );
 		}
 		$me = get_current_user_id();
 		if ( ! YSAccessPolicy::set_allowed( $roles, $users ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_policy_save', '存取政策儲存失敗。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_policy_save', __( '存取政策儲存失敗。', 'ys-mcp' ) ) );
 		}
 		$policy = YSAccessPolicy::policy();
-		wp_send_json_success(
-			[
-				'message' => '已儲存：' . count( $policy['roles'] ) . ' 個角色、' . count( $policy['users'] ) . ' 位指定使用者可以用 MCP。新加入的上限是「唯讀」，請在下方「權限上限」調整。'
-					. ( YSAccessPolicy::user_allowed( $me ) ? '' : '注意：你自己的帳號已不在政策裡，你名下的代理暫時不能用工具。' ),
-			]
-		);
+		$parts  = [
+			sprintf(
+				/* translators: 1: 角色數量 2: 使用者數量 */
+				__( '已儲存：%1$s 個角色、%2$s 位指定使用者可以用 MCP。新加入的上限是「唯讀」，請在下方「權限上限」調整。', 'ys-mcp' ),
+				number_format_i18n( count( $policy['roles'] ) ),
+				number_format_i18n( count( $policy['users'] ) )
+			),
+			YSAccessPolicy::user_allowed( $me ) ? '' : __( '注意：你自己的帳號已不在政策裡，你名下的代理暫時不能用工具。', 'ys-mcp' ),
+		];
+		wp_send_json_success( [ 'message' => YSAdminUi::sentences( $parts ) ] );
 	}
 
 	/** 存取政策：一筆的權限上限。 */
@@ -767,17 +810,17 @@ final class YSAdminAjax {
 		$key   = self::post_text( 'key' );
 		$scope = self::post_scope();
 		if ( ! in_array( $type, [ 'role', 'user' ], true ) || ! preg_match( '/^[a-z0-9_-]{1,64}$/', $key ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_policy_entry', '對象不正確。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_policy_entry', __( '對象不正確。', 'ys-mcp' ) ) );
 		}
 		$policy = YSAccessPolicy::policy();
 		$exists = 'role' === $type ? isset( $policy['roles'][ $key ] ) : isset( $policy['users'][ (int) $key ] );
 		if ( ! $exists ) {
-			self::fail( new \WP_Error( 'ys_mcp_policy_entry', '這個對象不在存取政策裡，請先在「可以用 MCP 的角色與使用者」加入。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_policy_entry', __( '這個對象不在存取政策裡，請先在「可以用 MCP 的角色與使用者」加入。', 'ys-mcp' ) ) );
 		}
 		YSAccessPolicy::set_entry( $type, $key, $scope );
 		wp_send_json_success(
 			[
-				'message' => '已儲存權限上限：' . YSToolScope::summary( $scope ) . '。下一個請求就生效，超出上限的工具代理會立即看不到。',
+				'message' => sprintf( /* translators: %s: 權限上限（預設組合與工具數） */ __( '已儲存權限上限：%s。下一個請求就生效，超出上限的工具代理會立即看不到。', 'ys-mcp' ), YSToolScope::summary( $scope ) ),
 				'next'    => YSAdminMenu::url( 'policy' ),
 			]
 		);
@@ -797,12 +840,12 @@ final class YSAdminAjax {
 			}
 			// 1.4.0：值只收 self、admin、none（白名單）；不認得的整批不存（不默默改成別的值）。
 			if ( ! YSApprovalRules::valid( $rule ) ) {
-				self::fail( new \WP_Error( 'ys_mcp_rule_invalid', '核准規則的值不對（角色「' . $role . '」），沒有儲存。請重新整理頁面後再試。' ) );
+				self::fail( new \WP_Error( 'ys_mcp_rule_invalid', sprintf( /* translators: %s: 角色代稱 */ __( '核准規則的值不對（角色「%s」），沒有儲存。請重新整理頁面後再試。', 'ys-mcp' ), $role ) ) );
 			}
 			$rules[ $role ] = (string) $rule;
 		}
 		YSApprovalRules::save( $rules );
-		wp_send_json_success( [ 'message' => '已儲存核准規則。' ] );
+		wp_send_json_success( [ 'message' => __( '已儲存核准規則。', 'ys-mcp' ) ] );
 	}
 
 	/** 自訂欄位（1.6.0）：存這一頁的列；每一筆的檢查在 YSFieldsPage::save()。 */
@@ -826,28 +869,42 @@ final class YSAdminAjax {
 			self::fail( $done );
 		}
 		YSModuleRegistry::reset();
-		wp_send_json_success( [ 'message' => 'clear' === $step ? '已清掉保留的限制。' : '已改回自動偵測。' ] );
+		wp_send_json_success( [ 'message' => 'clear' === $step ? __( '已清掉保留的限制。', 'ys-mcp' ) : __( '已改回自動偵測。', 'ys-mcp' ) ] );
 	}
 
 	/** 快速建立：最高權限 MCP（要勾警告確認）。 */
 	public static function quick_full(): void {
 		self::guard();
 		if ( 1 !== self::post_int( 'confirm' ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_quick_confirm', '請先勾選「我了解這個代理能用網站上所有的工具」。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_quick_confirm', __( '請先勾選「我了解這個代理能用網站上所有的工具」。', 'ys-mcp' ) ) );
 		}
 		$result = YSQuickCreate::full( get_current_user_id(), self::post_text( 'name' ) );
 		if ( is_wp_error( $result ) ) {
 			self::fail( $result );
 		}
-		self::audit( YSAgentAudit::CREATED, (int) $result['agent_id'], '快速建立最高權限 MCP（授權 ' . (int) $result['granted'] . ' 個工具' . ( $result['policy_added'] ? '；權限上限加一筆個人設定「全部」' : '' ) . '）' );
+		self::audit( YSAgentAudit::CREATED, (int) $result['agent_id'], sprintf(
+				$result['policy_added']
+					/* translators: %s: 工具數量 */
+					? __( '快速建立最高權限 MCP（授權 %s 個工具；權限上限加一筆個人設定「全部」）', 'ys-mcp' )
+					/* translators: %s: 工具數量 */
+					: __( '快速建立最高權限 MCP（授權 %s 個工具）', 'ys-mcp' ),
+				number_format_i18n( (int) $result['granted'] )
+			) );
 		self::no_store();
 		wp_send_json_success(
 			[
-				'message'  => '已建立最高權限 MCP（' . $result['granted'] . ' 個工具，破壞性工具預設要核准）。' . ( $result['policy_added'] ? '你的權限上限原本不是「全部」，已替你加一筆個人設定「全部」。' : '' ) . '金鑰只顯示這一次，請現在複製保存。',
+				'message'  => YSAdminUi::sentences(
+					[
+						/* translators: %s: 工具數量 */
+						sprintf( __( '已建立最高權限 MCP（%s 個工具，破壞性工具預設要核准）。', 'ys-mcp' ), number_format_i18n( $result['granted'] ) ),
+						$result['policy_added'] ? __( '你的權限上限原本不是「全部」，已替你加一筆個人設定「全部」。', 'ys-mcp' ) : '',
+					]
+				),
 				'agent_id' => $result['agent_id'],
 				'key'      => $result['key'],
 				'command'  => YSAdminMenu::claude_command( $result['key'] ),
 				'snippets' => YSAdminMenu::client_snippets( $result['key'] ),
+				'granted'  => (int) $result['granted'],
 				'next'     => YSAdminMenu::url( 'connections', [ 'agent' => $result['agent_id'] ] ),
 			]
 		);
@@ -862,15 +919,34 @@ final class YSAdminAjax {
 		if ( is_wp_error( $result ) ) {
 			self::fail( $result );
 		}
-		self::audit( YSAgentAudit::CREATED, (int) $result['agent_id'], '快速建立指定權限 MCP（範圍 ' . YSToolScope::summary( $scope ) . '，授權 ' . (int) $result['granted'] . ' 個工具' . ( $result['policy_added'] ? '；範圍加進綁定帳號的權限上限' : '' ) . '）' );
+		self::audit( YSAgentAudit::CREATED, (int) $result['agent_id'], sprintf(
+				$result['policy_added']
+					/* translators: 1: 範圍 2: 工具數量 */
+					? __( '快速建立指定權限 MCP（範圍 %1$s，授權 %2$s 個工具；範圍加進綁定帳號的權限上限）', 'ys-mcp' )
+					/* translators: 1: 範圍 2: 工具數量 */
+					: __( '快速建立指定權限 MCP（範圍 %1$s，授權 %2$s 個工具）', 'ys-mcp' ),
+				YSToolScope::summary( $scope ),
+				number_format_i18n( (int) $result['granted'] )
+			) );
 		self::no_store();
 		wp_send_json_success(
 			[
-				'message'  => '已建立指定權限 MCP（' . $result['granted'] . ' 個工具' . ( $result['skipped'] > 0 ? '；' . $result['skipped'] . ' 個工具綁定帳號沒有權限，沒有授權' : '' ) . '）。' . ( $result['policy_added'] ? '已把這個範圍加進綁定帳號的權限上限（個人設定）。' : '' ) . ( $result['policy_covered'] ? '綁定帳號的權限上限已涵蓋這個範圍，沒有另外加個人設定。' : '' ) . '金鑰只顯示這一次，請現在複製保存。',
+				'message'  => YSAdminUi::sentences(
+					[
+						$result['skipped'] > 0
+							/* translators: 1: 工具數量 2: 沒有授權的工具數量 */
+							? sprintf( __( '已建立指定權限 MCP（%1$s 個工具；%2$s 個工具綁定帳號沒有權限，沒有授權）。', 'ys-mcp' ), number_format_i18n( $result['granted'] ), number_format_i18n( $result['skipped'] ) )
+							/* translators: %s: 工具數量 */
+							: sprintf( __( '已建立指定權限 MCP（%s 個工具）。', 'ys-mcp' ), number_format_i18n( $result['granted'] ) ),
+						$result['policy_added'] ? __( '已把這個範圍加進綁定帳號的權限上限（個人設定）。', 'ys-mcp' ) : '',
+						$result['policy_covered'] ? __( '綁定帳號的權限上限已涵蓋這個範圍，沒有另外加個人設定。', 'ys-mcp' ) : '',
+					]
+				),
 				'agent_id' => $result['agent_id'],
 				'key'      => $result['key'],
 				'command'  => YSAdminMenu::claude_command( $result['key'] ),
 				'snippets' => YSAdminMenu::client_snippets( $result['key'] ),
+				'granted'  => (int) $result['granted'],
 				'next'     => YSAdminMenu::url( 'connections', [ 'agent' => $result['agent_id'] ] ),
 			]
 		);
@@ -881,7 +957,7 @@ final class YSAdminAjax {
 		self::guard();
 		$scope = self::post_scope();
 		if ( YSToolScope::is_empty( $scope ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_quick_scope', '請至少選一個預設組合或一個工具。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_quick_scope', __( '請至少選一個預設組合或一個工具。', 'ys-mcp' ) ) );
 		}
 		$preview  = YSQuickCreate::wizard_preview( $scope );
 		$unusable = [];
@@ -920,16 +996,23 @@ final class YSAdminAjax {
 			self::fail( $result );
 		}
 		$bot = get_userdata( (int) $result['user_id'] );
-		self::audit( YSAgentAudit::CREATED, (int) $result['agent_id'], '用專用帳號精靈建立（新帳號 ' . ( $bot ? $bot->user_login : '#' . (int) $result['user_id'] ) . '（#' . (int) $result['user_id'] . '），授權 ' . (int) $result['granted'] . ' 個工具）' );
+		self::audit( YSAgentAudit::CREATED, (int) $result['agent_id'], sprintf(
+				/* translators: 1: 登入名 2: 帳號編號 3: 工具數量 */
+				__( '用專用帳號精靈建立（新帳號 %1$s（#%2$s），授權 %3$s 個工具）', 'ys-mcp' ),
+				$bot ? $bot->user_login : '#' . (int) $result['user_id'],
+				(int) $result['user_id'],
+				number_format_i18n( (int) $result['granted'] )
+			) );
 		self::no_store();
 		wp_send_json_success(
 			[
-				'message'  => '已建立專用帳號與代理（' . $result['granted'] . ' 個工具）。這個帳號不能登入，只能透過 MCP 使用。金鑰只顯示這一次，請現在複製保存。',
+				'message'  => sprintf( /* translators: %s: 工具數量 */ __( '已建立專用帳號與代理（%s 個工具）。這個帳號不能登入，只能透過 MCP 使用。', 'ys-mcp' ), number_format_i18n( $result['granted'] ) ),
 				'agent_id' => $result['agent_id'],
 				'user_id'  => $result['user_id'],
 				'key'      => $result['key'],
 				'command'  => YSAdminMenu::claude_command( $result['key'] ),
 				'snippets' => YSAdminMenu::client_snippets( $result['key'] ),
+				'granted'  => (int) $result['granted'],
 				'next'     => YSAdminMenu::url( 'connections', [ 'agent' => $result['agent_id'] ] ),
 			]
 		);
@@ -939,7 +1022,7 @@ final class YSAdminAjax {
 	public static function assistant_delete(): void {
 		self::guard();
 		if ( 1 !== self::post_int( 'confirm' ) ) {
-			self::fail( new \WP_Error( 'ys_mcp_assistant_confirm', '請確認要刪除這個帳號。' ) );
+			self::fail( new \WP_Error( 'ys_mcp_assistant_confirm', __( '請確認要刪除這個帳號。', 'ys-mcp' ) ) );
 		}
 		$result = YSAssistantAccount::delete( self::post_int( 'user_id' ), get_current_user_id() );
 		if ( is_wp_error( $result ) ) {
@@ -947,7 +1030,7 @@ final class YSAdminAjax {
 		}
 		wp_send_json_success(
 			[
-				'message' => '已刪除專用帳號：名下代理已停用、金鑰作廢，內容轉給你。',
+				'message' => __( '已刪除專用帳號：名下代理已停用、金鑰作廢，內容轉給你。', 'ys-mcp' ),
 				'next'    => YSAdminMenu::url( 'connections' ),
 			]
 		);

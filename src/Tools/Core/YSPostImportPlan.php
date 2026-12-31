@@ -497,7 +497,7 @@ final class YSPostImportPlan {
 			$p['errors'][] = '排程發佈（status=future）要一起給 date。';
 		}
 		if ( 'future' === $final && isset( $fields['date'] ) && strtotime( get_gmt_from_date( str_replace( 'T', ' ', $fields['date'] ) ) . ' UTC' ) <= time() ) {
-			$p['warnings'][] = 'date 已經過了：status=future 會被 WordPress 直接發佈。';
+			$p['warnings'][] = __( 'date 已經過了：status=future 會被 WordPress 直接發佈。', 'ys-mcp' );
 		}
 		$p['final_status'] = $final;
 		$p['post_fields']  = $fields;
@@ -712,17 +712,17 @@ final class YSPostImportPlan {
 			return;
 		}
 		if ( ! isset( $p['post_fields']['content'] ) ) {
-			$p['warnings'][] = 'download_content_images 只處理這一列送來的 content；這一列沒有 content，略過。';
+			$p['warnings'][] = __( 'download_content_images 只處理這一列送來的 content；這一列沒有 content，略過。', 'ys-mcp' );
 			return;
 		}
 		$found = YSPostImportMedia::content_images( (string) $p['post_fields']['content'] );
 		if ( [] !== $found['extra'] ) {
-			$p['warnings'][] = '內文有 ' . ( count( $found['urls'] ) + count( $found['extra'] ) ) . ' 張外部圖片，每列只下載前 ' . YSPostImportMedia::MAX_CONTENT_IMAGES . ' 張，其餘保留原網址。';
+			$p['warnings'][] = sprintf( /* translators: 1: 圖片張數 2: 上限 */ __( '內文有 %1$s 張外部圖片，每列只下載前 %2$s 張，其餘保留原網址。', 'ys-mcp' ), count( $found['urls'] ) + count( $found['extra'] ), YSPostImportMedia::MAX_CONTENT_IMAGES );
 		}
 		foreach ( $found['urls'] as $url ) {
 			$bad = YSPostImportMedia::static_url_error( 0 === strpos( $url, '//' ) ? 'https:' . $url : $url );
 			if ( '' !== $bad ) {
-				$p['warnings'][] = '內文圖片 ' . mb_substr( $url, 0, 120 ) . ' 不會下載（' . $bad . '），保留原網址。';
+				$p['warnings'][] = sprintf( /* translators: 1: 圖片網址 2: 原因 */ __( '內文圖片 %1$s 不會下載（%2$s），保留原網址。', 'ys-mcp' ), mb_substr( $url, 0, 120 ), $bad );
 			}
 		}
 		if ( [] !== $found['urls'] ) {
@@ -887,7 +887,7 @@ final class YSPostImportPlan {
 			$warnings[] = is_scalar( $warning ) ? (string) $warning : (string) wp_json_encode( $warning );
 		}
 		if ( ! empty( $out['props'] ) ) {
-			$warnings[] = 'fields 裡的 ' . implode( '、', array_map( 'strval', array_keys( (array) $out['props'] ) ) ) . ' 是文章本身的欄位，請放在列的對應欄位（title、content…），這裡不寫。';
+			$warnings[] = sprintf( /* translators: %s: 欄位名單 */ __( 'fields 裡的 %s 是文章本身的欄位，請放在列的對應欄位（title、content…），這裡不寫。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), array_map( 'strval', array_keys( (array) $out['props'] ) ) ) );
 		}
 		return [
 			'prepared' => $out,

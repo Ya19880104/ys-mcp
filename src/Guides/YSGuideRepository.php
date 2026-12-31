@@ -11,6 +11,7 @@
 
 namespace YangSheep\MCP\Guides;
 
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Tools\YSPackRegistry;
 use YangSheep\MCP\Tools\Core\YSSiteTools;
 
@@ -45,8 +46,8 @@ final class YSGuideRepository {
 		$out = [];
 		foreach ( self::BUILTIN as $slug => $meta ) {
 			$out[ $slug ] = [
-				'title'       => $meta[0],
-				'description' => $meta[1],
+				'title'       => YSI18n::label( $meta[0] ),
+				'description' => YSI18n::describe( $meta[1] ),
 			];
 		}
 		foreach ( YSPackRegistry::active_packs() as $pack ) {
@@ -56,8 +57,8 @@ final class YSGuideRepository {
 					continue;
 				}
 				$out[ $slug ] = [
-					'title'       => isset( $meta[ $slug ][0] ) ? (string) $meta[ $slug ][0] : $pack->label(),
-					'description' => isset( $meta[ $slug ][1] ) ? (string) $meta[ $slug ][1] : 'YS MCP 工具包「' . $pack->label() . '」的指引。',
+					'title'       => isset( $meta[ $slug ][0] ) ? YSI18n::label( (string) $meta[ $slug ][0] ) : YSI18n::label( $pack->label() ),
+					'description' => isset( $meta[ $slug ][1] ) ? YSI18n::describe( (string) $meta[ $slug ][1] ) : 'YS MCP' . YSI18n::colon() . YSI18n::label( $pack->label() ),
 				];
 			}
 		}
@@ -74,8 +75,8 @@ final class YSGuideRepository {
 		if ( ! isset( $available[ $slug ] ) ) {
 			return null;
 		}
-		$file = YS_MCP_PLUGIN_DIR . 'guides/' . $slug . '.md';
-		$text = is_readable( $file ) ? (string) file_get_contents( $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- 本外掛自己的檔案
+		$file = YSI18n::guide_file( $slug );
+		$text = '' !== $file ? (string) file_get_contents( $file ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- 本外掛自己的檔案
 		$text = self::strip_front_matter( $text );
 		if ( 'site-overview' === $slug ) {
 			$text .= "\n\n" . self::dynamic_overview();
@@ -117,16 +118,16 @@ final class YSGuideRepository {
 	 * @param bool $skill_get 這個代理有 skill-get 授權。
 	 */
 	public static function starter_text( bool $woo, bool $yscart, bool $skill_get ): string {
-		$text = '不熟 WordPress 的操作觀念（文章與頁面、狀態、區塊、分類、媒體、選單、範本、常見陷阱）時，先讀 ' . self::STARTER_WP . '。';
+		$text = [ sprintf( YSI18n::ai( '不熟 WordPress 的操作觀念（文章與頁面、狀態、區塊、分類、媒體、選單、範本、常見陷阱）時，先讀 %s。' ), self::STARTER_WP ) ];
 		if ( $yscart ) {
-			$text .= '這個網站的商店是 YS CART（不是 WooCommerce）：動商品、訂單、優惠之前先讀 yscart 指引，不要套用 WooCommerce 的觀念、工具與資料表。';
+			$text[] = YSI18n::ai( '這個網站的商店是 YS CART（不是 WooCommerce）：動商品、訂單、優惠之前先讀 yscart 指引，不要套用 WooCommerce 的觀念、工具與資料表。' );
 		} elseif ( $woo ) {
-			$text .= '這個網站有 WooCommerce：動商品、訂單、優惠券之前先讀 ' . self::STARTER_WOO . '。';
+			$text[] = sprintf( YSI18n::ai( '這個網站有 WooCommerce：動商品、訂單、優惠券之前先讀 %s。' ), self::STARTER_WOO );
 		}
-		$text .= $skill_get
-			? '用 ys-mcp__skill-get（參數 name）讀，拿到的是站方可能改寫過的版本。'
-			: '用 prompts、resources 或工具 ys-mcp__guide-get（參數 name）讀。';
-		return $text;
+		$text[] = $skill_get
+			? YSI18n::ai( '用 ys-mcp__skill-get（參數 name）讀，拿到的是站方可能改寫過的版本。' )
+			: YSI18n::ai( '用 prompts、resources 或工具 ys-mcp__guide-get（參數 name）讀。' );
+		return YSI18n::ai_sentences( $text );
 	}
 
 	/**
@@ -160,21 +161,25 @@ final class YSGuideRepository {
 	/** 動態段落：站台概況與這個代理可用的工具（markdown）。 */
 	private static function dynamic_overview(): string {
 		$data  = YSSiteTools::overview_data();
-		$lines = [ '## 目前這個網站（即時資料）', '' ];
-		$lines[] = '- 網站名稱：' . $data['site']['name'];
-		$lines[] = '- 網址：' . $data['site']['url'];
-		$lines[] = '- WordPress：' . $data['site']['wordpress'] . '，語系 ' . $data['site']['locale'] . '，時區 ' . $data['site']['timezone'];
-		$lines[] = '- 主題：' . $data['theme']['name'] . ( '' !== $data['theme']['parent'] ? '（子主題，父主題 ' . $data['theme']['parent'] . '）' : '' );
-		$lines[] = '- 可用的工具包：' . implode( '、', array_column( $data['packs'], 'label' ) );
-		$lines[] = '- 這個連線的代理：' . $data['agent']['name'] . '（以 WordPress 帳號 ' . $data['agent']['user'] . ' 的權限操作）';
+		$lines = [ YSI18n::ai( '## 目前這個網站（即時資料）' ), '' ];
+		$lines[] = sprintf( YSI18n::ai( '- 網站名稱：%s' ), $data['site']['name'] );
+		$lines[] = sprintf( YSI18n::ai( '- 網址：%s' ), $data['site']['url'] );
+		$lines[] = sprintf( YSI18n::ai( '- WordPress：%1$s，語系 %2$s，時區 %3$s' ), $data['site']['wordpress'], $data['site']['locale'], $data['site']['timezone'] );
+		$lines[] = '' !== $data['theme']['parent']
+			? sprintf( YSI18n::ai( '- 主題：%1$s（子主題，父主題 %2$s）' ), $data['theme']['name'], $data['theme']['parent'] )
+			: sprintf( YSI18n::ai( '- 主題：%s' ), $data['theme']['name'] );
+		$lines[] = sprintf( YSI18n::ai( '- 可用的工具包：%s' ), implode( YSI18n::ai( '、' ), array_column( $data['packs'], 'label' ) ) );
+		$lines[] = sprintf( YSI18n::ai( '- 這個連線的代理：%1$s（以 WordPress 帳號 %2$s 的權限操作）' ), $data['agent']['name'], $data['agent']['user'] );
 		$lines[] = '';
-		$lines[] = '### 這個連線可以用的工具';
+		$lines[] = YSI18n::ai( '### 這個連線可以用的工具' );
 		$lines[] = '';
 		if ( [] === $data['tools'] ) {
-			$lines[] = '（目前沒有任何授權的工具。請使用者請網站管理員在後台替這個代理勾選工具。）';
+			$lines[] = YSI18n::ai( '（目前沒有任何授權的工具。請使用者請網站管理員在後台替這個代理勾選工具。）' );
 		}
+		$plain    = YSI18n::ai( '- `%1$s`：%2$s（%3$s）' );
+		$approval = YSI18n::ai( '- `%1$s`：%2$s（%3$s，需要核准）' );
 		foreach ( $data['tools'] as $tool ) {
-			$lines[] = '- `' . $tool['name'] . '`：' . $tool['title'] . '（' . $tool['risk_label'] . ( 'approval' === $tool['mode'] ? '，需要核准' : '' ) . '）';
+			$lines[] = sprintf( 'approval' === $tool['mode'] ? $approval : $plain, $tool['name'], $tool['title'], $tool['risk_label'] );
 		}
 		return implode( "\n", $lines );
 	}

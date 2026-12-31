@@ -25,6 +25,18 @@ final class YSOpenFieldRules {
 		'write' => '可讀可改',
 	];
 
+	/**
+	 * 1.8.0：開放程度的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function access_labels(): array {
+		return [
+			'read'  => __( '只讀', 'ys-mcp' ),
+			'write' => __( '可讀可改', 'ys-mcp' ),
+		];
+	}
+
 	/** 鍵名最長（資料庫欄位的索引長度）。 */
 	private const KEY_MAX = 191;
 
@@ -51,19 +63,19 @@ final class YSOpenFieldRules {
 	 */
 	public static function blocked( string $key, string $subtype = '' ): string {
 		if ( '' === $key || trim( $key ) !== $key || strlen( $key ) > self::KEY_MAX || 1 !== preg_match( '/^[^\p{C}]+$/u', $key ) ) {
-			return '鍵名是空的、太長，或有看不到的字元。';
+			return __( '鍵名是空的、太長，或有看不到的字元。', 'ys-mcp' );
 		}
 		if ( YSFieldAccess::is_protected_key( $key ) ) {
 			$owner = array_keys( array_filter( self::OWNERS, static fn( string $pattern ): bool => 1 === preg_match( $pattern, strtolower( $key ) ) ) );
-			return ( isset( $owner[0] ) ? $owner[0] . ' ' : 'WordPress 或外掛' ) . '內部用的資料。';
+			return isset( $owner[0] ) ? sprintf( /* translators: %s: 哪個外掛 */ __( '%s 內部用的資料。', 'ys-mcp' ), $owner[0] ) : __( 'WordPress 或外掛內部用的資料。', 'ys-mcp' );
 		}
 		if ( 'product_variation' === $subtype && 0 === stripos( $key, 'attribute_' ) ) {
-			return 'WooCommerce 內部用的資料。';
+			return sprintf( /* translators: %s: 哪個外掛 */ __( '%s 內部用的資料。', 'ys-mcp' ), 'WooCommerce' );
 		}
 		if ( YSSecretMasker::is_secret_name( $key ) || YSSecretMasker::is_secret_option( $key ) ) {
-			return '鍵名看起來是密碼或金鑰。';
+			return __( '鍵名看起來是密碼或金鑰。', 'ys-mcp' );
 		}
-		return 1 === preg_match( self::LOGIN_KEYS, self::snake( $key ) ) ? '登入驗證或付款用的資料。' : '';
+		return 1 === preg_match( self::LOGIN_KEYS, self::snake( $key ) ) ? __( '登入驗證或付款用的資料。', 'ys-mcp' ) : '';
 	}
 
 	/**
@@ -110,23 +122,23 @@ final class YSOpenFieldRules {
 	 */
 	public static function check( array $input, ?array $found, string $source, ?array $current, string $subtype = '' ) {
 		$key = (string) ( $input['key'] ?? '' );
-		$bad = static fn( string $why ): \WP_Error => new \WP_Error( 'ys_mcp_open_field_invalid', '欄位「' . $key . '」沒有存：' . $why );
+		$bad = static fn( string $why ): \WP_Error => new \WP_Error( 'ys_mcp_open_field_invalid', sprintf( /* translators: 1: 鍵名 2: 原因 */ __( '欄位「%1$s」沒有存：%2$s', 'ys-mcp' ), $key, $why ) );
 		$why = self::blocked( $key, $subtype );
 		if ( '' !== $why ) {
-			return $bad( '不能開放，' . $why );
+			return $bad( sprintf( /* translators: %s: 原因 */ __( '不能開放，%s', 'ys-mcp' ), $why ) );
 		}
 		if ( '' !== $source ) {
-			return $bad( '已經由' . $source . '開放，不用再開。' );
+			return $bad( sprintf( /* translators: %s: 來源 */ __( '已經由%s開放，不用再開。', 'ys-mcp' ), $source ) );
 		}
 		if ( null === $found && null === $current ) {
-			return $bad( '最近 ' . YSFieldScanner::OBJECTS . ' 件內容裡沒有這個欄位，請重新整理頁面再選。' );
+			return $bad( sprintf( /* translators: %s: 件數 */ __( '最近 %s 件內容裡沒有這個欄位，請重新整理頁面再選。', 'ys-mcp' ), YSFieldScanner::OBJECTS ) );
 		}
 		$access = (string) ( $input['access'] ?? '' );
 		if ( ! isset( self::ACCESS[ $access ] ) ) {
-			return $bad( '「AI 可以」只能選' . implode( '、', self::ACCESS ) . '。' );
+			return $bad( sprintf( /* translators: %s: 可以選的程度 */ __( '「AI 可以」只能選%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), self::access_labels() ) ) );
 		}
 		if ( ! empty( $found['secret'] ) ) {
-			return $bad( '不能開放，裡面存的是金鑰。' );
+			return $bad( __( '不能開放，裡面存的是金鑰。', 'ys-mcp' ) );
 		}
 		$label = mb_substr( trim( sanitize_text_field( (string) ( $input['label'] ?? '' ) ) ), 0, self::LABEL_MAX );
 		$row   = [
@@ -139,28 +151,28 @@ final class YSOpenFieldRules {
 		];
 		if ( ! empty( $found['structure'] ) || ! empty( $found['multiple'] ) || ( null === $found && YSOpenFieldValue::STRUCTURE === ( $current['type'] ?? '' ) ) ) {
 			if ( 'read' !== $access ) {
-				return $bad( empty( $found['multiple'] ) ? '現有的值是陣列或整包資料，只能開只讀。' : '同一件內容有好幾筆值，只能開只讀。' );
+				return $bad( empty( $found['multiple'] ) ? __( '現有的值是陣列或整包資料，只能開只讀。', 'ys-mcp' ) : __( '同一件內容有好幾筆值，只能開只讀。', 'ys-mcp' ) );
 			}
 			$row['type'] = YSOpenFieldValue::STRUCTURE;
 			return $row;
 		}
 		if ( 'read' !== $access && ( YSOpenFieldCode::is_name( $key ) || ! empty( $found['code'] ) ) ) {
-			return $bad( '存的是程式碼，只能開只讀。' );
+			return $bad( __( '存的是程式碼，只能開只讀。', 'ys-mcp' ) );
 		}
 		if ( ! isset( YSOpenFieldValue::TYPES[ $row['type'] ] ) ) {
-			return $bad( '請選型別。' );
+			return $bad( __( '請選型別。', 'ys-mcp' ) );
 		}
 		$row['format']  = in_array( $row['type'], [ 'boolean', 'date' ], true ) ? (string) ( $input['format'] ?? '' ) : '';
 		$row['options'] = 'select' === $row['type'] && is_array( $input['options'] ?? null ) ? self::clean_options( $input['options'] ) : [];
 		if ( ! YSOpenFieldValue::format_ok( $row['type'], $row['format'] ) ) {
-			return $bad( 'boolean' === $row['type'] ? '請選「是」和「否」在網站上存成什麼。' : '請選日期在網站上的格式。' );
+			return $bad( 'boolean' === $row['type'] ? __( '請選「是」和「否」在網站上存成什麼。', 'ys-mcp' ) : __( '請選日期在網站上的格式。', 'ys-mcp' ) );
 		}
 		if ( 'select' === $row['type'] && [] === $row['options'] ) {
-			return $bad( '單選要填選項，一行一個。' );
+			return $bad( __( '單選要填選項，一行一個。', 'ys-mcp' ) );
 		}
 		$values = array_filter( array_map( 'strval', array_keys( (array) ( $found['values'] ?? [] ) ) ), 'strlen' );
 		if ( [] !== $values && [] === array_filter( $values, static fn( string $value ): bool => YSOpenFieldValue::readable( $row, $value ) ) ) {
-			return $bad( '現有的值（例如「' . mb_substr( (string) reset( $values ), 0, 20 ) . '」）跟選的' . YSOpenFieldValue::TYPES[ $row['type'] ] . '對不上。' );
+			return $bad( sprintf( /* translators: 1: 現有的值 2: 型別 */ __( '現有的值（例如「%1$s」）跟選的%2$s對不上。', 'ys-mcp' ), mb_substr( (string) reset( $values ), 0, 20 ), YSOpenFieldValue::type_labels()[ $row['type'] ] ) );
 		}
 		return $row;
 	}

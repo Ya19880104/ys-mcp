@@ -123,7 +123,7 @@ final class YSCartWriteTools {
 			if ( null === $input['price'] ) {
 				return new \WP_Error( 'ys_mcp_yscart_price_required', '原價不能清空。' );
 			}
-			$amount = self::amount( $input['price'], '原價' );
+			$amount = self::amount( $input['price'], __( '原價', 'ys-mcp' ) );
 			if ( is_wp_error( $amount ) ) {
 				return $amount;
 			}
@@ -133,7 +133,7 @@ final class YSCartWriteTools {
 			if ( null === $input['sale_price'] ) {
 				$data['sale_price'] = null;
 			} else {
-				$amount = self::amount( $input['sale_price'], '特價' );
+				$amount = self::amount( $input['sale_price'], __( '特價', 'ys-mcp' ) );
 				if ( is_wp_error( $amount ) ) {
 					return $amount;
 				}
@@ -165,13 +165,13 @@ final class YSCartWriteTools {
 		$to   = array_key_exists( 'sale_price_to', $data ) ? $data['sale_price_to'] : ( $product->sale_price_to ?? null );
 
 		if ( null !== $price && 0.0 === (float) $price ) {
-			$warnings[] = '原價是 0 元：沒有特價時顧客可以免費購買。';
+			$warnings[] = __( '原價是 0 元：沒有特價時顧客可以免費購買。', 'ys-mcp' );
 		}
 		if ( null !== $sale && null !== $price && (float) $sale === (float) $price ) {
-			$warnings[] = '特價等於原價，顧客看不到折扣。';
+			$warnings[] = __( '特價等於原價，顧客看不到折扣。', 'ys-mcp' );
 		}
 		if ( ( null === $sale || (float) $sale <= 0 ) && ( ( is_string( $from ) && '' !== $from ) || ( is_string( $to ) && '' !== $to ) ) ) {
-			$warnings[] = '有特價期間但沒有特價，期間不會生效。';
+			$warnings[] = __( '有特價期間但沒有特價，期間不會生效。', 'ys-mcp' );
 		}
 		return [
 			'data'     => $data,
@@ -203,14 +203,14 @@ final class YSCartWriteTools {
 	public static function parse_amount( $value, string $label, int $decimals ) {
 		$decimals = max( 0, min( 2, $decimals ) );
 		if ( is_bool( $value ) || ! is_numeric( $value ) || ! is_finite( (float) $value ) ) {
-			return new \WP_Error( 'ys_mcp_yscart_price_invalid', "{$label}要是數字。" );
+			return new \WP_Error( 'ys_mcp_yscart_price_invalid', sprintf( /* translators: %s: 欄位名稱 */ __( '%s要是數字。', 'ys-mcp' ), $label ) );
 		}
 		$number = (float) $value;
 		if ( $number < 0 ) {
-			return new \WP_Error( 'ys_mcp_yscart_price_negative', "{$label}不能是負數。" );
+			return new \WP_Error( 'ys_mcp_yscart_price_negative', sprintf( /* translators: %s: 欄位名稱 */ __( '%s不能是負數。', 'ys-mcp' ), $label ) );
 		}
 		if ( $number > self::MAX_AMOUNT ) {
-			return new \WP_Error( 'ys_mcp_yscart_price_too_large', "{$label}太大了。" );
+			return new \WP_Error( 'ys_mcp_yscart_price_too_large', sprintf( /* translators: %s: 欄位名稱 */ __( '%s太大了。', 'ys-mcp' ), $label ) );
 		}
 		// 用字串判斷小數位數（12.50 算 2 位）。浮點數與不是「數字.數字」寫法的字串（1.555e0、+12.555、.555）
 		// 先轉成十進位表示再判斷（金額上限 8 位整數，%.6F 不會因浮點誤差多出位數）。
@@ -224,8 +224,8 @@ final class YSCartWriteTools {
 		}
 		if ( strlen( $frac ) > $decimals ) {
 			return 0 === $decimals
-				? new \WP_Error( 'ys_mcp_yscart_price_not_integer', "{$label}要是整數（這個商店的幣別在 YS CART 後台以元為單位）。" )
-				: new \WP_Error( 'ys_mcp_yscart_price_too_precise', "{$label}最多到小數 {$decimals} 位（這個商店的幣別在 YS CART 後台最小到分）。" );
+				? new \WP_Error( 'ys_mcp_yscart_price_not_integer', sprintf( /* translators: %s: 欄位名稱 */ __( '%s要是整數（這個商店的幣別在 YS CART 後台以元為單位）。', 'ys-mcp' ), $label ) )
+				: new \WP_Error( 'ys_mcp_yscart_price_too_precise', sprintf( /* translators: 1: 欄位名稱 2: 小數位數 */ __( '%1$s最多到小數 %2$s 位（這個商店的幣別在 YS CART 後台最小到分）。', 'ys-mcp' ), $label, $decimals ) );
 		}
 		return number_format( round( $number, $decimals ), 2, '.', '' );
 	}
@@ -588,14 +588,14 @@ final class YSCartWriteTools {
 		}
 		$product = $plan['product'];
 		$labels  = [
-			'price'           => '原價',
-			'sale_price'      => '特價',
-			'sale_price_from' => '特價開始',
-			'sale_price_to'   => '特價結束',
+			'price'           => __( '原價', 'ys-mcp' ),
+			'sale_price'      => __( '特價', 'ys-mcp' ),
+			'sale_price_from' => __( '特價開始', 'ys-mcp' ),
+			'sale_price_to'   => __( '特價結束', 'ys-mcp' ),
 		];
-		$show    = static fn( $v ): string => null === $v || '' === $v ? '（未設定）' : (string) $v;
+		$show    = static fn( $v ): string => null === $v || '' === $v ? __( '（未設定）', 'ys-mcp' ) : (string) $v;
 		$rows    = [
-			[ 'label' => '商品', 'value' => '#' . (int) $product->id . '「' . (string) ( $product->title ?? '' ) . '」（' . (string) ( $product->type ?? '' ) . '）' ],
+			[ 'label' => __( '商品', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 商品 ID 2: 商品名稱 3: 商品類型 */ __( '#%1$s「%2$s」（%3$s）', 'ys-mcp' ), (int) $product->id, (string) ( $product->title ?? '' ), (string) ( $product->type ?? '' ) ) ],
 		];
 		$parts   = [];
 		foreach ( $plan['data'] as $field => $value ) {
@@ -610,7 +610,7 @@ final class YSCartWriteTools {
 			}
 		}
 		return [
-			'summary'  => '商品 #' . (int) $product->id . '：' . ( [] !== $parts ? implode( '；', $parts ) : '價格和目前一樣（不會寫入）' ),
+			'summary'  => sprintf( /* translators: 1: 商品 ID 2: 改了什麼 */ __( '商品 #%1$s：%2$s', 'ys-mcp' ), (int) $product->id, [] !== $parts ? implode( __( '；', 'ys-mcp' ), $parts ) : __( '價格和目前一樣（不會寫入）', 'ys-mcp' ) ),
 			'rows'     => $rows,
 			'warnings' => $plan['warnings'],
 		];

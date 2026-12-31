@@ -204,7 +204,7 @@ final class YSWooOrderTools {
 		if ( $fn instanceof \Closure ) {
 			return 'Closure';
 		}
-		return is_object( $fn ) ? get_class( $fn ) : '（無法辨識的回呼）';
+		return is_object( $fn ) ? get_class( $fn ) : __( '（無法辨識的回呼）', 'ys-mcp' );
 	}
 
 	/**
@@ -231,16 +231,16 @@ final class YSWooOrderTools {
 		}
 		$mu = trailingslashit( wp_normalize_path( WPMU_PLUGIN_DIR ) );
 		if ( 0 === strpos( $file, $mu ) ) {
-			return 'mu-plugin：' . (string) strtok( substr( $file, strlen( $mu ) ), '/' );
+			return sprintf( /* translators: %s: 檔名 */ __( 'mu-plugin：%s', 'ys-mcp' ), (string) strtok( substr( $file, strlen( $mu ) ), '/' ) );
 		}
 		$themes = trailingslashit( wp_normalize_path( get_theme_root() ) );
 		if ( 0 === strpos( $file, $themes ) ) {
 			$slug  = (string) strtok( substr( $file, strlen( $themes ) ), '/' );
 			$theme = wp_get_theme( $slug );
-			return '主題：' . ( $theme->exists() ? (string) $theme->get( 'Name' ) : $slug );
+			return sprintf( /* translators: %s: 主題名稱 */ __( '主題：%s', 'ys-mcp' ), $theme->exists() ? (string) $theme->get( 'Name' ) : $slug );
 		}
 		if ( 0 === strpos( $file, trailingslashit( wp_normalize_path( ABSPATH . WPINC ) ) ) ) {
-			return 'WordPress 核心';
+			return __( 'WordPress 核心', 'ys-mcp' );
 		}
 		return '';
 	}
@@ -721,39 +721,39 @@ final class YSWooOrderTools {
 		}
 		$order    = $plan['order'];
 		$names    = wc_get_order_statuses();
-		$label    = static fn( string $s ): string => ( $names[ 'wc-' . $s ] ?? $s ) . '（' . $s . '）';
+		$label    = static fn( string $s ): string => sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $names[ 'wc-' . $s ] ?? $s, $s );
 		$emails   = self::transition_emails( $plan['from'], $plan['to'] );
 		$on       = array_values( array_filter( $emails, static fn( array $e ): bool => ! empty( $e['enabled'] ) ) );
 		$rows     = [
-			[ 'label' => '訂單', 'value' => '#' . $order->get_order_number() . '（ID ' . $order->get_id() . '），金額 ' . YSWooHelper::money( $order->get_total() ) . ' ' . $order->get_currency() ],
-			[ 'label' => '狀態', 'value' => $label( $plan['from'] ) . ' → ' . $label( $plan['to'] ), 'tone' => self::is_risky_transition( $plan['from'], $plan['to'] ) ? 'danger' : 'warning' ],
-			[ 'label' => '訂單備註', 'value' => $plan['note'] ],
+			[ 'label' => __( '訂單', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 訂單編號 2: ID 3: 金額 4: 幣別 */ __( '#%1$s（ID %2$s），金額 %3$s %4$s', 'ys-mcp' ), $order->get_order_number(), $order->get_id(), YSWooHelper::money( $order->get_total() ), $order->get_currency() ) ],
+			[ 'label' => __( '狀態', 'ys-mcp' ), 'value' => $label( $plan['from'] ) . ' → ' . $label( $plan['to'] ), 'tone' => self::is_risky_transition( $plan['from'], $plan['to'] ) ? 'danger' : 'warning' ],
+			[ 'label' => __( '訂單備註', 'ys-mcp' ), 'value' => $plan['note'] ],
 		];
 		$mail_lines = [];
 		foreach ( $on as $email ) {
-			$mail_lines[] = $email['title'] . '（' . ( ! empty( $email['to_customer'] ) ? '寄給顧客' : '寄給管理員' ) . '）';
+			$mail_lines[] = sprintf( ! empty( $email['to_customer'] ) ? /* translators: %s: 信件名稱 */ __( '%s（寄給顧客）', 'ys-mcp' ) : /* translators: %s: 信件名稱 */ __( '%s（寄給管理員）', 'ys-mcp' ), $email['title'] );
 		}
-		$rows[]   = [ 'label' => '會寄出的信', 'value' => [] !== $mail_lines ? implode( "\n", $mail_lines ) : '沒有（或相關信件都已關閉）', 'tone' => [] !== $mail_lines ? 'warning' : 'normal' ];
+		$rows[]   = [ 'label' => __( '會寄出的信', 'ys-mcp' ), 'value' => [] !== $mail_lines ? implode( "\n", $mail_lines ) : __( '沒有（或相關信件都已關閉）', 'ys-mcp' ), 'tone' => [] !== $mail_lines ? 'warning' : 'normal' ];
 		// 掛在狀態 hook 上的外部串接（只列來源名稱，不執行）。
 		$hook_lines = [];
 		foreach ( self::status_hook_sources( $plan['from'], $plan['to'] ) as $src ) {
-			$hook_lines[] = $src['source'] . '（' . implode( '、', $src['hooks'] ) . ( $src['callbacks'] > 1 ? '，' . $src['callbacks'] . ' 個回呼' : '' ) . '）';
+			$hook_lines[] = $src['callbacks'] > 1 ? sprintf( /* translators: 1: 外掛名稱 2: hook 清單 3: 數量 */ __( '%1$s（%2$s，%3$s 個回呼）', 'ys-mcp' ), $src['source'], implode( __( '、', 'ys-mcp' ), $src['hooks'] ), $src['callbacks'] ) : sprintf( __( '%1$s（%2$s）', 'ys-mcp' ), $src['source'], implode( __( '、', 'ys-mcp' ), $src['hooks'] ) );
 		}
 		$rows[] = [
-			'label' => '改狀態時會執行的外掛',
-			'value' => [] !== $hook_lines ? implode( "\n", $hook_lines ) : '沒有外掛掛在這次狀態變更的 hook 上',
+			'label' => __( '改狀態時會執行的外掛', 'ys-mcp' ),
+			'value' => [] !== $hook_lines ? implode( "\n", $hook_lines ) : __( '沒有外掛掛在這次狀態變更的 hook 上', 'ys-mcp' ),
 			'tone'  => [] !== $hook_lines ? 'warning' : 'normal',
 		];
 		// 頂端提示（第一則警示）：改狀態可能讓金流、物流外掛真的去請款、退款、建物流單。
-		$warnings = [ '改狀態可能觸發外部金流或物流動作（請款、退款、建立物流單、開立發票、通知外部系統）；請看「改狀態時會執行的外掛」確認。' ];
+		$warnings = [ __( '改狀態可能觸發外部金流或物流動作（請款、退款、建立物流單、開立發票、通知外部系統）；請看「改狀態時會執行的外掛」確認。', 'ys-mcp' ) ];
 		if ( self::is_risky_transition( $plan['from'], $plan['to'] ) ) {
-			$warnings[] = '從「' . $plan['from'] . '」轉回「' . $plan['to'] . '」：會重新觸發寄信、庫存、訂閱或會員權限等動作。';
+			$warnings[] = sprintf( /* translators: 1: 原狀態 2: 新狀態 */ __( '從「%1$s」轉回「%2$s」：會重新觸發寄信、庫存、訂閱或會員權限等動作。', 'ys-mcp' ), $plan['from'], $plan['to'] );
 		}
 		if ( [] !== array_filter( $on, static fn( array $e ): bool => ! empty( $e['to_customer'] ) ) ) {
-			$warnings[] = '核准後會寄信給顧客，寄出就收不回。';
+			$warnings[] = __( '核准後會寄信給顧客，寄出就收不回。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '訂單 #' . $order->get_order_number() . '：' . $plan['from'] . ' → ' . $plan['to'] . ( [] !== $mail_lines ? '（會寄 ' . count( $mail_lines ) . ' 封信）' : '' ),
+			'summary'  => [] !== $mail_lines ? sprintf( /* translators: 1: 訂單編號 2: 原狀態 3: 新狀態 4: 數量 */ __( '訂單 #%1$s：%2$s → %3$s（會寄 %4$s 封信）', 'ys-mcp' ), $order->get_order_number(), $plan['from'], $plan['to'], count( $mail_lines ) ) : sprintf( /* translators: 1: 訂單編號 2: 原狀態 3: 新狀態 */ __( '訂單 #%1$s：%2$s → %3$s', 'ys-mcp' ), $order->get_order_number(), $plan['from'], $plan['to'] ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];
@@ -785,28 +785,29 @@ final class YSWooOrderTools {
 		$after    = YSWooHelper::money( (float) $order->get_total_refunded() + (float) $plan['amount'] );
 		$full     = 0 === YSWooHelper::money_cmp( $plan['amount'], $plan['remaining'] );
 		$rows     = [
-			[ 'label' => '訂單', 'value' => '#' . $order->get_order_number() . '（ID ' . $order->get_id() . '），狀態 ' . $order->get_status() . '，總額 ' . YSWooHelper::money( $order->get_total() ) . ' ' . $order->get_currency() ],
-			[ 'label' => '這次退款金額', 'value' => $plan['amount'], 'tone' => 'warning' ],
-			[ 'label' => '已退金額', 'value' => YSWooHelper::money( $order->get_total_refunded() ) . ' → ' . $after ],
-			[ 'label' => '可退餘額', 'value' => $plan['remaining'] . ' → ' . YSWooHelper::money( (float) $plan['remaining'] - (float) $plan['amount'] ) ],
-			[ 'label' => '原因', 'value' => $plan['reason'] ],
-			[ 'label' => '退回庫存', 'value' => $plan['restock'] ? '是' : '否' ],
+			[ 'label' => __( '訂單', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 訂單編號 2: ID 3: 狀態 4: 金額 5: 幣別 */ __( '#%1$s（ID %2$s），狀態 %3$s，總額 %4$s %5$s', 'ys-mcp' ), $order->get_order_number(), $order->get_id(), $order->get_status(), YSWooHelper::money( $order->get_total() ), $order->get_currency() ) ],
+			[ 'label' => __( '這次退款金額', 'ys-mcp' ), 'value' => $plan['amount'], 'tone' => 'warning' ],
+			[ 'label' => __( '已退金額', 'ys-mcp' ), 'value' => YSWooHelper::money( $order->get_total_refunded() ) . ' → ' . $after ],
+			[ 'label' => __( '可退餘額', 'ys-mcp' ), 'value' => $plan['remaining'] . ' → ' . YSWooHelper::money( (float) $plan['remaining'] - (float) $plan['amount'] ) ],
+			[ 'label' => __( '原因', 'ys-mcp' ), 'value' => $plan['reason'] ],
+			[ 'label' => __( '退回庫存', 'ys-mcp' ), 'value' => $plan['restock'] ? __( '是', 'ys-mcp' ) : __( '否', 'ys-mcp' ) ],
 		];
 		foreach ( $plan['lines'] as $item_id => $line ) {
 			$item   = $order->get_item( $item_id );
+			$name   = $item instanceof \WC_Order_Item ? $item->get_name() : '';
 			$rows[] = [
-				'label' => '品項 #' . $item_id,
-				'value' => ( $item instanceof \WC_Order_Item ? $item->get_name() : '' ) . '：數量 ' . $line['qty'] . '、金額 ' . $line['refund_total'] . ( [] !== $line['refund_tax'] ? '、稅 ' . implode( '／', $line['refund_tax'] ) : '' ),
+				'label' => sprintf( /* translators: %s: ID */ __( '品項 #%s', 'ys-mcp' ), $item_id ),
+				'value' => [] !== $line['refund_tax'] ? sprintf( /* translators: 1: 品名 2: 數量 3: 金額 4: 稅額 */ __( '%1$s：數量 %2$s、金額 %3$s、稅 %4$s', 'ys-mcp' ), $name, $line['qty'], $line['refund_total'], implode( __( '／', 'ys-mcp' ), $line['refund_tax'] ) ) : sprintf( /* translators: 1: 品名 2: 數量 3: 金額 */ __( '%1$s：數量 %2$s、金額 %3$s', 'ys-mcp' ), $name, $line['qty'], $line['refund_total'] ),
 			];
 		}
-		$warnings = [ '這個工具只在 WooCommerce 記一筆退款，不會退錢給顧客；實際退款要到金流後台處理。' ];
+		$warnings = [ __( '這個工具只在 WooCommerce 記一筆退款，不會退錢給顧客；實際退款要到金流後台處理。', 'ys-mcp' ) ];
 		if ( $full ) {
 			$emails = array_values( array_filter( self::transition_emails( $order->get_status(), 'refunded' ), static fn( array $e ): bool => ! empty( $e['enabled'] ) ) );
 			$titles = array_map( static fn( array $e ): string => (string) $e['title'], $emails );
-			$warnings[] = '退到全額：訂單會改成「已退款」' . ( [] !== $titles ? '，並寄出：' . implode( '、', $titles ) : '' ) . '。';
+			$warnings[] = [] !== $titles ? sprintf( /* translators: %s: 信件清單 */ __( '退到全額：訂單會改成「已退款」，並寄出：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $titles ) ) : __( '退到全額：訂單會改成「已退款」。', 'ys-mcp' );
 		}
 		return [
-			'summary'  => '訂單 #' . $order->get_order_number() . '：記一筆退款 ' . $plan['amount'] . ( $full ? '（全額）' : '' ) . '，不退錢',
+			'summary'  => sprintf( $full ? /* translators: 1: 訂單編號 2: 金額 */ __( '訂單 #%1$s：記一筆退款 %2$s（全額），不退錢', 'ys-mcp' ) : /* translators: 1: 訂單編號 2: 金額 */ __( '訂單 #%1$s：記一筆退款 %2$s，不退錢', 'ys-mcp' ), $order->get_order_number(), $plan['amount'] ),
 			'rows'     => $rows,
 			'warnings' => $warnings,
 		];
@@ -845,7 +846,7 @@ final class YSWooOrderTools {
 			'order' => $order,
 			'from'  => $current,
 			'to'    => $new,
-			'note'  => '' !== trim( $note_raw ) ? '[AI] ' . YSWooHelper::plain_text( $note_raw, self::MAX_NOTE ) : '[AI] 由 YS MCP 變更狀態。',
+			'note'  => '' !== trim( $note_raw ) ? '[AI] ' . YSWooHelper::plain_text( $note_raw, self::MAX_NOTE ) : __( '[AI] 由 YS MCP 變更狀態。', 'ys-mcp' ),
 		];
 	}
 

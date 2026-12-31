@@ -647,25 +647,25 @@ final class YSJetRelationTools {
 			return self::object_label( $ptype, $pair[0] ) . ' → ' . self::object_label( $ctype, $pair[1] );
 		};
 		foreach ( $plan['add'] as $pair ) {
-			$rows[] = YSJetPreview::row( '加入連結', $line( $pair ) );
+			$rows[] = YSJetPreview::row( __( '加入連結', 'ys-mcp' ), $line( $pair ) );
 		}
 		foreach ( $plan['remove'] as $pair ) {
-			$rows[] = YSJetPreview::row( '移除連結', $line( $pair ), 'danger' );
+			$rows[] = YSJetPreview::row( __( '移除連結', 'ys-mcp' ), $line( $pair ), 'danger' );
 		}
 		foreach ( $plan['replaced'] as $pair ) {
-			$rows[] = YSJetPreview::row( '被取代（移除）', $line( $pair ), 'danger' );
+			$rows[] = YSJetPreview::row( __( '被取代（移除）', 'ys-mcp' ), $line( $pair ), 'danger' );
 		}
 		foreach ( $plan['existing'] as $pair ) {
-			$rows[] = YSJetPreview::row( '已經有（不變）', $line( $pair ) );
+			$rows[] = YSJetPreview::row( __( '已經有（不變）', 'ys-mcp' ), $line( $pair ) );
 		}
 		foreach ( $plan['missing'] as $pair ) {
-			$rows[] = YSJetPreview::row( '本來就沒有（不變）', $line( $pair ) );
+			$rows[] = YSJetPreview::row( __( '本來就沒有（不變）', 'ys-mcp' ), $line( $pair ) );
 		}
 		if ( [] !== $plan['remove'] || [] !== $plan['replaced'] ) {
-			$warnings[] = '移除或被取代的連結，它們的關聯 meta 也會一起刪掉，不能復原。';
+			$warnings[] = __( '移除或被取代的連結，它們的關聯 meta 也會一起刪掉，不能復原。', 'ys-mcp' );
 		}
 		return YSJetPreview::build(
-			sprintf( '關聯「%s」（#%d，%s）：加 %d 條、移除 %d 條、取代 %d 條', $plan['name'], (int) $relation->get_id(), (string) $relation->get_args( 'type' ), count( $plan['add'] ), count( $plan['remove'] ), count( $plan['replaced'] ) ),
+			sprintf( /* translators: 1: 關聯名稱 2: 關聯 ID 3: 關聯種類 4: 加幾條 5: 移除幾條 6: 取代幾條 */ __( '關聯「%1$s」（#%2$d，%3$s）：加 %4$d 條、移除 %5$d 條、取代 %6$d 條', 'ys-mcp' ), $plan['name'], (int) $relation->get_id(), (string) $relation->get_args( 'type' ), count( $plan['add'] ), count( $plan['remove'] ), count( $plan['replaced'] ) ),
 			$rows,
 			$warnings
 		);
@@ -679,7 +679,7 @@ final class YSJetRelationTools {
 	 */
 	private static function object_label( string $type, int $id ): string {
 		$item = self::item( $type, $id );
-		return isset( $item['title'] ) ? sprintf( '%s #%d「%s」', $type, $id, YSJetFields::cut( (string) $item['title'], 60 ) ) : sprintf( '%s #%d', $type, $id );
+		return isset( $item['title'] ) ? sprintf( /* translators: 1: 物件類型 2: ID 3: 標題 */ __( '%1$s #%2$d「%3$s」', 'ys-mcp' ), $type, $id, YSJetFields::cut( (string) $item['title'], 60 ) ) : sprintf( '%s #%d', $type, $id );
 	}
 
 	/**
@@ -762,7 +762,7 @@ final class YSJetRelationTools {
 			}
 		}
 		if ( ! $found ) {
-			YSCachePurger::on_site_wide( 'JetEngine 關聯' );
+			YSCachePurger::on_site_wide( __( 'JetEngine 關聯', 'ys-mcp' ) );
 		}
 	}
 

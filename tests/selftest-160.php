@@ -19,6 +19,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', __DIR__ . '/' );
+	require_once __DIR__ . '/fixtures/i18n-stubs.php';
 	class WP_Error { // phpcs:ignore -- 本機沒有 WordPress 時的替身。
 		private string $code;
 		private string $message;
@@ -412,7 +413,7 @@ $t_try(
 		$tpl  = (string) file_get_contents( dirname( __DIR__ ) . '/templates/admin/approvals.php' );
 		$css  = (string) file_get_contents( dirname( __DIR__ ) . '/assets/css/ys-mcp-admin.css' );
 		$row  = (string) strstr( (string) strstr( $tpl, '<td class="ys-mcp-approval-id">' ), '<tr class="ys-mcp-detail-row"', true );
-		$out  = [ '一列七格' => 7 === substr_count( $row, '<td' ) && 7 === preg_match_all( '/<td (?:class="ys-mcp-approval-[a-z]+"|data-label="[^"]+")>/', $row ) ];
+		$out  = [ '一列七格' => 7 === substr_count( $row, '<td' ) && 7 === preg_match_all( '/<td (?:class="ys-mcp-approval-[a-z]+"(?: data-label="[^"]+")?|data-label="[^"]+")>/', $row ) ];
 		foreach ( [ 'id', 'content', 'state', 'act' ] as $cell ) {
 			$out[ $cell ] = false !== strpos( $row, 'class="ys-mcp-approval-' . $cell . '"' ) && false !== strpos( $css, '.ys-mcp-approval-' . $cell . ' {' );
 		}

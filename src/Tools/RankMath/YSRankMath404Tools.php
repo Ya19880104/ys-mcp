@@ -250,34 +250,34 @@ final class YSRankMath404Tools {
 		$plan = self::plan_delete( is_array( $input ) ? $input : [] );
 		if ( is_wp_error( $plan ) ) {
 			return [
-				'summary'  => '刪除 404 紀錄（輸入有誤，執行時會被拒絕）',
+				'summary'  => __( '刪除 404 紀錄（輸入有誤，執行時會被拒絕）', 'ys-mcp' ),
 				'rows'     => [],
 				'warnings' => [ $plan->get_error_message() ],
 			];
 		}
 		if ( $plan['all'] ) {
 			return [
-				'summary'  => '清空 Rank Math 的 404 紀錄（共 ' . $plan['count'] . ' 筆）',
+				'summary'  => sprintf( /* translators: %s: 幾筆 */ __( '清空 Rank Math 的 404 紀錄（共 %s 筆）', 'ys-mcp' ), $plan['count'] ),
 				'rows'     => [
 					[
-						'label' => '404 紀錄',
-						'value' => $plan['count'] . ' 筆 → 0 筆',
+						'label' => __( '404 紀錄', 'ys-mcp' ),
+						'value' => sprintf( /* translators: %s: 幾筆 */ __( '%s 筆 → 0 筆', 'ys-mcp' ), $plan['count'] ),
 						'tone'  => 'danger',
 					],
 				],
-				'warnings' => [ '清空後無法復原；之前記到的網址與次數都會消失（網站與轉址不受影響）。' ],
+				'warnings' => [ __( '清空後無法復原；之前記到的網址與次數都會消失（網站與轉址不受影響）。', 'ys-mcp' ) ],
 			];
 		}
 		$rows = [];
 		foreach ( $plan['rows'] as $row ) {
 			$rows[] = [
-				'label' => '#' . $row['id'] . '（' . $row['hits'] . ' 次）',
+				'label' => sprintf( /* translators: 1: 紀錄編號 2: 次數 */ __( '#%1$s（%2$s 次）', 'ys-mcp' ), $row['id'], $row['hits'] ),
 				'value' => $row['uri'],
 				'tone'  => 'warning',
 			];
 		}
 		return [
-			'summary'  => '刪除 ' . count( $plan['rows'] ) . ' 筆 Rank Math 404 紀錄',
+			'summary'  => sprintf( /* translators: %s: 幾筆 */ __( '刪除 %s 筆 Rank Math 404 紀錄', 'ys-mcp' ), count( $plan['rows'] ) ),
 			'rows'     => $rows,
 			'warnings' => [],
 		];

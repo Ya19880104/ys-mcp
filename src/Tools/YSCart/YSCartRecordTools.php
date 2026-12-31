@@ -12,7 +12,9 @@
 
 namespace YangSheep\MCP\Tools\YSCart;
 
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Approvals\YSApprovalPreview;
+use YangSheep\MCP\I18n\YSI18n;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -41,6 +43,24 @@ final class YSCartRecordTools {
 		'category'        => [ 'label' => '商品分類', 'page' => 'ys-ec-categories', 'form' => 'ys-ec-category-form', 'new' => 'action=new', 'table' => 'ys_ec_categories', 'title' => 'name', 'cols' => 'id, parent_id, name, slug, sort_order, is_active, is_hidden, hide_products, depth', 'link_delete' => 'ys_ec_delete_category_' ],
 		'brand'           => [ 'label' => '品牌', 'page' => 'ys-ec-brands', 'form' => 'ys-ec-brand-form', 'new' => 'action=add', 'table' => 'ys_ec_brands', 'title' => 'name', 'cols' => 'id, name, slug, sort_order, is_active', 'link_delete' => 'ys_ec_brand_delete_', 'id_field' => 'brand_id', 'title_field' => 'brand_name' ],
 	];
+
+	/**
+	 * 種類的名稱，目前畫面的語言（核准單用，1.8.0；要跟 KINDS 的 label 一致）。
+	 *
+	 * @param string $kind 種類。
+	 */
+	private static function kind_name( string $kind ): string {
+		return [
+			'coupon'          => __( '優惠券', 'ys-mcp' ),
+			'discount'        => __( '折扣活動', 'ys-mcp' ),
+			'addon_campaign'  => __( '加價購活動', 'ys-mcp' ),
+			'credit_campaign' => __( '購物金活動', 'ys-mcp' ),
+			'credit_rule'     => __( '購物金事件規則', 'ys-mcp' ),
+			'member_tier'     => __( '會員等級', 'ys-mcp' ),
+			'category'        => __( '商品分類', 'ys-mcp' ),
+			'brand'           => __( '品牌', 'ys-mcp' ),
+		][ $kind ] ?? self::KINDS[ $kind ]['label'];
+	}
 
 	/** 各種類「啟用」欄位名。 */
 	private const ACTIVE_FIELD = [
@@ -171,7 +191,7 @@ final class YSCartRecordTools {
 			return $plan;
 		}
 		$memo = self::memo( $plan['kind'], 0 );
-		return null === $memo ? self::read_first( $plan['kind'], 0 ) : YSCartPromotionCard::create( $plan['kind'], self::KINDS[ $plan['kind'] ]['label'], self::with_schedule_mode( $memo['fields'], $plan['changes'] ), $memo );
+		return null === $memo ? self::read_first( $plan['kind'], 0 ) : YSCartPromotionCard::create( $plan['kind'], self::kind_name( $plan['kind'] ), self::with_schedule_mode( $memo['fields'], $plan['changes'] ), $memo );
 	}
 
 	/**
@@ -286,7 +306,7 @@ final class YSCartRecordTools {
 		}
 		YSCartFormOps::log( "YS MCP 建立{$def['label']} #{$id}", [ 'kind' => $kind, 'fields' => array_keys( $changes ) ] );
 		if ( empty( $def['promotion'] ) ) {
-			YSCartPageCache::site( $def['label'] ); // 優惠一律先建成停用，啟用時才清。
+			YSCartPageCache::site( self::kind_name( $kind ) ); // 優惠一律先建成停用，啟用時才清。
 		}
 		$out = [
 			'kind'    => $kind,
@@ -334,7 +354,7 @@ final class YSCartRecordTools {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
-		$head  = self::KINDS[ $plan['kind'] ]['label'] . ' #' . $plan['id'] . '「' . (string) ( $plan['row'][ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) . '」';
+		$head  = sprintf( /* translators: 1: 種類 2: 編號 3: 名稱 */ __( '%1$s #%2$d「%3$s」', 'ys-mcp' ), self::kind_name( $plan['kind'] ), $plan['id'], (string) ( $plan['row'][ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) );
 		$marks = YSCartRowMarks::wanted( $plan );
 		$state = [] !== $marks ? [ YSApprovalPreview::STATE_KEY => [ 'rows' => $marks ] ] : [];
 		if ( YSCartPromotionMap::has( $plan['kind'] ) ) {
@@ -343,8 +363,8 @@ final class YSCartRecordTools {
 		}
 		$diff = YSCartFormOps::diff_rows( $plan['changes'], $plan['expected'] );
 		return [
-			'summary'  => $head . '：改 ' . ( [] !== $diff['parts'] ? implode( '、', $diff['parts'] ) : '（值都和現在一樣）' ),
-			'rows'     => array_merge( [ [ 'label' => '對象', 'value' => $head . '（' . ( ! empty( $plan['row']['is_active'] ) ? '啟用中' : '停用中' ) . '）' ] ], $diff['rows'] ),
+			'summary'  => [] !== $diff['parts'] ? sprintf( /* translators: 1: 哪一筆 2: 改哪幾個欄位 */ __( '%1$s：改 %2$s', 'ys-mcp' ), $head, implode( __( '、', 'ys-mcp' ), $diff['parts'] ) ) : sprintf( /* translators: %s: 哪一筆 */ __( '%s：改 （值都和現在一樣）', 'ys-mcp' ), $head ),
+			'rows'     => array_merge( [ [ 'label' => __( '對象', 'ys-mcp' ), 'value' => sprintf( ! empty( $plan['row']['is_active'] ) ? /* translators: %s: 哪一筆 */ __( '%s（啟用中）', 'ys-mcp' ) : /* translators: %s: 哪一筆 */ __( '%s（停用中）', 'ys-mcp' ), $head ) ] ], $diff['rows'] ),
 			'warnings' => [],
 		] + $state;
 	}
@@ -405,7 +425,7 @@ final class YSCartRecordTools {
 			return $done;
 		}
 		YSCartFormOps::log( "YS MCP 修改{$def['label']} #{$plan['id']}", [ 'kind' => $kind, 'fields' => array_values( array_diff( array_map( 'strval', array_keys( $plan['changes'] ) ), $done['kept'] ) ) ] );
-		YSCartPageCache::site( $def['label'] );
+		YSCartPageCache::site( self::kind_name( $kind ) );
 		$out = [
 			'kind'     => $kind,
 			'id'       => $plan['id'],
@@ -452,6 +472,8 @@ final class YSCartRecordTools {
 		$starts = [];
 		$seen   = [];
 		$turns  = [];
+		$what   = self::kind_name( $kind );
+		$word   = static fn( bool $on ): string => $on ? YSAdminUi::pick( __( '啟用|狀態', 'ys-mcp' ) ) : YSAdminUi::pick( __( '停用|狀態', 'ys-mcp' ) );
 		foreach ( $plan['rows'] as $id => $row ) {
 			$full = self::full( $kind, $id );
 			if ( is_wp_error( $full ) ) {
@@ -463,8 +485,8 @@ final class YSCartRecordTools {
 			$turns[ $id ]  = $detail['turns'];
 			$cards[ $id ]  = [
 				[
-					'label' => $def['label'] . ' #' . $id,
-					'value' => '「' . (string) ( $row[ $def['title'] ] ?? '' ) . '」' . ( ! empty( $row['is_active'] ) ? '啟用' : '停用' ) . ' → ' . ( $to ? '啟用' : '停用' ),
+					'label' => $what . ' #' . $id,
+					'value' => sprintf( /* translators: 1: 名稱 2: 現在的狀態 3: 之後的狀態 */ __( '「%1$s」%2$s → %3$s', 'ys-mcp' ), (string) ( $row[ $def['title'] ] ?? '' ), $word( ! empty( $row['is_active'] ) ), $word( $to ) ),
 					'tone'  => 'warning',
 				],
 			];
@@ -472,12 +494,13 @@ final class YSCartRecordTools {
 				$cards[ $id ][] = [ 'label' => '　' . $line['label'] ] + $line;
 			}
 			foreach ( $detail['danger'] as $text ) {
-				$danger[] = '#' . $id . '：' . $text;
+				$danger[] = '#' . $id . YSI18n::colon() . $text;
 			}
 		}
 		$state = array_filter( [ 'active' => $to ? $seen : [], 'turns' => array_filter( $turns ) ] ); // 送出前要再比一次：啟用的比內容（YSCartPromotionSame），存檔會跟著變的都比（YSCartPromotionSeen::turned()）。
+		$text  = sprintf( $to ? /* translators: 1: 幾筆 2: 種類 */ __( '啟用 %1$d 筆%2$s', 'ys-mcp' ) : /* translators: 1: 幾筆 2: 種類 */ __( '停用 %1$d 筆%2$s', 'ys-mcp' ), count( $plan['rows'] ), $what );
 		return [
-			'summary'  => ( $to ? '啟用 ' : '停用 ' ) . count( $plan['rows'] ) . ' 筆' . $def['label'] . ( [] !== $danger ? '（有 ' . count( $danger ) . ' 項高風險，請逐條確認）' : '' ),
+			'summary'  => [] !== $danger ? sprintf( /* translators: 1: 啟用幾筆 2: 幾項 */ __( '%1$s（有 %2$d 項高風險，請逐條確認）', 'ys-mcp' ), $text, count( $danger ) ) : $text,
 			'rows'     => YSCartPromotionActive::pack( $cards ),
 			'warnings' => $to ? array_merge( $danger, YSCartPromotionActive::notes( $starts ) ) : [],
 		] + ( [] === $state ? [] : [ YSApprovalPreview::STATE_KEY => $state ] );
@@ -572,7 +595,7 @@ final class YSCartRecordTools {
 			}
 		}
 		if ( [] !== $moved ) {
-			YSCartPageCache::site( $def['label'] ); // 1.4.8：只改好一部分就出錯的也要清。
+			YSCartPageCache::site( self::kind_name( $kind ) ); // 1.4.8：只改好一部分就出錯的也要清。
 		}
 		$state = $to ? '啟用' : '停用';
 		$tally = self::tally(
@@ -614,24 +637,25 @@ final class YSCartRecordTools {
 			return $plan;
 		}
 		$rows = [];
+		$what = self::kind_name( $plan['kind'] );
 		foreach ( $plan['rows'] as $id => $row ) {
 			$rows[] = [
-				'label' => self::KINDS[ $plan['kind'] ]['label'] . ' #' . $id,
-				'value' => '「' . (string) ( $row[ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) . '」（' . ( ! empty( $row['is_active'] ) ? '啟用中' : '停用' ) . '）→ 刪除',
+				'label' => $what . ' #' . $id,
+				'value' => sprintf( ! empty( $row['is_active'] ) ? /* translators: %s: 名稱 */ __( '「%s」（啟用中）→ 刪除', 'ys-mcp' ) : /* translators: %s: 名稱 */ __( '「%s」（停用）→ 刪除', 'ys-mcp' ), (string) ( $row[ self::KINDS[ $plan['kind'] ]['title'] ] ?? '' ) ),
 				'tone'  => 'danger',
 			];
 		}
 		if ( 'brand' === $plan['kind'] ) {
-			$warn = [ 'YS CART 的品牌刪除是停用保留：品牌改成停用，資料列留著。' ];
+			$warn = [ __( 'YS CART 的品牌刪除是停用保留：品牌改成停用，資料列留著。', 'ys-mcp' ) ];
 		} elseif ( 'category' === $plan['kind'] ) {
-			$warn = [ 'YS CART 的分類刪除是停用保留：分類改成停用，商品移出這個分類（商品不刪），子分類改掛到上一層。' ];
+			$warn = [ __( 'YS CART 的分類刪除是停用保留：分類改成停用，商品移出這個分類（商品不刪），子分類改掛到上一層。', 'ys-mcp' ) ];
 		} elseif ( in_array( $plan['kind'], [ 'coupon', 'discount' ], true ) ) {
-			$warn = [ '有使用紀錄的 YS CART 會改成停用、不刪除（保留訂單上的紀錄）。' ];
+			$warn = [ __( '有使用紀錄的 YS CART 會改成停用、不刪除（保留訂單上的紀錄）。', 'ys-mcp' ) ];
 		} else {
-			$warn = [ '刪除後不能復原。' ];
+			$warn = [ __( '刪除後不能復原。', 'ys-mcp' ) ];
 		}
 		return [
-			'summary'  => '刪除 ' . count( $plan['rows'] ) . ' 筆' . self::KINDS[ $plan['kind'] ]['label'],
+			'summary'  => sprintf( /* translators: 1: 幾筆 2: 種類 */ __( '刪除 %1$d 筆%2$s', 'ys-mcp' ), count( $plan['rows'] ), $what ),
 			'rows'     => $rows,
 			'warnings' => $warn,
 		];
@@ -710,7 +734,7 @@ final class YSCartRecordTools {
 			}
 		}
 		if ( [] !== $moved ) {
-			YSCartPageCache::site( $def['label'] ); // 1.4.8：只刪掉一部分就出錯的也要清。
+			YSCartPageCache::site( self::kind_name( $kind ) ); // 1.4.8：只刪掉一部分就出錯的也要清。
 		}
 		$tally = self::tally(
 			[

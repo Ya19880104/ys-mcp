@@ -189,7 +189,7 @@ final class YSRankMathImport {
 			return [ 'errors' => [], 'warnings' => [] ];
 		}
 		if ( ! self::active() ) {
-			return [ 'errors' => [], 'warnings' => [ 'rank_math_inactive：這個網站沒有啟用 Rank Math，rank_math 欄位不會寫入。' ] ];
+			return [ 'errors' => [], 'warnings' => [ __( 'rank_math_inactive：這個網站沒有啟用 Rank Math，rank_math 欄位不會寫入。', 'ys-mcp' ) ] ];
 		}
 		if ( ! is_post_type_viewable( $post_type ) ) {
 			$errors[] = 'rank_math：' . $post_type . ' 前台不公開，沒有 SEO 設定可改。';
@@ -220,7 +220,7 @@ final class YSRankMathImport {
 			if ( is_wp_error( $robots ) ) {
 				$errors[] = 'rank_math.robots：' . $robots->get_error_message();
 			} elseif ( in_array( 'noindex', $robots, true ) ) {
-				$warnings[] = 'noindex：rank_math.robots 有 noindex，這篇會從搜尋引擎消失。';
+				$warnings[] = __( 'noindex：rank_math.robots 有 noindex，這篇會從搜尋引擎消失。', 'ys-mcp' );
 			}
 		}
 		if ( isset( $rm['canonical_url'] ) ) {

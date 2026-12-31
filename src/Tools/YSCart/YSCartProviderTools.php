@@ -230,31 +230,35 @@ final class YSCartProviderTools {
 	 * @return string[]
 	 */
 	public static function open_warnings( array $p ): array {
-		$name = '「' . $p['name'] . '」';
+		$name = $p['name'];
 		$pay  = (array) ( $p['methods']['payment'] ?? [] );
 		$ship = (array) ( $p['methods']['shipping'] ?? [] );
 		if ( 'quickbuy' === $p['id'] ) {
-			return [ "打開{$name}不會改變結帳頁；倉儲拋單要不要做，看它自己設定頁的開關。" ];
+			return [ sprintf( /* translators: %s: 供應商 */ __( '打開「%s」不會改變結帳頁；倉儲拋單要不要做，看它自己設定頁的開關。', 'ys-mcp' ), $name ) ];
 		}
 		if ( 'pickup' === $p['id'] ) {
-			return [ "打開{$name}後，結帳頁會多出門市自取；取貨地點與時段要先在物流設置的「門市自取」設定好。" ];
+			return [ sprintf( /* translators: %s: 供應商 */ __( '打開「%s」後，結帳頁會多出門市自取；取貨地點與時段要先在物流設置的「門市自取」設定好。', 'ys-mcp' ), $name ) ];
 		}
 		if ( [] === $pay && [] === $ship ) {
 			return isset( $p['methods']['invoice'] )
-				? [ "打開{$name}後，就能選它開立電子發票；要由它開，還要填好它的金鑰，並在電子發票設定選它。" ]
-				: [ "打開{$name}後，後台會多出它的設定頁。" ];
+				? [ sprintf( /* translators: %s: 供應商 */ __( '打開「%s」後，就能選它開立電子發票；要由它開，還要填好它的金鑰，並在電子發票設定選它。', 'ys-mcp' ), $name ) ]
+				: [ sprintf( /* translators: %s: 供應商 */ __( '打開「%s」後，後台會多出它的設定頁。', 'ys-mcp' ), $name ) ];
 		}
-		$what = [];
-		if ( [] !== $pay ) {
-			$what[] = '付款方式（' . self::names( $pay ) . '）';
+		if ( [] === $ship ) {
+			return [
+				sprintf( /* translators: 1: 供應商 2: 付款方式 */ __( '打開「%1$s」後，它的付款方式（%2$s）會出現在結帳頁；金鑰還沒填好的不會出現。以前開過的，照關閉前的樣子恢復。', 'ys-mcp' ), $name, self::names( $pay ) ),
+				sprintf( /* translators: %s: 供應商 */ __( '沒有和「%s」簽約的方式，打開後請到金流設置關掉，以免顧客選了卻用不了。', 'ys-mcp' ), $name ),
+			];
 		}
-		if ( [] !== $ship ) {
-			$what[] = '運送方式（' . self::names( $ship ) . '）';
+		if ( [] === $pay ) {
+			return [
+				sprintf( /* translators: 1: 供應商 2: 運送方式 */ __( '打開「%1$s」後，它的運送方式（%2$s）會出現在結帳頁；金鑰還沒填好的不會出現。以前開過的，照關閉前的樣子恢復。', 'ys-mcp' ), $name, self::names( $ship ) ),
+				sprintf( /* translators: %s: 供應商 */ __( '沒有和「%s」簽約的方式，打開後請到物流設置關掉，以免顧客選了卻用不了。', 'ys-mcp' ), $name ),
+			];
 		}
-		$where = [] === $ship ? '金流設置' : ( [] === $pay ? '物流設置' : '金流設置、物流設置' );
 		return [
-			"打開{$name}後，它的" . implode( '和', $what ) . '會出現在結帳頁；金鑰還沒填好的不會出現。以前開過的，照關閉前的樣子恢復。',
-			"沒有和{$name}簽約的方式，打開後請到{$where}關掉，以免顧客選了卻用不了。",
+			sprintf( /* translators: 1: 供應商 2: 付款方式 3: 運送方式 */ __( '打開「%1$s」後，它的付款方式（%2$s）和運送方式（%3$s）會出現在結帳頁；金鑰還沒填好的不會出現。以前開過的，照關閉前的樣子恢復。', 'ys-mcp' ), $name, self::names( $pay ), self::names( $ship ) ),
+			sprintf( /* translators: %s: 供應商 */ __( '沒有和「%s」簽約的方式，打開後請到金流設置、物流設置關掉，以免顧客選了卻用不了。', 'ys-mcp' ), $name ),
 		];
 	}
 
@@ -266,44 +270,48 @@ final class YSCartProviderTools {
 	 * @return string[]
 	 */
 	public static function close_warnings( array $p, array $usage ): array {
-		$name = '「' . $p['name'] . '」';
+		$name = $p['name'];
 		if ( 'quickbuy' === $p['id'] ) {
-			return [ "關閉{$name}不會停止倉儲拋單；要停請到它自己的設定頁關閉。" ];
+			return [ sprintf( /* translators: %s: 供應商 */ __( '關閉「%s」不會停止倉儲拋單；要停請到它自己的設定頁關閉。', 'ys-mcp' ), $name ) ];
 		}
 		if ( 'pickup' === $p['id'] ) {
-			return [ "關閉{$name}後，結帳頁不再出現門市自取和自取現場付款；已經成立的自取訂單照常處理。" ];
+			return [ sprintf( /* translators: %s: 供應商 */ __( '關閉「%s」後，結帳頁不再出現門市自取和自取現場付款；已經成立的自取訂單照常處理。', 'ys-mcp' ), $name ) ];
 		}
 		$pay  = isset( $p['methods']['payment'] );
 		$ship = isset( $p['methods']['shipping'] );
 		if ( ! $pay && ! $ship ) {
 			if ( ! isset( $p['methods']['invoice'] ) ) {
-				return [ "關閉{$name}後，已經填好的設定會保留。" ];
+				return [ sprintf( /* translators: %s: 供應商 */ __( '關閉「%s」後，已經填好的設定會保留。', 'ys-mcp' ), $name ) ];
 			}
-			$out = [ "關閉{$name}後，不會再用它開立發票；已經開立的發票要作廢時，要先打開。" ];
+			$out = [ sprintf( /* translators: %s: 供應商 */ __( '關閉「%s」後，不會再用它開立發票；已經開立的發票要作廢時，要先打開。', 'ys-mcp' ), $name ) ];
 			if ( ! empty( $usage['issuing'] ) ) {
-				array_unshift( $out, "現在的電子發票就是由{$name}開立，關閉後新訂單不會開發票。" );
+				array_unshift( $out, sprintf( /* translators: %s: 供應商 */ __( '現在的電子發票就是由「%s」開立，關閉後新訂單不會開發票。', 'ys-mcp' ), $name ) );
 			}
 			return $out;
 		}
 		$out = [];
 		if ( $pay && $ship ) {
-			$out[] = "關閉{$name}後，結帳頁不再出現這家的付款和運送方式，也不能再建立新的物流單。";
+			$out[] = sprintf( /* translators: %s: 供應商 */ __( '關閉「%s」後，結帳頁不再出現這家的付款和運送方式，也不能再建立新的物流單。', 'ys-mcp' ), $name );
+		} elseif ( $pay ) {
+			$out[] = sprintf( /* translators: %s: 供應商 */ __( '關閉「%s」後，結帳頁不再出現這家的付款方式。', 'ys-mcp' ), $name );
 		} else {
-			$out[] = "關閉{$name}後，結帳頁不再出現這家的" . ( $pay ? '付款方式。' : '運送方式，也不能再建立新的物流單。' );
+			$out[] = sprintf( /* translators: %s: 供應商 */ __( '關閉「%s」後，結帳頁不再出現這家的運送方式，也不能再建立新的物流單。', 'ys-mcp' ), $name );
 		}
 		if ( $pay ) {
-			$out[] = '還沒付款的舊訂單不能再用它付款' . ( $usage['paid'] ? '；已經付款的訂單，退款要到金流後台處理。' : '。' );
+			$out[] = $usage['paid'] ? __( '還沒付款的舊訂單不能再用它付款；已經付款的訂單，退款要到金流後台處理。', 'ys-mcp' ) : __( '還沒付款的舊訂單不能再用它付款。', 'ys-mcp' );
 		}
 		if ( $ship ) {
-			$out[] = '已經建立的物流單，不能再從 YS CART 列印、查詢或取消。';
+			$out[] = __( '已經建立的物流單，不能再從 YS CART 列印、查詢或取消。', 'ys-mcp' );
 		}
 		$stops = in_array( $p['id'], self::UNREGISTERED_WHEN_CLOSED, true );
 		if ( $pay && null === $usage['charging'] ) {
-			$out[] = $usage['known']
-				? '資料庫沒有回覆，讀不到有幾筆訂閱用它自動扣款，核准前請先看訂閱清單。'
-				: '如果有訂閱用它自動扣款，' . ( $stops ? '關閉後會停止扣款，' : '' ) . '核准前請先看訂閱清單。';
+			if ( $usage['known'] ) {
+				$out[] = __( '資料庫沒有回覆，讀不到有幾筆訂閱用它自動扣款，核准前請先看訂閱清單。', 'ys-mcp' );
+			} else {
+				$out[] = $stops ? __( '如果有訂閱用它自動扣款，關閉後會停止扣款，核准前請先看訂閱清單。', 'ys-mcp' ) : __( '如果有訂閱用它自動扣款，核准前請先看訂閱清單。', 'ys-mcp' );
+			}
 		} elseif ( $pay && $usage['charging'] > 0 ) {
-			$out[] = '目前有 ' . $usage['charging'] . ' 筆訂閱用它自動扣款' . ( $stops ? '，關閉後會停止扣款。' : '。' );
+			$out[] = sprintf( $stops ? /* translators: %d: 幾筆 */ __( '目前有 %d 筆訂閱用它自動扣款，關閉後會停止扣款。', 'ys-mcp' ) : /* translators: %d: 幾筆 */ __( '目前有 %d 筆訂閱用它自動扣款。', 'ys-mcp' ), $usage['charging'] );
 		}
 		return $out;
 	}
@@ -332,11 +340,11 @@ final class YSCartProviderTools {
 			$stops = in_array( (string) $id, self::STOPS_ALONE, true );
 			$many  = is_array( $counts ) ? (int) ( $counts[ $id ] ?? 0 ) : null;
 			if ( null === $many && $known ) {
-				$out[] = "資料庫沒有回覆，讀不到有幾筆訂閱用「{$name}」自動扣款，核准前請先看訂閱清單。";
+				$out[] = sprintf( /* translators: %s: 付款方式 */ __( '資料庫沒有回覆，讀不到有幾筆訂閱用「%s」自動扣款，核准前請先看訂閱清單。', 'ys-mcp' ), $name );
 			} elseif ( null === $many && $stops ) {
-				$out[] = "如果有訂閱用「{$name}」自動扣款，關閉後會停止扣款，核准前請先看訂閱清單。";
+				$out[] = sprintf( /* translators: %s: 付款方式 */ __( '如果有訂閱用「%s」自動扣款，關閉後會停止扣款，核准前請先看訂閱清單。', 'ys-mcp' ), $name );
 			} elseif ( $many > 0 ) {
-				$out[] = "目前有 {$many} 筆訂閱用「{$name}」自動扣款" . ( $stops ? '，關閉後會停止扣款。' : '。' );
+				$out[] = sprintf( $stops ? /* translators: 1: 幾筆 2: 付款方式 */ __( '目前有 %1$d 筆訂閱用「%2$s」自動扣款，關閉後會停止扣款。', 'ys-mcp' ) : /* translators: 1: 幾筆 2: 付款方式 */ __( '目前有 %1$d 筆訂閱用「%2$s」自動扣款。', 'ys-mcp' ), $many, $name );
 			}
 		}
 		return $out;
@@ -385,7 +393,8 @@ final class YSCartProviderTools {
 	 * @param string[] $labels 名稱。
 	 */
 	private static function names( array $labels ): string {
-		return implode( '、', array_slice( $labels, 0, 8 ) ) . ( count( $labels ) > 8 ? ' 等 ' . count( $labels ) . ' 種' : '' );
+		$list = implode( __( '、', 'ys-mcp' ), array_slice( $labels, 0, 8 ) );
+		return count( $labels ) > 8 ? sprintf( /* translators: 1: 前幾種 2: 總共幾種 */ __( '%1$s 等 %2$d 種', 'ys-mcp' ), $list, count( $labels ) ) : $list;
 	}
 
 	/**

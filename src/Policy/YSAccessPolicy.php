@@ -99,7 +99,7 @@ final class YSAccessPolicy {
 		$ids = \YangSheep\MCP\Agents\YSAgentRepository::ids_for_user( $user_id );
 		foreach ( $ids as $agent_id ) {
 			\YangSheep\MCP\OAuth\YSTokenRepository::revoke_for_agent( $agent_id );
-			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $agent_id, '存取政策已收回' );
+			\YangSheep\MCP\Approvals\YSApprovalRepository::close_for_agent( $agent_id, __( '存取政策已收回', 'ys-mcp' ) );
 		}
 		return count( $ids );
 	}

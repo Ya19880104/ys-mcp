@@ -60,6 +60,20 @@ final class YSUpdraftJobs {
 		self::STATE_FAILED  => '失敗',
 	];
 
+	/**
+	 * 狀態的顯示名稱（1.8.0，跟著目前語言；鍵同 STATE_LABELS）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function state_labels(): array {
+		return [
+			self::STATE_QUEUED  => __( '排隊中（等網站排程開始）', 'ys-mcp' ),
+			self::STATE_RUNNING => __( '備份中', 'ys-mcp' ),
+			self::STATE_DONE    => __( '資料庫備份完成', 'ys-mcp' ),
+			self::STATE_FAILED  => __( '失敗', 'ys-mcp' ),
+		];
+	}
+
 	/** @var string 這個行程正在跑的工作（shutdown 時收尾用）。 */
 	private static string $running = '';
 
@@ -74,7 +88,7 @@ final class YSUpdraftJobs {
 	 */
 	public static function dispatch( array $args = [] ) {
 		if ( ! YSUpdraftEnv::active() ) {
-			return new \WP_Error( 'ys_mcp_updraft_inactive', 'UpdraftPlus 沒有啟用，無法備份。' );
+			return new \WP_Error( 'ys_mcp_updraft_inactive', __( 'UpdraftPlus 沒有啟用，無法備份。', 'ys-mcp' ) );
 		}
 		$nonce = YSUpdraftEnv::new_nonce();
 		$id    = YSUpdraftEnv::public_id( $nonce );
@@ -95,12 +109,12 @@ final class YSUpdraftJobs {
 			'error'       => '',
 		];
 		if ( ! self::save( $rec ) ) {
-			return new \WP_Error( 'ys_mcp_updraft_store_failed', '工作紀錄寫不進資料表，沒有開始備份。' );
+			return new \WP_Error( 'ys_mcp_updraft_store_failed', __( '工作紀錄寫不進資料表，沒有開始備份。', 'ys-mcp' ) );
 		}
 		$scheduled = wp_schedule_single_event( $now, self::CRON_HOOK, [ $id ], true );
 		if ( is_wp_error( $scheduled ) || false === $scheduled ) {
 			$rec['state'] = self::STATE_FAILED;
-			$rec['error'] = '排不進網站排程（WP-Cron），沒有開始備份。';
+			$rec['error'] = __( '排不進網站排程（WP-Cron），沒有開始備份。', 'ys-mcp' );
 			self::save( $rec );
 			return new \WP_Error( 'ys_mcp_updraft_schedule_failed', $rec['error'] );
 		}
@@ -127,7 +141,7 @@ final class YSUpdraftJobs {
 			return '';
 		}
 		$minutes = max( 1, (int) floor( $grace / MINUTE_IN_SECONDS ) );
-		return '網站關掉了 WP-Cron（DISABLE_WP_CRON），執行前備份要等主機的系統排程叫 wp-cron.php 才會開始。系統排程的間隔要短於 ' . $minutes . ' 分鐘（排隊的寬限時間，等於備份逾時、至少 5 分鐘）；超過這段時間還沒開始，備份會算失敗、不執行。';
+		return sprintf( /* translators: %s: 分鐘數 */ __( '網站關掉了 WP-Cron（DISABLE_WP_CRON），執行前備份要等主機的系統排程叫 wp-cron.php 才會開始。系統排程的間隔要短於 %s 分鐘（排隊的寬限時間，等於備份逾時、至少 5 分鐘）；超過這段時間還沒開始，備份會算失敗、不執行。', 'ys-mcp' ), $minutes );
 	}
 
 	/** 沒有關掉 WP-Cron 時叫一次 spawn_cron()（非阻塞的 loopback），讓排程馬上跑。 */
@@ -164,11 +178,11 @@ final class YSUpdraftJobs {
 		}
 		wp_clear_scheduled_hook( self::CRON_HOOK, [ $id ] );
 		if ( ! YSUpdraftEnv::active() ) {
-			self::finish( $rec, self::STATE_FAILED, 'UpdraftPlus 沒有啟用，沒有備份。' );
+			self::finish( $rec, self::STATE_FAILED, __( 'UpdraftPlus 沒有啟用，沒有備份。', 'ys-mcp' ) );
 			return;
 		}
 		if ( ! YSUpdraftEnv::dir_writable() ) {
-			self::finish( $rec, self::STATE_FAILED, 'UpdraftPlus 的備份目錄不能寫入（權限不足或磁碟已滿），沒有備份。請檢查 UpdraftPlus 設定的備份目錄（預設 wp-content/updraft）。' );
+			self::finish( $rec, self::STATE_FAILED, __( 'UpdraftPlus 的備份目錄不能寫入（權限不足或磁碟已滿），沒有備份。請檢查 UpdraftPlus 設定的備份目錄（預設 wp-content/updraft）。', 'ys-mcp' ) );
 			return;
 		}
 		$up              = YSUpdraftEnv::plugin();
@@ -199,7 +213,7 @@ final class YSUpdraftJobs {
 			$error = YSUpdraftEnv::last_error( (string) $rec['nonce'] );
 		}
 		if ( false === $ret ) {
-			self::finish( $rec, self::STATE_FAILED, '' !== $error ? 'UpdraftPlus 沒有完成備份：' . $error : 'UpdraftPlus 沒有開始備份（可能有另一個資料庫備份正在跑，或主機限制了備份次數）。請看 UpdraftPlus 的備份紀錄。' );
+			self::finish( $rec, self::STATE_FAILED, '' !== $error ? sprintf( /* translators: %s: 原因 */ __( 'UpdraftPlus 沒有完成備份：%s', 'ys-mcp' ), $error ) : __( 'UpdraftPlus 沒有開始備份（可能有另一個資料庫備份正在跑，或主機限制了備份次數）。請看 UpdraftPlus 的備份紀錄。', 'ys-mcp' ) );
 			return;
 		}
 		self::settle( $rec, $error );
@@ -236,7 +250,7 @@ final class YSUpdraftJobs {
 		if ( [] !== $job && 'finished' !== ( $job['jobstatus'] ?? '' ) && self::resume_scheduled( $nonce ) ) {
 			return; // UpdraftPlus 排了續跑：維持執行中，查進度時再看。
 		}
-		self::finish( $rec, self::STATE_FAILED, '' !== $error ? 'UpdraftPlus 沒有產生資料庫備份：' . $error : 'UpdraftPlus 的工作結束了，但沒有產生資料庫備份。請看 UpdraftPlus 的備份紀錄。' );
+		self::finish( $rec, self::STATE_FAILED, '' !== $error ? sprintf( /* translators: %s: 原因 */ __( 'UpdraftPlus 沒有產生資料庫備份：%s', 'ys-mcp' ), $error ) : __( 'UpdraftPlus 的工作結束了，但沒有產生資料庫備份。請看 UpdraftPlus 的備份紀錄。', 'ys-mcp' ) );
 	}
 
 	/**
@@ -257,8 +271,8 @@ final class YSUpdraftJobs {
 			wp_clear_scheduled_hook( self::CRON_HOOK, [ $id ] );
 			$minutes = (int) floor( $grace / MINUTE_IN_SECONDS );
 			$why     = defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON
-				? '網站關掉了 WP-Cron（DISABLE_WP_CRON），而主機的系統排程 ' . $minutes . ' 分鐘內沒有叫 wp-cron.php，備份沒有開始。'
-				: '網站排程（WP-Cron）' . $minutes . ' 分鐘內沒有執行，備份沒有開始。可能是網站沒有流量、loopback 請求被擋，或排程塞住了。';
+				? sprintf( /* translators: %s: 分鐘數 */ __( '網站關掉了 WP-Cron（DISABLE_WP_CRON），而主機的系統排程 %s 分鐘內沒有叫 wp-cron.php，備份沒有開始。', 'ys-mcp' ), $minutes )
+				: sprintf( /* translators: %s: 分鐘數 */ __( '網站排程（WP-Cron）%s 分鐘內沒有執行，備份沒有開始。可能是網站沒有流量、loopback 請求被擋，或排程塞住了。', 'ys-mcp' ), $minutes );
 			return self::finish( $rec, self::STATE_FAILED, $why );
 		}
 		if ( self::STATE_RUNNING !== $rec['state'] ) {
@@ -274,14 +288,14 @@ final class YSUpdraftJobs {
 			return self::finish( $rec, self::STATE_DONE, '' );
 		}
 		if ( ! YSUpdraftEnv::active() ) {
-			return self::finish( $rec, self::STATE_FAILED, 'UpdraftPlus 在資料庫備份完成之前被停用，備份沒有完成。重新啟用 UpdraftPlus 後按「重試備份」，或到 MCP 系統設定關掉執行前備份。' );
+			return self::finish( $rec, self::STATE_FAILED, __( 'UpdraftPlus 在資料庫備份完成之前被停用，備份沒有完成。重新啟用 UpdraftPlus 後按「重試備份」，或到 MCP 系統設定關掉執行前備份。', 'ys-mcp' ) );
 		}
 		$timeout = 60 * (int) YSSettings::get( 'updraft_backup_timeout_minutes' );
 		if ( $now - (int) $rec['started_at'] > $timeout ) {
-			return self::finish( $rec, self::STATE_FAILED, '備份超過 ' . (int) ( $timeout / 60 ) . ' 分鐘還沒完成，視為逾時（UpdraftPlus 可能還在背景繼續跑；完成後重試會引用那一次）。' );
+			return self::finish( $rec, self::STATE_FAILED, sprintf( /* translators: %s: 分鐘數 */ __( '備份超過 %s 分鐘還沒完成，視為逾時（UpdraftPlus 可能還在背景繼續跑；完成後重試會引用那一次）。', 'ys-mcp' ), (int) ( $timeout / 60 ) ) );
 		}
 		if ( [] === $job && null === $entry && $now - (int) $rec['started_at'] > 120 && self::$running !== $id ) {
-			return self::finish( $rec, self::STATE_FAILED, 'UpdraftPlus 的工作已經不在了，也沒有產生資料庫備份（可能被中斷）。請看 UpdraftPlus 的備份紀錄。' );
+			return self::finish( $rec, self::STATE_FAILED, __( 'UpdraftPlus 的工作已經不在了，也沒有產生資料庫備份（可能被中斷）。請看 UpdraftPlus 的備份紀錄。', 'ys-mcp' ) );
 		}
 		return $rec;
 	}
@@ -422,7 +436,7 @@ final class YSUpdraftJobs {
 		$out     = [
 			'job_id'      => (string) $rec['id'],
 			'state'       => $state,
-			'state_label' => self::STATE_LABELS[ $state ] ?? $state,
+			'state_label' => self::state_labels()[ $state ] ?? $state,
 			'database'    => self::STATE_DONE === $state,
 			'created_at'  => self::local( (int) $rec['created_at'] ),
 			'started_at'  => $started > 0 ? self::local( $started ) : '',

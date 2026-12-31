@@ -22,6 +22,7 @@
 namespace YangSheep\MCP\Tools\YSCart;
 
 use YangSheep\Ecommerce\Models\YSProduct;
+use YangSheep\MCP\Admin\YSAdminUi;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -47,39 +48,6 @@ final class YSCartImportPlanner {
 
 	/** 頁籤裡交給頁籤計畫的鍵。 */
 	private const TAB_KEYS = [ 'custom', 'globals', 'description_active' ];
-
-	/** 預覽用的欄位名稱。 */
-	private const LABELS = [
-		'title'               => '名稱',
-		'slug'                => '網址代稱',
-		'description'         => '描述',
-		'short_description'   => '短描述',
-		'sku'                 => 'SKU',
-		'seo_title'           => 'SEO 標題',
-		'seo_description'     => 'SEO 描述',
-		'og_title'            => '分享標題',
-		'og_description'      => '分享描述',
-		'og_image_url'        => '分享圖片',
-		'is_featured'         => '精選',
-		'sort_order'          => '排序',
-		'low_stock_threshold' => '低庫存門檻',
-		'weight'              => '重量',
-		'length'              => '長',
-		'width'               => '寬',
-		'height'              => '高',
-		'is_virtual'          => '虛擬商品',
-		'no_coupon'           => '不能用優惠券',
-		'no_discount'         => '不參加折扣',
-		'no_credit'           => '不能用購物金',
-		'category_ids[]'      => '分類',
-		'robots_directives[]' => '搜尋引擎指令',
-		'price'               => '原價',
-		'sale_price'          => '特價',
-		'sale_price_from'     => '特價開始',
-		'sale_price_to'       => '特價結束',
-		'stock_qty'           => '庫存',
-		'type'                => '類型',
-	];
 
 	/**
 	 * 整批的計畫。
@@ -181,12 +149,14 @@ final class YSCartImportPlanner {
 			'steps'         => [],
 			'changes'       => [],
 			'errors'        => [],
+			'reasons'       => [], // 1.8.0：同 errors，不帶「第 N 列：」（YSCartImportFilePlan::check() 用）。
 			'notes'         => [],
 			'approve'       => [],
 			'escalate'      => [],
 		];
 		$err  = static function ( string $message ) use ( &$plan, $index ): void {
-			$plan['errors'][] = "第 {$index} 列：{$message}";
+			$plan['reasons'][] = $message;
+			$plan['errors'][]  = "第 {$index} 列：{$message}"; // 只給 AI；要不帶「第 N 列：」的用 reasons。
 		};
 
 		// 對到既有商品。
@@ -195,44 +165,44 @@ final class YSCartImportPlanner {
 			$id = (int) ( $row['product_id'] ?? 0 );
 			if ( $id > 0 ) {
 				if ( isset( $seen['id'][ $id ] ) ) {
-					$err( "商品 #{$id} 和第 {$seen['id'][ $id ]} 列重複（同一件商品一次只能有一列）。" );
+					$err( sprintf( /* translators: 1: 商品 ID 2: 第幾列 */ __( '商品 #%1$s 和第 %2$s 列重複（同一件商品一次只能有一列）。', 'ys-mcp' ), $id, $seen['id'][ $id ] ) );
 					return $plan;
 				}
 				$seen['id'][ $id ] = $index;
 				$product           = YSCartProductTools::fresh_product( $id );
 				if ( ! $product || 'trash' === (string) ( $product->status ?? '' ) ) {
-					$err( "找不到商品 #{$id}（或在垃圾桶裡）。要新增商品的列不要給 product_id。" );
+					$err( sprintf( /* translators: %s: 商品 ID；product_id 是參數名 */ __( '找不到商品 #%s（或在垃圾桶裡）。要新增商品的列不要給 product_id。', 'ys-mcp' ), $id ) );
 					return $plan;
 				}
 			} elseif ( '' !== $plan['sku'] ) {
 				// 新增的列：同一批 SKU 不能重複（站上已用掉的在 plan_create 擋）。
 				$key = mb_strtolower( $plan['sku'] );
 				if ( isset( $seen['sku'][ $key ] ) ) {
-					$err( "SKU「{$plan['sku']}」和第 {$seen['sku'][ $key ]} 列重複。" );
+					$err( sprintf( /* translators: 1: SKU 2: 第幾列 */ __( 'SKU「%1$s」和第 %2$s 列重複。', 'ys-mcp' ), $plan['sku'], $seen['sku'][ $key ] ) );
 					return $plan;
 				}
 				$seen['sku'][ $key ] = $index;
 			}
 		} else {
 			if ( array_key_exists( 'product_id', $row ) ) {
-				$err( 'match_by=sku 時不收 product_id（要用商品 ID 對應請改 match_by=id）。' );
+				$err( __( 'match_by=sku 時不收 product_id（要用商品 ID 對應請改 match_by=id）。', 'ys-mcp' ) );
 				return $plan;
 			}
 			if ( '' !== $plan['sku'] ) {
 				$key = mb_strtolower( $plan['sku'] );
 				if ( isset( $seen['sku'][ $key ] ) ) {
-					$err( "SKU「{$plan['sku']}」和第 {$seen['sku'][ $key ]} 列重複。" );
+					$err( sprintf( /* translators: 1: SKU 2: 第幾列 */ __( 'SKU「%1$s」和第 %2$s 列重複。', 'ys-mcp' ), $plan['sku'], $seen['sku'][ $key ] ) );
 					return $plan;
 				}
 				$seen['sku'][ $key ] = $index;
 				$ids                 = self::ids_by_sku( $plan['sku'] );
 				if ( count( $ids ) > 1 ) {
-					$err( "SKU「{$plan['sku']}」對到 " . count( $ids ) . ' 件商品（#' . implode( '、#', $ids ) . '），請改用 match_by=id。' );
+					$err( sprintf( /* translators: 1: SKU 2: 幾件 3: 商品 ID 清單 */ __( 'SKU「%1$s」對到 %2$s 件商品（#%3$s），請改用 match_by=id。', 'ys-mcp' ), $plan['sku'], count( $ids ), implode( __( '、', 'ys-mcp' ) . '#', $ids ) ) );
 					return $plan;
 				}
 				if ( 1 === count( $ids ) ) {
 					if ( isset( $seen['id'][ $ids[0] ] ) ) {
-						$err( "商品 #{$ids[0]} 和第 {$seen['id'][ $ids[0] ]} 列重複（同一件商品一次只能有一列）。" );
+						$err( sprintf( /* translators: 1: 商品 ID 2: 第幾列 */ __( '商品 #%1$s 和第 %2$s 列重複（同一件商品一次只能有一列）。', 'ys-mcp' ), $ids[0], $seen['id'][ $ids[0] ] ) );
 						return $plan;
 					}
 					$seen['id'][ $ids[0] ] = $index;
@@ -253,7 +223,7 @@ final class YSCartImportPlanner {
 			}
 			if ( 'skip' === $on_existing ) {
 				$plan['action']  = 'skip';
-				$plan['notes'][] = "對到既有商品 #{$product->id}，on_existing=skip，這一列略過、不寫入。";
+				$plan['notes'][] = sprintf( /* translators: %s: 商品 ID；on_existing=skip 是參數 */ __( '對到既有商品 #%s，on_existing=skip，這一列略過、不寫入。', 'ys-mcp' ), $product->id );
 				return $plan;
 			}
 			$plan['action'] = 'update';
@@ -280,24 +250,26 @@ final class YSCartImportPlanner {
 		$row = $plan['row'];
 		foreach ( self::UPDATE_ONLY as $key ) {
 			if ( array_key_exists( $key, $row ) ) {
-				$err( "這一列是新增商品（沒有對到既有商品），不能帶 {$key}（只用在更新既有商品）。" );
+				$err( sprintf( /* translators: %s: 參數名 */ __( '這一列是新增商品（沒有對到既有商品），不能帶 %s（只用在更新既有商品）。', 'ys-mcp' ), $key ) );
 			}
 		}
 		if ( is_array( $row['tabs'] ?? null ) && array_key_exists( 'expected_baseline', $row['tabs'] ) ) {
-			$err( '這一列是新增商品，tabs 不用帶 expected_baseline。' );
+			$err( __( '這一列是新增商品，tabs 不用帶 expected_baseline。', 'ys-mcp' ) );
 		}
 		if ( '' !== $plan['sku'] ) {
 			// match_by=id 的新增列：SKU 已經被別的商品用了就不建（YS CART 存檔不擋重複 SKU；這樣重送已建立的列也不會多建一件）。
 			// match_by=sku 走不到這裡（對到就是更新或略過）。
 			$used = self::ids_by_sku( $plan['sku'] );
 			if ( [] !== $used ) {
-				$err( "SKU「{$plan['sku']}」已經是商品 #" . implode( '、#', $used ) . ' 的 SKU。要更新那件商品請帶 product_id（或改用 match_by=sku），要新增請換一個 SKU。' );
+				$err( sprintf( /* translators: 1: SKU 2: 商品 ID 清單 */ __( 'SKU「%1$s」已經是商品 #%2$s 的 SKU。要更新那件商品請帶 product_id（或改用 match_by=sku），要新增請換一個 SKU。', 'ys-mcp' ), $plan['sku'], implode( __( '、', 'ys-mcp' ) . '#', $used ) ) );
 			}
 		} else {
 			// 沒有 SKU 的新增列重送時對不到已建立的商品（YS CART 的商品沒有地方存匯入鍵）。
 			$same            = self::ids_by_title( $plan['title'] );
-			$plan['notes'][] = '這一列沒有 SKU：重送時對不到已經建立的商品，會再建立一件。結果不明（例如逾時）時先用 yscart-products-import-preview 確認站上有沒有這件商品再決定要不要重送'
-				. ( [] !== $same ? '（站上已有同名商品 #' . implode( '、#', $same ) . '）' : '' ) . '；能給 SKU 就給。';
+			$plan['notes'][] = [] !== $same
+				/* translators: %s: 商品 ID 清單 */
+				? sprintf( __( '這一列沒有 SKU：重送時對不到已經建立的商品，會再建立一件。結果不明（例如逾時）時先用 yscart-products-import-preview 確認站上有沒有這件商品再決定要不要重送（站上已有同名商品 #%s）；能給 SKU 就給。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ) . '#', $same ) )
+				: __( '這一列沒有 SKU：重送時對不到已經建立的商品，會再建立一件。結果不明（例如逾時）時先用 yscart-products-import-preview 確認站上有沒有這件商品再決定要不要重送；能給 SKU 就給。', 'ys-mcp' );
 		}
 		if ( [] !== $plan['errors'] ) {
 			return;
@@ -312,21 +284,25 @@ final class YSCartImportPlanner {
 			return;
 		}
 		$type              = (string) $create['type'];
-		$plan['changes'][] = '新增「' . $plan['title'] . '」（' . ( 'variable' === $type ? '多規格' : '一般' ) . '商品）';
+		$plan['changes'][] = 'variable' === $type
+			/* translators: %s: 商品名稱 */
+			? sprintf( __( '新增「%s」（多規格商品）', 'ys-mcp' ), $plan['title'] )
+			/* translators: %s: 商品名稱 */
+			: sprintf( __( '新增「%s」（一般商品）', 'ys-mcp' ), $plan['title'] );
 		foreach ( $create['changes'] as $field => $value ) {
-			if ( 'type' === $field || ( false !== strpos( (string) $field, '[' ) && ! isset( self::LABELS[ $field ] ) ) ) {
+			if ( 'type' === $field || ( false !== strpos( (string) $field, '[' ) && null === self::field_name( (string) $field ) ) ) {
 				continue; // 規格列另外列。
 			}
-			$plan['changes'][] = self::label( (string) $field ) . '：' . YSCartFormOps::show( $value );
+			$plan['changes'][] = sprintf( /* translators: 1: 名稱 2: 內容 */ __( '%1$s：%2$s', 'ys-mcp' ), self::label( (string) $field ), YSCartFormOps::show( $value ) );
 		}
 		if ( 'variable' === $type ) {
-			$plan['changes'][] = '規格：' . self::variant_list( (array) ( $row['variants'] ?? [] ), (string) ( $create['changes']['price'] ?? '' ) );
+			$plan['changes'][] = sprintf( /* translators: %s: 每一個規格 */ __( '規格：%s', 'ys-mcp' ), self::variant_list( (array) ( $row['variants'] ?? [] ), (string) ( $create['changes']['price'] ?? '' ) ) );
 		}
 		self::media_changes( $plan );
 		if ( isset( $row['tabs'] ) ) {
 			$prep = YSCartTabTools::plan_new_product( array_intersect_key( (array) $row['tabs'], array_flip( self::TAB_KEYS ) ) );
 			if ( is_wp_error( $prep ) ) {
-				$err( '頁籤：' . $prep->get_error_message() );
+				$err( sprintf( /* translators: %s: 說明 */ __( '頁籤：%s', 'ys-mcp' ), $prep->get_error_message() ) );
 				return;
 			}
 			self::tab_changes( $plan, $prep );
@@ -335,10 +311,10 @@ final class YSCartImportPlanner {
 		if ( 'publish' === ( $row['status'] ?? 'draft' ) ) {
 			$plan['target_status'] = 'publish';
 			$plan['steps'][]       = 'status';
-			$plan['changes'][]     = '建立後上架（顧客立刻看得到、買得到）';
+			$plan['changes'][]     = __( '建立後上架（顧客立刻看得到、買得到）', 'ys-mcp' );
 			$plan['approve'][]     = "第 {$plan['index']} 列新增後上架";
 		} else {
-			$plan['changes'][] = '存成草稿';
+			$plan['changes'][] = __( '存成草稿', 'ys-mcp' );
 		}
 	}
 
@@ -357,7 +333,7 @@ final class YSCartImportPlanner {
 		$id  = (int) $product->id;
 		foreach ( self::CREATE_ONLY as $key ) {
 			if ( array_key_exists( $key, $row ) ) {
-				$err( "這一列對到既有商品 #{$id}（更新），不能帶 {$key}；規格用 variant_changes、庫存用 stock。" );
+				$err( sprintf( /* translators: 1: 商品 ID 2: 參數名；variant_changes、stock 是參數名 */ __( '這一列對到既有商品 #%1$s（更新），不能帶 %2$s；規格用 variant_changes、庫存用 stock。', 'ys-mcp' ), $id, $key ) );
 			}
 		}
 		if ( [] !== $plan['errors'] ) {
@@ -371,12 +347,12 @@ final class YSCartImportPlanner {
 		$expected = (string) ( $row['expected_hash'] ?? '' );
 		if ( '' === $expected ) {
 			if ( $strict ) {
-				$err( "更新既有商品 #{$id} 要帶 expected_hash（預覽工具或 yscart-product-get 回的 hash）。" );
+				$err( sprintf( /* translators: %s: 商品 ID */ __( '更新既有商品 #%s 要帶 expected_hash（預覽工具或 yscart-product-get 回的 hash）。', 'ys-mcp' ), $id ) );
 				return;
 			}
 			$plan['notes'][] = '執行時要帶 expected_hash：' . $plan['hash'] . '。';
 		} elseif ( ! hash_equals( (string) $plan['hash'], $expected ) ) {
-			$err( "商品 #{$id} 在讀取之後被改過（hash 不符）。請重新預覽或用 yscart-product-get 重讀，用新的 hash 送出。" );
+			$err( sprintf( /* translators: %s: 商品 ID */ __( '商品 #%s 在讀取之後被改過（hash 不符）。請重新預覽或用 yscart-product-get 重讀，用新的 hash 送出。', 'ys-mcp' ), $id ) );
 			return;
 		}
 		$hash = (string) $plan['hash'];
@@ -394,7 +370,7 @@ final class YSCartImportPlanner {
 			}
 			$plan['form'] = $upd['changes'];
 			foreach ( $upd['changes'] as $field => $value ) {
-				$plan['changes'][] = self::label( (string) $field ) . '：' . YSCartFormOps::show( self::current( $product, (string) $field ) ) . ' → ' . YSCartFormOps::show( $value );
+				$plan['changes'][] = sprintf( /* translators: 1: 名稱 2: 改之前 3: 改之後 */ __( '%1$s：%2$s → %3$s', 'ys-mcp' ), self::label( (string) $field ), YSCartFormOps::show( self::current( $product, (string) $field ) ), YSCartFormOps::show( $value ) );
 			}
 			foreach ( (array) ( $upd['warnings'] ?? [] ) as $w ) {
 				$plan['notes'][]         = (string) $w;
@@ -410,7 +386,7 @@ final class YSCartImportPlanner {
 		$price_in = array_intersect_key( $row, array_flip( self::PRICE_KEYS ) );
 		if ( [] !== $price_in ) {
 			if ( ! YSCartEnv::product_writes_available() ) {
-				$err( '這個站的 YS CART 版本不支援由 YS MCP 改既有商品的價格（和 yscart-product-price-update 相同），請到後台改。' );
+				$err( __( '這個站的 YS CART 版本不支援由 YS MCP 改既有商品的價格（和 yscart-product-price-update 相同），請到後台改。', 'ys-mcp' ) );
 				return;
 			}
 			$norm = YSCartWriteTools::normalize_price_input( $price_in, $product );
@@ -424,7 +400,7 @@ final class YSCartImportPlanner {
 				$before = in_array( $field, [ 'price', 'sale_price' ], true ) ? YSCartEnv::money( $old ) : ( '' === (string) $old ? null : (string) $old );
 				if ( $before !== $value ) {
 					$moved[]           = $field;
-					$plan['changes'][] = self::label( (string) $field ) . '：' . ( null === $before ? '（未設定）' : $before ) . ' → ' . ( null === $value ? '（未設定）' : (string) $value );
+					$plan['changes'][] = sprintf( /* translators: 1: 名稱 2: 改之前 3: 改之後 */ __( '%1$s：%2$s → %3$s', 'ys-mcp' ), self::label( (string) $field ), null === $before ? __( '（未設定）', 'ys-mcp' ) : $before, null === $value ? __( '（未設定）', 'ys-mcp' ) : (string) $value );
 				}
 			}
 			foreach ( (array) $norm['warnings'] as $w ) {
@@ -432,9 +408,9 @@ final class YSCartImportPlanner {
 			}
 			if ( [] !== $moved ) {
 				$plan['price']      = $price_in;
-				$plan['escalate'][] = "第 {$plan['index']} 列改既有商品 #{$id} 的價格";
+				$plan['escalate'][] = sprintf( /* translators: 1: 第幾列 2: 商品 ID */ __( '第 %1$s 列改既有商品 #%2$s 的價格', 'ys-mcp' ), $plan['index'], $id );
 			} else {
-				$plan['notes'][] = '價格和目前一樣，不會寫入。';
+				$plan['notes'][] = __( '價格和目前一樣，不會寫入。', 'ys-mcp' );
 			}
 		}
 
@@ -443,21 +419,21 @@ final class YSCartImportPlanner {
 			$vin  = array_intersect_key( (array) $row['variant_changes'], array_flip( [ 'update', 'add', 'delete' ] ) );
 			$vplan = YSCartProductTools::plan_variants( $vin + [ 'product_id' => $id, 'expected_hash' => $hash ] );
 			if ( is_wp_error( $vplan ) ) {
-				$err( '規格：' . $vplan->get_error_message() );
+				$err( sprintf( /* translators: %s: 說明 */ __( '規格：%s', 'ys-mcp' ), $vplan->get_error_message() ) );
 				return;
 			}
 			$plan['variants']   = $vplan;
-			$plan['escalate'][] = "第 {$plan['index']} 列改既有商品 #{$id} 的規格";
+			$plan['escalate'][] = sprintf( /* translators: 1: 第幾列 2: 商品 ID */ __( '第 %1$s 列改既有商品 #%2$s 的規格', 'ys-mcp' ), $plan['index'], $id );
 			foreach ( $vplan['update'] as $vid => $vf ) {
 				foreach ( $vf as $k => $v ) {
-					$plan['changes'][] = '規格 #' . $vid . '「' . (string) $vplan['current'][ $vid ]->label . '」' . self::label( (string) $k ) . '：' . YSCartFormOps::show( $vplan['current'][ $vid ]->{$k} ?? null ) . ' → ' . YSCartFormOps::show( $v );
+					$plan['changes'][] = sprintf( /* translators: 1: 規格 ID 2: 規格名稱 3: 欄位名稱 4: 改之前 5: 改之後 */ __( '規格 #%1$s「%2$s」%3$s：%4$s → %5$s', 'ys-mcp' ), $vid, (string) $vplan['current'][ $vid ]->label, self::label( (string) $k ), YSCartFormOps::show( $vplan['current'][ $vid ]->{$k} ?? null ), YSCartFormOps::show( $v ) );
 				}
 			}
 			foreach ( $vplan['add'] as $k => $v ) {
-				$plan['changes'][] = '新增規格：' . ( in_array( $k, $vplan['same_price'], true ) ? self::variant_list( [ [ 'price' => '' ] + $v ], (string) $v['price'] ) : self::variant_list( [ $v ] ) );
+				$plan['changes'][] = sprintf( /* translators: %s: 規格內容 */ __( '新增規格：%s', 'ys-mcp' ), in_array( $k, $vplan['same_price'], true ) ? self::variant_list( [ [ 'price' => '' ] + $v ], (string) $v['price'] ) : self::variant_list( [ $v ] ) );
 			}
 			foreach ( $vplan['delete'] as $vid ) {
-				$plan['changes'][] = '刪除規格 #' . $vid . '「' . (string) $vplan['current'][ $vid ]->label . '」（被訂閱引用時 YS CART 會改成停用保留）';
+				$plan['changes'][] = sprintf( /* translators: 1: 規格 ID 2: 規格名稱 */ __( '刪除規格 #%1$s「%2$s」（被訂閱引用時 YS CART 會改成停用保留）', 'ys-mcp' ), $vid, (string) $vplan['current'][ $vid ]->label );
 			}
 		}
 
@@ -468,21 +444,31 @@ final class YSCartImportPlanner {
 			$item  = is_array( $item ) ? $item : [];
 			$vid   = (int) ( $item['variant_id'] ?? 0 );
 			if ( isset( $used[ $vid ] ) ) {
-				$err( "stock 第 {$n} 項：同一個" . ( $vid > 0 ? "規格 #{$vid}" : '商品' ) . '的庫存一列只能調一次。' );
+				$err(
+					$vid > 0
+						/* translators: 1: 第幾項 2: 規格 ID */
+						? sprintf( __( 'stock 第 %1$s 項：同一個規格 #%2$s的庫存一列只能調一次。', 'ys-mcp' ), $n, $vid )
+						/* translators: %s: 第幾項 */
+						: sprintf( __( 'stock 第 %s 項：同一個商品的庫存一列只能調一次。', 'ys-mcp' ), $n )
+				);
 				return;
 			}
 			$used[ $vid ] = true;
 			$sp           = YSCartProductTools::plan_stock( array_intersect_key( $item, array_flip( [ 'variant_id', 'mode', 'delta', 'quantity', 'expected_stock' ] ) ) + [ 'product_id' => $id ] );
 			if ( is_wp_error( $sp ) ) {
-				$err( "stock 第 {$n} 項：" . $sp->get_error_message() );
+				$err( sprintf( /* translators: 1: 第幾項 2: 說明 */ __( 'stock 第 %1$s 項：%2$s', 'ys-mcp' ), $n, $sp->get_error_message() ) );
 				return;
 			}
 			if ( 0 === $sp['delta'] ) {
-				$plan['notes'][] = "stock 第 {$n} 項：數量不變，不會寫入。";
+				$plan['notes'][] = sprintf( /* translators: %s: 第幾項 */ __( 'stock 第 %s 項：數量不變，不會寫入。', 'ys-mcp' ), $n );
 				continue;
 			}
 			$plan['stock'][]   = array_intersect_key( $item, array_flip( [ 'variant_id', 'mode', 'delta', 'quantity', 'expected_stock' ] ) );
-			$plan['changes'][] = '庫存（' . ( $vid > 0 ? "規格 #{$vid}" : '商品' ) . '）：' . $sp['current'] . ' → ' . ( $sp['current'] + $sp['delta'] );
+			$plan['changes'][] = $vid > 0
+				/* translators: 1: 規格 ID 2: 改之前 3: 改之後 */
+				? sprintf( __( '庫存（規格 #%1$s）：%2$s → %3$s', 'ys-mcp' ), $vid, $sp['current'], $sp['current'] + $sp['delta'] )
+				/* translators: 1: 改之前 2: 改之後 */
+				: sprintf( __( '庫存（商品）：%1$s → %2$s', 'ys-mcp' ), $sp['current'], $sp['current'] + $sp['delta'] );
 		}
 
 		// 頁籤（product-tabs-update 的計畫）。
@@ -491,7 +477,7 @@ final class YSCartImportPlanner {
 			$baseline = (string) ( $tin['expected_baseline'] ?? '' );
 			if ( '' === $baseline ) {
 				if ( $strict || null === $plan['tabs_baseline'] ) {
-					$err( "改既有商品 #{$id} 的頁籤要帶 tabs.expected_baseline（預覽工具或 yscart-product-tabs-get 回的 baseline）。" );
+					$err( sprintf( /* translators: %s: 商品 ID */ __( '改既有商品 #%s 的頁籤要帶 tabs.expected_baseline（預覽工具或 yscart-product-tabs-get 回的 baseline）。', 'ys-mcp' ), $id ) );
 					return;
 				}
 				$plan['notes'][] = '執行時頁籤要帶 tabs.expected_baseline：' . $plan['tabs_baseline'] . '。';
@@ -499,7 +485,7 @@ final class YSCartImportPlanner {
 			}
 			$prep = YSCartTabTools::product_plan_input( array_intersect_key( $tin, array_flip( self::TAB_KEYS ) ) + [ 'product_id' => $id, 'expected_baseline' => $baseline ] );
 			if ( is_wp_error( $prep ) ) {
-				$err( '頁籤：' . $prep->get_error_message() );
+				$err( sprintf( /* translators: %s: 說明 */ __( '頁籤：%s', 'ys-mcp' ), $prep->get_error_message() ) );
 				return;
 			}
 			self::tab_changes( $plan, $prep );
@@ -509,17 +495,17 @@ final class YSCartImportPlanner {
 		$status = isset( $row['status'] ) ? (string) $row['status'] : '';
 		if ( '' !== $status && $status !== (string) $product->status ) {
 			$plan['target_status'] = $status;
-			$plan['changes'][]     = '狀態：' . (string) $product->status . ' → ' . $status;
+			$plan['changes'][]     = sprintf( /* translators: 1: 改之前 2: 改之後 */ __( '狀態：%1$s → %2$s', 'ys-mcp' ), (string) $product->status, $status );
 			if ( 'publish' === $status ) {
 				$plan['approve'][] = "第 {$plan['index']} 列把商品 #{$id} 上架";
 				foreach ( YSCartProductTools::publish_preview_rows( $product, 'variable' === (string) $product->type ? YSCartProductTools::variant_rows( $id ) : [] ) as $k => $r ) {
 					if ( $k > 0 ) {
-						$plan['changes'][] = '上架時的' . (string) $r['label'] . '：' . (string) $r['value'];
+						$plan['changes'][] = sprintf( /* translators: 1: 名稱（例如價格） 2: 內容 */ __( '上架時的%1$s：%2$s', 'ys-mcp' ), (string) $r['label'], (string) $r['value'] );
 					}
 				}
 			}
 		} elseif ( '' !== $status ) {
-			$plan['notes'][] = "商品已經是 {$status}，狀態不變。";
+			$plan['notes'][] = sprintf( /* translators: %s: 狀態代號 */ __( '商品已經是 %s，狀態不變。', 'ys-mcp' ), $status );
 		}
 		if ( 'draft' !== (string) $product->status ) {
 			$plan['approve'][] = "第 {$plan['index']} 列更新的商品 #{$id} 不是草稿（現在 " . (string) $product->status . '）';
@@ -536,11 +522,11 @@ final class YSCartImportPlanner {
 			)
 		);
 		if ( [] === $plan['steps'] ) {
-			$err( "這一列對到商品 #{$id}，但沒有要改的欄位。" );
+			$err( sprintf( /* translators: %s: 商品 ID */ __( '這一列對到商品 #%s，但沒有要改的欄位。', 'ys-mcp' ), $id ) );
 		}
 		if ( 'update' === ( $plan['steps'][0] ?? '' ) && ! YSCartProductForm::has_status( (string) $product->status ) ) {
 			if ( null === $plan['target_status'] ) {
-				$err( "商品 #{$id} 的" . YSCartProductForm::status_text( (string) $product->status ) . '請在這一列加 status（draft 或 publish），或先用 yscart-product-status-update 改狀態。' );
+				$err( sprintf( /* translators: 1: 商品 ID 2: 狀態不能存的說明（完整的一句） */ __( '商品 #%1$s 的%2$s請在這一列加 status（draft 或 publish），或先用 yscart-product-status-update 改狀態。', 'ys-mcp' ), $id, YSCartProductForm::status_text( (string) $product->status ) ) );
 				return;
 			}
 			// 這一列本來就要改狀態：表單先存成草稿，價格、庫存都寫好，最後一步才改成要的狀態。
@@ -561,7 +547,7 @@ final class YSCartImportPlanner {
 		if ( array_key_exists( 'image', $row ) ) {
 			$plan['media']['image'] = $row['image'];
 			if ( null !== $row['image'] && '' !== $row['image'] ) {
-				$bad = YSCartMedia::precheck( $row['image'], '主圖' );
+				$bad = YSCartMedia::precheck( $row['image'], __( '主圖', 'ys-mcp' ) );
 				if ( null !== $bad ) {
 					$err( $bad->get_error_message() );
 					return false;
@@ -571,11 +557,11 @@ final class YSCartImportPlanner {
 		if ( array_key_exists( 'gallery', $row ) ) {
 			$list = array_values( (array) $row['gallery'] );
 			if ( count( $list ) > 20 ) {
-				$err( '圖庫最多 20 張。' );
+				$err( sprintf( /* translators: %s: 張數 */ __( '圖庫最多 %s 張。', 'ys-mcp' ), 20 ) );
 				return false;
 			}
 			foreach ( $list as $k => $item ) {
-				$bad = YSCartMedia::precheck( $item, '圖庫第 ' . ( $k + 1 ) . ' 張' );
+				$bad = YSCartMedia::precheck( $item, sprintf( /* translators: %s: 第幾張 */ __( '圖庫第 %s 張', 'ys-mcp' ), $k + 1 ) );
 				if ( null !== $bad ) {
 					$err( $bad->get_error_message() );
 					return false;
@@ -594,10 +580,14 @@ final class YSCartImportPlanner {
 	private static function media_changes( array &$plan ): void {
 		if ( array_key_exists( 'image', $plan['media'] ) ) {
 			$img               = $plan['media']['image'];
-			$plan['changes'][] = '主圖：' . ( null === $img || '' === $img ? '移除' : self::image_text( $img ) );
+			$plan['changes'][] = null === $img || '' === $img ? __( '主圖：移除', 'ys-mcp' ) : sprintf( /* translators: 1: 欄位、2: 內容 */ __( '%1$s：%2$s', 'ys-mcp' ), __( '主圖', 'ys-mcp' ), self::image_text( $img ) );
 		}
 		if ( array_key_exists( 'gallery', $plan['media'] ) ) {
-			$plan['changes'][] = '圖庫（整組取代）：' . ( [] === $plan['media']['gallery'] ? '清空' : count( $plan['media']['gallery'] ) . ' 張：' . implode( '、', array_map( [ self::class, 'image_text' ], array_slice( $plan['media']['gallery'], 0, 5 ) ) ) . ( count( $plan['media']['gallery'] ) > 5 ? '…' : '' ) );
+			$all               = $plan['media']['gallery'];
+			$plan['changes'][] = [] === $all
+				? __( '圖庫（整組取代）：清空', 'ys-mcp' )
+				/* translators: 1: 幾張 2: 前幾張圖片 */
+				: sprintf( __( '圖庫（整組取代）：%1$s 張：%2$s', 'ys-mcp' ), count( $all ), implode( __( '、', 'ys-mcp' ), array_map( [ self::class, 'image_text' ], array_slice( $all, 0, 5 ) ) ) . ( count( $all ) > 5 ? '…' : '' ) );
 		}
 	}
 
@@ -612,10 +602,10 @@ final class YSCartImportPlanner {
 		$prep['parts'] = $parts;
 		$plan['tabs']  = $prep;
 		foreach ( $parts['rows'] as $r ) {
-			$plan['changes'][] = '頁籤 ' . (string) $r['label'] . '：' . (string) $r['value'];
+			$plan['changes'][] = sprintf( /* translators: 1: 名稱 2: 內容 */ __( '頁籤 %1$s：%2$s', 'ys-mcp' ), (string) $r['label'], (string) $r['value'] );
 		}
 		foreach ( $parts['warnings'] as $w ) {
-			$plan['notes'][] = '頁籤：' . (string) $w;
+			$plan['notes'][] = sprintf( /* translators: %s: 說明 */ __( '頁籤：%s', 'ys-mcp' ), (string) $w );
 		}
 	}
 
@@ -633,18 +623,18 @@ final class YSCartImportPlanner {
 			foreach ( (array) ( $v['attributes'] ?? [] ) as $k => $val ) {
 				$attrs[] = $k . '=' . YSCartForm::scalar( $val );
 			}
-			$bits = [ '' === (string) ( $v['price'] ?? '' ) ? '價格同商品 ' . YSCartFormOps::show( $base ) : '價格 ' . YSCartFormOps::show( $v['price'] ) ];
+			$bits = [ '' === (string) ( $v['price'] ?? '' ) ? sprintf( /* translators: %s: 金額 */ __( '價格同商品 %s', 'ys-mcp' ), YSCartFormOps::show( $base ) ) : sprintf( /* translators: %s: 金額 */ __( '價格 %s', 'ys-mcp' ), YSCartFormOps::show( $v['price'] ) ) ];
 			$sale = YSCartForm::scalar( $v['sale_price'] ?? null );
 			if ( '' !== $sale . YSCartImportNew::period( $v ) ) {
-				$bits[] = '特價 ' . YSCartFormOps::show( $sale ) . YSCartImportNew::period( $v );
+				$bits[] = sprintf( /* translators: %s: 金額（後面可能接特價期間） */ __( '特價 %s', 'ys-mcp' ), YSCartFormOps::show( $sale ) . YSCartImportNew::period( $v ) );
 			}
-			$bits[] = '庫存 ' . ( isset( $v['stock_qty'] ) ? (string) (int) $v['stock_qty'] : '不管理' );
+			$bits[] = sprintf( /* translators: %s: 數量 */ __( '庫存 %s', 'ys-mcp' ), isset( $v['stock_qty'] ) ? (string) (int) $v['stock_qty'] : __( '不管理', 'ys-mcp' ) );
 			if ( '' !== (string) ( $v['sku'] ?? '' ) ) {
 				$bits[] = 'SKU ' . (string) $v['sku'];
 			}
-			$out[] = implode( '、', $attrs ) . '（' . implode( '、', $bits ) . YSCartImportNew::extras( $v ) . '）';
+			$out[] = sprintf( /* translators: 1: 規格的屬性 2: 價格、庫存 */ __( '%1$s（%2$s）', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $attrs ), implode( __( '、', 'ys-mcp' ), $bits ) . YSCartImportNew::extras( $v ) );
 		}
-		return implode( '；', $out ) . ( count( $variants ) > 50 ? '…共 ' . count( $variants ) . ' 個' : '' );
+		return implode( __( '；', 'ys-mcp' ), $out ) . ( count( $variants ) > 50 ? sprintf( /* translators: %s: 幾個規格 */ __( '…共 %s 個', 'ys-mcp' ), count( $variants ) ) : '' );
 	}
 
 	/**
@@ -656,7 +646,7 @@ final class YSCartImportPlanner {
 		if ( is_array( $img ) ) {
 			$img = ! empty( $img['attachment_id'] ) ? (int) $img['attachment_id'] : (string) ( $img['url'] ?? '' );
 		}
-		return is_int( $img ) || ( is_string( $img ) && ctype_digit( $img ) ) ? '媒體庫 #' . (int) $img : mb_substr( (string) $img, 0, 120 );
+		return is_int( $img ) || ( is_string( $img ) && ctype_digit( $img ) ) ? sprintf( /* translators: %s: 附件 ID */ __( '媒體庫 #%s', 'ys-mcp' ), (int) $img ) : mb_substr( (string) $img, 0, 120 );
 	}
 
 	/**
@@ -665,7 +655,48 @@ final class YSCartImportPlanner {
 	 * @param string $field 表單欄位名。
 	 */
 	private static function label( string $field ): string {
-		return isset( self::LABELS[ $field ] ) ? self::LABELS[ $field ] . '（' . $field . '）' : $field;
+		$name = self::field_name( $field );
+		return null !== $name ? sprintf( /* translators: 1: 名稱 2: 代號 */ __( '%1$s（%2$s）', 'ys-mcp' ), $name, $field ) : $field;
+	}
+
+	/**
+	 * 預覽用的欄位名稱（1.8.0：目前畫面的語言）；沒有列的回 null。
+	 *
+	 * @param string $field 表單欄位名。
+	 */
+	private static function field_name( string $field ): ?string {
+		return match ( $field ) {
+			'title'               => __( '名稱', 'ys-mcp' ),
+			'slug'                => __( '網址代稱', 'ys-mcp' ),
+			'description'         => __( '描述', 'ys-mcp' ),
+			'short_description'   => __( '短描述', 'ys-mcp' ),
+			'sku'                 => 'SKU',
+			'seo_title'           => __( 'SEO 標題', 'ys-mcp' ),
+			'seo_description'     => __( 'SEO 描述', 'ys-mcp' ),
+			'og_title'            => __( '分享標題', 'ys-mcp' ),
+			'og_description'      => __( '分享描述', 'ys-mcp' ),
+			'og_image_url'        => __( '分享圖片', 'ys-mcp' ),
+			'is_featured'         => __( '精選', 'ys-mcp' ),
+			'sort_order'          => __( '排序', 'ys-mcp' ),
+			'low_stock_threshold' => __( '低庫存門檻', 'ys-mcp' ),
+			'weight'              => __( '重量', 'ys-mcp' ),
+			'length'              => __( '長', 'ys-mcp' ),
+			'width'               => __( '寬', 'ys-mcp' ),
+			'height'              => __( '高', 'ys-mcp' ),
+			'is_virtual'          => __( '虛擬商品', 'ys-mcp' ),
+			'no_coupon'           => __( '不能用優惠券', 'ys-mcp' ),
+			'no_discount'         => __( '不參加折扣', 'ys-mcp' ),
+			'no_credit'           => __( '不能用購物金', 'ys-mcp' ),
+			'category_ids[]'      => YSAdminUi::pick( __( '分類|商品', 'ys-mcp' ) ),
+			'robots_directives[]' => __( '搜尋引擎指令', 'ys-mcp' ),
+			'price'               => __( '原價', 'ys-mcp' ),
+			'sale_price'          => __( '特價', 'ys-mcp' ),
+			'sale_price_from'     => __( '特價開始', 'ys-mcp' ),
+			'sale_price_to'       => __( '特價結束', 'ys-mcp' ),
+			'stock_qty'           => __( '庫存', 'ys-mcp' ),
+			'type'                => __( '類型', 'ys-mcp' ),
+			default => null,
+		};
 	}
 
 	/**

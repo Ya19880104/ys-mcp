@@ -348,9 +348,9 @@ final class YSCartPromotionRow {
 			$value = self::is_zero( $value ) && ! in_array( $name, self::ENDS, true ) ? '' : $value;
 		}
 		return [
-			'label' => $one[0],
+			'label' => YSCartPromotionTexts::of( $one[0] ),
 			'kind'  => $many ? 'checkbox_group' : ( in_array( $name, self::SWITCHES, true ) ? 'checkbox' : ( [] === ( $one[1] ?? [] ) ? 'number' : 'select' ) ),
-			'names' => $one[1] ?? [],
+			'names' => array_map( [ YSCartPromotionTexts::class, 'of' ], $one[1] ?? [] ),
 			'value' => $value,
 			'input' => 1 === preg_match( '/_(at|from|to|start|end|date)$/D', $name ) ? 'datetime-local' : '',
 		];

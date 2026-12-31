@@ -61,6 +61,20 @@ final class YSPostImportTools {
 	];
 
 	/**
+	 * 動作的顯示名稱（1.8.0，跟著目前語言；鍵同 ACTION_LABELS）。
+	 *
+	 * @return array<string, string>
+	 */
+	private static function action_labels(): array {
+		return [
+			'create' => __( '新建', 'ys-mcp' ),
+			'update' => __( '更新', 'ys-mcp' ),
+			'skip'   => __( '略過（已存在）', 'ys-mcp' ),
+			''       => __( '無法處理', 'ys-mcp' ),
+		];
+	}
+
+	/**
 	 * 工具定義。
 	 *
 	 * @return array<string, array<string, mixed>>
@@ -406,28 +420,28 @@ final class YSPostImportTools {
 				++$live;
 			}
 			$head = $post instanceof \WP_Post
-				? '#' . $post->ID . '「' . mb_substr( $post->post_title, 0, 80 ) . '」（' . $post->post_type . '，' . YSPostTools::status_label( $post->post_status ) . '）'
-				: $r['post_type'] . '「' . mb_substr( $r['title'], 0, 80 ) . '」';
+				? sprintf( /* translators: 1: 編號 2: 標題 3: 類型 4: 狀態 */ __( '#%1$s「%2$s」（%3$s，%4$s）', 'ys-mcp' ), $post->ID, mb_substr( $post->post_title, 0, 80 ), $post->post_type, YSPostTools::status_label( $post->post_status ) )
+				: sprintf( /* translators: 1: 類型 2: 標題 */ __( '%1$s「%2$s」', 'ys-mcp' ), $r['post_type'], mb_substr( $r['title'], 0, 80 ) );
 			$value = $head;
 			if ( 'skip' !== $r['action'] ) {
 				$value .= "\n" . implode( "\n", self::changes( $r ) );
 			}
 			$cleared = self::cleared_fields( $r );
 			if ( [] !== $cleared ) {
-				$value     .= "\n" . '會清空或縮短的欄位：' . implode( '、', $cleared );
-				$warnings[] = '第 ' . ( $r['index'] + 1 ) . ' 列會清空或變少的欄位：' . implode( '、', $cleared ) . '。只有網站管理員能核准。';
+				$value     .= "\n" . sprintf( /* translators: %s: 欄位名單 */ __( '會清空或縮短的欄位：%s', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $cleared ) );
+				$warnings[] = sprintf( /* translators: 1: 列號 2: 欄位名單 */ __( '第 %1$s 列會清空或變少的欄位：%2$s。只有網站管理員能核准。', 'ys-mcp' ), $r['index'] + 1, implode( __( '、', 'ys-mcp' ), $cleared ) );
 			}
 			$rows[] = [
-				'label' => '第 ' . ( $r['index'] + 1 ) . ' 列：' . self::ACTION_LABELS[ $r['action'] ],
+				'label' => sprintf( /* translators: 1: 列號 2: 動作 */ __( '第 %1$s 列：%2$s', 'ys-mcp' ), $r['index'] + 1, self::action_labels()[ $r['action'] ] ),
 				'value' => $value,
 				'tone'  => [] !== $cleared ? 'danger' : ( $is_live ? 'warning' : 'normal' ),
 			];
 			foreach ( array_unique( $r['warnings'] ) as $warning ) {
-				$warnings[] = '第 ' . ( $r['index'] + 1 ) . ' 列：' . $warning;
+				$warnings[] = sprintf( /* translators: 1: 列號 2: 提醒 */ __( '第 %1$s 列：%2$s', 'ys-mcp' ), $r['index'] + 1, $warning );
 			}
 		}
 		return [
-			'summary'                    => '批次匯入 ' . count( $plan['rows'] ) . ' 列：新建 ' . $counts['create'] . '、更新 ' . $counts['update'] . '、略過 ' . $counts['skip'] . '；其中 ' . $live . ' 列是上線內容（發佈、排程、私密）。',
+			'summary'                    => sprintf( /* translators: 1: 總列數 2: 新建 3: 更新 4: 略過 5: 上線內容的列數 */ __( '批次匯入 %1$s 列：新建 %2$s、更新 %3$s、略過 %4$s；其中 %5$s 列是上線內容（發佈、排程、私密）。', 'ys-mcp' ), count( $plan['rows'] ), $counts['create'], $counts['update'], $counts['skip'], $live ),
 			'rows'                       => $rows,
 			'warnings'                   => $warnings,
 			// 伺服器端紀錄（不顯示）：每列比對到的文章（動作、ID、修改時間、內容 hash），經核准執行時重新規劃再比（YSPostImportApproval）。
@@ -445,77 +459,87 @@ final class YSPostImportTools {
 		$post   = $r['post'];
 		$fields = $r['post_fields'];
 		$out    = [];
-		$before = $post instanceof \WP_Post ? YSPostTools::status_label( $post->post_status ) : '（新建）';
+		$before = $post instanceof \WP_Post ? YSPostTools::status_label( $post->post_status ) : __( '（新建）', 'ys-mcp' );
 		if ( ! $post instanceof \WP_Post || isset( $fields['status'] ) ) {
-			$out[] = '狀態：' . $before . ' → ' . YSPostTools::status_label( (string) $r['final_status'] );
+			$out[] = sprintf( /* translators: 1: 原本的狀態 2: 之後的狀態 */ __( '狀態：%1$s → %2$s', 'ys-mcp' ), $before, YSPostTools::status_label( (string) $r['final_status'] ) );
 		}
 		if ( isset( $fields['title'] ) && ( ! $post instanceof \WP_Post || $fields['title'] !== $post->post_title ) ) {
-			$out[] = '標題：' . ( $post instanceof \WP_Post ? '「' . mb_substr( $post->post_title, 0, 80 ) . '」→ ' : '' ) . '「' . mb_substr( (string) $fields['title'], 0, 80 ) . '」';
+			$out[] = $post instanceof \WP_Post
+				? sprintf( /* translators: 1: 原本的標題 2: 之後的標題 */ __( '標題：「%1$s」→ 「%2$s」', 'ys-mcp' ), mb_substr( $post->post_title, 0, 80 ), mb_substr( (string) $fields['title'], 0, 80 ) )
+				: sprintf( /* translators: %s: 標題 */ __( '標題：「%s」', 'ys-mcp' ), mb_substr( (string) $fields['title'], 0, 80 ) );
 		}
 		if ( isset( $fields['slug'] ) ) {
-			$out[] = '代稱：' . ( $post instanceof \WP_Post && '' !== $post->post_name ? $post->post_name . ' → ' : '' ) . $fields['slug'];
+			$out[] = sprintf( /* translators: %s: 代稱 */ __( '代稱：%s', 'ys-mcp' ), ( $post instanceof \WP_Post && '' !== $post->post_name ? $post->post_name . ' → ' : '' ) . $fields['slug'] );
 		}
 		if ( isset( $fields['date'] ) ) {
-			$out[] = '日期：' . ( $post instanceof \WP_Post ? $post->post_date . ' → ' : '' ) . $fields['date'];
+			$out[] = sprintf( /* translators: %s: 日期 */ __( '日期：%s', 'ys-mcp' ), ( $post instanceof \WP_Post ? $post->post_date . ' → ' : '' ) . $fields['date'] );
 		}
 		if ( isset( $fields['content'] ) ) {
 			$new   = (string) $fields['content'];
-			$out[] = '內文：' . ( $post instanceof \WP_Post ? ( $new === $post->post_content ? '不變' : mb_strlen( $post->post_content ) . ' 字 → ' . mb_strlen( $new ) . ' 字' ) : mb_strlen( $new ) . ' 字' )
-				. ( [] !== $r['content_images'] ? '；下載內文外部圖片 ' . count( $r['content_images'] ) . ' 張並換成本站網址' : '' );
+			$size  = $post instanceof \WP_Post
+				? ( $new === $post->post_content ? __( '不變', 'ys-mcp' ) : sprintf( /* translators: 1: 原本的字數 2: 之後的字數 */ __( '%1$s 字 → %2$s 字', 'ys-mcp' ), mb_strlen( $post->post_content ), mb_strlen( $new ) ) )
+				: sprintf( /* translators: %s: 字數 */ __( '%s 字', 'ys-mcp' ), mb_strlen( $new ) );
+			$out[] = [] !== $r['content_images']
+				? sprintf( /* translators: 1: 字數前後 2: 圖片張數 */ __( '內文：%1$s；下載內文外部圖片 %2$s 張並換成本站網址', 'ys-mcp' ), $size, count( $r['content_images'] ) )
+				: sprintf( /* translators: %s: 字數前後 */ __( '內文：%s', 'ys-mcp' ), $size );
 		}
 		if ( isset( $fields['excerpt'] ) ) {
-			$out[] = '摘要：' . mb_substr( (string) $fields['excerpt'], 0, 120 );
+			$out[] = sprintf( /* translators: %s: 摘要 */ __( '摘要：%s', 'ys-mcp' ), mb_substr( (string) $fields['excerpt'], 0, 120 ) );
 		}
 		if ( $r['author'] > 0 ) {
 			// 顯示名稱只給有 list_users 的帳號看（預覽工具的結果會回給 AI）。
 			$user  = current_user_can( 'list_users' ) ? get_userdata( (int) $r['author'] ) : null;
-			$out[] = '作者：' . ( $post instanceof \WP_Post ? '#' . (int) $post->post_author . ' → ' : '' ) . '#' . (int) $r['author'] . ( $user instanceof \WP_User ? '（' . $user->display_name . '）' : '' );
+			$out[] = sprintf( /* translators: %s: 作者 */ __( '作者：%s', 'ys-mcp' ), ( $post instanceof \WP_Post ? '#' . (int) $post->post_author . ' → ' : '' ) . ( $user instanceof \WP_User ? sprintf( /* translators: 1: 編號 2: 顯示名稱 */ __( '%1$s（%2$s）', 'ys-mcp' ), '#' . (int) $r['author'], $user->display_name ) : '#' . (int) $r['author'] ) );
 		}
 		foreach ( $r['taxonomies'] as $tax => $tp ) {
 			$labels = [];
 			foreach ( $tp['items'] as $item ) {
-				$labels[] = $item['label'] . ( [] !== $item['create'] ? '（新建）' : '' );
+				$labels[] = [] !== $item['create'] ? sprintf( /* translators: %s: 分類項目 */ __( '%s（新建）', 'ys-mcp' ), $item['label'] ) : $item['label'];
 			}
 			$old = '';
 			if ( $post instanceof \WP_Post ) {
 				$terms = wp_get_object_terms( $post->ID, (string) $tax, [ 'fields' => 'names' ] );
-				$old   = ( is_array( $terms ) && [] !== $terms ? implode( '、', $terms ) : '（無）' ) . ' → ';
+				$old   = ( is_array( $terms ) && [] !== $terms ? implode( __( '、', 'ys-mcp' ), $terms ) : __( '（無）', 'ys-mcp' ) ) . ' → ';
 			}
-			$out[] = $tax . '：' . $old . ( [] !== $labels ? implode( '、', $labels ) : '（清空）' );
+			$out[] = sprintf( /* translators: 1: 分類法 2: 項目前後 */ __( '%1$s：%2$s', 'ys-mcp' ), $tax, $old . ( [] !== $labels ? implode( __( '、', 'ys-mcp' ), $labels ) : __( '（清空）', 'ys-mcp' ) ) );
 		}
 		if ( is_array( $r['featured'] ) ) {
 			$f     = $r['featured'];
-			$out[] = '主圖：' . ( 'url' === $f['mode'] ? ( $f['reuse'] > 0 ? '沿用之前下載的媒體 #' . $f['reuse'] . '（' . mb_substr( $f['url'], 0, 200 ) . '）' : '下載 ' . mb_substr( $f['url'], 0, 200 ) ) : ( 'id' === $f['mode'] ? '媒體 #' . $f['id'] : '移除' ) )
-				. ( '' !== $f['alt'] ? '；替代文字「' . mb_substr( $f['alt'], 0, 80 ) . '」' : '' );
+			$image = 'url' === $f['mode']
+				? ( $f['reuse'] > 0 ? sprintf( /* translators: 1: 媒體編號 2: 網址 */ __( '沿用之前下載的媒體 #%1$s（%2$s）', 'ys-mcp' ), $f['reuse'], mb_substr( $f['url'], 0, 200 ) ) : sprintf( /* translators: %s: 網址 */ __( '下載 %s', 'ys-mcp' ), mb_substr( $f['url'], 0, 200 ) ) )
+				: ( 'id' === $f['mode'] ? sprintf( /* translators: %s: 媒體編號 */ __( '媒體 #%s', 'ys-mcp' ), $f['id'] ) : __( '移除', 'ys-mcp' ) );
+			$out[] = '' !== $f['alt']
+				? sprintf( /* translators: 1: 圖片 2: 替代文字 */ __( '主圖：%1$s；替代文字「%2$s」', 'ys-mcp' ), $image, mb_substr( $f['alt'], 0, 80 ) )
+				: sprintf( /* translators: %s: 圖片 */ __( '主圖：%s', 'ys-mcp' ), $image );
 		}
 		if ( [] !== $r['rank_math'] || [] !== $r['primary'] ) {
 			$parts = [];
 			foreach ( $r['rank_math'] as $key => $value ) {
 				$old     = $post instanceof \WP_Post ? self::show( YSRankMathImport::current( (int) $post->ID, (string) $key ) ) . ' → ' : '';
-				$parts[] = $key . '：' . $old . self::show( $value );
+				$parts[] = sprintf( /* translators: 1: 欄位 2: 值前後 */ __( '%1$s：%2$s', 'ys-mcp' ), $key, $old . self::show( $value ) );
 			}
 			foreach ( $r['primary'] as $tax => $ref ) {
 				$old = '';
 				if ( $post instanceof \WP_Post ) {
 					$was  = YSRankMathImport::current_primary( (int) $post->ID, (string) $tax );
 					$term = $was > 0 ? get_term( $was, (string) $tax ) : null;
-					$old  = ( $term instanceof \WP_Term ? '「' . YSPostImportTerms::path_label( $term ) . '」' : '（無）' ) . ' → ';
+					$old  = ( $term instanceof \WP_Term ? sprintf( /* translators: %s: 分類項目 */ __( '「%s」', 'ys-mcp' ), YSPostImportTerms::path_label( $term ) ) : __( '（無）', 'ys-mcp' ) ) . ' → ';
 				}
-				$parts[] = '主要分類 ' . $tax . '：' . $old . '「' . $ref['label'] . '」';
+				$parts[] = sprintf( /* translators: 1: 分類法 2: 項目前後 */ __( '主要分類 %1$s：%2$s', 'ys-mcp' ), $tax, $old . sprintf( /* translators: %s: 分類項目 */ __( '「%s」', 'ys-mcp' ), $ref['label'] ) );
 			}
-			$out[] = 'Rank Math：' . implode( '；', $parts );
+			$out[] = sprintf( /* translators: %s: 欄位前後 */ __( 'Rank Math：%s', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), $parts ) );
 		}
 		if ( [] !== $r['fields'] ) {
 			$parts = [];
 			$after = [] !== $r['fields_after'] ? $r['fields_after'] : $r['fields'];
 			foreach ( $after as $name => $value ) {
 				$old     = $post instanceof \WP_Post ? self::show( $r['fields_before'][ $name ] ?? null ) . ' → ' : '';
-				$parts[] = $name . '：' . $old . self::show( $value );
+				$parts[] = sprintf( /* translators: 1: 欄位 2: 值前後 */ __( '%1$s：%2$s', 'ys-mcp' ), $name, $old . self::show( $value ) );
 			}
-			$out[] = '自訂欄位：' . implode( '；', $parts );
+			$out[] = sprintf( /* translators: %s: 欄位前後 */ __( '自訂欄位：%s', 'ys-mcp' ), implode( __( '；', 'ys-mcp' ), $parts ) );
 		}
 		if ( '' !== $r['import_key'] ) {
-			$out[] = 'import_key：' . mb_substr( $r['import_key'], 0, 120 );
+			$out[] = sprintf( /* translators: %s: 匯入鍵 */ __( 'import_key：%s', 'ys-mcp' ), mb_substr( $r['import_key'], 0, 120 ) );
 		}
 		return $out;
 	}
@@ -527,7 +551,7 @@ final class YSPostImportTools {
 	 */
 	private static function show( $value ): string {
 		if ( null === $value || '' === $value || [] === $value ) {
-			return '（無）';
+			return __( '（無）', 'ys-mcp' );
 		}
 		if ( is_bool( $value ) ) {
 			return $value ? 'true' : 'false';
@@ -536,9 +560,9 @@ final class YSPostImportTools {
 			$list = array_is_list( $value ) && [] === array_filter( $value, static fn( $v ) => ! is_scalar( $v ) )
 				? implode( ', ', array_map( 'strval', $value ) )
 				: (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
-			return '「' . mb_substr( $list, 0, 120 ) . '」';
+			return sprintf( /* translators: %s: 值 */ __( '「%s」', 'ys-mcp' ), mb_substr( $list, 0, 120 ) );
 		}
-		return '「' . mb_substr( is_scalar( $value ) ? (string) $value : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE ), 0, 120 ) . '」';
+		return sprintf( /* translators: %s: 值 */ __( '「%s」', 'ys-mcp' ), mb_substr( is_scalar( $value ) ? (string) $value : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE ), 0, 120 ) );
 	}
 
 	/* ───────────── 執行 ───────────── */

@@ -236,6 +236,8 @@ final class YSCacheChecks {
 	 * @param array<string, array<string, mixed>> $fields 幾格。
 	 */
 	public static function listed( array $fields ): string {
-		return '「' . implode( '」、「', array_column( array_slice( $fields, 0, 6 ), 'label' ) ) . '」' . ( count( $fields ) > 6 ? ' 等 ' . count( $fields ) . ' 項' : '' );
+		$names = array_map( static fn( string $label ): string => sprintf( /* translators: %s: 名稱 */ __( '「%s」', 'ys-mcp' ), $label ), array_column( array_slice( $fields, 0, 6 ), 'label' ) );
+		$first = implode( __( '、', 'ys-mcp' ), $names );
+		return count( $fields ) > 6 ? sprintf( /* translators: 1: 前幾項的名稱 2: 一共幾項 */ __( '%1$s 等 %2$d 項', 'ys-mcp' ), $first, count( $fields ) ) : $first;
 	}
 }

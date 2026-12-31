@@ -43,10 +43,10 @@ final class YSSheetXlsx {
 		}
 		$table->finish();
 		if ( empty( $want['header_row'] ) && $table->header_row > 1 ) {
-			$notes->say( "表頭用第 {$table->header_row} 列；不對的話用 header_row 指定。" );
+			$notes->say( sprintf( /* translators: %s: 列號 */ __( '表頭用第 %s 列；不對的話用 header_row 指定。', 'ys-mcp' ), $table->header_row ) );
 		}
 		if ( $table->cut ) {
-			$notes->say( "這張工作表很長，只讀了前 {$table->total} 列資料，total_rows 是讀到的列數。" );
+			$notes->say( sprintf( /* translators: %s: 列數 */ __( '這張工作表很長，只讀了前 %s 列資料，total_rows 是讀到的列數。', 'ys-mcp' ), $table->total ) );
 		}
 		$mask = isset( $want['private'] ) ? new YSSheetMask( $table->top, $table->header_row, $want['private'], ! empty( $want['show_pii'] ) ) : null;
 		YSSheetHeader::check( $table->header, array_keys( $table->used ), $table->header_row, $notes, $mask );

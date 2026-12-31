@@ -66,12 +66,12 @@ final class YSWooImportFileNotes {
 		return array_column(
 			array_filter(
 				[
-					[ $zero, "有 {$zero} 列特價是 0，匯入後會以 0 元販售。不是要賣 0 元的話，先把那幾格特價清空。" ],
-					[ $made, "有 {$made} 個新商品沒有寫類型、底下有規格，會建成可變商品。" ],
-					[ $auto, "有 {$auto} 列填了庫存數量，會一起打開管理庫存（檔案沒有「管理庫存」的欄），空白的不動。" ],
-					[ $above, "有 {$above} 個多規格商品的商品層庫存沒有寫：庫存算在各規格上；要管商品層的庫存，表格要有「管理庫存」的欄（對應 manage_stock）。" ],
-					[ $lost['c'], "有 {$lost['c']} 列填了低庫存門檻或允許缺貨下單，但沒有庫存數量：這兩欄不會存進去，要先有庫存數量。" ],
-					[ $lost['u'], "有 {$lost['u']} 列要更新的填了低庫存門檻或允許缺貨下單，但沒有庫存數量：站上有在管理庫存的才存得進去，其他的不會存（每一列的結果會寫）。" ],
+					[ $zero, sprintf( /* translators: %s: 數量 */ __( '有 %s 列特價是 0，匯入後會以 0 元販售。不是要賣 0 元的話，先把那幾格特價清空。', 'ys-mcp' ), $zero ) ],
+					[ $made, sprintf( /* translators: %s: 數量 */ __( '有 %s 個新商品沒有寫類型、底下有規格，會建成可變商品。', 'ys-mcp' ), $made ) ],
+					[ $auto, sprintf( /* translators: %s: 數量 */ __( '有 %s 列填了庫存數量，會一起打開管理庫存（檔案沒有「管理庫存」的欄），空白的不動。', 'ys-mcp' ), $auto ) ],
+					[ $above, sprintf( /* translators: %s: 數量 */ __( '有 %s 個多規格商品的商品層庫存沒有寫：庫存算在各規格上；要管商品層的庫存，表格要有「管理庫存」的欄（對應 manage_stock）。', 'ys-mcp' ), $above ) ],
+					[ $lost['c'], sprintf( /* translators: %s: 數量 */ __( '有 %s 列填了低庫存門檻或允許缺貨下單，但沒有庫存數量：這兩欄不會存進去，要先有庫存數量。', 'ys-mcp' ), $lost['c'] ) ],
+					[ $lost['u'], sprintf( /* translators: %s: 數量 */ __( '有 %s 列要更新的填了低庫存門檻或允許缺貨下單，但沒有庫存數量：站上有在管理庫存的才存得進去，其他的不會存（每一列的結果會寫）。', 'ys-mcp' ), $lost['u'] ) ],
 				],
 				static fn( array $say ): bool => $say[0] > 0
 			),

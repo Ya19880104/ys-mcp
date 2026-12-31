@@ -400,7 +400,7 @@ final class YSContentOps {
 			}
 		};
 		$walk( self::data_of( $model, $item ), 0 );
-		$text = trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( implode( ' ／ ', $parts ) ) ) );
+		$text = trim( (string) preg_replace( '/\s+/u', ' ', wp_strip_all_tags( implode( __( ' ／ ', 'ys-mcp' ), $parts ) ) ) );
 		return mb_strlen( $text ) > $max ? mb_substr( $text, 0, $max ) . '…' : $text;
 	}
 
@@ -412,20 +412,20 @@ final class YSContentOps {
 	 */
 	public static function fmt( $value, int $max = 160 ): string {
 		if ( null === $value ) {
-			return '（無）';
+			return __( '（無）', 'ys-mcp' );
 		}
 		if ( is_bool( $value ) ) {
 			return $value ? 'true' : 'false';
 		}
 		if ( is_string( $value ) ) {
 			$text = trim( (string) preg_replace( '/\s+/u', ' ', $value ) );
-			$text = '' === $text ? '（空白）' : $text;
+			$text = '' === $text ? __( '（空白）', 'ys-mcp' ) : $text;
 		} elseif ( is_scalar( $value ) ) {
 			$text = (string) $value;
 		} else {
 			$text = (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
 		}
-		return mb_strlen( $text ) > $max ? mb_substr( $text, 0, $max ) . '…（共 ' . mb_strlen( $text ) . ' 字）' : $text;
+		return mb_strlen( $text ) > $max ? mb_substr( $text, 0, $max ) . sprintf( /* translators: %s: 字數 */ __( '…（共 %s 字）', 'ys-mcp' ), mb_strlen( $text ) ) : $text;
 	}
 
 	/**

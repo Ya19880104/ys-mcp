@@ -42,7 +42,7 @@ final class YSPasswordWatcher {
 	 */
 	public static function on_after_password_reset( $user ): void {
 		if ( $user instanceof \WP_User ) {
-			self::handle( (int) $user->ID, '重設密碼' );
+			self::handle( (int) $user->ID, __( '重設密碼', 'ys-mcp' ) );
 		}
 	}
 
@@ -64,7 +64,7 @@ final class YSPasswordWatcher {
 		if ( '' === $new || hash_equals( $old, $new ) ) {
 			return;
 		}
-		self::handle( $user_id, '修改密碼' );
+		self::handle( $user_id, __( '修改密碼', 'ys-mcp' ) );
 	}
 
 	/**
@@ -78,7 +78,7 @@ final class YSPasswordWatcher {
 		if ( self::is_same_password( $password, $old_user_data ) ) {
 			return; // 登入時重算雜湊，或設回同一個密碼：密碼沒變，不收回存取權。
 		}
-		self::handle( (int) $user_id, '設定新密碼' );
+		self::handle( (int) $user_id, __( '設定新密碼', 'ys-mcp' ) );
 	}
 
 	/**
@@ -134,7 +134,7 @@ final class YSPasswordWatcher {
 	 * @param int|mixed $user_id 使用者 ID。
 	 */
 	public static function on_two_factor_sessions_revoked( $user_id = 0 ): void {
-		self::handle( is_numeric( $user_id ) ? (int) $user_id : 0, '重設兩步驟登入或登出所有裝置', false );
+		self::handle( is_numeric( $user_id ) ? (int) $user_id : 0, __( '重設兩步驟登入或登出所有裝置', 'ys-mcp' ), false );
 	}
 
 	/**
@@ -162,8 +162,8 @@ final class YSPasswordWatcher {
 				'result'     => YSAuditRepository::RESULT_SUCCESS,
 				'error_code' => $with_keys ? 'password_changed' : 'sessions_revoked',
 				'message'    => $with_keys
-					? "帳號{$why}：撤銷 {$tokens} 個 OAuth 權杖、作廢 {$keys} 把代理金鑰（要在後台重新產生金鑰、重新授權）。"
-					: "帳號{$why}：撤銷 {$tokens} 個 OAuth 權杖（AI 要重新登入授權；代理金鑰照常可用）。",
+					? sprintf( /* translators: 1: 原因（例：重設密碼） 2: 權杖數 3: 金鑰數 */ __( '帳號%1$s：撤銷 %2$s 個 OAuth 權杖、作廢 %3$s 把代理金鑰（要在後台重新產生金鑰、重新授權）。', 'ys-mcp' ), $why, $tokens, $keys )
+					: sprintf( /* translators: 1: 原因 2: 權杖數 */ __( '帳號%1$s：撤銷 %2$s 個 OAuth 權杖（AI 要重新登入授權；代理金鑰照常可用）。', 'ys-mcp' ), $why, $tokens ),
 				'ip'         => YSIpMatcher::client_ip(),
 			]
 		);

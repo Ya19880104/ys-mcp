@@ -15,12 +15,19 @@
 
 namespace YangSheep\MCP\Tools\Multilingual;
 
+use YangSheep\MCP\I18n\YSI18n;
 use YangSheep\MCP\Tools\YSAbilityPolicy;
 use YangSheep\MCP\Tools\YSAbstractPack;
 
 defined( 'ABSPATH' ) || exit;
 
 final class YSMultilingualPack extends YSAbstractPack {
+
+	/** 1.8.0：目標語言參數的說明（1: 可用的語言 2: 預設語言），語言代碼每個網站不同，先查譯文再代入。 */
+	public const TARGET_TEXT = '目標語言代碼（大小寫要完全一致）：%1$s。預設語言 %2$s 不能當目標。';
+
+	/** 1.8.0：還沒設定目標語言時的說明。 */
+	public const NO_TARGET_TEXT = '目標語言代碼（大小寫要完全一致）。預設語言 %s 不能當目標。';
 
 	public function slug(): string {
 		return 'multilingual';
@@ -53,7 +60,9 @@ final class YSMultilingualPack extends YSAbstractPack {
 		];
 		$language = [
 			'type'        => 'string',
-			'description' => '目標語言代碼（大小寫要完全一致）' . ( [] !== $targets ? '：' . implode( '、', $targets ) : '' ) . '。預設語言 ' . YSMultilingualEnv::default_language() . ' 不能當目標。',
+			'description' => [] !== $targets
+				? sprintf( YSI18n::ai( self::TARGET_TEXT ), implode( 'zh' === YSI18n::ai_language() ? '、' : ', ', $targets ), YSMultilingualEnv::default_language() )
+				: sprintf( YSI18n::ai( self::NO_TARGET_TEXT ), YSMultilingualEnv::default_language() ),
 		];
 		if ( [] !== $targets ) {
 			$language['enum'] = $targets;

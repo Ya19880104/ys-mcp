@@ -131,11 +131,17 @@ final class YSCartEmailTools {
 		$who      = [];
 		$warnings = [];
 		foreach ( $plan as $key => $want ) {
-			$who[ $want ? '打開後會自動寄給' : '關閉後不會再寄給' ][ $all[ $key ]['admin'] ? '店家' : '顧客' ][] = $all[ $key ]['name'];
+			$who[ $want ? 'on' : 'off' ][ $all[ $key ]['admin'] ? 'shop' : 'customer' ][] = $all[ $key ]['name'];
 		}
+		$text = [
+			/* translators: %s: 信件名稱清單 */
+			'on'  => [ 'shop' => __( '打開後會自動寄給店家：%s。', 'ys-mcp' ), 'customer' => __( '打開後會自動寄給顧客：%s。', 'ys-mcp' ) ],
+			/* translators: %s: 信件名稱清單 */
+			'off' => [ 'shop' => __( '關閉後不會再寄給店家：%s。', 'ys-mcp' ), 'customer' => __( '關閉後不會再寄給顧客：%s。', 'ys-mcp' ) ],
+		];
 		foreach ( $who as $what => $people ) {
 			foreach ( $people as $person => $names ) {
-				$warnings[] = $what . $person . '：' . implode( '、', $names ) . '。';
+				$warnings[] = sprintf( $text[ $what ][ $person ], implode( __( '、', 'ys-mcp' ), $names ) );
 			}
 		}
 		return YSCartToggles::card( $all, $plan ) + [ 'warnings' => $warnings ];
@@ -221,10 +227,10 @@ final class YSCartEmailTools {
 		$gone  = array_diff( $old, $new );
 		$out   = [];
 		if ( [] !== $wrong ) {
-			$out[] = '這封信沒有這些變數，寄出時會照字面印出來：' . implode( '、', $wrong ) . '。';
+			$out[] = sprintf( /* translators: %s: 變數清單 */ __( '這封信沒有這些變數，寄出時會照字面印出來：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $wrong ) );
 		}
 		if ( [] !== $gone ) {
-			$out[] = '新內容裡少了原本有的變數：' . implode( '、', $gone ) . '。';
+			$out[] = sprintf( /* translators: %s: 變數清單 */ __( '新內容裡少了原本有的變數：%s。', 'ys-mcp' ), implode( __( '、', 'ys-mcp' ), $gone ) );
 		}
 		return $out;
 	}

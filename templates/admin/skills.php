@@ -10,18 +10,19 @@
  */
 
 use YangSheep\MCP\Admin\YSAdminMenu;
+use YangSheep\MCP\Admin\YSAdminUi;
 use YangSheep\MCP\Tools\Skills\YSSkillParser;
 use YangSheep\MCP\Tools\Skills\YSSkillRepository;
 
 defined( 'ABSPATH' ) || exit;
 
 if ( ! empty( $ys_mcp['failed'] ) ) : ?>
-	<div class="ys-admin-note ys-admin-note--error"><p>讀取 SKILLS 時發生錯誤，詳細原因寫在 PHP 錯誤記錄。</p></div>
+	<div class="ys-admin-note ys-admin-note--error"><p><?php esc_html_e( '讀取 SKILLS 時發生錯誤，詳細原因寫在 PHP 錯誤記錄。', 'ys-mcp' ); ?></p></div>
 	<?php
 	return;
 endif;
 
-$ys_mcp_layers   = YSSkillRepository::LAYER_LABELS;
+$ys_mcp_layers   = YSSkillRepository::layer_labels();
 $ys_mcp_skills   = (array) ( $ys_mcp['skills'] ?? [] );
 $ys_mcp_examples = (array) ( $ys_mcp['examples'] ?? [] );
 $ys_mcp_errors   = (array) ( $ys_mcp['errors'] ?? [] );
@@ -36,10 +37,10 @@ $ys_mcp_active   = count( array_filter( $ys_mcp_skills, static fn( array $s ): b
 // 回傳已跳脫的 HTML。
 $ys_mcp_applies  = static function ( $applies ): string {
 	$labels = [
-		'blocks'     => '區塊',
-		'post_types' => '內容類型',
-		'abilities'  => '工具',
-		'packs'      => '工具包',
+		'blocks'     => __( '區塊', 'ys-mcp' ),
+		'post_types' => __( '內容類型', 'ys-mcp' ),
+		'abilities'  => __( '工具', 'ys-mcp' ),
+		'packs'      => __( '工具包', 'ys-mcp' ),
 	];
 	$show   = 3;
 	$rows   = [];
@@ -73,15 +74,15 @@ $ys_mcp_applies  = static function ( $applies ): string {
 		$rest  = array_slice( $values, $show );
 		if ( [] !== $rest ) {
 			$more    = '<details class="ys-mcp-applies__more"><summary class="ysca-badge ysca-badge--neutral" title="'
-				. esc_attr( $label . '完整清單（' . count( $values ) . ' 個）：' . "\n" . implode( "\n", $values ) ) . '" aria-label="'
-				. esc_attr( '另外 ' . count( $rest ) . ' 個' . $label . '，展開看完整清單' ) . '">+' . count( $rest ) . '</summary>'
+				. esc_attr( sprintf( /* translators: 1: 種類（區塊、工具…） 2: 數量 */ __( '%1$s完整清單（%2$s 個）：', 'ys-mcp' ), $label, number_format_i18n( count( $values ) ) ) . "\n" . implode( "\n", $values ) ) . '" aria-label="'
+				. esc_attr( sprintf( /* translators: 1: 數量 2: 種類（區塊、工具…） */ __( '另外 %1$s 個%2$s，展開看完整清單', 'ys-mcp' ), number_format_i18n( count( $rest ) ), $label ) ) . '">+' . count( $rest ) . '</summary>'
 				. '<span class="ys-mcp-applies__rest">' . implode( '', $chips( $rest ) ) . '</span></details>';
 			$last    = (string) array_pop( $shown );
 			$shown[] = '<span class="ys-mcp-applies__tail">' . $last . $more . '</span>';
 		}
 		$rows[] = '<div class="ys-mcp-applies__row"><span class="ys-mcp-applies__label">' . esc_html( $label ) . '</span>' . implode( '', $shown ) . '</div>';
 	}
-	return [] === $rows ? esc_html( '整站通用' ) : '<div class="ys-mcp-applies">' . implode( '', $rows ) . '</div>';
+	return [] === $rows ? esc_html( __( '整站通用', 'ys-mcp' ) ) : '<div class="ys-mcp-applies">' . implode( '', $rows ) . '</div>';
 };
 // 路徑逐段跳脫，在 / 後面放 <wbr>：表格窄時只在斜線處換行，不從檔名中間斷開。
 $ys_mcp_path = static function ( $path ): string {
@@ -118,41 +119,41 @@ $ys_mcp_src_fit = static function ( array $rows ) use ( $ys_mcp_short ): bool {
 };
 ?>
 <div class="ysca-kpi-grid ys-mcp-kpis">
-	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label">採用中的 skills</div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( $ys_mcp_active ) ); ?></div></div>
-	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label">被蓋掉的版本</div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( count( $ys_mcp_skills ) - $ys_mcp_active ) ); ?></div></div>
-	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label">區塊範例（.json）</div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( count( $ys_mcp_examples ) ) ); ?></div></div>
-	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label">檔案錯誤</div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( count( $ys_mcp_errors ) ) ); ?></div></div>
+	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label"><?php esc_html_e( '採用中的 skills', 'ys-mcp' ); ?></div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( $ys_mcp_active ) ); ?></div></div>
+	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label"><?php esc_html_e( '被蓋掉的版本', 'ys-mcp' ); ?></div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( count( $ys_mcp_skills ) - $ys_mcp_active ) ); ?></div></div>
+	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label"><?php esc_html_e( '區塊範例（.json）', 'ys-mcp' ); ?></div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( count( $ys_mcp_examples ) ) ); ?></div></div>
+	<div class="ysca-kpi-card"><div class="ysca-kpi-card__label"><?php esc_html_e( '檔案錯誤', 'ys-mcp' ); ?></div><div class="ysca-kpi-card__value"><?php echo esc_html( number_format_i18n( count( $ys_mcp_errors ) ) ); ?></div></div>
 </div>
 
 <section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title">SKILLS 是什麼</h3><p class="ysca-card__sub">寫給 AI 的說明檔。AI 連線時會先看到整站通用的說明清單，用 skill-get 讀全文；用到相關區塊或工具包時，工具回應會附 related_skills。</p></div></div>
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php esc_html_e( 'SKILLS 是什麼', 'ys-mcp' ); ?></h3><p class="ysca-card__sub"><?php esc_html_e( '寫給 AI 的說明檔。AI 連線時會先看到整站通用的說明清單，用 skill-get 讀全文；用到相關區塊或工具包時，工具回應會附 related_skills。', 'ys-mcp' ); ?></p></div></div>
 	<div class="ysca-card__body ys-admin-stack">
 		<div class="ys-admin-note ys-admin-note--info">
 			<ul class="ys-mcp-notes">
-				<li><strong>站台層</strong>：<code>wp-content/ys-mcp-skills/</code>（多站的子站另外讀 <code>sites/&lt;站台 ID&gt;/</code>，優先於根資料夾）。</li>
-				<li><strong>模組層</strong>：每個啟用中的外掛與主題根目錄的 <code>ys-mcp-skills/</code>。</li>
-				<li><strong>共用層</strong>：YS MCP 內附的指引。</li>
-				<li>同名時 站台 ＞ 模組 ＞ 共用，被蓋掉的版本仍列在下面、標「被蓋掉」。</li>
-				<li>這一頁只顯示、不能編輯；要改請直接改檔案（格式見外掛的 <code>docs/skills-spec.md</code>）。檔案內容不要放密碼或金鑰：有連線權限的 AI 都讀得到（像金鑰的字串會遮蔽，但不保證全抓到）。</li>
+				<li><?php echo YSAdminUi::html( __( '<strong>站台層</strong>：<code>wp-content/ys-mcp-skills/</code>（多站的子站另外讀 <code>sites/&lt;站台 ID&gt;/</code>，優先於根資料夾）。', 'ys-mcp' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- html() 已過 wp_kses ?></li>
+				<li><?php echo YSAdminUi::html( __( '<strong>模組層</strong>：每個啟用中的外掛與主題根目錄的 <code>ys-mcp-skills/</code>。', 'ys-mcp' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- html() 已過 wp_kses ?></li>
+				<li><?php echo YSAdminUi::html( __( '<strong>共用層</strong>：YS MCP 內附的指引。', 'ys-mcp' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- html() 已過 wp_kses ?></li>
+				<li><?php esc_html_e( '同名時 站台 ＞ 模組 ＞ 共用，被蓋掉的版本仍列在下面、標「被蓋掉」。', 'ys-mcp' ); ?></li>
+				<li><?php echo YSAdminUi::html( __( '這一頁只顯示、不能編輯；要改請直接改檔案（格式見外掛的 <code>docs/skills-spec.md</code>）。檔案內容不要放密碼或金鑰：有連線權限的 AI 都讀得到（像金鑰的字串會遮蔽，但不保證全抓到）。', 'ys-mcp' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- html() 已過 wp_kses ?></li>
 			</ul>
 		</div>
 	</div>
 </section>
 
 <section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title">來源資料夾</h3><p class="ysca-card__sub">每個資料夾最多 50 個檔、單檔 200 KB、合計 1 MB；只往下讀一層子資料夾，符號連結不跟隨。</p></div></div>
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php esc_html_e( '來源資料夾', 'ys-mcp' ); ?></h3><p class="ysca-card__sub"><?php esc_html_e( '每個資料夾最多 50 個檔、單檔 200 KB、合計 1 MB；只往下讀一層子資料夾，符號連結不跟隨。', 'ys-mcp' ); ?></p></div></div>
 	<div class="ysca-card__body">
 		<div class="ys-admin-table-frame">
 			<table class="ysca-table ys-admin-table--compact">
 				<thead>
 					<tr>
-						<th scope="col" class="ys-mcp-nowrap">層</th>
-						<th scope="col">資料夾</th>
-						<th scope="col" class="ys-mcp-nowrap">狀態</th>
-						<th scope="col" class="ys-mcp-nowrap">檔案</th>
+						<th scope="col" class="ys-mcp-nowrap"><?php esc_html_e( '層', 'ys-mcp' ); ?></th>
+						<th scope="col"><?php esc_html_e( '資料夾', 'ys-mcp' ); ?></th>
+						<th scope="col" class="ys-mcp-nowrap"><?php esc_html_e( '狀態', 'ys-mcp' ); ?></th>
+						<th scope="col" class="ys-mcp-nowrap"><?php echo esc_html( YSAdminUi::pick( __( '檔案|數量', 'ys-mcp' ) ) ); ?></th>
 						<th scope="col" class="ys-mcp-nowrap">skills</th>
-						<th scope="col" class="ys-mcp-nowrap">範例</th>
-						<th scope="col" class="ys-mcp-nowrap">錯誤</th>
+						<th scope="col" class="ys-mcp-nowrap"><?php echo esc_html( YSAdminUi::pick( __( '範例|數量', 'ys-mcp' ) ) ); ?></th>
+						<th scope="col" class="ys-mcp-nowrap"><?php echo esc_html( YSAdminUi::pick( __( '錯誤|數量', 'ys-mcp' ) ) ); ?></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -162,14 +163,14 @@ $ys_mcp_src_fit = static function ( array $rows ) use ( $ys_mcp_short ): bool {
 						<td><code class="ys-mcp-code-path"><?php echo $ys_mcp_path( (string) $ys_mcp_folder['label'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 每段已 esc_html ?></code></td>
 						<td>
 							<?php if ( empty( $ys_mcp_folder['exists'] ) ) : ?>
-								<span class="ysca-badge ysca-badge--neutral">還沒建立</span>
+								<span class="ysca-badge ysca-badge--neutral"><?php esc_html_e( '還沒建立', 'ys-mcp' ); ?></span>
 							<?php elseif ( (int) $ys_mcp_folder['errors'] > 0 ) : ?>
-								<span class="ysca-badge ysca-badge--warning">有錯誤</span>
+								<span class="ysca-badge ysca-badge--warning"><?php esc_html_e( '有錯誤', 'ys-mcp' ); ?></span>
 							<?php else : ?>
-								<span class="ysca-badge ysca-badge--success">正常</span>
+								<span class="ysca-badge ysca-badge--success"><?php esc_html_e( '正常', 'ys-mcp' ); ?></span>
 							<?php endif; ?>
 						</td>
-						<td><?php echo esc_html( number_format_i18n( (int) $ys_mcp_folder['files'] ) . ' ／ ' . size_format( (int) $ys_mcp_folder['bytes'] ) ); ?></td>
+						<td><?php echo esc_html( sprintf( /* translators: 1: 檔案數 2: 大小 */ __( '%1$s ／ %2$s', 'ys-mcp' ), number_format_i18n( (int) $ys_mcp_folder['files'] ), size_format( (int) $ys_mcp_folder['bytes'] ) ) ); ?></td>
 						<td><?php echo esc_html( number_format_i18n( (int) $ys_mcp_folder['skills'] ) ); ?></td>
 						<td><?php echo esc_html( number_format_i18n( (int) $ys_mcp_folder['examples'] ) ); ?></td>
 						<td><?php echo esc_html( number_format_i18n( (int) $ys_mcp_folder['errors'] ) ); ?></td>
@@ -178,28 +179,28 @@ $ys_mcp_src_fit = static function ( array $rows ) use ( $ys_mcp_short ): bool {
 				</tbody>
 			</table>
 		</div>
-		<p class="ysca-field__hint">模組層只列出有 <code>ys-mcp-skills/</code> 資料夾的外掛與主題。<?php echo ! empty( $ys_mcp['built_at'] ) ? esc_html( '索引建立時間：' . YSAdminMenu::local_time( gmdate( 'Y-m-d H:i:s', (int) $ys_mcp['built_at'] ) ) . '（檔案有改時重新整理這一頁就會更新）。' ) : ''; ?></p>
+		<p class="ysca-field__hint"><?php echo YSAdminUi::html( YSAdminUi::sentences( [ __( '模組層只列出有 <code>ys-mcp-skills/</code> 資料夾的外掛與主題。', 'ys-mcp' ), ! empty( $ys_mcp['built_at'] ) ? sprintf( /* translators: %s: 時間 */ __( '索引建立時間：%s（檔案有改時重新整理這一頁就會更新）。', 'ys-mcp' ), esc_html( YSAdminMenu::local_time( gmdate( 'Y-m-d H:i:s', (int) $ys_mcp['built_at'] ) ) ) ) : '' ] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- html() 已過 wp_kses ?></p>
 	</div>
 </section>
 
 <?php foreach ( $ys_mcp_layers as $ys_mcp_layer => $ys_mcp_layer_label ) : ?>
 	<?php $ys_mcp_rows = array_values( array_filter( $ys_mcp_skills, static fn( array $s ): bool => $ys_mcp_layer === $s['layer'] ) ); ?>
 	<section class="ysca-card">
-		<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php echo esc_html( $ys_mcp_layer_label . '層 SKILLS' ); ?></h3><p class="ysca-card__sub"><?php echo esc_html( number_format_i18n( count( $ys_mcp_rows ) ) . ' 個；依 order、名稱排序。' ); ?></p></div></div>
+		<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php echo esc_html( sprintf( /* translators: %s: 層（站台、模組、共用） */ __( '%s層 SKILLS', 'ys-mcp' ), $ys_mcp_layer_label ) ); ?></h3><p class="ysca-card__sub"><?php echo esc_html( sprintf( /* translators: %s: 數量 */ __( '%s 個；依 order、名稱排序。', 'ys-mcp' ), number_format_i18n( count( $ys_mcp_rows ) ) ) ); ?></p></div></div>
 		<div class="ysca-card__body">
 			<?php if ( [] === $ys_mcp_rows ) : ?>
-				<p class="ysca-field__hint">這一層目前沒有 skill。</p>
+				<p class="ysca-field__hint"><?php esc_html_e( '這一層目前沒有 skill。', 'ys-mcp' ); ?></p>
 			<?php else : ?>
 				<div class="ys-admin-table-frame">
 					<table class="ysca-table ys-admin-table--compact<?php echo $ys_mcp_src_fit( $ys_mcp_rows ) ? ' ys-mcp-src-fit' : ''; ?>">
 						<thead>
 							<tr>
-								<th scope="col" class="ys-mcp-nowrap">名稱</th>
-								<th scope="col" class="ys-mcp-col-desc">說明</th>
-								<th scope="col" class="ys-mcp-nowrap ys-mcp-col-applies">適用</th>
+								<th scope="col" class="ys-mcp-nowrap"><?php esc_html_e( '名稱', 'ys-mcp' ); ?></th>
+								<th scope="col" class="ys-mcp-col-desc"><?php esc_html_e( '說明', 'ys-mcp' ); ?></th>
+								<th scope="col" class="ys-mcp-nowrap ys-mcp-col-applies"><?php esc_html_e( '適用', 'ys-mcp' ); ?></th>
 								<?php // 0.3.0-beta.6：站台層與模組層的來源欄給寬度（約 30 字一行）；共用層是內附指引、檔名都短，不給。 ?>
-								<th scope="col"<?php echo 'shared' === $ys_mcp_layer ? '' : ' class="ys-mcp-col-source"'; ?>>來源</th>
-								<th scope="col" class="ys-mcp-nowrap">狀態</th>
+								<th scope="col"<?php echo 'shared' === $ys_mcp_layer ? '' : ' class="ys-mcp-col-source"'; ?>><?php echo esc_html( YSAdminUi::pick( __( '來源|提供', 'ys-mcp' ) ) ); ?></th>
+								<th scope="col" class="ys-mcp-nowrap"><?php esc_html_e( '狀態', 'ys-mcp' ); ?></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -211,10 +212,10 @@ $ys_mcp_src_fit = static function ( array $rows ) use ( $ys_mcp_short ): bool {
 								<td><?php echo $ys_mcp_source( $ys_mcp_row['source'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- title 用 esc_attr、每段已 esc_html ?></td>
 								<td>
 									<?php if ( empty( $ys_mcp_row['shadowed'] ) ) : ?>
-										<span class="ysca-badge ysca-badge--success">採用</span>
+										<span class="ysca-badge ysca-badge--success"><?php esc_html_e( '採用', 'ys-mcp' ); ?></span>
 									<?php else : ?>
-										<span class="ysca-badge ysca-badge--neutral">被蓋掉</span>
-										<br><small><?php echo esc_html( '由 ' . (string) ( $ys_mcp_row['shadowed_by'] ?? '' ) ); ?></small>
+										<span class="ysca-badge ysca-badge--neutral"><?php esc_html_e( '被蓋掉', 'ys-mcp' ); ?></span>
+										<br><small><?php echo esc_html( sprintf( /* translators: %s: 蓋掉它的檔案 */ __( '由 %s', 'ys-mcp' ), (string) ( $ys_mcp_row['shadowed_by'] ?? '' ) ) ); ?></small>
 									<?php endif; ?>
 								</td>
 							</tr>
@@ -228,19 +229,19 @@ $ys_mcp_src_fit = static function ( array $rows ) use ( $ys_mcp_short ): bool {
 <?php endforeach; ?>
 
 <section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title">區塊範例（.json）</h3><p class="ysca-card__sub">站上沒有這個區塊（或版型）的實例時，module-block-example 會先給這些範例（source=skill）。</p></div></div>
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php esc_html_e( '區塊範例（.json）', 'ys-mcp' ); ?></h3><p class="ysca-card__sub"><?php esc_html_e( '站上沒有這個區塊（或版型）的實例時，module-block-example 會先給這些範例（source=skill）。', 'ys-mcp' ); ?></p></div></div>
 	<div class="ysca-card__body">
 		<?php if ( [] === $ys_mcp_examples ) : ?>
-			<p class="ysca-field__hint">目前沒有區塊範例。</p>
+			<p class="ysca-field__hint"><?php esc_html_e( '目前沒有區塊範例。', 'ys-mcp' ); ?></p>
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
 				<table class="ysca-table ys-admin-table--compact">
 					<thead>
 						<tr>
-							<th scope="col">區塊</th>
-							<th scope="col">標題</th>
-							<th scope="col" class="ys-mcp-nowrap">版型</th>
-							<th scope="col">來源</th>
+							<th scope="col"><?php esc_html_e( '區塊', 'ys-mcp' ); ?></th>
+							<th scope="col"><?php esc_html_e( '標題', 'ys-mcp' ); ?></th>
+							<th scope="col" class="ys-mcp-nowrap"><?php esc_html_e( '版型', 'ys-mcp' ); ?></th>
+							<th scope="col"><?php echo esc_html( YSAdminUi::pick( __( '來源|提供', 'ys-mcp' ) ) ); ?></th>
 						</tr>
 					</thead>
 					<tbody>
@@ -260,25 +261,25 @@ $ys_mcp_src_fit = static function ( array $rows ) use ( $ys_mcp_short ): bool {
 </section>
 
 <section class="ysca-card">
-	<div class="ysca-card__head"><div><h3 class="ysca-card__title">檔案錯誤</h3><p class="ysca-card__sub">有錯的檔案不會被採用（.json 裡壞掉的範例逐個略過，好的照收）。</p></div></div>
+	<div class="ysca-card__head"><div><h3 class="ysca-card__title"><?php esc_html_e( '檔案錯誤', 'ys-mcp' ); ?></h3><p class="ysca-card__sub"><?php esc_html_e( '有錯的檔案不會被採用（.json 裡壞掉的範例逐個略過，好的照收）。', 'ys-mcp' ); ?></p></div></div>
 	<div class="ysca-card__body">
 		<?php if ( [] === $ys_mcp_errors ) : ?>
-			<div class="ys-admin-note ys-admin-note--success"><p>沒有錯誤。</p></div>
+			<div class="ys-admin-note ys-admin-note--success"><p><?php esc_html_e( '沒有錯誤。', 'ys-mcp' ); ?></p></div>
 		<?php else : ?>
 			<div class="ys-admin-table-frame">
 				<table class="ysca-table ys-admin-table--compact">
 					<thead>
 						<tr>
-							<th scope="col">檔案</th>
-							<th scope="col" class="ys-mcp-nowrap">問題</th>
-							<th scope="col">說明</th>
+							<th scope="col"><?php esc_html_e( '檔案', 'ys-mcp' ); ?></th>
+							<th scope="col" class="ys-mcp-nowrap"><?php esc_html_e( '問題', 'ys-mcp' ); ?></th>
+							<th scope="col"><?php esc_html_e( '說明', 'ys-mcp' ); ?></th>
 						</tr>
 					</thead>
 					<tbody>
 					<?php foreach ( $ys_mcp_errors as $ys_mcp_error ) : ?>
 						<tr>
 							<td><code class="ys-mcp-code-path"><?php echo $ys_mcp_path( (string) $ys_mcp_error['source'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 每段已 esc_html ?></code></td>
-							<td><span class="ysca-badge <?php echo esc_attr( 'duplicate_name' === $ys_mcp_error['code'] ? 'ysca-badge--info' : 'ysca-badge--warning' ); ?>"><?php echo esc_html( (string) $ys_mcp_error['code'] ); ?></span><br><small><?php echo esc_html( YSSkillParser::ERROR_LABELS[ $ys_mcp_error['code'] ] ?? '' ); ?></small></td>
+							<td><span class="ysca-badge <?php echo esc_attr( 'duplicate_name' === $ys_mcp_error['code'] ? 'ysca-badge--info' : 'ysca-badge--warning' ); ?>"><?php echo esc_html( (string) $ys_mcp_error['code'] ); ?></span><br><small><?php echo esc_html( YSSkillParser::error_labels()[ $ys_mcp_error['code'] ] ?? '' ); ?></small></td>
 							<td><?php echo esc_html( (string) $ys_mcp_error['message'] ); ?></td>
 						</tr>
 					<?php endforeach; ?>

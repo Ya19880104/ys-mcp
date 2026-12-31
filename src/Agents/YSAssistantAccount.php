@@ -41,6 +41,22 @@ final class YSAssistantAccount {
 	/** 角色顯示名稱。 */
 	public const ROLE_LABEL = 'AI 助理';
 
+	/** 1.8.0：角色的顯示名稱（目前畫面的語言；存進角色表的是 ROLE_LABEL）。 */
+	public static function role_label(): string {
+		return __( 'AI 助理', 'ys-mcp' );
+	}
+
+	/**
+	 * 1.8.0：角色表存的是中文名稱，WordPress 自己的畫面（使用者列表、角色選單）經 translate_user_role() 顯示時換成目前語言。
+	 *
+	 * @param string $translated 譯文。
+	 * @param string $text       原文。
+	 * @param string $context    情境。
+	 */
+	public static function translate_role( $translated, $text = '', $context = '' ) {
+		return 'User role' === $context && self::ROLE_LABEL === $text ? self::role_label() : $translated;
+	}
+
 	/** 標記用的 user meta。 */
 	public const META = '_ys_mcp_assistant';
 
@@ -97,10 +113,10 @@ final class YSAssistantAccount {
 	public static function create( string $login, string $display_name, array $caps ) {
 		$clean = sanitize_user( $login, true );
 		if ( '' === $clean || $clean !== $login || ! preg_match( '/^[A-Za-z0-9_.\-]{3,60}$/', $login ) ) {
-			return new \WP_Error( 'ys_mcp_assistant_login', '登入名只能用英文字母、數字、底線、點、連字號，3～60 字。' );
+			return new \WP_Error( 'ys_mcp_assistant_login', __( '登入名只能用英文字母、數字、底線、點、連字號，3～60 字。', 'ys-mcp' ) );
 		}
 		if ( username_exists( $login ) ) {
-			return new \WP_Error( 'ys_mcp_assistant_exists', "登入名「{$login}」已經有人用了，請換一個。" );
+			return new \WP_Error( 'ys_mcp_assistant_exists', sprintf( /* translators: %s: 登入名 */ __( '登入名「%s」已經有人用了，請換一個。', 'ys-mcp' ), $login ) );
 		}
 		$email = strtolower( (string) preg_replace( '/[^A-Za-z0-9_.\-]/', '-', $login ) ) . '@' . self::EMAIL_DOMAIN;
 		if ( email_exists( $email ) ) {
@@ -117,7 +133,7 @@ final class YSAssistantAccount {
 				'nickname'             => '' !== $display ? mb_substr( $display, 0, 100 ) : $login,
 				'role'                 => self::ROLE,
 				'show_admin_bar_front' => 'false',
-				'description'          => 'YS MCP 專用帳號（AI 助理），只能透過 MCP 使用，不能登入。',
+				'description'          => __( 'YS MCP 專用帳號（AI 助理），只能透過 MCP 使用，不能登入。', 'ys-mcp' ),
 			]
 		);
 		if ( is_wp_error( $user_id ) ) {
@@ -193,7 +209,7 @@ final class YSAssistantAccount {
 	public static function block_login( $user, $username = '', $password = '' ) {
 		unset( $username, $password );
 		if ( $user instanceof \WP_User && self::is_assistant( (int) $user->ID ) ) {
-			return new \WP_Error( 'ys_mcp_assistant_login', '這是 AI 助理專用帳號，只能透過 MCP 使用，不能登入。' );
+			return new \WP_Error( 'ys_mcp_assistant_login', __( '這是 AI 助理專用帳號，只能透過 MCP 使用，不能登入。', 'ys-mcp' ) );
 		}
 		return $user;
 	}
@@ -477,7 +493,7 @@ final class YSAssistantAccount {
 			return;
 		}
 		self::logout( $user_id );
-		$message = '這是 AI 助理專用帳號，只能透過 MCP 使用，不能用 XML-RPC。';
+		$message = __( '這是 AI 助理專用帳號，只能透過 MCP 使用，不能用 XML-RPC。', 'ys-mcp' );
 		if ( $server instanceof \IXR_Server ) {
 			$server->error( new \IXR_Error( 403, $message ) );
 			return;
@@ -517,8 +533,8 @@ final class YSAssistantAccount {
 	/** 回 403（admin-ajax、JSON 請求由 wp_die 自己選格式）。 */
 	private static function deny(): void {
 		wp_die(
-			esc_html( '這是 AI 助理專用帳號，只能透過 MCP 使用，不能登入；這次的登入狀態已經登出。' ),
-			esc_html( '不能登入' ),
+			esc_html__( '這是 AI 助理專用帳號，只能透過 MCP 使用，不能登入；這次的登入狀態已經登出。', 'ys-mcp' ),
+			esc_html__( '不能登入', 'ys-mcp' ),
 			[
 				'response'  => 403,
 				'code'      => self::SESSION_ERROR,
@@ -537,13 +553,13 @@ final class YSAssistantAccount {
 	public static function delete( int $user_id, int $actor ) {
 		$user = get_userdata( $user_id );
 		if ( ! $user ) {
-			return new \WP_Error( 'ys_mcp_assistant_not_found', '找不到這個帳號。' );
+			return new \WP_Error( 'ys_mcp_assistant_not_found', __( '找不到這個帳號。', 'ys-mcp' ) );
 		}
 		if ( ! self::is_assistant( $user_id ) ) {
-			return new \WP_Error( 'ys_mcp_assistant_not_assistant', '這不是 YS MCP 建立的專用帳號，請到「使用者」頁面處理。' );
+			return new \WP_Error( 'ys_mcp_assistant_not_assistant', __( '這不是 YS MCP 建立的專用帳號，請到「使用者」頁面處理。', 'ys-mcp' ) );
 		}
 		if ( $actor <= 0 || $actor === $user_id || ! user_can( $actor, 'delete_users' ) ) {
-			return new \WP_Error( 'ys_mcp_assistant_delete_denied', '你沒有刪除帳號的權限（delete_users）。' );
+			return new \WP_Error( 'ys_mcp_assistant_delete_denied', __( '你沒有刪除帳號的權限（delete_users）。', 'ys-mcp' ) );
 		}
 		$can = YSAgentRepository::can_manage( $actor, $user_id );
 		if ( is_wp_error( $can ) ) {
@@ -551,7 +567,7 @@ final class YSAssistantAccount {
 		}
 		require_once ABSPATH . 'wp-admin/includes/user.php';
 		if ( ! wp_delete_user( $user_id, $actor ) ) {
-			return new \WP_Error( 'ys_mcp_assistant_delete_failed', '帳號刪除失敗。' );
+			return new \WP_Error( 'ys_mcp_assistant_delete_failed', __( '帳號刪除失敗。', 'ys-mcp' ) );
 		}
 		// deleted_user 已觸發 YSUserCleanup（代理停用、金鑰作廢）與 YSAccessPolicy::forget_user；這裡再做一次不會有副作用。
 		YSAccessPolicy::forget_user( $user_id );

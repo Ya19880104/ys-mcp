@@ -103,13 +103,13 @@ final class YSModuleCoreNames {
 		}
 		foreach ( self::core_options() as $core ) {
 			if ( $token === $core || 0 === strpos( $core, $token . '_' ) ) {
-				return '蓋到 WordPress 核心的 option（' . $core . '）';
+				return sprintf( /* translators: %s: option 名稱 */ __( '蓋到 WordPress 核心的 option（%s）', 'ys-mcp' ), $core );
 			}
 		}
 		foreach ( self::CORE_FAMILIES as $family ) {
 			$bare = rtrim( $family, '_' );
 			if ( 0 === strpos( $token . '_', $family ) || 0 === strpos( $bare, $token . '_' ) ) {
-				return '在 WordPress 核心的 option 家族（' . $family . '…）裡';
+				return sprintf( /* translators: %s: option 名稱的開頭 */ __( '在 WordPress 核心的 option 家族（%s…）裡', 'ys-mcp' ), $family );
 			}
 		}
 		return '';

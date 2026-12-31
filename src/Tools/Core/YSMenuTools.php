@@ -677,11 +677,11 @@ final class YSMenuTools {
 		$menu     = wp_get_nav_menu_object( $found['menu_id'] );
 		$children = self::children( (int) $item->ID );
 		return [
-			'summary'  => '刪除選單項目「' . mb_substr( (string) $item->title, 0, 60 ) . '」',
+			'summary'  => sprintf( /* translators: %s: 名稱 */ __( '刪除選單項目「%s」', 'ys-mcp' ), mb_substr( (string) $item->title, 0, 60 ) ),
 			'rows'     => [
-				[ 'label' => '選單', 'value' => '#' . $found['menu_id'] . ( $menu instanceof \WP_Term ? '「' . $menu->name . '」' : '' ) ],
-				[ 'label' => '刪除的項目', 'value' => '#' . (int) $item->ID . '「' . $item->title . '」→ ' . $item->url, 'tone' => 'danger' ],
-				[ 'label' => '子項目', 'value' => [] === $children ? '（無）' : count( $children ) . ' 個，改掛到上一層', 'tone' => [] === $children ? 'normal' : 'warning' ],
+				[ 'label' => __( '選單', 'ys-mcp' ), 'value' => $menu instanceof \WP_Term ? sprintf( /* translators: 1: 編號 2: 名稱 */ __( '#%1$s「%2$s」', 'ys-mcp' ), $found['menu_id'], $menu->name ) : '#' . $found['menu_id'] ],
+				[ 'label' => __( '刪除的項目', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 名稱 3: 網址 */ __( '#%1$s「%2$s」→ %3$s', 'ys-mcp' ), (int) $item->ID, $item->title, $item->url ), 'tone' => 'danger' ],
+				[ 'label' => __( '子項目', 'ys-mcp' ), 'value' => [] === $children ? __( '（無）', 'ys-mcp' ) : sprintf( /* translators: %s: 數量 */ __( '%s 個，改掛到上一層', 'ys-mcp' ), count( $children ) ), 'tone' => [] === $children ? 'normal' : 'warning' ],
 			],
 			'warnings' => [],
 		];
@@ -770,13 +770,13 @@ final class YSMenuTools {
 		}
 		$locations = array_keys( array_filter( get_nav_menu_locations(), static fn( $id ) => (int) $id === (int) $menu->term_id ) );
 		return [
-			'summary'  => '刪除選單「' . mb_substr( $menu->name, 0, 60 ) . '」（' . (int) $menu->count . ' 個項目）',
+			'summary'  => sprintf( /* translators: 1: 名稱 2: 數量 */ __( '刪除選單「%1$s」（%2$s 個項目）', 'ys-mcp' ), mb_substr( $menu->name, 0, 60 ), (int) $menu->count ),
 			'rows'     => [
-				[ 'label' => '刪除的選單', 'value' => '#' . $menu->term_id . '「' . $menu->name . '」', 'tone' => 'danger' ],
-				[ 'label' => '一起刪除的項目', 'value' => (int) $menu->count . ' 個' ],
-				[ 'label' => '目前指派的位置', 'value' => [] === $locations ? '（無）' : implode( '、', $locations ), 'tone' => [] === $locations ? 'normal' : 'warning' ],
+				[ 'label' => __( '刪除的選單', 'ys-mcp' ), 'value' => sprintf( /* translators: 1: 編號 2: 名稱 */ __( '#%1$s「%2$s」', 'ys-mcp' ), $menu->term_id, $menu->name ), 'tone' => 'danger' ],
+				[ 'label' => __( '一起刪除的項目', 'ys-mcp' ), 'value' => sprintf( /* translators: %s: 數量 */ __( '%s 個', 'ys-mcp' ), (int) $menu->count ) ],
+				[ 'label' => __( '目前指派的位置', 'ys-mcp' ), 'value' => [] === $locations ? __( '（無）', 'ys-mcp' ) : implode( __( '、', 'ys-mcp' ), $locations ), 'tone' => [] === $locations ? 'normal' : 'warning' ],
 			],
-			'warnings' => [] === $locations ? [] : [ '這個選單正顯示在網站上，刪掉後那些位置會變成空的。' ],
+			'warnings' => [] === $locations ? [] : [ __( '這個選單正顯示在網站上，刪掉後那些位置會變成空的。', 'ys-mcp' ) ],
 		];
 	}
 

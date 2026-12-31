@@ -34,6 +34,61 @@ final class YSOpenFieldValue {
 		'image'    => '圖片',
 	];
 
+	/**
+	 * 1.8.0：型別的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function type_labels(): array {
+		return [
+			'text'     => __( '文字', 'ys-mcp' ),
+			'textarea' => __( '多行文字', 'ys-mcp' ),
+			'wysiwyg'  => 'HTML',
+			'number'   => __( '數字', 'ys-mcp' ),
+			'boolean'  => __( '是／否', 'ys-mcp' ),
+			'select'   => __( '單選', 'ys-mcp' ),
+			'date'     => __( '日期', 'ys-mcp' ),
+			'url'      => __( '網址', 'ys-mcp' ),
+			'image'    => __( '圖片', 'ys-mcp' ),
+		];
+	}
+
+	/**
+	 * 1.8.0：是／否存法的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function boolean_labels(): array {
+		return array_replace(
+			self::BOOLEANS,
+			[
+				'yes|no'     => __( 'yes／no', 'ys-mcp' ),
+				'1|0'        => __( '1／0', 'ys-mcp' ),
+				'1|'         => __( '1／空白', 'ys-mcp' ),
+				'on|off'     => __( 'on／off', 'ys-mcp' ),
+				'on|'        => __( 'on／空白', 'ys-mcp' ),
+				'yes|'       => __( 'yes／空白', 'ys-mcp' ),
+				'true|false' => __( 'true／false', 'ys-mcp' ),
+			]
+		);
+	}
+
+	/**
+	 * 1.8.0：日期格式的顯示文字（目前畫面的語言）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function date_labels(): array {
+		return array_replace(
+			self::DATES,
+			[
+				'd/m/Y' => __( '31/12/2026（日/月/年）', 'ys-mcp' ),
+				'm/d/Y' => __( '12/31/2026（月/日/年）', 'ys-mcp' ),
+				'd-m-Y' => __( '31-12-2026（日-月-年）', 'ys-mcp' ),
+			]
+		);
+	}
+
 	/** 陣列、JSON、序列化、同一個鍵有多筆：只能讀。 */
 	public const STRUCTURE = 'json';
 
